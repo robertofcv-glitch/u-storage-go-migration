@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
-import type { WebsiteEnvironment, WebsiteReport } from "@shared/websiteAnalytics";
+import type { WebsiteCollectionFailure, WebsiteEnvironment, WebsiteReport } from "@shared/websiteAnalytics";
 
 type Preset = "7" | "30" | "90" | "custom";
 type ReportFailure = Error & { status?: number; code?: string };
@@ -229,6 +229,18 @@ export default function AdminWebsiteAnalytics() {
     }
   };
 
+  const failureText: Record<WebsiteCollectionFailure, string> = {
+    "disabled": es ? "La recopilación está apagada con WEBSITE_TELEMETRY_DISABLED." : "Collection is switched off with WEBSITE_TELEMETRY_DISABLED.",
+    "storage-unavailable": es ? "Falta la tabla de visitas o no es compatible." : "The visits table is missing or incompatible.",
+    "read-only": es ? "La base de datos solo permite lectura." : "The database only allows reading.",
+    "permission-denied": es ? "La base de datos no permite guardar visitas." : "The database does not allow saving visits.",
+    "connection-unavailable": es ? "No se pudo conectar con la base de datos a tiempo." : "Could not reach the database in time.",
+    "write-failed": es ? "Falló el guardado por un motivo sin clasificar." : "Saving failed for an unclassified reason.",
+  };
+  const stamp = (value: string) =>
+    `${new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium", timeZone: "UTC" }).format(new Date(value))} UTC`;
+  // The serving process's status applies only to its own environment.
+  const collection = report?.collection?.environment === environment ? report.collection : undefined;
   const firstDate = report?.firstRecordedAt
     ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(report.firstRecordedAt))
     : text.noFirst;
@@ -322,32 +334,25 @@ export default function AdminWebsiteAnalytics() {
             <section role="status" data-testid="website-collection-status"
               className="rounded-xl border border-[#d9d8b8] bg-[#f8f7ed] px-5 py-4 text-sm text-[#615b44]">
               <p className="font-semibold">{es ? "Estado de recopilación" : "Collection status"}: {
-                !report.collection || report.collection.environment !== environment
+                !collection
                   ? (es ? "Sin verificar para este entorno" : "Unverified for this environment")
-                  : report.collection.state === "recording"
-                    ? (es ? "Vista guardada por este servidor" : "View committed by this server")
-                    : report.collection.state === "unavailable"
-                      ? (es ? "No disponible" : "Unavailable")
-                      : (es ? "Sin verificar · aún sin guardado confirmado" : "Unverified · no confirmed commit yet")
+                  : collection.state === "recording"
+                    ? (es ? "Registrando visitas" : "Recording visits")
+                    : collection.state === "disabled"
+                      ? (es ? "Apagado" : "Switched off")
+                      : collection.state === "unavailable"
+                        ? (es ? "No se pueden guardar visitas" : "Visits cannot be saved")
+                        : (es ? "Encendido · esperando la primera visita" : "On · waiting for the first visit")
               }</p>
-              {report.collection?.environment === environment && report.collection.reason && <p className="mt-1">{
-                ({
-                  "approval-required": es ? "Falta aprobación específica del destino de telemetría." : "Target-specific telemetry approval is required.",
-                  "storage-unavailable": es ? "El almacenamiento requerido no está disponible." : "Required storage is unavailable.",
-                  "read-only": es ? "El destino solo permite lectura." : "The target is read-only.",
-                  "permission-denied": es ? "El destino no permite guardar telemetría." : "The target does not permit telemetry writes.",
-                  "connection-unavailable": es ? "No se pudo conectar o completar el guardado a tiempo." : "Connection or write deadline unavailable.",
-                  "write-failed": es ? "Falló el guardado; revisa el diagnóstico seguro." : "Persistence failed; review safe diagnostics.",
-                })[report.collection.reason]
-              }</p>}
+              {collection?.reason && <p className="mt-1">{failureText[collection.reason]}</p>}
               <p className="mt-1 text-xs">{es
-                ? "Solo refleja este proceso y su entorno, no todos los servidores. Cero registros no prueba cero visitas. La integridad histórica es desconocida; estar listo no confirma un guardado."
-                : "Current process and environment only, not all servers. Zero records does not prove zero visits. Historical completeness is unknown; readiness does not confirm a write."}</p>
-              {report.collection?.environment === environment && report.collection.lastCommittedAt && <p className="mt-1 text-xs">
-                {es ? "Último guardado confirmado" : "Last confirmed commit"}: {report.collection.lastCommittedAt}
+                ? "Solo refleja este servidor desde que inició. Cero registros no prueba cero visitas."
+                : "Reflects this server since it started. Zero records does not prove zero visits."}</p>
+              {collection?.lastCommittedAt && <p className="mt-1 text-xs">
+                {es ? "Última visita guardada" : "Last saved visit"}: {stamp(collection.lastCommittedAt)}
               </p>}
-              {report.collection?.environment === environment && report.collection.lastFailureAt && <p className="mt-1 text-xs">
-                {es ? "Último fallo" : "Last failure"}: {report.collection.lastFailureAt} · {report.collection.lastFailure}
+              {collection?.lastFailureAt && collection.lastFailure && <p className="mt-1 text-xs">
+                {es ? "Último fallo" : "Last failure"}: {stamp(collection.lastFailureAt)} · {failureText[collection.lastFailure]}
               </p>}
             </section>
             <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label={text.title}>

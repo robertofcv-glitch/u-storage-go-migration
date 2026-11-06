@@ -1,4 +1,4 @@
-import { safeWebsiteView, WEBSITE_SESSION_PATTERN } from "@shared/websiteAnalytics";
+import { safeWebsiteView, WEBSITE_OWN_HOSTS, WEBSITE_SESSION_PATTERN } from "@shared/websiteAnalytics";
 import { publicLandingPath } from "@shared/quoteAttribution";
 
 const KEY = "ruku_website_session_v1";
@@ -36,7 +36,7 @@ export function websiteTrackingPayload(path: string, locale: string) {
       if (stored && stored.length < 4000) {
         const parsed = JSON.parse(stored);
         if (WEBSITE_SESSION_PATTERN.test(parsed.id) && parsed.acquisition && typeof parsed.acquisition === "object") {
-          const a = safeWebsiteView({ ...parsed.acquisition, pagePath }, [window.location.hostname]);
+          const a = safeWebsiteView({ ...parsed.acquisition, pagePath }, [window.location.hostname, ...WEBSITE_OWN_HOSTS]);
           if (a) memory = { id: parsed.id, acquisition: { utmSource: a.utmSource, utmMedium: a.utmMedium,
             utmCampaign: a.utmCampaign, referrerUrl: a.referrerUrl,
             paidMarker: parsed.acquisition.paidMarker === "google" ? "google" : undefined } };
@@ -52,7 +52,7 @@ export function websiteTrackingPayload(path: string, locale: string) {
       pagePath, referrerUrl, utmSource: params.get("utm_source"), utmMedium: params.get("utm_medium"),
       utmCampaign: params.get("utm_campaign"),
       paidMarker: params.has("gclid") || params.has("gbraid") || params.has("wbraid") ? "google" : undefined,
-    }, [window.location.hostname]);
+    }, [window.location.hostname, ...WEBSITE_OWN_HOSTS]);
     memory = { id: crypto.randomUUID(), acquisition: {
       utmSource: safe?.utmSource, utmMedium: safe?.utmMedium, utmCampaign: safe?.utmCampaign,
       referrerUrl: safe?.referrerUrl,

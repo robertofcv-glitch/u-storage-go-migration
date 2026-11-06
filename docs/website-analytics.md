@@ -72,85 +72,72 @@ Other request/database errors remain errors, not empty reports. At more than
 200,000 rows per selected report the API rejects the range instead of sampling
 or returning incomplete totals; use a smaller date range.
 
-## Owner check after an approved publication — no queries needed
+## On/off switch
 
-Do not repeat visits while collection is blocked. The repair is not live merely
-because isolated tests pass, and this task does not approve publication, database
-changes, or activation on any live target.
+Page-view collection is **on by default**. The only thing that stops it is the
+explicit off switch `WEBSITE_TELEMETRY_DISABLED=true` (also accepted: `1`,
+`yes`, `on`). Remove the setting, or set it to anything else, to turn collection
+back on. A restart/republish applies the change.
 
-Before that check, an authorized engineer must obtain separate approval for the
-selected database target and this telemetry-only operation. The non-secret
-`WEBSITE_TELEMETRY_APPROVAL` must match the application's
-`websiteTelemetryApprovalReference`: SHA-256 of
-`website-pageviews:v1:` plus the startup connection URL serialized with username
-and password removed. It is an approval reference, not a database credential.
-Use the application's computed reference rather than manually copying or
-printing connection URLs. Never put credentials in logs or approval requests.
-The same code/target must be reviewed before setting that environment value;
-do not copy approvals between targets. No value was set by this repair.
+The owner replaced the earlier fingerprint approval (`WEBSITE_TELEMETRY_APPROVAL`,
+a hash of the database address) with this switch, for website page views only.
+That old setting is now ignored: leaving it in place has no effect and does no
+harm, and collection keeps working if the hosting database address changes.
+Read-only protection for quotes and all other application data is unchanged.
 
-### Protected read-only target diagnostics
+## Owner check — no queries, no fingerprint steps
 
-The report's expandable **Target diagnostics · read-only** section shows the
-serving process's Published/Preview environment independently of the selected
-report filter. It includes the application's computed non-secret approval
-reference, whether the current approval matches, a process-local opaque target
-reference, process start/check times, and safe storage/permission classifications.
+1. Republish.
+2. Visit https://u-storage-go.com.mx (with privacy blocking/DNT/GPC off) and
+   open a page or two, for example About and `/QR`.
+3. Sign in as a Marketing-authorized administrator and open Marketing →
+   Analítica del sitio. Select **Publicado** and press **Actualizar**.
+4. The collection status changes to **Registrando visitas / Recording visits**
+   and your visits appear in the totals and pages.
+
+If the status shows **Apagado / Switched off**, `WEBSITE_TELEMETRY_DISABLED` is
+set to true. If it shows **No se pueden guardar visitas / Visits cannot be
+saved**, the status line and diagnostics say why in plain words (missing table,
+read-only database, no permission, connection problem or unclassified failure).
+**Encendido · esperando la primera visita / On · waiting for the first visit**
+means that server has not saved a visit since it started.
+
+Workspace-preview visits belong only to **Vista previa**; historical traffic
+with unknown environment is shown only in **Heredado**. Sessions are not people.
+
+### Collection diagnostics
+
+The report's expandable **Diagnóstico de recopilación / Collection diagnostics**
+section shows, in plain Spanish/English:
+
+- whether visit recording is on or switched off;
+- the serving process's Published/Preview environment (independent of the
+  selected report filter);
+- whether storage checks passed, or why they failed;
+- the last saved visit time;
+- the last failure and when it happened.
+
 No connection URLs, credentials, database names/hosts, identities or SQL errors
-are returned. The reference is not itself authorization to activate collection.
-
-The same information is available at
+are returned. The same information is available at
 `GET /api/admin/website-analytics/collection`, under the existing authenticated
 admin and `module:marketing` guards, with `private, no-store` caching. This
 separate read remains available if missing storage prevents the report loading.
 It accepts no target or environment override.
 
-The inspection uses the **startup-selected telemetry target**, not the workspace
-database, a separate replica service, or another feature's writer. It can run
-without telemetry approval, but uses an explicitly READ ONLY transaction. It
-selects zero rows to check required columns (including first-touch ordering ID),
-checks SELECT/INSERT grants, and checks recovery status. It never attempts an
-insert, READ WRITE, DDL, permission change, or setting change. Passing checks
-does not prove full schema/default/trigger compatibility or successful writes;
-only a committed fresh visit and matching report totals can establish recovery.
-Storage problems retain their own diagnostic even while approval is missing.
+The storage check uses the startup-selected database in an explicitly READ ONLY
+transaction. It selects zero rows to check required columns (including the
+first-touch ordering ID), checks SELECT/INSERT grants, and checks recovery
+status. It never inserts, uses READ WRITE, DDL, permission or setting changes.
+Passing checks do not prove a write; a saved visit does. Missing/incompatible
+schema or permissions are reported, never fixed by automatic schema creation or
+a global write release.
 
-Use the reference from the **Published serving process** to prepare a bounded
-approval request. A preview reference is not evidence for the published target.
-If diagnostics are absent on the live build, the target has not been confirmed
-there. Preparing this diagnostic does not approve its publication, telemetry
-activation, database changes, or fresh test visits.
+### Own domains
 
-The approval enables only the private page-view command; it cannot authorize
-quote writes, sending, schema installation, or a migration cutover. A target
-change invalidates it. Missing/incompatible schema or target permissions require
-their own review, not automatic schema creation or a global write release.
-
-1. Open the published site in a new tab with privacy blocking/DNT/GPC off.
-   Visit `/?utm_source=owner-check&utm_medium=email&utm_campaign=website-check`.
-2. In that same tab visit About, then `/QR`. Do not reuse an older tab's session.
-3. Sign in separately as a Marketing-authorized administrator. Open Marketing →
-   Analítica del sitio, select **Publicado**, today's UTC dates, and **Actualizar**.
-4. Look for the `website-check` campaign and the public pages you visited.
-   Internal navigation should retain `owner-check / email`. The `/QR` page must
-   appear in pages, but is not a new acquisition for that already-started tab.
-5. In a separate fresh tab, visit `/QR` directly. Refresh the report: that tab's
-   acquisition should appear as QR. Sessions are not distinct people.
-6. Workspace-preview visits belong only to **Vista previa**; historical traffic
-   with unknown environment is shown only in **Heredado**.
-
-This is a proposed post-publication check, not evidence of production collection.
-Implementation verification uses synthetic isolated databases and browser
-fixtures; it does not publish or inspect/mutate production data.
-
-If the report shows **Collection unavailable**, stop repeating the visit check.
-Have the engineer inspect its safe reason (target approval, storage, read-only,
-permission, connection/deadline, or unclassified write failure). If it shows
-**Unverified**, no commit has been confirmed by that server process. Only perform
-the fresh-visit check once the target has been approved and inspected. A
-**View committed by this server** status confirms a commit, not every visitor or
-past traffic completeness. Check the matching campaign/page totals as evidence,
-not an HTTP 200, an absence of browser errors, or a green readiness probe.
+`u-storage-go.com.mx`, `www.u-storage-go.com.mx` and `u-storage-go-V2.replit.app`
+(plus the serving host) are recognized as the site itself, so moving between
+them is never counted as an outside referral. The legacy `rukumove.com` entries
+were removed from this list; historical rows that cite it are shown as they are.
 
 ## Incident diagnosis and bounded repair
 
@@ -168,13 +155,13 @@ not an HTTP 200, an absence of browser errors, or a green readiness probe.
   configured `FRESH_LAUNCH_MODE` override. These settings support the hypothesis;
   they do **not** prove the currently serving build's runtime transaction state,
   exact failure cause, schema, or completeness. No production SQL or write was run.
-- No live recovery is claimed. Publication, target approval/configuration and
-  fresh real-site verification remain separately approved steps. Unrecorded
-  visits cannot be reconstructed.
+- Unrecorded visits cannot be reconstructed. The owner check above is the
+  live confirmation after republishing.
 
 ### Persistence and diagnostics contract
 
-The dedicated pool uses the startup-selected connection string, at most two
+The page-view writer is the only exception to the read-only database, and only
+while the switch is on. The dedicated pool uses the startup-selected connection string, at most two
 connections, a two-second connection wait and three-second statement deadline.
 Its default remains read-only; only a private, validated page-view transaction
 uses transaction-local READ WRITE, with a 1.5-second lock timeout. The command
@@ -194,10 +181,12 @@ therefore cannot silently duplicate a possibly committed view.
 The Marketing-authorized report includes a read-only storage inspection and
 current-process commit/failure metadata. It never includes database text,
 visitor payloads or identities. Safe structured `website.collection_failed`
-events contain only fixed reason classifications, limited to a repeated reason
-once per minute per process. Report storage failures stay errors, not zero
-reports. The status banner explicitly distinguishes current-process evidence,
-unverified collection, unavailable collection, and another selected environment.
+warnings contain only fixed reason classifications (`storage-unavailable`,
+`read-only`, `permission-denied`, `connection-unavailable`, `write-failed`),
+limited to a repeated reason once per minute per process. Switching collection
+off is not a failure: it is not logged and does not replace the last failure. Report storage failures stay errors, not zero
+reports. The status banner explicitly distinguishes recording, on but waiting for the
+first visit, switched off, unable to save, and another selected environment.
 The last failure remains visible after recovery.
 
 In autoscaling deployments the displayed status covers only the responding
@@ -209,13 +198,16 @@ filtered. Current readiness is not historical completeness.
 
 The registered `website-analytics` check includes
 `server/websiteTelemetry.integration.test.ts`. Its child fixture validates its
-isolated target before entering the real restored-mode pool branch. It proves
-general write denial before and after approved collection, target mismatch
-rejection, commit-based report totals, concurrent first-touch preservation,
-both aliases, server opt-outs, invalid paths, environment isolation, missing
-storage, and write-time read-only/permission failures. Real Chromium submissions
-then verify committed rows, session acquisition across navigation/reload, and
-nonblocking unavailable collection against that same isolated database.
-Dashboard browser fixtures separately cover bilingual/mobile status, refresh,
-empty/unverified and unavailable states, authorization-shaped errors, client
+isolated target before entering the real restored-mode (read-only) pool branch.
+It proves: collection saves with no approval setting; the off switch stops
+saving and reports "disabled"; a leftover `WEBSITE_TELEMETRY_APPROVAL` value
+changes nothing; and the main application connection still rejects other
+writes before and after collection. It also covers commit-based report totals,
+concurrent first-touch preservation, both aliases, server opt-outs, invalid
+paths, environment isolation, missing storage, and write-time read-only and
+permission failures. Real Chromium submissions then verify committed rows,
+session acquisition across navigation/reload, and nonblocking switched-off
+collection against that same isolated database. Dashboard browser fixtures
+separately cover the bilingual/mobile status and diagnostics, refresh,
+waiting/switched-off/unable-to-save states, authorization-shaped errors, client
 opt-outs and SPA tracking. These fixtures are not production visits.

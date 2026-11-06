@@ -52,13 +52,13 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
   let serverEnvironment = "published";
   const collectionFixture = () => ({
     environment: serverEnvironment,
-    state: state === "empty" ? "unverified" : state === "blocked" ? "unavailable" : "recording",
-    reason: state === "blocked" ? "approval-required" : null,
+    state: state === "empty" ? "unverified" : state === "disabled" ? "disabled" : state === "failing" ? "unavailable" : "recording",
+    reason: state === "disabled" ? "disabled" : state === "failing" ? "read-only" : null,
     checkedAt: new Date().toISOString(), processStartedAt: new Date().toISOString(),
-    lastCommittedAt: state === "data" ? new Date().toISOString() : null,
-    lastFailureAt: null, lastFailure: null, scope: "current-process", historicalCompleteness: "unknown",
-    diagnostics: { approvalReference: "a".repeat(64), approvalMatches: state !== "blocked",
-      databaseTargetReference: "synthetic-process-target", inspection: "read-only",
+    lastCommittedAt: state === "data" ? "2026-11-06T10:15:00.000Z" : null,
+    lastFailureAt: state === "failing" ? "2026-11-06T11:30:00.000Z" : null,
+    lastFailure: state === "failing" ? "read-only" : null, scope: "current-process", historicalCompleteness: "unknown",
+    diagnostics: { collection: state === "disabled" ? "disabled" : "enabled", inspection: "read-only",
       storage: state === "storage" ? "unavailable" : "checks-passed",
       reason: state === "storage" ? "storage-unavailable" : null, writeVerification: "not-attempted" },
   });
@@ -107,11 +107,15 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     assert.equal(await page.getByRole("link", { name: "Analytics", exact: true }).count(), 0);
     await page.getByText("/QR", { exact: true }).waitFor();
     await page.getByText("google.com", { exact: true }).waitFor();
-    await page.getByText("Collection status: View committed by this server", { exact: true }).waitFor();
+    await page.getByText("Collection status: Recording visits", { exact: true }).waitFor();
     const diagnostics = page.getByTestId("website-target-diagnostics");
     await diagnostics.locator("summary").click();
+    await diagnostics.getByText("Visit recording: On", { exact: true }).waitFor();
     await diagnostics.getByText("Server environment: Published", { exact: true }).waitFor();
-    await diagnostics.getByText("a".repeat(64), { exact: true }).waitFor();
+    await diagnostics.getByText("Storage: Checks passed", { exact: true }).waitFor();
+    await diagnostics.getByText(/^Last saved visit: Nov 6, 2026/).waitFor();
+    await diagnostics.getByText("Last failure: None", { exact: true }).waitFor();
+    assert.equal(await page.getByText(/approval/i).count(), 0);
     serverEnvironment = "preview";
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await page.getByText("Collection status: Unverified for this environment", { exact: true }).waitFor();
@@ -151,13 +155,18 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     state = "storage"; await page.getByRole("button", { name: "Retry", exact: true }).click();
     await page.getByText("Analytics storage unavailable", { exact: true }).waitFor();
     await page.getByTestId("website-target-diagnostics").locator("summary").click();
-    await page.getByTestId("website-target-diagnostics").getByText("Storage and permissions: Storage incompatible or unavailable", { exact: true }).waitFor();
+    await page.getByTestId("website-target-diagnostics").getByText("Storage: The visits table is missing or incompatible", { exact: true }).waitFor();
     state = "empty"; await page.getByRole("button", { name: "Retry", exact: true }).click();
     await page.getByText("No records for this selection.", { exact: true }).first().waitFor();
-    await page.getByText("Collection status: Unverified · no confirmed commit yet", { exact: true }).waitFor();
-    state = "blocked"; await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    await page.getByText("Collection status: Unavailable", { exact: true }).waitFor();
-    await page.getByText("Target-specific telemetry approval is required.", { exact: true }).waitFor();
+    await page.getByText("Collection status: On · waiting for the first visit", { exact: true }).waitFor();
+    state = "disabled"; await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByText("Collection status: Switched off", { exact: true }).waitFor();
+    await page.getByText("Collection is switched off with WEBSITE_TELEMETRY_DISABLED.", { exact: true }).waitFor();
+    await page.getByTestId("website-collection-status").getByText("Last failure", { exact: false }).waitFor({ state: "detached" });
+    state = "failing"; await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByText("Collection status: Visits cannot be saved", { exact: true }).waitFor();
+    await page.getByTestId("website-collection-status").getByText("The database only allows reading.", { exact: true }).waitFor();
+    await page.getByTestId("website-collection-status").getByText(/^Last failure: Nov 6, 2026.* · The database only allows reading\.$/).waitFor();
     state = "denied"; await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await page.getByText("Access denied", { exact: true }).waitFor();
     state = "data";
@@ -165,7 +174,9 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     await page.goto(origin + target + "?lang=es");
     await page.getByText("Vistas registradas", { exact: true }).waitFor();
     await page.getByTestId("website-target-diagnostics").locator("summary").click();
-    await page.getByText("Referencia de aprobación del destino", { exact: false }).waitFor();
+    await page.getByText("Registro de visitas: Encendido", { exact: true }).waitFor();
+    await page.getByText("Almacenamiento: Comprobaciones superadas", { exact: true }).waitFor();
+    assert.equal(await page.getByText(/aprobaci[oó]n/i).count(), 0);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await page.screenshot({ path: "generated-artifacts/website-analytics-mobile.jpg", fullPage: true });
     await page.reload(); await page.getByText("Vistas registradas", { exact: true }).waitFor();

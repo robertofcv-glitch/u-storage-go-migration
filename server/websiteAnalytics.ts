@@ -4,7 +4,7 @@ import { and, gte, lt, sql } from "drizzle-orm";
 import { db, persistWebsitePageView } from "./db";
 import { recordWebsiteCollectionCommit, recordWebsiteCollectionFailure, websiteCollectionStatus } from "./websiteCollectionStatus";
 import { marketingPageViews } from "@shared/schema";
-import { aggregateWebsite, safeWebsiteView, websiteRange, type WebsiteEnvironment } from "@shared/websiteAnalytics";
+import { aggregateWebsite, safeWebsiteView, websiteRange, WEBSITE_OWN_HOSTS, type WebsiteEnvironment } from "@shared/websiteAnalytics";
 
 // Only server deployment context can mark traffic published, never headers/body/hostname.
 export function websiteEnvironment(): Exclude<WebsiteEnvironment, "legacy"> {
@@ -14,7 +14,7 @@ export const websiteTrackingLimit = rateLimit({ windowMs: 60_000, limit: 120, st
 export const websiteTrackingBodyParser = express.json({ limit: "4kb" });
 export function websiteOwnHosts(req: Request): string[] {
   // Host is used only to suppress self-referrals, never to assert production scope.
-  return [req.hostname, "rukumove.com", "www.rukumove.com"];
+  return [req.hostname, ...WEBSITE_OWN_HOSTS];
 }
 export async function collectWebsiteView(req: Request, res: Response) {
   if (req.get("DNT") === "1" || req.get("Sec-GPC") === "1") return res.status(200).json({ success: false, excluded: true });
@@ -37,7 +37,7 @@ function missingStorage(error: unknown): boolean {
   return [e?.code, e?.cause?.code].some(code => code === "42P01" || code === "42703");
 }
 // Mounted under the same Marketing module guard as the report. Kept separate
-// so missing report storage cannot hide the target reference or safe diagnosis.
+// so missing report storage cannot hide the on/off switch or safe diagnosis.
 export async function websiteAnalyticsCollection(_req: Request, res: Response) {
   res.set("Cache-Control", "private, no-store");
   return res.json(await websiteCollectionStatus(websiteEnvironment()));

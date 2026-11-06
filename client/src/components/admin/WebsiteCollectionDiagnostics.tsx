@@ -21,41 +21,44 @@ export function WebsiteCollectionDiagnostics({ collection, loading, es, reportAt
   const status = collection || (!query.isError ? query.data : undefined);
   const diagnostics = status?.diagnostics;
   const failures = es ? {
-    "approval-required": "Falta aprobación del destino",
-    "storage-unavailable": "Almacenamiento incompatible o no disponible",
-    "read-only": "Destino de solo lectura",
-    "permission-denied": "Permisos insuficientes",
-    "connection-unavailable": "Conexión o tiempo de espera no disponible",
-    "write-failed": "Fallo sin clasificar",
+    "disabled": "Recopilación apagada con el interruptor",
+    "storage-unavailable": "Falta la tabla de visitas o no es compatible",
+    "read-only": "La base de datos solo permite lectura",
+    "permission-denied": "La base de datos no permite guardar visitas",
+    "connection-unavailable": "No se pudo conectar con la base de datos a tiempo",
+    "write-failed": "Falló el guardado por un motivo sin clasificar",
   } : {
-    "approval-required": "Target approval required",
-    "storage-unavailable": "Storage incompatible or unavailable",
-    "read-only": "Read-only target",
-    "permission-denied": "Insufficient permissions",
-    "connection-unavailable": "Connection or deadline unavailable",
-    "write-failed": "Unclassified failure",
+    "disabled": "Collection switched off",
+    "storage-unavailable": "The visits table is missing or incompatible",
+    "read-only": "The database only allows reading",
+    "permission-denied": "The database does not allow saving visits",
+    "connection-unavailable": "Could not reach the database in time",
+    "write-failed": "Saving failed for an unclassified reason",
   };
+  const time = (value: string | null) => value
+    ? new Intl.DateTimeFormat(es ? "es" : "en", { dateStyle: "medium", timeStyle: "medium", timeZone: "UTC" }).format(new Date(value)) + " UTC"
+    : null;
   return <details className="rounded-xl border border-[#d7e3e2] bg-[#fbfdfb] p-4 text-sm" data-testid="website-target-diagnostics">
-    <summary className="cursor-pointer font-semibold">{es ? "Diagnóstico del destino · solo lectura" : "Target diagnostics · read-only"}</summary>
+    <summary className="cursor-pointer font-semibold">{es ? "Diagnóstico de recopilación" : "Collection diagnostics"}</summary>
     {status && diagnostics ? <div className="mt-3 space-y-2">
+      <p>{es ? "Registro de visitas" : "Visit recording"}: <strong>{diagnostics.collection === "disabled"
+        ? (es ? "Apagado" : "Switched off") : (es ? "Encendido" : "On")}</strong></p>
       <p>{es ? "Entorno del servidor" : "Server environment"}: <strong>{status.environment === "published"
         ? (es ? "Publicado" : "Published") : (es ? "Vista previa" : "Preview")}</strong></p>
-      <p>{es ? "Este entorno no cambia al seleccionar otro filtro del informe." : "This environment does not change with the report filter."}</p>
-      <p>{es ? "Referencia de aprobación del destino" : "Target approval reference"}:</p>
-      <code className="block select-all break-all rounded bg-muted p-2">{diagnostics.approvalReference}</code>
-      <p>{es ? "Aprobación coincidente" : "Matching approval"}: {diagnostics.approvalMatches ? (es ? "Sí" : "Yes") : (es ? "No" : "No")}</p>
-      <p>{es ? "Almacenamiento y permisos" : "Storage and permissions"}: {diagnostics.storage === "checks-passed"
-        ? (es ? "Comprobaciones de lectura superadas" : "Read-only checks passed")
+      <p>{es ? "Almacenamiento" : "Storage"}: {diagnostics.storage === "checks-passed"
+        ? (es ? "Comprobaciones superadas" : "Checks passed")
         : diagnostics.reason ? failures[diagnostics.reason] : (es ? "Sin verificar" : "Unverified")}</p>
-      <p className="break-all">{es ? "Referencia del proceso y destino" : "Process target reference"}: {diagnostics.databaseTargetReference}</p>
-      <p>{es ? "Inicio del proceso" : "Process started"}: {status.processStartedAt}</p>
-      <p>{es ? "Comprobado" : "Checked"}: {status.checkedAt}</p>
-      <p className="text-xs">{es
-        ? "No se intentó guardar nada. Estas comprobaciones no prueban compatibilidad completa ni un guardado. La referencia identifica el destino; no es una credencial ni aprueba activarlo. Solo refleja este proceso. No repitas visitas mientras la recopilación esté bloqueada."
-        : "No writes were attempted. These checks do not prove full compatibility or a commit. The reference identifies the target; it is not a credential or approval to activate it. Current process only. Do not repeat visits while collection is blocked."}</p>
+      <p>{es ? "Última visita guardada" : "Last saved visit"}: {time(status.lastCommittedAt)
+        ?? (es ? "Ninguna desde que inició este servidor" : "None since this server started")}</p>
+      <p>{es ? "Último fallo" : "Last failure"}: {status.lastFailure && status.lastFailureAt
+        ? `${failures[status.lastFailure]} · ${time(status.lastFailureAt)}`
+        : (es ? "Ninguno" : "None")}</p>
+      <p className="text-xs text-[#718381]">{es
+        ? "Solo refleja este servidor desde que inició. Este entorno no cambia al seleccionar otro filtro del informe."
+        : "Reflects this server since it started. This environment does not change with the report filter."}</p>
     </div> : <p className="mt-3">{loading || query.isFetching
       ? (es ? "Comprobando…" : "Checking…")
-      : (es ? "Diagnóstico no disponible; no se confirma el destino." : "Diagnostics unavailable; target not confirmed.")}</p>}
+      : (es ? "Diagnóstico no disponible." : "Diagnostics unavailable.")}</p>}
     {!collection && <Button className="mt-3" variant="outline" disabled={query.isFetching || loading} onClick={() => void query.refetch()}>
       {es ? "Actualizar diagnóstico" : "Refresh diagnostics"}
     </Button>}

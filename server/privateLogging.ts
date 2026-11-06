@@ -143,7 +143,7 @@ export function logEvent(event: Event, metadata: {
   if (metadata.result && ["ready", "not-ready", "started", "completed", "failed", "blocked"].includes(metadata.result)) record.result = metadata.result;
    if (metadata.reason && (authReasons.has(metadata.reason) || (event.startsWith("quote.budget") && budgetReasons.has(metadata.reason))
       || (event === "quote.persistence_failed" && metadata.reason === "storage-measurements-unavailable")
-      || (event === "website.collection_failed" && ["approval-required", "storage-unavailable", "read-only",
+      || (event === "website.collection_failed" && ["storage-unavailable", "read-only",
         "permission-denied", "connection-unavailable", "write-failed"].includes(metadata.reason)))) record.reason = metadata.reason;
   if (metadata.component && schemaComponents.has(metadata.component)) record.component = metadata.component;
   if (metadata.accountMode && ["fresh-launch", "existing-platform", "disabled"].includes(metadata.accountMode)) record.accountMode = metadata.accountMode;

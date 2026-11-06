@@ -4,7 +4,7 @@ import express from "express";
 import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { sql } from "drizzle-orm";
-import { db, pool, websiteTelemetryApprovalReference, closeWebsiteTelemetryDatabase } from "./db";
+import { db, pool, closeWebsiteTelemetryDatabase } from "./db";
 import { freshLaunchState, platformRoles, platformRoleModules, userRoles, adminPermissions, marketingPageViews } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
@@ -12,7 +12,9 @@ import { storage } from "./storage";
 import { websiteAnalyticsReport, websiteTrackingBodyParser } from "./websiteAnalytics";
 
 test("both public aliases enforce privacy, session continuity and Marketing-only aggregates through full route guards", { timeout: 120000 }, async () => {
-  process.env.WEBSITE_TELEMETRY_APPROVAL = websiteTelemetryApprovalReference;
+  // A leftover fingerprint from the retired approval policy has no effect.
+  process.env.WEBSITE_TELEMETRY_APPROVAL = "b".repeat(64);
+  delete process.env.WEBSITE_TELEMETRY_DISABLED;
   process.env.FRESH_LAUNCH_MODE = "true";
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
   process.env.SESSION_SECRET = "synthetic_website_test_secret";
@@ -58,27 +60,34 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
     }
     const url = "/api/admin/website-analytics?environment=preview";
     const diagnosticsUrl = "/api/admin/website-analytics/collection?environment=published";
-    delete process.env.WEBSITE_TELEMETRY_APPROVAL;
+    process.env.WEBSITE_TELEMETRY_DISABLED = "true";
     const diagnosticResponse = await request(diagnosticsUrl, "marketing");
     assert.equal(diagnosticResponse.status, 200);
     assert.equal((await request(diagnosticsUrl, "root")).status, 200);
     assert.equal(diagnosticResponse.headers.get("cache-control"), "private, no-store");
     const diagnostic = await diagnosticResponse.json();
     assert.equal(diagnostic.environment, "preview", "Report filters cannot assert the serving environment");
-    assert.equal(diagnostic.reason, "approval-required");
-    assert.equal(diagnostic.diagnostics.approvalReference, websiteTelemetryApprovalReference);
-    assert.equal(diagnostic.diagnostics.approvalMatches, false);
+    assert.equal(diagnostic.state, "disabled");
+    assert.equal(diagnostic.reason, "disabled");
+    assert.equal(diagnostic.diagnostics.collection, "disabled");
     assert.equal(diagnostic.diagnostics.storage, "checks-passed");
     assert.equal(diagnostic.diagnostics.writeVerification, "not-attempted");
-    assert.match(diagnostic.diagnostics.databaseTargetReference, /^[a-f0-9-]{36}$/);
+    for (const key of ["approvalReference", "approvalMatches", "databaseTargetReference"])
+      assert.equal(key in diagnostic.diagnostics, false, key);
     assert.equal(JSON.stringify(diagnostic).includes("postgresql://"), false);
+    assert.equal((await request("/api/track/pageview", "", { pagePath: "/" })).status, 503);
     assert.equal((await db.select().from(marketingPageViews)).length, 0);
     for (const actor of ["analytics", "other", ""]) {
       const denied = await request(diagnosticsUrl, actor);
       assert.ok([401,403].includes(denied.status));
-      assert.equal((await denied.text()).includes(websiteTelemetryApprovalReference), false);
+      assert.equal((await denied.text()).includes("checks-passed"), false);
     }
-    process.env.WEBSITE_TELEMETRY_APPROVAL = websiteTelemetryApprovalReference;
+    delete process.env.WEBSITE_TELEMETRY_DISABLED;
+    delete process.env.WEBSITE_TELEMETRY_APPROVAL;
+    const enabled = await (await request(diagnosticsUrl, "marketing")).json();
+    assert.equal(enabled.state, "unverified");
+    assert.equal(enabled.reason, null);
+    assert.equal(enabled.diagnostics.collection, "enabled");
     assert.equal((await request(url, "marketing")).status, 200);
     assert.equal((await request(url, "root")).status, 200);
     for (const actor of ["analytics", "other", ""]) assert.ok([401,403].includes((await request(url, actor)).status), actor);
@@ -91,7 +100,7 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
       sessionId: id, sourceType: "ai", userId: "private", pageTitle: "Private Name", userAgent: "private",
       referrerUrl: "https://www.google.com/search?q=private" };
     assert.equal((await request("/api/track/pageview", "", first)).status, 201);
-    assert.equal((await request("/api/analytics/page-view", "", { pagePath: "/about", sessionId: id, utmSource: "instagram", referrerUrl: "https://rukumove.com/" })).status, 201);
+    assert.equal((await request("/api/analytics/page-view", "", { pagePath: "/about", sessionId: id, utmSource: "instagram", referrerUrl: "https://u-storage-go-V2.replit.app/" })).status, 201);
     const saved = await db.select().from(marketingPageViews).orderBy(marketingPageViews.createdAt);
     assert.equal(saved.length, 2);
     for (const row of saved) {
@@ -128,13 +137,24 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
     const legacy = await legacyResponse.json();
     assert.equal(legacy.sourceBreakdown.find((s: any) => s.source === "paid").views, 2);
     assert.equal(legacy.sourceBreakdown.some((s: any) => s.source.startsWith("website:")), false);
+    // Moving between the site's own published domains is never an outside referral.
+    const ownSession = "22345678-1234-4234-8234-123456789abc";
+    for (const referrerUrl of ["https://www.u-storage-go.com.mx/about", "https://u-storage-go.com.mx/",
+      "https://U-STORAGE-GO-V2.replit.app/QR"]) {
+      assert.equal((await request("/api/track/pageview", "", { pagePath: "/about", sessionId: ownSession, referrerUrl })).status, 201);
+    }
+    const ownRows = (await db.select().from(marketingPageViews)).filter(row => row.pagePath === "/about" && !row.utmSource);
+    assert.equal(ownRows.length, 3);
+    for (const row of ownRows) {
+      assert.equal(row.referrerUrl, null); assert.equal(row.sourceType, "website:v1:preview:direct_unknown");
+    }
     // Missing optional storage is not a zero report, and cannot break public navigation.
     await db.execute(sql`alter table marketing_page_views rename to website_fixture_hidden`);
     try {
       const unavailable = await request(url, "marketing");
       assert.equal(unavailable.status, 503); assert.equal((await unavailable.json()).code, "ANALYTICS_STORAGE_UNAVAILABLE");
       const diagnostic = await (await request(diagnosticsUrl, "marketing")).json();
-      assert.equal(diagnostic.diagnostics.approvalReference, websiteTelemetryApprovalReference);
+      assert.equal(diagnostic.diagnostics.collection, "enabled");
       assert.equal(diagnostic.diagnostics.storage, "unavailable");
       assert.equal(diagnostic.diagnostics.reason, "storage-unavailable");
       assert.equal((await (await request("/api/track/pageview", "", { pagePath: "/" })).json()).success, false);

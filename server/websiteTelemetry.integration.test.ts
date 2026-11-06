@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 
-test("restored-mode general pool denies writes while approved private telemetry commits reportable rows", { timeout: 120000 }, async () => {
+test("restored-mode general pool denies writes while switch-enabled private telemetry commits reportable rows", { timeout: 120000 }, async () => {
   const child = spawn(process.execPath, ["--import", "tsx", "server/testSupport/websiteTelemetryRestored.ts"], {
     env: process.env, stdio: ["ignore", "pipe", "pipe"],
   });

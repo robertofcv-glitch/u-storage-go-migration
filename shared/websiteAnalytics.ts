@@ -3,20 +3,22 @@ import { makeAcquisitionTouch, marketingText, publicLandingPath, referringHost }
 export const WEBSITE_TIMEZONE = "UTC";
 export const WEBSITE_SESSION_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 export type WebsiteEnvironment = "published" | "preview" | "legacy";
-export type WebsiteCollectionFailure = "approval-required" | "storage-unavailable" | "read-only" |
+// The site's own published domains. Moving between them is never an outside
+// referral. Matching ignores case and a leading "www.".
+export const WEBSITE_OWN_HOSTS = ["u-storage-go.com.mx", "www.u-storage-go.com.mx", "u-storage-go-V2.replit.app"] as const;
+export type WebsiteCollectionFailure = "disabled" | "storage-unavailable" | "read-only" |
   "permission-denied" | "connection-unavailable" | "write-failed";
 export interface WebsiteCollectionStatus {
   diagnostics?: {
-    approvalReference: string;
-    approvalMatches: boolean;
-    databaseTargetReference: string;
+    /** Plain switch: on unless WEBSITE_TELEMETRY_DISABLED is set to true. */
+    collection: "enabled" | "disabled";
     inspection: "read-only";
     storage: "checks-passed" | "unavailable";
     reason: WebsiteCollectionFailure | null;
     writeVerification: "not-attempted";
   };
   environment: "preview" | "published";
-  state: "unverified" | "unavailable" | "recording";
+  state: "unverified" | "unavailable" | "recording" | "disabled";
   reason: WebsiteCollectionFailure | null;
   checkedAt: string;
   processStartedAt: string;

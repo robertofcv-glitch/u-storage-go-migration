@@ -17,17 +17,18 @@ Keep unknown historical source/environment details explicit. Synthetic browser
 or preview traffic cannot establish that published-site collection works;
 production confirmation remains a separate approved post-publication check.
 
-The owner approved preparing protected, read-only target diagnostics, not
-telemetry activation or publication.
+Website page-view collection uses a plain switch: on by default, off only with
+WEBSITE_TELEMETRY_DISABLED=true. The owner explicitly retired the database-address
+fingerprint approval (WEBSITE_TELEMETRY_APPROVAL) for page views only.
 
-**Why:** Published logs established missing approval, but safe deployment metadata
-did not expose the running server's computed target approval reference. A
-workspace or separately managed database inspection could not establish that
-reference for the serving process.
+**Why:** Every fingerprint attempt ended in "approval required", and a hosting
+database move would silently stop collection. The owner found it fragile.
 
-**How to apply:** Obtain target evidence from the Published serving process
-before requesting target-specific activation approval. Preparing or merging
-diagnostics must not be treated as approval to enable collection.
+**How to apply:** Do not reintroduce target-specific approval for page views or
+ask the owner for fingerprint/query steps; the owner check is republish, visit
+u-storage-go.com.mx, see "recording". Keep the page-view writer as the only
+read-only exception (validated inserts only); quote/other read-only protection
+and their target-specific approvals are unchanged.
 
 Tie fallback diagnostics to the latest report attempt, not merely to whether
 the report is currently failing.
@@ -41,9 +42,8 @@ attempt and display its inspection timestamp; never interpret cached readiness
 as proof that the current failure has cleared.
 
 Treat repeated real-site zero results as a collection incident, not a reason to
-ask the owner to repeat the same visit check. Keep telemetry activation
-target-specific and separate from publication, fresh-launch activation and
-general application write authority.
+ask the owner to repeat the same visit check. Keep telemetry separate from
+publication, fresh-launch activation and general application write authority.
 
 **Why:** The owner repeated the published-site visit/refresh check without
 recorded traffic; writable synthetic fixtures did not establish that the
@@ -51,4 +51,4 @@ existing-platform read-only configuration could persist views.
 
 **How to apply:** Reproduce real pool behavior in isolation and verify committed
 rows against report totals. Separate configured production settings from actual
-runtime evidence. Do not claim live recovery without approved fresh real visits.
+runtime evidence.

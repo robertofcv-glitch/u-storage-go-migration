@@ -267,28 +267,26 @@ export async function closeBlogActionDatabase() {
   blogActionPool = undefined;
 }
 
-// Target-bound approval grants ONLY validated telemetry inserts. No writer,
-// SQL callback or ambient scope escapes this module. Never install schema here.
-const telemetryTarget = new URL(connectionString);
-telemetryTarget.username = "";
-telemetryTarget.password = "";
-export const websiteTelemetryApprovalReference = createHash("sha256")
-  .update(`website-pageviews:v1:${telemetryTarget.toString()}`).digest("hex");
+// The page-view command is the ONLY exception to the read-only default: it can
+// insert validated telemetry rows and nothing else. No writer, SQL callback or
+// ambient scope escapes this module. Never install schema here.
+// Collection is on unless explicitly switched off. The retired
+// WEBSITE_TELEMETRY_APPROVAL fingerprint is intentionally ignored.
 let telemetryPool: Pool | undefined;
 function telemetryDatabase() {
   telemetryPool ??= new Pool({ connectionString, max: 2, connectionTimeoutMillis: 2000,
     statement_timeout: 3000, idleTimeoutMillis: 1000, options: "-c default_transaction_read_only=on" });
   return drizzle({ client: telemetryPool, schema });
 }
+export function websiteTelemetryDisabled() {
+  return /^(true|1|yes|on)$/i.test(process.env.WEBSITE_TELEMETRY_DISABLED?.trim() ?? "");
+}
 function telemetryWriter() {
-  if (!websiteTelemetryApprovalMatches())
-    throw Object.assign(new Error("Telemetry approval required"), { code: "TELEMETRY_APPROVAL_REQUIRED" });
+  if (websiteTelemetryDisabled())
+    throw Object.assign(new Error("Telemetry disabled"), { code: "TELEMETRY_DISABLED" });
   return telemetryDatabase();
 }
-export function websiteTelemetryApprovalMatches() {
-  return process.env.WEBSITE_TELEMETRY_APPROVAL === websiteTelemetryApprovalReference;
-}
-/** Approval-independent, read-only inspection of the startup-selected telemetry
+/** Switch-independent, read-only inspection of the startup-selected telemetry
  * target. No write scope, callback, SQL text, connection URL or rows escape. */
 export async function inspectWebsiteTelemetryStorage() {
   await telemetryDatabase().transaction(async tx => {

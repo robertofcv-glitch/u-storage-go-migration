@@ -16,9 +16,10 @@ delete process.env.NODE_TEST_CONTEXT;
 process.env.NODE_ENV = "development";
 process.env.FRESH_LAUNCH_MODE = "false";
 process.env.CLERK_ACCOUNT_MODE = "existing-platform";
+// No fingerprint and no off switch: collection must be on by default.
 delete process.env.WEBSITE_TELEMETRY_APPROVAL;
-const { db, pool, closeWebsiteTelemetryDatabase, websiteTelemetryApprovalReference,
-  inspectWebsiteTelemetryStorage } = await import("../db");
+delete process.env.WEBSITE_TELEMETRY_DISABLED;
+const { db, pool, closeWebsiteTelemetryDatabase, inspectWebsiteTelemetryStorage } = await import("../db");
 const { collectWebsiteView, websiteAnalyticsReport, websiteTrackingBodyParser } = await import("../websiteAnalytics");
 const { installPrivateConsole } = await import("../privateLogging");
 const lines: string[] = [];
@@ -51,31 +52,42 @@ try {
   await denied();
   let r = await report();
   assert.equal(r.totalViews, 0);
-  assert.equal(r.collection.state, "unavailable");
-  assert.equal(r.collection.reason, "approval-required");
-  assert.equal(r.collection.diagnostics.approvalReference, websiteTelemetryApprovalReference);
-  assert.equal(r.collection.diagnostics.approvalMatches, false);
+  // Enabled by default: no approval setting is needed and none is reported.
+  assert.equal(r.collection.state, "unverified");
+  assert.equal(r.collection.reason, null);
+  assert.equal(r.collection.lastCommittedAt, null);
+  assert.equal(r.collection.diagnostics.collection, "enabled");
   assert.equal(r.collection.diagnostics.storage, "checks-passed");
   assert.equal(r.collection.diagnostics.inspection, "read-only");
   assert.equal(r.collection.diagnostics.writeVerification, "not-attempted");
+  assert.equal("approvalReference" in r.collection.diagnostics, false);
+  assert.equal("approvalMatches" in r.collection.diagnostics, false);
   await inspectWebsiteTelemetryStorage();
   await denied();
   assert.equal((await db.select().from(marketingPageViews)).length, 0);
-  process.env.WEBSITE_TELEMETRY_APPROVAL = websiteTelemetryApprovalReference;
-  r = await report();
-  assert.equal(r.collection.state, "unverified");
-  assert.equal(r.collection.lastCommittedAt, null);
-  delete process.env.WEBSITE_TELEMETRY_APPROVAL;
+  // The explicit off switch is the only thing that stops collection.
+  process.env.WEBSITE_TELEMETRY_DISABLED = "true";
   assert.equal((await send({ pagePath: "/" })).status, 503);
-  process.env.WEBSITE_TELEMETRY_APPROVAL = "another-target";
-  assert.equal((await send({ pagePath: "/" })).status, 503);
+  assert.equal((await send({ pagePath: "/about" }, "/api/analytics/page-view")).status, 503);
   r = await report();
-  assert.equal(r.collection.diagnostics.approvalMatches, false);
+  assert.equal(r.totalViews, 0);
+  assert.equal(r.collection.state, "disabled");
+  assert.equal(r.collection.reason, "disabled");
+  assert.equal(r.collection.diagnostics.collection, "disabled");
   assert.equal(r.collection.diagnostics.storage, "checks-passed");
-  process.env.WEBSITE_TELEMETRY_APPROVAL = websiteTelemetryApprovalReference;
+  // Switching off is a choice, not failure evidence.
+  assert.equal(r.collection.lastFailure, null);
+  assert.equal((await db.select().from(marketingPageViews)).length, 0);
+  delete process.env.WEBSITE_TELEMETRY_DISABLED;
+  // A leftover fingerprint from the retired approval policy changes nothing.
+  process.env.WEBSITE_TELEMETRY_APPROVAL = "a".repeat(64);
   const id = "12345678-1234-4234-8234-123456789abc";
   const start = { pagePath: "/", sessionId: id, utmSource: "google", paidMarker: "google", utmCampaign: "fixture" };
   assert.equal((await send(start)).status, 201);
+  r = await report();
+  assert.equal(r.collection.state, "recording");
+  assert.equal(r.collection.diagnostics.collection, "enabled");
+  delete process.env.WEBSITE_TELEMETRY_APPROVAL;
   await Promise.all(Array.from({ length: 4 }, (_, i) => send({
     pagePath: i % 2 ? "/QR" : "/about", sessionId: id, utmSource: "instagram",
   }, i % 2 ? "/api/track/pageview" : "/api/analytics/page-view")));
@@ -162,19 +174,25 @@ try {
     const committed = await db.select().from(marketingPageViews);
     assert.equal(committed.length, 10); // 9 preview + 1 published.
     assert.equal(committed.filter(row => row.utmCampaign === "persisted-browser").length, 3);
-    delete process.env.WEBSITE_TELEMETRY_APPROVAL;
+    process.env.WEBSITE_TELEMETRY_DISABLED = "true";
     await page.goto(base + "/QR");
     await page.waitForFunction(() => document.body.dataset.collection === "unavailable");
     await page.getByRole("link", { name: "About" }).click();
     await page.waitForFunction(() => document.body.dataset.collection === "unavailable");
     assert.equal((await report()).totalViews, 9);
-    assert.equal((await report()).collection.reason, "approval-required");
+    assert.equal((await report()).collection.reason, "disabled");
+    delete process.env.WEBSITE_TELEMETRY_DISABLED;
+    await page.goto(base + "/about");
+    await page.waitForFunction(() => document.body.dataset.collection === "recorded");
+    assert.equal((await report()).totalViews, 10);
+    assert.equal((await report()).collection.state, "recording");
   } catch (error) {
     process.stderr.write(JSON.stringify({ browserErrors, body: await page.locator("body").innerText(),
       outcome: await page.locator("body").getAttribute("data-collection") }));
     throw error;
   } finally { await context.close(); await browser.close(); }
   assert.ok(lines.some(line => line.includes('"reason":"storage-unavailable"')));
+  assert.equal(lines.some(line => line.includes('"reason":"disabled"')), false);
   for (const value of [id, "secret@example.test", "private fixture write text", "insert into", "DATABASE_URL", "marketing_page_views"])
     assert.equal(lines.join("").includes(value), false, value);
   await denied();

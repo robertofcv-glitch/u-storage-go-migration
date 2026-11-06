@@ -112,6 +112,19 @@ test("measurement failures expose readiness separately from permissions without 
   } finally { restore(); }
 });
 
+test("website collection warnings keep only fixed failure categories", () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    for (const reason of ["storage-unavailable", "read-only", "permission-denied", "connection-unavailable", "write-failed",
+      "approval-required", "disabled", privateValues[0]])
+      logEvent("website.collection_failed", { reason, error: { message: privateValues.join(" ") } }, "warn");
+    const reasons = lines.map(line => JSON.parse(line).reason);
+    assert.deepEqual(reasons, ["storage-unavailable", "read-only", "permission-denied", "connection-unavailable", "write-failed",
+      undefined, undefined, undefined]);
+    assertPrivate(lines);
+  } finally { restore(); }
+});
 test("auth diagnostics expose only authored reasons, schema components and bounded error classifications", () => {
   const lines: string[] = [];
   const restore = installPrivateConsole(line => lines.push(line));
