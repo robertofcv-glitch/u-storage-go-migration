@@ -20,5 +20,10 @@ automatic installation that keeps history over manual approved rollouts.
 - Publish copies schema from the managed development database, not from the
   local launch preview the workflow uses. Any startup-installed table must also
   exist in managed development, or a later Publish proposes dropping it.
+  The workspace app runs against the launch preview, so its startup install
+  never touches managed dev. Parity was found missing (2026-11-06: Publish
+  proposed dropping the table and re-adding FKs, which failed on retained
+  orphan history). Restore it by running the same startup installer once
+  against managed dev DATABASE_URL, then compare dev/prod catalogs read-only.
 - Still: claim live recovery only after the owner republishes and an eligible
   deletion succeeds. Never use the incident quote as a diagnostic deletion.
