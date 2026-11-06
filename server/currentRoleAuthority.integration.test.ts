@@ -73,7 +73,7 @@ test("current role is authoritative across requests, streams, transactional lock
       await edit(["module:quotes"]);
       const controllers = [new AbortController(), new AbortController()];
       // Connections are short-lived by design; reconnect like EventSource does
-      // (the server advertises retry: 1000) and keep the last revision seen.
+      // (the server advertises retry: 500) and keep the last revision seen.
       const open = async (controller: AbortController) => {
         const response = await fetch(origin + "/stream", { signal: controller.signal });
         assert.equal(response.status, 200);
@@ -98,7 +98,7 @@ test("current role is authoritative across requests, streams, transactional lock
           const chunk = await Promise.race([session.reader.read(),
             new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Policy notice timeout")), remaining))]);
           if (chunk.done) {
-            await new Promise(resolve => setTimeout(resolve, 1000));
+            await new Promise(resolve => setTimeout(resolve, 500));
             session.reader = await open(session.controller);
             continue;
           }
@@ -111,7 +111,7 @@ test("current role is authoritative across requests, streams, transactional lock
         const started = performance.now();
         const probe = await open(new AbortController());
         while (!(await probe.read()).done) { /* drain */ }
-        assert.ok(performance.now() - started < 3000, "policy stream connections are bounded");
+        assert.ok(performance.now() - started < 2200, "policy stream connections stay well inside the 3 s latency budget");
         for (const modules of [["module:quotes", "action:quotes:manage"], []]) {
           await edit(modules);
           const committed = performance.now();
