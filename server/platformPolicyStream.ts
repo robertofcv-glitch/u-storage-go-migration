@@ -4,6 +4,10 @@ import { getCallerUserId } from "./authMiddleware";
 import { resolvePlatformContext } from "./platformAccessPolicy";
 
 export const PLATFORM_POLICY_STREAM_INTERVAL_MS = 750;
+// Each connection is short-lived and the browser's EventSource reconnects after
+// the advertised retry delay. Minutes-long open responses counted as request
+// latency (p95 > 300 s) and kept autoscale instances busy for idle tabs.
+export const PLATFORM_POLICY_STREAM_LIFETIME_MS = 2_500;
 export const platformPolicyRevision = (access: unknown) =>
   createHash("sha256").update(JSON.stringify(access)).digest("hex");
 
@@ -23,7 +27,9 @@ export async function platformPolicyStream(req: Request, res: Response) {
   res.write("retry: 1000\n\n");
   let closed = false, revision: string | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const stop = () => { closed = true; if (timer) clearTimeout(timer); };
+  let lifetime: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => { closed = true; if (timer) clearTimeout(timer); if (lifetime) clearTimeout(lifetime); };
+  lifetime = setTimeout(() => { if (!closed) { stop(); res.end(); } }, PLATFORM_POLICY_STREAM_LIFETIME_MS);
   res.on("close", stop);
   const tick = async () => {
     try {

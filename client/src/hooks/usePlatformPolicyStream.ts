@@ -20,8 +20,10 @@ export function usePlatformPolicyStream(sessionId: string | null) {
       } catch { refresh(); }
     });
     source.addEventListener("unavailable", refresh);
-    source.onopen = refresh;
-    // Browser reconnect, focus and the bounded identity poll recover gaps.
+    // Connections are deliberately short and reconnect every few seconds. The
+    // first policy notice on each connection is compared with the last revision
+    // seen, so a reconnect refreshes identity only when policy actually changed.
+    // Focus, online and the bounded identity poll recover any other gaps.
     window.addEventListener("online", refresh);
     return () => {
       source.close();

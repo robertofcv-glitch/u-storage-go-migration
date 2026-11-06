@@ -72,23 +72,46 @@ test("current role is authoritative across requests, streams, transactional lock
     await t.test("two simultaneous sessions receive committed grants and revocations within two seconds", async () => {
       await edit(["module:quotes"]);
       const controllers = [new AbortController(), new AbortController()];
-      const readers = await Promise.all(controllers.map(async controller => {
+      // Connections are short-lived by design; reconnect like EventSource does
+      // (the server advertises retry: 1000) and keep the last revision seen.
+      const open = async (controller: AbortController) => {
         const response = await fetch(origin + "/stream", { signal: controller.signal });
         assert.equal(response.status, 200);
         return response.body!.getReader();
-      }));
-      const nextPolicy = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
+      };
+      const sessions = await Promise.all(controllers.map(async controller =>
+        ({ controller, reader: await open(controller), revision: "" })));
+      const readers = sessions;
+      const nextPolicy = async (session: typeof sessions[number]) => {
         let body = "";
-        while (!body.includes("event: policy")) {
-          const chunk = await Promise.race([reader.read(),
-            new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Policy notice timeout")), 4000))]);
-          assert.equal(chunk.done, false);
+        const deadline = performance.now() + 4000;
+        while (true) {
+          const match = body.match(/event: policy\ndata: (\{.*?\})\n\n/);
+          if (match) {
+            const { revision } = JSON.parse(match[1]);
+            body = body.slice(body.indexOf(match[0]) + match[0].length);
+            if (revision !== session.revision) { session.revision = revision; return match[0]; }
+            continue;
+          }
+          const remaining = deadline - performance.now();
+          if (remaining <= 0) throw new Error("Policy notice timeout");
+          const chunk = await Promise.race([session.reader.read(),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Policy notice timeout")), remaining))]);
+          if (chunk.done) {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            session.reader = await open(session.controller);
+            continue;
+          }
           body += new TextDecoder().decode(chunk.value);
         }
-        return body;
       };
       try {
         await Promise.all(readers.map(nextPolicy));
+        // A connection ends on its own well before an alerting latency budget.
+        const started = performance.now();
+        const probe = await open(new AbortController());
+        while (!(await probe.read()).done) { /* drain */ }
+        assert.ok(performance.now() - started < 3000, "policy stream connections are bounded");
         for (const modules of [["module:quotes", "action:quotes:manage"], []]) {
           await edit(modules);
           const committed = performance.now();
