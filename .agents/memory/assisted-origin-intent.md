@@ -36,6 +36,8 @@ salesperson and their contact details.
 The request summary also includes an inventory summary (items, categories,
 volume and weight, not item-by-item detail) and the actual quote range given
 to the client.
+Include the remaining customer-facing summary tags too: trucks, loaders and
+other quote-summary details, retaining a compact summary rather than full detail.
 
 **Why:** The owner wants administrators to see only the information needed at
 each stage, explicitly narrowing the earlier broad Nueva intake.
