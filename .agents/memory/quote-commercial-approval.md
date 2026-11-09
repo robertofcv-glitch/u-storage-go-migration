@@ -109,3 +109,30 @@ recover exact locally accepted identities rather than recreating debts or sends.
 Apply account, operation and origin holds equally to already-disclosed public
 payment URLs and signed-in checkout; customers retain old message links after
 the dashboard closes access.
+
+Requotes retain the same opportunity/quote number and get a new offer revision.
+Enviada should focus on payment monitoring, reminders and controlled return to
+review. Manual confirmation is the interim experience; eventual authenticated
+payment integration should support automatic advancement to the payment-backed
+booking state (visibly Cerrada – Programada), without a fleet scheduling gate.
+
+**Why:** The owner selected same-number revisions and explicitly requested
+automation-ready foundations while payment is handled manually.
+
+**How to apply:** Keep one evidence-backed, idempotent confirmation contract.
+Do not interpret a manual checkbox, uploaded receipt or provider initiation as
+verified funds; preserve original sends and payment attribution on requoting.
+
+The owner wants paid-price amendments with the financial difference tracked:
+an additional payment for an increase or partial refund for a decrease. Provider
+capabilities may later require full refund plus a new charge; manual difference
+collection/partial refund is the immediate scope.
+
+**Why:** The owner explicitly rejected treating paid requests as uneditable and
+asked to retain a difference-based payment/refund record.
+
+**How to apply:** Use a linked amendment rather than overwriting frozen paid
+terms or ordinary unpaid reopening. Preserve existing refund approval authority,
+original payment history and service identity. This approves the amendment
+workflow direction, not provider activation, guessed fees, cancellation penalty
+application to price corrections or automated refund/recharge execution.
