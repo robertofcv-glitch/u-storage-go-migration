@@ -10,16 +10,27 @@ import { quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
 import { seedCityTimeFixture, cityAppointmentFixture } from "./testSupport/cityTimeFixture";
 import { users, userRoles, adminPermissions, quotes, quoteActivityLog, quoteAuditEvents, quoteStatusHistory,
   quoteBusinessActions, moverProfiles, partnerVehicles, truckTypes, vehicleAvailabilityWindows, dispatchAssignments,
-  assignmentReservations } from "@shared/schema";
+  assignmentReservations, platformRoles, platformRoleModules } from "@shared/schema";
 
 test("intake claim is atomic, versioned, permission-bound, audited and isolated from dispatch writes", { timeout: 90_000 }, async () => {
   await seedCityTimeFixture(pool);
   await db.execute(sql.raw(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8")));
   await db.execute(sql.raw(await readFile("migrations/0064_unresolved_quote_intake.sql", "utf8")));
    await db.execute(sql.raw(await readFile("migrations/0072_review_entry_ownership.sql", "utf8")));
+  // Current role-owned policy, not the historical canManageQuotes flag,
+  // authorizes claims. Give positive and negative fixtures explicit roles.
+  const [managerRole, readonlyRole] = await db.insert(platformRoles).values([
+    { slug: "intake_manager_fixture", name: "Intake manager fixture" },
+    { slug: "intake_reader_fixture", name: "Intake reader fixture" },
+  ]).returning();
+  await db.insert(platformRoleModules).values([
+    { roleId: managerRole.id, moduleKey: "module:quotes" },
+    { roleId: managerRole.id, moduleKey: "action:quotes:manage" },
+    { roleId: readonlyRole.id, moduleKey: "module:quotes" },
+  ]);
   const makeActor = async (name: string, role: string, manage = true) => {
     const [user] = await db.insert(users).values({ fullName: name, userType: "admin", isActive: true }).returning();
-    await db.insert(userRoles).values({ userId: user.id, role, isActive: true });
+    await db.insert(userRoles).values({ userId: user.id, role: manage ? managerRole.slug : readonlyRole.slug, isActive: true });
     await db.insert(adminPermissions).values({ userId: user.id, isSuperAdmin: role === "admin", canManageQuotes: manage });
     return user;
   };
@@ -88,7 +99,6 @@ test("intake claim is atomic, versioned, permission-bound, audited and isolated 
     const fresh = await create();
     await assert.rejects(quoteCommand(command(fresh, denied.id, "denied-claim")), /capability/);
     await assert.rejects(quoteCommand({ ...command(fresh, alice.id, "generic-bypass"), command: "transition", toStage: "under_review" }), /claim-to-review/);
-    await db.insert(userRoles).values({ userId: alice.id, role: "commercial", isActive: true });
     await assert.rejects(quoteCommand(command(fresh, alice.id, "inactive-role-denied"), "does_not_exist"), /capability/);
     const historical = await create();
     // Represent an imported, unverified record without rewriting its provenance.

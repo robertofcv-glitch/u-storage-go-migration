@@ -25,6 +25,7 @@ import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
 import { SentQuoteFollowup } from "@/components/quote/SentQuoteFollowup";
 import { NuevaIntake } from "@/components/quote/NuevaIntake";
+import { IntakeOperationalDetails } from "@/components/quote/IntakeOperationalDetails";
 import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
 import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
 import type { CoverageResult } from "@/components/coverage/coverage-api";
@@ -211,7 +212,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     const body = await response.json(); const rows = body.services || body.data || body;
     return Array.isArray(rows) ? rows[0] || null : null;
   }});
-  const attachments = useQuery({ queryKey: [`/api/admin/quotes/${quoteId}/attachments`], queryFn: async () => {
+  const attachments = useQuery({ queryKey: [`/api/admin/quotes/${quoteId}/attachments`], enabled: stage !== QUOTE_STAGE.SUBMITTED_NEW || activeTab === "details", queryFn: async () => {
     const response = await fetch(`/api/admin/quotes/${quoteId}/attachments`, { credentials: "include" });
     if (!response.ok) throw new Error("Could not load customer files");
     const body = await response.json(); return (body.attachments || body.data || body) as Array<{ id: string; fileName: string; mimeType: string; fileSize: number; createdAt: string }>;
@@ -223,6 +224,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   }});
   const officialBranches = useQuery<{ branches: UStorageBranch[] }>({
     queryKey: ["/api/ustorage/branches"],
+    enabled: stage !== QUOTE_STAGE.SUBMITTED_NEW || workspaceOpen,
     queryFn: async () => {
       const response = await fetch("/api/ustorage/branches", { credentials: "include" });
       if (!response.ok) throw new Error("Could not load official branches");
@@ -244,7 +246,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Could not load add-on review catalog");
       return response.json();
     },
-    enabled: !!quoteId,
+    enabled: !!quoteId && (stage !== QUOTE_STAGE.SUBMITTED_NEW || activeTab === "details" || workspaceOpen),
   });
   const reviewCatalogItems: any[] = [
     ...(addOnCatalog.data?.addOns || []),
@@ -294,7 +296,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       if (!response.ok) throw new Error("Review details unavailable");
       return response.json();
     },
-    enabled: !!quoteId && activeTab === "details" && quote?.workflowMode === "dispatch",
+    enabled: !!quoteId && activeTab === "details" && (quote?.workflowMode === "dispatch" || stage === QUOTE_STAGE.SUBMITTED_NEW),
   });
   useEffect(() => {
     if (!quote) return;
@@ -696,7 +698,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
 
       {activeTab === "details" && <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm" data-testid="card-canonical-lifecycle">
         <CardContent className="space-y-4 p-4 sm:p-5">
-          {quote?.workflowMode === "dispatch" && <section className="rounded-xl border bg-white p-4 text-sm" aria-label={t(lang, "Accesos y horario acordados", "Agreed access and timing")}>
+          {(quote?.workflowMode === "dispatch" || commercialStage === "submitted_new") && <section className="rounded-xl border bg-white p-4 text-sm" aria-label={t(lang, "Accesos y horario acordados", "Agreed access and timing")}>
             <h3 className="mb-2 font-semibold">{t(lang, "Accesos y horario acordados", "Agreed access and timing")}</h3>
             {reviewDetails.isLoading ? <p>{t(lang, "Cargando…", "Loading…")}</p> : reviewDetails.isError ? <p role="alert">{t(lang, "No se pudieron cargar los detalles de acceso.", "Access details could not be loaded.")} <Button variant="link" onClick={() => reviewDetails.refetch()}>{t(lang, "Reintentar", "Retry")}</Button></p> : <dl className="grid gap-3 sm:grid-cols-2">
               {([
@@ -708,6 +710,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               ]).map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap">{value || t(lang, "No documentado", "Not documented")}</dd></div>)}
             </dl>}
           </section>}
+          {commercialStage === "submitted_new" && <IntakeOperationalDetails quoteId={quoteId} quote={quote} lang={lang} />}
           {quote?.workflowMode === "dispatch" && <div className="rounded-xl border border-[#4e2069]/15 bg-[#fffdfa] p-4"><QuoteSourcingPanel key={`history:${quoteId}`} quoteId={quoteId} lang={lang} editable={false} /></div>}
            <div className="flex flex-col gap-3 rounded-xl border border-[#4e2069]/15 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
              <div className="min-w-0">

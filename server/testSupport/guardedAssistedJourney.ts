@@ -44,6 +44,10 @@ export async function guardedAssistedJourney({ setup, app, server, call, identit
     { roleId: salesRole.id, moduleKey: "capability:quotes:assisted" },
   ]);
   await assignPlatformAdminRole({ targetUserId: identities.sales.id, newRole: roleSlug, actorId: identities.reviewer.id });
+  // Commercial now has role-owned management authority. The rejected owner
+  // target must genuinely be capture-only, not a current quote manager whose
+  // old canManageQuotes flag happens to be false.
+  await assignPlatformAdminRole({ targetUserId: identities.other.id, newRole: roleSlug, actorId: identities.reviewer.id });
   await call("/api/admin/active-platform-role", "POST", { role: roleSlug });
   const adapter = { query: (text: string) => setup.execute(sql.raw(text)) };
   await seedCityTimeFixture(adapter);
@@ -106,6 +110,7 @@ export async function guardedAssistedJourney({ setup, app, server, call, identit
       }
     }
     // Neither submitted history nor the initial-owner scope confers reassignment.
+    assert.equal((await setup.execute(sql`SELECT platform_quote_owner_eligible(${identities.other.id}) AS eligible`)).rows[0].eligible, false);
     await assert.rejects(setup.execute(sql`UPDATE quotes SET follow_up_owner_id=${identities.other.id}
       WHERE id=${savedId}`));
     const fresh = await expect(await call(`${prefixes[0]}/drafts`, "POST", lead()), 201);

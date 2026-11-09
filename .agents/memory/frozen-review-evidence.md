@@ -26,3 +26,15 @@ agreed commercial scope.
 **How to apply:** Export preserved historical evidence only under original/agreed
 labels, identify missing history explicitly, and keep read-only summaries
 independent from legacy contractual-document generation protections.
+
+A linked preliminary calculation is evidence of a saved calculation, not proof
+the customer saw or received it. Preserve its saved range and available summary
+tags separately from the current quote and current inventory. Never reconstruct
+missing historical tags from today's catalog or assigned resources.
+
+**Why:** Intake autosaves can overwrite quote estimates through recalculation,
+and historical calculations do not contain display or delivery receipts.
+
+**How to apply:** Label communication as unverified without recipient-facing
+evidence; distinguish older or unidentified inventory snapshots. Unavailable
+calculation history must not prevent reading or claiming the core Nueva request.

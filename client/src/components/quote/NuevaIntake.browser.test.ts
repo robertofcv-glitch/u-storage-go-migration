@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -8,7 +8,7 @@ import express from "express";
 import { createServer as createHttpServer } from "node:http";
 import { chromium } from "playwright";
 
-test("Nueva intake renders complete and missing records in both languages, with confirmed retry-safe claim", { timeout: 180_000 }, async () => {
+test("Nueva shows four saved-evidence groups with confirmed retry-safe review entry", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "nueva-intake-browser-"));
   const app = express();
   const server = createHttpServer(app);
@@ -83,39 +83,30 @@ test("Nueva intake renders complete and missing records in both languages, with 
     await page.goto(`${base}?lang=en`, { waitUntil: "domcontentloaded" });
     await page.getByTestId("nueva-intake").waitFor();
     await page.getByText("María Test").waitFor();
-    await page.getByText("Frágiles; mantener arriba.").waitFor();
-    await page.getByTestId("intake-inventory").getByText("16 records", { exact: false }).waitFor();
-    await page.getByTestId("intake-inventory").getByText("35 counted units", { exact: false }).waitFor();
-    await page.getByTestId("intake-inventory").getByText("Complete coverage", { exact: true }).first().waitFor();
+    const intake = page.getByTestId("nueva-intake");
+    assert.deepEqual(await intake.locator("h2").allTextContents(), ["Customer", "Request summary", "Selected add-ons", "Lead origin"]);
+    await intake.getByText("16 records", { exact: true }).waitFor();
+    await intake.getByText("35", { exact: true }).waitFor();
+    await intake.getByText("boxes · 14", { exact: true }).waitFor();
+    await intake.getByText("Complete coverage · category estimate", { exact: true }).first().waitFor();
     await page.getByText("Public quote", { exact: true }).waitFor();
-    await page.getByText("Mudanzas del Valle").first().waitFor();
-    await page.getByText("Lucía Captura").waitFor();
-    await page.getByText("owner@example.test").waitFor();
-    await page.getByTestId("intake-inventory").getByText("12.4 m³", { exact: false }).waitFor();
-    await page.getByTestId("intake-inventory").getByText("Required crew: 3", { exact: false }).waitFor();
-    await page.getByText("configured category averages", { exact: false }).first().waitFor();
-    assert.equal(await page.getByText("Unit value:", { exact: false }).count(), 0,
-      "inventory measurements are not item sale prices");
+    await intake.getByText("google", { exact: true }).waitFor();
+    await intake.getByText("mudanzas-cdmx", { exact: true }).waitFor();
+    assert.equal(await intake.getByText("Lucía Captura").count(), 0, "public capture does not imply a salesperson origin");
+    assert.equal(await page.getByText("owner@example.test").count(), 0, "follow-up owner is not origin evidence");
+    assert.equal(await intake.getByText("Frágiles; mantener arriba.").count(), 0, "no individual inventory details");
     await page.getByText("Saved cartons × 5", { exact: false }).waitFor();
-    await page.getByTestId("intake-pricing").getByText("Preliminary pricing · reference").waitFor();
-    await page.getByTestId("intake-unanswered").getByText("Confirm access details directly with the customer").waitFor();
-    assert.equal(await page.getByTestId("intake-requested-date").textContent(), "Oct 18, 2026",
-      "the API's midnight UTC calendar choice must not become October 17 in Mexico City");
-    await page.getByTestId("intake-availability").getByText(/^Oct 18, 2026 ·/).waitFor();
-    await page.getByText("Elevator at origin").waitFor();
-    await page.getByText("Evidence freshness unknown").waitFor();
-    assert.match(await page.getByText(/Availability candidates/).textContent() || "", /Availability candidates/);
+    await page.getByTestId("intake-pricing").getByText("Saved estimate", { exact: true }).waitFor();
+    assert.match(await page.getByTestId("intake-pricing").innerText(), /MXN 10,450 – MXN 15,890/);
+    await page.getByText("There is no verified evidence that this range was shown or sent to the customer.", { exact: false }).waitFor();
+    assert.equal(await page.getByTestId("intake-availability").count(), 0);
+    assert.equal(await page.getByText("Elevator at origin").count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Preview" }).count(), 0);
+    assert.equal(requestPaths.some(p => /final-review|attachments|intake-availability/.test(p)), false, "overview does not fetch displaced panels");
     assert.equal(await page.getByRole("button", { name: "Move to review" }).count(), 1);
      assert.equal(await page.getByRole("button", { name: "Move to review" }).isEnabled(), true,
        "optional evidence and retained obligations cannot disable entry");
      assert.equal(await page.getByText(/Existing commitments, funds or services block/).count(), 0);
-
-    const previewRequest = context.waitForEvent("request", request => request.url().includes("/attachments/attachment-1/content"));
-    await page.getByRole("button", { name: "Preview" }).click();
-    await previewRequest;
-    const downloadRequest = context.waitForEvent("request", request => request.url().includes("/attachments/attachment-1/content?download=1"));
-    await page.getByRole("button", { name: "Download" }).click();
-    await downloadRequest;
 
     await page.getByRole("button", { name: "Move to review" }).click();
     const dialog = page.getByRole("dialog");
@@ -197,34 +188,74 @@ test("Nueva intake renders complete and missing records in both languages, with 
     commercialVersion = 9;
     commercialOwnerId = "owner-current";
     await page.goto(`${base}?lang=es`, { waitUntil: "domcontentloaded" });
-    const spanishRequested = page.getByTestId("intake-requested-date");
-    await spanishRequested.waitFor();
-    const spanishDay = (await spanishRequested.textContent())!;
-    assert.match(spanishDay, /^18\b.*2026$/);
-    const spanishWindow = page.getByTestId("intake-availability").getByText(new RegExp(`^${spanishDay} ·`));
-    await spanishWindow.waitFor();
+    await page.getByRole("heading", {name: "Resumen de solicitud", exact: true}).waitFor();
+    assert.deepEqual(await page.getByTestId("nueva-intake").locator("h2").allTextContents(), ["Cliente", "Resumen de solicitud", "Adicionales seleccionados", "Origen del lead"]);
     await page.goto(`${base}?lang=es&missing=1`, { waitUntil: "domcontentloaded" });
     await page.getByTestId("nueva-intake").waitFor();
-    await page.getByText("Sin datos guardados").first().waitFor();
-    await page.getByText("No hay artículos individuales registrados; esto no confirma que el inventario esté vacío.").waitFor();
+    await page.getByText("Sin categorías registradas").waitFor();
+    await page.getByText("Sin adicionales seleccionados", {exact:true}).waitFor();
     await page.getByRole("button", { name: "Pasar a Revisión" }).waitFor();
-    await page.getByText("La adecuación solo compara capacidad estimada. No valida ruta, cuadrilla ni accesos.").waitFor();
-    await page.getByTestId("intake-pricing").getByText("Precio no registrado").waitFor();
-    await page.getByText("No proporcionado").first().waitFor();
+    await page.getByTestId("intake-pricing").getByText("Rango no registrado").waitFor();
+    await page.getByText("No registrado", {exact:true}).first().waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "desktop layout has no horizontal overflow");
-    assert.ok(requestPaths.some(p => p.endsWith("/intake-availability")));
+    assert.equal(requestPaths.some(p => p.endsWith("/intake-availability")), false);
     assert.deepEqual(runtimeErrors, []);
 
     await page.goto(`${base}?lang=en&load=partial`, { waitUntil: "domcontentloaded" });
-    await page.getByTestId("intake-inventory").getByText("Partial coverage / pending", { exact: true }).first().waitFor();
-    await page.getByText("No configured category match").waitFor();
-    assert.equal(await page.getByTestId("intake-inventory").getByText("—", { exact: true }).count(), 0,
-      "pending estimate measurements are shown as pending rather than as zero or a dash");
+    await intake.getByText("Partial coverage · incomplete estimate", { exact: true }).first().waitFor();
+    await intake.getByText("unconfigured-category · 2", {exact:true}).waitFor();
 
     await page.goto(`${base}?lang=en&load=invalid`, { waitUntil: "domcontentloaded" });
     await page.getByText("1 invalid quantities").waitFor();
-    await page.getByTestId("intake-inventory").getByText("Qty: Pending").waitFor();
-    await page.getByTestId("intake-inventory").getByText("Partial coverage / pending", { exact: true }).first().waitFor();
+    await intake.getByText("Partial coverage · incomplete estimate", { exact: true }).first().waitFor();
+    await page.goto(`${base}?lang=en&load=missing`, {waitUntil:"domcontentloaded"});
+    await intake.getByText("Measurement pending", {exact:true}).first().waitFor();
+    await page.goto(`${base}?lang=en&assisted=1&staffUser=1&missing=1`, {waitUntil:"domcontentloaded"});
+    await intake.waitFor();
+    await intake.getByText("Assisted sale", {exact:true}).waitFor();
+    assert.equal(await intake.getByText("STAFF NOT CUSTOMER").count(), 0);
+    for (const estimate of ["single", "mixed", "same", "changed"]) {
+      await page.goto(`${base}?lang=en&assisted=1&estimate=${estimate}`, {waitUntil:"domcontentloaded"});
+      await intake.getByText("Lucía Captura", {exact:true}).waitFor();
+      await intake.getByText("lucia@example.test", {exact:false}).waitFor();
+      await intake.getByText("+52 55 9876 5432", {exact:false}).waitFor();
+      const pricing = page.getByTestId("intake-pricing");
+      await pricing.getByText("USD 1,234 – USD 2,345", {exact:true}).waitFor();
+      assert.doesNotMatch(await pricing.innerText(), /99,999|88,888|10,450/);
+      await pricing.getByText("Included movers:", {exact:false}).waitFor();
+      assert.match(await pricing.innerText(), /Included movers: 5/);
+      assert.match(await pricing.innerText(), /Estimated hours: 4.5 h/);
+      assert.match(await pricing.innerText(), estimate === "mixed" ? /Camión grande × 1 · Camioneta × 2/ : /Camión grande × 2/);
+      if (["single", "mixed"].includes(estimate)) assert.match(await pricing.innerText(), /400 kg · 10 m³/);
+      if (estimate === "same") assert.equal(await pricing.getByText("Saved estimate snapshot totals:", {exact:false}).count(), 0, "matching inventory totals are consolidated");
+      if (estimate === "changed") await pricing.getByText("Snapshot used for the estimate (older inventory):", {exact:false}).waitFor();
+    }
+    await page.goto(`${base}?lang=en&emptyAddons=1`, {waitUntil:"domcontentloaded"});
+    await intake.getByText("No add-ons selected", {exact:true}).waitFor();
+    assert.equal(await intake.getByText("Recommended trucks:", {exact:false}).count(), 0, "no invented historical tags");
+    assert.equal(await intake.getByText("Storage service", {exact:true}).count(), 0, "no irrelevant storage fields on general moves");
+    for (const storage of ["into", "out", "transfer"]) {
+      await page.goto(`${base}?lang=en&storage=${storage}`, {waitUntil:"domcontentloaded"});
+      await intake.getByText("Selected size:", {exact:false}).waitFor();
+      assert.match(await intake.innerText(), /10 m²/);
+      assert.doesNotMatch(await intake.innerText(), /99 m²|RECOMMENDATION NOT SELECTED/);
+      await intake.getByText(storage === "out" ? "Origin branch:" : "Destination branch:", {exact:false}).waitFor();
+      if (storage === "transfer") await intake.getByText("Origin branch:", {exact:false}).waitFor();
+    }
+    await page.setViewportSize({width:320,height:740});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.goto(`${base}?lang=es&assisted=1&estimate=mixed&storage=transfer&long=1`, {waitUntil:"domcontentloaded"});
+    await intake.getByText("Lucía Captura", {exact:true}).waitFor();
+    await mkdir("generated-artifacts", {recursive:true});
+    await page.screenshot({path:"generated-artifacts/nueva-overview-mobile.png",fullPage:true});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "long addresses wrap on narrow phones");
+    assert.equal(await intake.locator("p, dd").evaluateAll(elements => elements.every(el => el.scrollWidth <= el.clientWidth + 1)), true, "no address or contact text is clipped within its container");
+    await page.setViewportSize({width:1440,height:1000});
+    await page.screenshot({path:"generated-artifacts/nueva-overview-desktop.png",fullPage:true});
+    await page.goto(`${base}?lang=en&historyUnavailable=1`, {waitUntil:"domcontentloaded"});
+    await intake.getByRole("status").getByText("Estimate history could not be verified.", {exact:false}).waitFor();
+    await page.goto(`${base}?lang=en&load=missing&estimate=same`, {waitUntil:"domcontentloaded"});
+    await page.getByTestId("intake-pricing").getByText("Saved estimate snapshot totals:", {exact:false}).waitFor();
     assert.deepEqual(runtimeErrors, []);
   } finally {
     await context.close();

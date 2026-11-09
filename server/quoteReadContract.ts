@@ -1,7 +1,7 @@
 import { getTableColumns, getTableName } from "drizzle-orm";
 import {
   quotes, users, assistedDraftClosures, inventoryItems, quoteServices, services,
-  quoteAddOns, addOns, quoteInvitations, quoteBids, moverProfiles,
+  quoteAddOns, addOns, quoteInvitations, quoteBids, moverProfiles, activityLogs,
 } from "@shared/schema";
 import { commercialEvidenceTables } from "./commercialEvidenceContract";
 
@@ -20,6 +20,7 @@ export const quoteReadDependencies = {
   "quote-mover": [moverProfiles],
   "quote-storage-metadata": [quotes],
   "quote-acquisition": [quotes],
+  "quote-customer-estimate": [activityLogs],
 } as const;
 export type QuoteReadStage = keyof typeof quoteReadDependencies;
 export const quoteFeatureReadStages = [

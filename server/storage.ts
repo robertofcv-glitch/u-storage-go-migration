@@ -113,6 +113,7 @@ import { captureQuoteProspect, registerProspectReturn } from "./services/clientP
 import { assertProspectWriteReady } from "./services/quoteProspectReadiness";
 import { quoteReadStage } from "./quoteReadDiagnostics";
 import { quoteInventoryLoad } from "./services/inventoryLoad";
+import { customerEstimateFromCalculation } from "./services/customerEstimate";
 import { quoteBidReadProjection, quoteInvitationReadProjection } from "./quoteBiddingReadProjection";
 import { readExistingStorageMetadata, splitExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import { readQuoteAcquisition, writeQuoteAcquisition } from "./services/quoteAcquisitionMetadata";
@@ -1940,6 +1941,23 @@ export class DatabaseStorage implements IStorage {
     
     const { commercialQuoteReadProjection } = await import("./services/quoteLifecycle");
     const inventoryLoad = await quoteReadStage("quote-inventory", () => quoteInventoryLoad(result.quote, inventoryList));
+    // Only explicitly linked historical customer-calculation records qualify.
+    // Do not substitute a suggested price, Mover bid, later offer or fresh rates.
+    let customerEstimate: QuoteWithDetails["customerEstimate"] = null;
+    let customerEstimateUnavailable = false;
+    try {
+      const [calculation] = await quoteReadStage("quote-customer-estimate", () => db.select({
+        details: activityLogs.details, createdAt: activityLogs.createdAt,
+      }).from(activityLogs).where(and(
+        eq(activityLogs.action, "estimate.calculated"),
+        sql`${activityLogs.details}->>'linkedQuoteId' = ${id}`,
+      )).orderBy(desc(activityLogs.createdAt), desc(activityLogs.id)).limit(1));
+      customerEstimate = customerEstimateFromCalculation(calculation);
+    } catch {
+      // Optional historical evidence cannot prevent core quote assessment.
+      // The read diagnostic is logged above; consumers see explicit unavailability.
+      customerEstimateUnavailable = true;
+    }
     return {
       ...await quoteReadStage("quote-storage-metadata", async () => readExistingStorageMetadata(
         await quoteReadStage("quote-acquisition", () => readQuoteAcquisition(result.quote)))),
@@ -1949,6 +1967,7 @@ export class DatabaseStorage implements IStorage {
       followUpOwner,
       inventoryItems: inventoryList,
       inventoryLoad,
+      customerEstimate, customerEstimateUnavailable,
       quoteServices: servicePeople,
       quoteAddOns: addOnsList.map(a => ({ addOn: a })),
       invitations: invitationsList,

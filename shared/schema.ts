@@ -2593,6 +2593,8 @@ export interface ResolvedPricing {
 
 // Quote with full details for admin view
 export interface QuoteWithDetails extends Quote {
+  customerEstimate?: import("./customerEstimate").CustomerEstimate | null;
+  customerEstimateUnavailable?: boolean;
   inventoryLoad?: import("./inventoryLoad").InventoryLoad;
   /** Historical rows are retained; missing optional bidding evidence is unknown. */
   biddingMetadataUnavailable?: boolean;

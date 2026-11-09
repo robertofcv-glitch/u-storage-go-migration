@@ -273,6 +273,18 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
              }), `${width}/${lang}/${stage}: full stage label fits selected=${selected}`);
            };
            await checkStageTab(true);
+          if (stage === "submitted_new") {
+            const nueva = page.getByTestId("nueva-intake");
+            await nueva.waitFor();
+            assert.deepEqual(await nueva.locator("h2").allTextContents(), lang === "es"
+              ? ["Cliente", "Resumen de solicitud", "Adicionales seleccionados", "Origen del lead"]
+              : ["Customer", "Request summary", "Selected add-ons", "Lead origin"]);
+            assert.equal(await nueva.getByText("Fixture chair", { exact: true }).count(), 0, "Nueva has no item-by-item detail");
+            assert.equal(await nueva.getByTestId("intake-availability").count(), 0);
+            assert.equal(await nueva.getByText("Fixture attachment.pdf", { exact: true }).count(), 0);
+          } else {
+            assert.equal(await page.getByTestId("nueva-intake").count(), 0, "later stages do not receive the Nueva overview");
+          }
           assert.ok(await page.getByLabel(lang === "en" ? "Persistent quote summary" : "Resumen permanente de cotización").getByText(COMMERCIAL_LABELS[stage as keyof typeof COMMERCIAL_LABELS][lang], { exact: false }).count());
            await checkGuidance(lang, guidanceByStage[stage][lang]);
             await checkLifecycle(lang, stage);
@@ -294,6 +306,10 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
            await checkStageTab(false);
           await page.getByTestId("card-canonical-lifecycle").getByText("Fixture attachment.pdf", { exact: true }).waitFor();
           await page.getByTestId("card-canonical-lifecycle").getByText("Fixture origin access", { exact: true }).waitFor();
+          if (stage === "submitted_new") {
+            await page.getByTestId("intake-operational-details").getByText("Fixture chair", { exact: false }).waitFor();
+            await page.getByTestId("intake-availability").waitFor();
+          }
            await checkLifecycle(lang, stage);
            assert.equal(await page.getByTestId("card-canonical-lifecycle").getByTestId("quote-lifecycle-tracker").count(), 0);
            assert.ok(await page.getByTestId("card-key-details").evaluate(element =>
@@ -610,7 +626,10 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
         await summary.getByText(lang === "es" ? "Cliente sin nombre" : "Unnamed customer", { exact: true }).waitFor();
         await summary.getByText(lang === "es" ? "Sin asignar" : "Unassigned", { exact: true }).waitFor();
         await summary.getByText(lang === "es" ? "Sin fecha límite" : "No deadline set", { exact: true }).waitFor();
-        assert.equal(await summary.getByText(lang === "es" ? "Estimación: No registrada" : "Estimate: Not recorded", { exact: true }).count(), 1);
+      // The unchanged global header renders label/value separately and does
+      // not fabricate an estimate when neither saved range nor offer exists.
+      const priceGroup = summary.locator("dl > div").filter({ has: page.getByText(lang === "es" ? "Precio final" : "Final price", { exact: true }) });
+      await priceGroup.getByText(lang === "es" ? "Pendiente" : "Pending", { exact: true }).waitFor();
       }
     }
     origin = {};
