@@ -6,7 +6,7 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { clerkClient } from "@clerk/express";
 import { and, eq } from "drizzle-orm";
 import { db, pool, inQuoteCommercialTransaction } from "./db";
-import { freshLaunchState, quotes, inventoryItems, quoteActivityLog, quoteOfferRevisions } from "@shared/schema";
+import { freshLaunchState, quotes, inventoryItems, quoteActivityLog, quoteOfferRevisions, activityLogs } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { storage } from "./storage";
@@ -189,6 +189,15 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     const email = renderFinalOfferPreview(offer, "es");
     assert.match(email, /800 966 0000/);
     assert.match(email, /1160|1,160/);
+    assert.match(email, new RegExp(`/dashboard/quotes/${q.id}`));
+    const outgoingPreview = await ok(await request(`${base}/final-offers/${offer.id}/email-preview`));
+    assert.equal(outgoingPreview.html, email, "preview uses the exact outgoing Spanish renderer");
+    assert.equal(outgoingPreview.recipient, offer.snapshot.quote.contactEmail);
+    assert.equal(outgoingPreview.version, offer.version);
+    assert.equal(outgoingPreview.language, "es");
+    assert.equal((await request(`${base}/final-offers/${offer.id}/email-preview`, "GET", undefined, "customer")).status, 403);
+    assert.equal(outgoingPreview.paymentLinkPending, false, "authorized existing instructions do not fabricate a hosted link");
+    assert.equal(offer.paymentRequest.hostedUrl, undefined);
     await mkdir("generated-artifacts", { recursive: true });
     await writeFile("generated-artifacts/review-final-email.html", email);
     assert.equal((await request(`${base}/final-offers/${offer.id}/pdf`)).headers.get("content-type"), "application/pdf");
@@ -263,6 +272,39 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     }));
     assert.equal(destinationEdit.quote.finalReview.preparationDraft.destinationCityId, "");
     assert.equal(destinationEdit.quote.finalReview.preparationDraft.originCityId, "review-guadalajara");
+    // An unchanged request deliberately recalculates against current tariffs.
+    current = await reload();
+    const previousCalculated = Number(current.estimatedCost);
+    await pool.query(`UPDATE city_truck_pricing SET base_rate=base_rate+500 WHERE city_id='city-time-origin'`);
+    const tariffRefresh = await ok(await request(`${base}/review-workspace/recalculate`, "POST", { expectedReviewVersion: current.quoteReviewVersion }));
+    assert.notEqual(Number(tariffRefresh.quote.estimatedCost), previousCalculated);
+    assert.equal(tariffRefresh.quote.finalReview.calculation.summary.itemCount,
+      current.inventoryItems.reduce((sum: number, item: any) => sum + item.quantity, 0));
+    assert.equal(tariffRefresh.quote.finalReview.calculation.actorId, root.id);
+    current = await reload();
+    await ok(await request(`${base}/final-review`, "PATCH", { expectedReviewVersion: current.quoteReviewVersion,
+      details, contactOutcome: "Confirmación de nuevo rango por teléfono", validate: ["pricing"] }));
+    current = await reload();
+    // A failed unchanged-input refresh retains history, but cannot stay approved.
+    await pool.query(`DELETE FROM city_truck_pricing WHERE city_id='city-time-origin'`);
+    assert.equal((await request(`${base}/review-workspace/recalculate`, "POST", { expectedReviewVersion: current.quoteReviewVersion })).status, 409);
+    const afterFailedRefresh = await reload();
+    assert.equal(afterFailedRefresh.finalReview.calculation.invalidationReason, "requested_refresh_failed");
+    assert.equal(afterFailedRefresh.finalReview.checks.pricing, undefined);
+    assert.equal(afterFailedRefresh.estimatedCost, current.estimatedCost);
+    await db.insert(activityLogs).values([
+      { action: "estimate.calculated", createdAt: new Date(Date.now() - 20000),
+        details: { linkedQuoteId: q.id, result: { estimatedCost: { low: 12, high: 24, currency: "MXN" } } } },
+      { action: "estimate.calculated", createdAt: new Date(Date.now() - 10000),
+        details: { linkedQuoteId: q.id, result: { estimatedCost: { low: 120, high: 240, currency: "MXN" } } } },
+    ]);
+    const historicalRead = await ok(await request(`${base}/final-review`));
+    assert.equal(historicalRead.estimateHistory.original.low, 12, "the newest calculation is not the original");
+    await db.update(quotes).set({ finalReview: { ...afterFailedRefresh.finalReview,
+      estimateHistory: { original: { low: 9, high: 18, currency: "MXN", at: new Date().toISOString() } },
+    } }).where(eq(quotes.id, q.id));
+    assert.equal((await ok(await request(`${base}/final-review`))).estimateHistory.original.low, 9,
+      "an explicitly preserved original is never overwritten by read-time reconstruction");
   } finally {
     mock.restoreAll();
     await new Promise<void>(resolve => server.close(() => resolve()));

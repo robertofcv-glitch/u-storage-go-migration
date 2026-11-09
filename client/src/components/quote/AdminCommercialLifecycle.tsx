@@ -31,6 +31,8 @@ import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDi
 import type { CoverageResult } from "@/components/coverage/coverage-api";
 import { ExistingStorageAssessment } from "@/components/quote/ExistingStorageAssessment";
 import { OptionalMoveOutStorageSize } from "@/components/quote/OptionalMoveOutStorageSize";
+import { ReviewContactPropagation } from "@/components/quote/ReviewContactPropagation";
+import { ReviewPendingChecklist } from "@/components/quote/ReviewPendingChecklist";
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { useReportedStorageSizes } from "@/hooks/useReportedStorageSizes";
 import { AddressAutocomplete, type UStorageBranch } from "@/components/ui/address-autocomplete";
@@ -69,7 +71,7 @@ type Props = {
       storageBranchId?: string | null; storageBranchBrand?: string | null; storageBranchName?: string | null; storageMoveType?: string | null;
      storageBranchAddress?: string | null; storageBranchGooglePlaceId?: string | null; storageBranchSnapshot?: unknown;
      fromPlaceId?: string | null; toPlaceId?: string | null; fromBranchId?: string | null; toBranchId?: string | null;
-     storageSizeLabel?: string | null; storageSelectedUnitSnapshot?: Record<string, unknown> | null;
+    storageSizeLabel?: string | null; storageSizeM2?: number | string | null; storageSelectedUnitSnapshot?: Record<string, unknown> | null;
      storageReservationStatus?: string | null;
   };
   lang: "es" | "en";
@@ -176,6 +178,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const [coverageFailure,setCoverageFailure]=useState<CoverageResult|null>(null);
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [inventoryChatBusy, setInventoryChatBusy] = useState(false);
+  const [contactEditsPending, setContactEditsPending] = useState(false);
   const [reopenInventoryOpen, setReopenInventoryOpen] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [workspaceReason, setWorkspaceReason] = useState("");
@@ -186,6 +189,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     fromBranchId: quote?.finalReview?.endpointIdentities?.fromBranchId || (quote?.storageMoveType === "out_of_storage" ? quote?.storageBranchId || "" : ""),
     toBranchId: quote?.finalReview?.endpointIdentities?.toBranchId || (quote?.storageMoveType === "into_storage" ? quote?.storageBranchId || "" : ""),
     storageExistingAreaM2: quote?.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote?.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM),
+    storageSizeLabel: quote?.storageSizeLabel || "", storageSizeM2: quote?.storageSizeM2 == null ? "" : String(quote.storageSizeM2),
     storageContractStatus: quote?.storageContractStatus || "", storageRentalIntent: quote?.storageRentalIntent || "",
     moveAvailabilityStart: quote?.moveAvailabilityStart || "", moveAvailabilityEnd: quote?.moveAvailabilityEnd || "",
     preferredMoveDates: quote?.preferredMoveDates?.join(", ") || "", blockedMoveDates: quote?.blockedMoveDates?.join(", ") || "",
@@ -233,6 +237,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   });
   const selectedBranchId = intake.fromBranchId || intake.toBranchId;
   useEffect(() => { setMoveOutDisclosureOpen(false); }, [selectedBranchId, quoteId]);
+  useEffect(() => { setContactEditsPending(false); }, [quoteId]);
   const branchSizes = useReportedStorageSizes(selectedBranchId || null,
     workspaceOpen && (intake.storageContractStatus === "existing" || !!intake.fromBranchId));
   // Operational truck requirements are not a fresh inventory measurement.
@@ -306,7 +311,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     }
     ownSavedVersion.current = null;
     draftReviewVersion.current = quote.quoteReviewVersion || 0;
-     setIntake({ contactName: quote.contactName || "", contactEmail: quote.contactEmail || "", contactPhone: quote.contactPhone || "", fromAddress: quote.fromAddress || "", toAddress: quote.toAddress || "", moveDate: quote.moveDate?.slice(0, 10) || "", fromPlaceId: quote.finalReview?.endpointIdentities?.fromPlaceId || "", toPlaceId: quote.finalReview?.endpointIdentities?.toPlaceId || "", fromBranchId: quote.finalReview?.endpointIdentities?.fromBranchId || (quote.storageMoveType === "out_of_storage" ? quote.storageBranchId || "" : ""), toBranchId: quote.finalReview?.endpointIdentities?.toBranchId || (quote.storageMoveType === "into_storage" ? quote.storageBranchId || "" : ""), storageExistingAreaM2: quote.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM), storageContractStatus: quote.storageContractStatus || "", storageRentalIntent: quote.storageRentalIntent || "", moveAvailabilityStart: quote.moveAvailabilityStart || "", moveAvailabilityEnd: quote.moveAvailabilityEnd || "", preferredMoveDates: quote.preferredMoveDates?.join(", ") || "", blockedMoveDates: quote.blockedMoveDates?.join(", ") || "", homeSize: quote.homeSize || "", storageOption: quote.storageOption || "", clientNotes: quote.clientNotes || "", needsInsurance: !!quote.needsInsurance, needsPacking: !!quote.needsPacking, needsUnpacking: !!quote.needsUnpacking, needsBox: !!quote.needsBox });
+     setIntake({ contactName: quote.contactName || "", contactEmail: quote.contactEmail || "", contactPhone: quote.contactPhone || "", fromAddress: quote.fromAddress || "", toAddress: quote.toAddress || "", moveDate: quote.moveDate?.slice(0, 10) || "", fromPlaceId: quote.finalReview?.endpointIdentities?.fromPlaceId || "", toPlaceId: quote.finalReview?.endpointIdentities?.toPlaceId || "", fromBranchId: quote.finalReview?.endpointIdentities?.fromBranchId || (quote.storageMoveType === "out_of_storage" ? quote.storageBranchId || "" : ""), toBranchId: quote.finalReview?.endpointIdentities?.toBranchId || (quote.storageMoveType === "into_storage" ? quote.storageBranchId || "" : ""), storageExistingAreaM2: quote.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM), storageSizeLabel: quote.storageSizeLabel || "", storageSizeM2: quote.storageSizeM2 == null ? "" : String(quote.storageSizeM2), storageContractStatus: quote.storageContractStatus || "", storageRentalIntent: quote.storageRentalIntent || "", moveAvailabilityStart: quote.moveAvailabilityStart || "", moveAvailabilityEnd: quote.moveAvailabilityEnd || "", preferredMoveDates: quote.preferredMoveDates?.join(", ") || "", blockedMoveDates: quote.blockedMoveDates?.join(", ") || "", homeSize: quote.homeSize || "", storageOption: quote.storageOption || "", clientNotes: quote.clientNotes || "", needsInsurance: !!quote.needsInsurance, needsPacking: !!quote.needsPacking, needsUnpacking: !!quote.needsUnpacking, needsBox: !!quote.needsBox });
     setInventoryDraft(quote.inventoryItems || []);
     setSelectedAddOnIds(restoreAncillaryIds(quote, reviewCatalogItems.length ? reviewCatalogItems : ancillarySummarySelections(quote)));
     setSelectedAddOnQuantities(snapshotAddOnQuantities(quote));
@@ -328,12 +333,16 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         ...item,
         ...(id && !String(id).startsWith("draft-") ? { id } : {}),
       }));
-      for (const measurement of [intake.storageExistingAreaM2, intake.storageExistingHeightM]) {
+      const requestIntake = stage === QUOTE_STAGE.UNDER_REVIEW
+        ? Object.fromEntries(Object.entries(intake).filter(([key]) =>
+          !["contactName", "contactEmail", "contactPhone"].includes(key)))
+        : intake;
+      for (const measurement of [intake.storageExistingAreaM2, intake.storageExistingHeightM, intake.storageSizeM2]) {
         if (measurement.trim() && positiveStorageMeasurement(measurement) === null)
           throw new Error(t(lang, "Las medidas deben ser números finitos mayores que cero.", "Measurements must be finite numbers greater than zero."));
       }
       const normalizedIntake = {
-        ...intake,
+        ...requestIntake,
         needsInsurance: (addOnCatalog.data?.addOns || []).some((item: any) => selectedAddOnIds.includes(item.id) && item.legacyFlag === "needsInsurance"),
         needsBox: (addOnCatalog.data?.addOns || []).some((item: any) => selectedAddOnIds.includes(item.id) && item.legacyFlag === "needsBox"),
         needsPacking: (addOnCatalog.data?.addOns || []).some((item: any) => selectedAddOnIds.includes(item.id) && item.legacyFlag === "needsPacking"),
@@ -347,13 +356,12 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         toBranchId: intake.toBranchId || null,
         storageExistingAreaM2: positiveStorageMeasurement(intake.storageExistingAreaM2)?.toString() ?? null,
         storageExistingHeightM: positiveStorageMeasurement(intake.storageExistingHeightM)?.toString() ?? null,
+        storageSizeLabel: intake.storageSizeLabel || null,
+        storageSizeM2: positiveStorageMeasurement(intake.storageSizeM2)?.toString() ?? null,
         storageContractStatus: intake.fromBranchId ? "existing" : intake.storageContractStatus || null,
         storageRentalIntent: intake.fromBranchId || intake.storageContractStatus === "existing" ? "no_reservation" : intake.storageRentalIntent || null,
         preferredMoveDates: intake.preferredMoveDates.split(",").map(value => value.trim()).filter(Boolean),
         blockedMoveDates: intake.blockedMoveDates.split(",").map(value => value.trim()).filter(Boolean),
-        contactName: intake.contactName || null,
-        contactEmail: intake.contactEmail || null,
-        contactPhone: intake.contactPhone || null,
         storageOption: intake.storageOption || null,
         clientNotes: intake.clientNotes || null,
       };
@@ -401,9 +409,12 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     },
   });
   const recalculateMutation = useMutation({
-    mutationFn: () => call(`/api/admin/quotes/${quoteId}/review-workspace/recalculate`, {
-      expectedReviewVersion: quote?.quoteReviewVersion || 0,
-    }),
+    mutationFn: async () => {
+      const saved = changedFields.length ? await reviewMutation.mutateAsync() : null;
+      return call(`/api/admin/quotes/${quoteId}/review-workspace/recalculate`, {
+        expectedReviewVersion: saved?.quote?.quoteReviewVersion ?? quote?.quoteReviewVersion ?? 0,
+      });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] });
@@ -503,6 +514,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
      fromBranchId: quote?.finalReview?.endpointIdentities?.fromBranchId || (quote?.storageMoveType === "out_of_storage" ? quote?.storageBranchId || "" : ""),
      toBranchId: quote?.finalReview?.endpointIdentities?.toBranchId || (quote?.storageMoveType === "into_storage" ? quote?.storageBranchId || "" : ""),
      storageExistingAreaM2: quote?.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote?.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM),
+      storageSizeLabel: quote?.storageSizeLabel || "", storageSizeM2: quote?.storageSizeM2 == null ? "" : String(quote.storageSizeM2),
      storageContractStatus: quote?.storageContractStatus || "", storageRentalIntent: quote?.storageRentalIntent || "",
     moveAvailabilityStart: quote?.moveAvailabilityStart || "", moveAvailabilityEnd: quote?.moveAvailabilityEnd || "", homeSize: quote?.homeSize || "",
     preferredMoveDates: quote?.preferredMoveDates?.join(", ") || "", blockedMoveDates: quote?.blockedMoveDates?.join(", ") || "",
@@ -528,6 +540,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
        fromBranchId: quote.finalReview?.endpointIdentities?.fromBranchId || (quote.storageMoveType === "out_of_storage" ? quote.storageBranchId || "" : ""),
        toBranchId: quote.finalReview?.endpointIdentities?.toBranchId || (quote.storageMoveType === "into_storage" ? quote.storageBranchId || "" : ""),
        storageExistingAreaM2: quote.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM),
+        storageSizeLabel: quote.storageSizeLabel || "", storageSizeM2: quote.storageSizeM2 == null ? "" : String(quote.storageSizeM2),
        storageContractStatus: quote.storageContractStatus || "", storageRentalIntent: quote.storageRentalIntent || "",
       moveAvailabilityStart: quote.moveAvailabilityStart || "", moveAvailabilityEnd: quote.moveAvailabilityEnd || "",
       preferredMoveDates: quote.preferredMoveDates?.join(", ") || "", blockedMoveDates: quote.blockedMoveDates?.join(", ") || "",
@@ -610,12 +623,16 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   } : stageMessages[commercialStage];
   const paymentDeadline = quote?.paymentDeadline ? new Date(quote.paymentDeadline) : null;
   const deadlineExpired = !!quote && quoteDeadlineOverdue({ commercialStage, paymentDeadline: quote.paymentDeadline });
+  const recalculateAndSave = async () => {
+    recalculateMutation.mutate();
+  };
 
   return (
     <>
       <CoverageRecoveryDialog open={coverageRecoveryOpen} onOpenChange={setCoverageRecoveryOpen} code={coverageFailure?.code} evidence={coverageFailure}
         onChangeAddress={()=>{setCoverageRecoveryOpen(false);setWorkspaceOpen(true);requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-testid="review-from-address"]')?.focus());}} />
         <section id="quote-workspace-stage" role="tabpanel" aria-label={t(lang, "Espacio de etapa", "Stage workspace")} hidden={activeTab !== "stage"} className="space-y-4">
+        {stage === QUOTE_STAGE.UNDER_REVIEW && <ReviewPendingChecklist quoteId={quoteId} lang={lang} />}
         <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
           <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -635,6 +652,10 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               <div><p className="text-sm font-semibold">{deadlineExpired ? t(lang, "Fecha límite vencida", "Deadline has passed") : t(lang, "Fecha límite de pago", "Payment deadline")}</p><p className="text-xs">{formatAppointment(paymentDeadline, { timezone: [...(quote?.offers || quote?.offerHistory || [])].sort((a: any, b: any) => b.version - a.version).find((o: any) => !o.supersededAt)?.snapshot?.serviceTimezone || (service.data as any)?.snapshot?.timezone }, lang)}</p></div>
             </div>}
             {commercialVerified && commercialStage === "submitted_new" && <NuevaIntake quoteId={quoteId} quote={quote} lang={lang} />}
+            {commercialStage === "under_review" && <ReviewContactPropagation key={quoteId} quoteId={quoteId}
+              contact={{ contactName: quote?.contactName || quote?.user?.fullName, contactEmail: quote?.contactEmail || quote?.user?.email, contactPhone: quote?.contactPhone || quote?.user?.phone }}
+              lang={lang} editable={editable && !workspaceConflict} onPendingChange={setContactEditsPending} />}
+            {commercialStage === "under_review" && contactEditsPending && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">{t(lang, "Guarda los cambios de contacto antes de preparar la oferta.", "Save contact changes before preparing the offer.")}</p>}
             {commercialStage === "under_review" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Llamada de revisión", "Customer review call")}</p>
@@ -642,19 +663,33 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                   <p className="mt-1 text-sm text-[#514657]">{quote?.contactEmail || quote?.user?.email || "—"} · {quote?.contactPhone || quote?.user?.phone || "—"}</p>
                   <p className="mt-2 text-xs text-[#6d6075]">{quote?.inventoryItems?.length || 0} {t(lang, "registros de inventario", "inventory records")} · {quote?.quoteServices?.length || 0} {t(lang, "servicios", "services")}</p>
                 </div>
-                <div className="text-right"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Estimación guardada", "Saved estimate")}</p><p className="mt-1 text-lg font-bold text-[#4e2069]">{money(quote?.estimatedCost, quote?.estimatedCurrency || "MXN")}{quote?.estimatedCostHigh ? ` — ${money(quote.estimatedCostHigh, quote?.estimatedCurrency || "MXN")}` : ""}</p></div>
+                <div className="text-right"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Estimación guardada · vigente", "Saved estimate · current")}</p><p className="mt-1 text-lg font-bold text-[#4e2069]">{money(quote?.estimatedCost, quote?.estimatedCurrency || "MXN")}{quote?.estimatedCostHigh ? ` — ${money(quote.estimatedCostHigh, quote?.estimatedCurrency || "MXN")}` : ""}</p></div>
               </div>
               <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2" data-testid="review-call-sections">
-                <section className="rounded-lg border p-3"><h3 className="font-semibold">{t(lang, "Ruta y accesos", "Route and access")}</h3><p className="mt-1 break-words">{quote?.fromAddress || "—"} → {quote?.toAddress || "—"}</p><p className="mt-1 text-xs text-muted-foreground">{t(lang, "Documenta piso, elevador, estacionamiento y restricciones abajo.", "Document floor, elevator, parking and constraints below.")}</p></section>
-                <section className="rounded-lg border p-3"><h3 className="font-semibold">{t(lang, "Inventario y bodega", "Inventory and storage")}</h3><p className="mt-1">{quote?.homeSize || "—"} · {quote?.inventoryItems?.reduce((n, item) => n + item.quantity, 0) || 0} {t(lang, "artículos", "items")}</p><p className="mt-1">{quote?.storageBranchName || quote?.storageOption || t(lang, "Sin bodega", "No storage")}</p>{quote?.storageExistingAreaM2 != null && <p>{formatQuantity(quote.storageExistingAreaM2, lang)} m² × {formatQuantity(quote.storageExistingHeightM, lang)} m</p>}</section>
+                <section className="rounded-lg border border-[#d9d0df] bg-[#fffdfa] p-3"><h3 className="font-semibold">{t(lang, "02 · Origen y destino", "02 · Origin & destination")}</h3><p className="mt-1 break-words">{quote?.fromAddress || "—"} → {quote?.toAddress || "—"}</p><p className="mt-1 text-xs text-muted-foreground">{t(lang, "Edita direcciones y sucursales con los selectores oficiales.", "Edit addresses and branches with the official selectors.")}</p></section>
+                <section className="rounded-lg border border-[#d9d0df] bg-[#fffdfa] p-3"><h3 className="font-semibold">{t(lang, "03 · Bodega", "03 · Storage")}</h3><p className="mt-1">{quote?.storageBranchName || quote?.storageOption || t(lang, "Sin bodega seleccionada", "No storage selected")}</p>{quote?.storageBranchAddress && <p className="mt-1 text-xs">{quote.storageBranchAddress}</p>}{quote?.storageExistingAreaM2 != null && <p className="mt-1 text-xs">{t(lang, "Existente", "Existing")}: {formatQuantity(quote.storageExistingAreaM2, lang)} m² × {formatQuantity(quote.storageExistingHeightM, lang)} m</p>}{(quote?.storageSizeLabel || quote?.storageSizeM2 != null) && <p className="mt-1 text-xs">{t(lang, "Solicitada", "Requested")}: {quote.storageSizeLabel || "—"} · {quote.storageSizeM2 == null ? "—" : `${formatQuantity(quote.storageSizeM2, lang)} m²`}</p>}<p className="mt-1 text-xs text-[#6d6075]">{t(lang, "Seleccionar sucursal no crea una reserva.", "Selecting a branch does not create a reservation.")}</p></section>
+                <section className="rounded-lg border border-[#d9d0df] bg-[#fffdfa] p-3"><h3 className="font-semibold">{t(lang, "04 · Inventario y adicionales", "04 · Inventory & add-ons")}</h3><p className="mt-1">{quote?.homeSize || "—"} · {quote?.inventoryItems?.reduce((n, item) => n + item.quantity, 0) || 0} {t(lang, "unidades", "units")} · {quote?.inventoryItems?.length || 0} {t(lang, "registros", "records")}</p><p className="mt-1">{quote?.quoteAddOns?.map(item => lang === "es" ? item.addOn?.nameEs : item.addOn?.nameEn).filter(Boolean).join(", ") || t(lang, "Sin adicionales", "No add-ons")}</p></section>
                 <section className="rounded-lg border p-3"><h3 className="font-semibold">{t(lang, "Fechas y disponibilidad", "Timing and availability")}</h3><p className="mt-1">{quote?.moveAvailabilityStart || "—"} — {quote?.moveAvailabilityEnd || "—"}</p><p className="mt-1">{t(lang, "Día preliminar", "Preliminary day")}: {quote?.moveDate?.slice(0, 10) || "—"}</p><p className="mt-1 text-xs text-muted-foreground">{t(lang, "El inicio final y su zona horaria se acuerdan en la preparación.", "Agree final start and timezone during preparation.")}</p></section>
                 <section className="rounded-lg border p-3"><h3 className="font-semibold">{t(lang, "Servicios, notas y requisitos", "Services, notes and requirements")}</h3><p className="mt-1">{quote?.quoteServices?.map(item => lang === "es" ? item.service?.nameEs : item.service?.nameEn).filter(Boolean).join(", ") || t(lang, "Sin servicios base", "No base services")}</p><p className="mt-1 whitespace-pre-wrap break-words">{quote?.clientNotes || t(lang, "Sin notas guardadas", "No saved notes")}</p></section>
               </div>
+              <section className="mt-3 rounded-lg border border-[#d9d0df] bg-[#f7f1f8] p-3" aria-label={t(lang, "Estimación actualizada", "Updated estimate")}>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{t(lang, "05 · Estimación actualizada", "05 · Updated estimate")}</p>
+                    <p className="mt-1 text-xl font-bold text-[#4e2069]">{money(quote?.estimatedCost, quote?.estimatedCurrency || "MXN")} {quote?.estimatedCostHigh ? `— ${money(quote.estimatedCostHigh, quote.estimatedCurrency || "MXN")}` : ""}</p>
+                    <p className="mt-1 text-xs text-[#6d6075]">{t(lang, "El rango guardado no sustituye la evidencia de cálculo que aparece en la revisión final.", "The saved range does not replace calculation evidence shown in final review.")}</p>
+                  </div>
+                  <p className="max-w-sm text-xs text-[#6d6075]">{t(lang, "La estimación original permanece como evidencia. Recalcular usa el alcance guardado vigente; no crea una oferta ni reserva recursos.", "The original estimate remains as evidence. Recalculation uses the saved current scope; it does not create an offer or reserve resources.")}</p>
+                </div>
+              </section>
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button onClick={() => setWorkspaceOpen(true)} disabled={!editable}><Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar solicitud y alcance", "Edit request and scope")}</Button>
                 <Button variant="outline" onClick={openInventory} disabled={!editable && !canReopenInventory}><Package className="mr-2 h-4 w-4" />{t(lang, "Revisar inventario", "Review inventory")}</Button>
-                <Button variant="outline" onClick={() => onNavigate?.("details")}>{t(lang, "Ver datos guardados", "View saved details")}</Button>
+                <Button variant="outline" onClick={recalculateAndSave} disabled={!editable || recalculateMutation.isPending || reviewMutation.isPending || workspaceConflict}>
+                  <RefreshCw className={`mr-2 h-4 w-4 ${recalculateMutation.isPending ? "animate-spin" : ""}`} />
+                  {recalculateMutation.isPending ? t(lang, "Recalculando…", "Recalculating…") : t(lang, "Guardar cambios y recalcular", "Save changes & recalculate")}
+                </Button>
               </div>
+              {(reviewMutation.isError || recalculateMutation.isError) && <p role="alert" className="mt-3 text-sm text-[#8e352c]">{((reviewMutation.error || recalculateMutation.error) as Error).message}</p>}
               {changedFields.length > 0 && <p role="status" className="mt-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-950">{t(lang, "Cambios sin guardar", "Unsaved changes")}: {changedFields.join(", ")}. {t(lang, "La preparación queda bloqueada hasta guardar o cancelar.", "Preparation is blocked until you save or cancel.")}</p>}
               <p className="mt-2 text-xs text-[#6d6075]">{t(lang, "Los cambios del intake se guardan juntos y pueden invalidar el cálculo. No se guarda nada hasta confirmar.", "Intake changes save together and may invalidate the calculation. Nothing is saved until you confirm.")}</p>
             </div>}
@@ -690,8 +725,16 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         </Card>
         {workspaceConflict && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Otra revisión cambió los datos. Tus cambios siguen aquí, pero no pueden sobrescribirla.", "Another revision changed the data. Your edits are retained but cannot overwrite it.")}<Button variant="outline" size="sm" className="ml-2" onClick={resetWorkspaceDraft}>{t(lang, "Descartar y cargar datos actuales", "Discard and load current data")}</Button></div>}
         <CommercialGuardControls key={`guard:${quoteId}`} quoteId={quoteId} lang={lang} />
-        {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <QuoteSourcingPanel key={`stage:${quoteId}:${editable}`} quoteId={quoteId} lang={lang} editable={editable} />}
-        {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <FinalQuoteReview key={`${quoteId}:${workspace.data?.editable}`} quoteId={quoteId} lang={lang} canPrepare={offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending} linkedService={!!service.data?.id} />}
+        {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <>
+          <section className="space-y-3" aria-label={t(lang, "Método de asignación", "Allocation method")}>
+            <div className="border-l-4 border-[#ff6c00] pl-4"><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{t(lang, "06 · Método de asignación", "06 · Allocation method")}</p><h2 className="mt-1 text-lg font-semibold text-[#24152e]">{t(lang, "Elige y verifica una ruta", "Choose and verify a route")}</h2></div>
+            <QuoteSourcingPanel key={`stage:${quoteId}:${editable}`} quoteId={quoteId} lang={lang} editable={editable && !workspaceConflict} />
+          </section>
+          <section className="space-y-3" aria-label={t(lang, "Lista pendiente y propuesta final", "Pending checklist and final proposal")}>
+            <div className="border-l-4 border-[#4e2069] pl-4"><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{t(lang, "Revisión final", "Final review")}</p><h2 className="mt-1 text-lg font-semibold text-[#24152e]">{t(lang, "Pendientes antes de preparar", "Outstanding before preparation")}</h2><p className="mt-1 text-xs text-[#6d6075]">{t(lang, "Solo las comprobaciones guardadas por sección cuentan como revisadas; abrir una sección no marca la lista.", "Only checks explicitly saved per section count as reviewed; opening a section does not check it.")}</p><p className="mt-1 text-xs font-semibold text-[#1e6b50]">{t(lang, "No hace falta recibir el pago para salir de En revisión.", "Payment is not required to leave Under review.")}</p></div>
+            <FinalQuoteReview key={`${quoteId}:${workspace.data?.editable}`} quoteId={quoteId} lang={lang} canPrepare={offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending && !contactEditsPending} linkedService={!!service.data?.id} />
+          </section>
+        </>}
         {commercialStage === "sent" && <SentQuoteFollowup key={quoteId} quoteId={quoteId} lang={lang} onOpenFinance={() => onNavigate?.("finance")} />}
         {["confirmed", "completed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
       </section>
@@ -807,9 +850,6 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
              ? t(lang, "La configuración comercial está incompleta. Se conservan los datos guardados; los compromisos existentes no se pudieron verificar y la edición permanece deshabilitada.", "Commercial setup is incomplete. Saved details are preserved; existing commitments could not be verified and editing remains disabled.")
              : workspace.data?.lockReason || t(lang, "Los datos están bloqueados por la etapa actual.", "Fields are locked at the current lifecycle stage.")}</div>}
            <fieldset disabled={!editable} className="grid gap-3 sm:grid-cols-2">
-             <div><Label htmlFor="review-contact-name">{t(lang, "Nombre del cliente", "Customer name")}</Label><Input id="review-contact-name" value={intake.contactName} onChange={e => setIntake(v => ({ ...v, contactName: e.target.value }))} /></div>
-            <div><Label>{t(lang, "Correo", "Email")}</Label><Input type="email" value={intake.contactEmail} onChange={e => setIntake(v => ({ ...v, contactEmail: e.target.value }))} /></div>
-            <div className="sm:col-span-2"><Label>{t(lang, "Teléfono", "Phone")}</Label><Input type="tel" value={intake.contactPhone} onChange={e => setIntake(v => ({ ...v, contactPhone: e.target.value }))} /></div>
              <div><Label>{t(lang, "Origen", "Origin")}</Label><AddressAutocomplete value={intake.fromAddress} allowBranchSelection
                selectedBranch={officialBranches.data?.branches?.find(branch => branch.id === intake.fromBranchId) || null}
                onChange={(value, placeId) => setIntake(v => ({ ...v, fromAddress: value, fromPlaceId: placeId || (value === v.fromAddress ? v.fromPlaceId : ""), fromBranchId: value === v.fromAddress ? v.fromBranchId : "", ...(value !== v.fromAddress ? emptyBranchDetails : {}) }))}
@@ -836,6 +876,12 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                  isSpanish={lang === "es"} primaryColor="#4e2069" />
              </div>
              <div><Label>{t(lang, "Almacenaje", "Storage")}</Label><Input value={intake.storageOption} onChange={e => setIntake(v => ({ ...v, storageOption: e.target.value }))} /></div>
+              <div className="sm:col-span-2 grid gap-3 rounded-lg border border-[#d9d0df] bg-white p-3 sm:grid-cols-2">
+                <p className="sm:col-span-2 text-xs font-bold text-[#514657]">{t(lang, "Bodega solicitada · no es una reserva", "Requested storage · not a reservation")}</p>
+                <div><Label>{t(lang, "Tamaño solicitado", "Requested size")}</Label><Input value={intake.storageSizeLabel} onChange={e => setIntake(v => ({ ...v, storageSizeLabel: e.target.value }))} placeholder={t(lang, "Ej. mediana", "e.g. medium")} /></div>
+                <div><Label>{t(lang, "Área solicitada (m²)", "Requested area (m²)")}</Label><Input inputMode="decimal" value={intake.storageSizeM2} onChange={e => setIntake(v => ({ ...v, storageSizeM2: e.target.value }))} placeholder="—" /></div>
+                <p className="sm:col-span-2 text-[11px] text-[#6d6075]">{t(lang, "Es una preferencia de tamaño; disponibilidad, contrato y reserva requieren confirmación independiente.", "This is a size preference; availability, contract and reservation require separate confirmation.")}</p>
+              </div>
              <div className="sm:col-span-2 grid gap-3 rounded-lg border border-[#d9d0df] bg-[#fbf9f6] p-3 sm:grid-cols-2">
                <p className="sm:col-span-2 text-xs font-bold text-[#514657]">{t(lang, "Bodega existente · medidas confirmadas", "Existing storage · confirmed measurements")}</p>
                {!intake.fromBranchId && <div className="sm:col-span-2"><Label>{t(lang, "Situación de almacenaje", "Storage situation")}</Label><PlatformSelect className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={intake.storageContractStatus} onChange={e => setIntake(v => ({ ...v, storageContractStatus: e.target.value, storageRentalIntent: e.target.value === "existing" ? "no_reservation" : "", ...(e.target.value !== "existing" ? { storageExistingAreaM2: "", storageExistingHeightM: "" } : {}) }))}>
@@ -962,14 +1008,16 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
          </DialogContent>
        </Dialog>
        <Dialog open={inventoryOpen} onOpenChange={setInventoryOpen}>
-         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
+         <DialogContent className="flex h-[90dvh] max-h-[90vh] flex-col overflow-hidden sm:max-w-4xl">
             <DialogHeader><DialogTitle>{t(lang, "Inventario completo", "Full inventory")}</DialogTitle><DialogDescription>{editable ? t(lang, "Agrega, renombra, recategoriza, ajusta cantidades o elimina artículos. Guarda para invalidar el estimado anterior; después debes recalcular antes de preparar otra oferta.", "Add, rename, recategorize, adjust quantities, or remove items. Saving invalidates the old estimate; recalculate before preparing another offer.") : workspace.data?.lockReason || t(lang, "La etapa actual o un servicio operativo bloquean los cambios.", "The current stage or an operational service locks changes.")}</DialogDescription></DialogHeader>
+           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
            {editable && !workspaceConflict && <ReviewInventoryConversation key={quoteId} quoteId={quoteId} version={draftReviewVersion.current}
              items={inventoryDraft} onChange={setInventoryDraft} onBusyChange={setInventoryChatBusy} />}
            <InventoryEditor key={quoteId} quoteId={quoteId} items={inventoryDraft.map((item: any) => ({ ...item, id: item.id || `${item.itemName}-${item.room || "room"}`, quoteId }))} isLocked={!editable || inventoryChatBusy || reviewMutation.isPending || workspaceConflict} draftMode onDraftItemsChange={setInventoryDraft} defaultCollapsed={false} />
            {workspaceConflict && <p role="alert">{t(lang, "La cotización cambió; descarta los cambios y vuelve a abrir.", "The quote changed; discard edits and reopen.")}</p>}
            {reviewMutation.isError && <p role="alert">{(reviewMutation.error as Error).message}</p>}
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => { setInventoryDraft((quote?.inventoryItems || []).map(item => ({ ...item }))); setInventoryOpen(false); }}>{t(lang, "Cancelar", "Cancel")}</Button>{editable && <Button onClick={() => reviewMutation.mutate()} disabled={reviewMutation.isPending || inventoryChatBusy || workspaceConflict}>{reviewMutation.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Guardar inventario", "Save inventory")}</Button>}</div>
+           </div>
+          <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t pt-3"><Button variant="outline" onClick={() => { setInventoryDraft((quote?.inventoryItems || []).map(item => ({ ...item }))); setInventoryOpen(false); }}>{t(lang, "Cancelar", "Cancel")}</Button>{editable && <Button onClick={() => reviewMutation.mutate()} disabled={reviewMutation.isPending || inventoryChatBusy || workspaceConflict}>{reviewMutation.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Guardar inventario", "Save inventory")}</Button>}</div>
          </DialogContent>
        </Dialog>
        <Dialog open={reopenInventoryOpen} onOpenChange={setReopenInventoryOpen}>

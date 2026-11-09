@@ -10,7 +10,7 @@ import pg from "pg";
 // or outbound service settings into tests or fixture setup.
 const env = Object.fromEntries(["PATH", "HOME", "TMPDIR", "LANG"].flatMap(key =>
   process.env[key] ? [[key, process.env[key]]] : []));
-Object.assign(env, { NODE_ENV: "test", MIGRATION_MODE: "true" });
+Object.assign(env, { NODE_ENV: "test", MIGRATION_MODE: "true", APP_URL: "https://application.example.test" });
 // Explicit, boolean-only browser test selectors; never inherit arbitrary
 // workspace environment or credentials to request a bounded regression run.
 for (const key of ["QUOTE_STARTED_MATRIX_ONLY", "QUOTE_INTAKE_MATRIX_ONLY", "QUOTE_COMMERCIAL_MATRIX_ONLY"]) {

@@ -190,6 +190,8 @@ import { quoteInventoryLoad } from "./services/inventoryLoad";
 import { db, getAccountDatabase, inDatabaseTransaction, inQuoteCommercialTransaction } from "./db";
 import { accountNameParts } from "@shared/accountNames";
 import { prospectAdminMetadata, prospectIntakeContext } from "./services/clientProspects";
+import { previewReviewContact, saveReviewContact } from "./services/reviewContacts";
+import { commercialCustomerContacts } from "./services/customerCommercialContact";
 import { validQuoteSubmission, quoteContactEmailSchema } from "@shared/quoteSubmission";
 import { guestQuoteSubmissions } from "@shared/schema";
 import { meteredQuoteBudget, boundedQuoteAi, sendQuoteBudgetError, reuseQuoteCalculation, inspectQuoteBudgetReadiness } from "./services/quoteAbuseBudgets";
@@ -471,7 +473,7 @@ export async function registerRoutes(
   app.use("/api/admin/db/tables/:tableName", (req, res, next) => {
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method) &&
         ["users", "platform_roles", "platform_role_modules", "admin_permissions", "user_roles", "platform_invitations",
-          "activity_logs", "auth_identities", "initial_admin_claims", "sessions"].includes(req.params.tableName)) {
+          "activity_logs", "auth_identities", "initial_admin_claims", "sessions", "customer_commercial_contacts"].includes(req.params.tableName)) {
       return res.status(409).json({ code: "ROLE_POLICY_REQUIRED",
         message: "Security identity, role policy and audit history cannot be changed through the database browser. Use reviewed account and role management." });
     }
@@ -4068,7 +4070,7 @@ export async function registerRoutes(
     const phone = normalizePhone(req.query.phone || query);
     if (query.length < 3 && !email && !phone) return res.status(400).json({ message: "Search query is required" });
     const normalizedQuery = query.toLocaleLowerCase();
-    const allUsers = await storage.getAllUsers();
+    const allUsers = await commercialCustomerContacts(await storage.getAllUsers());
     const matches = allUsers.filter((user) => {
       if (!eligibleAssistedCustomer(user)) return false;
       const emailMatch = !!email && normalizeEmail(user.email) === email;
@@ -5376,6 +5378,8 @@ export async function registerRoutes(
     storageExistingHeightM: z.string().max(50).refine(v => Number.isFinite(Number(v)) && Number(v) > 0, "Height must be positive").nullable().optional(),
     storageContractStatus: z.enum(storageContractStatuses).nullable().optional(),
     storageRentalIntent: z.enum(storageRentalIntents).nullable().optional(),
+    storageSizeLabel: z.string().trim().max(200).nullable().optional(),
+    storageSizeM2: z.string().max(50).refine(v => Number.isFinite(Number(v)) && Number(v) > 0, "Area must be positive").nullable().optional(),
     moveDate: z.coerce.date().nullable().optional(),
     moveAvailabilityStart: z.string().max(100).nullable().optional(),
     moveAvailabilityEnd: z.string().max(100).nullable().optional(),
@@ -5457,6 +5461,21 @@ export async function registerRoutes(
     } catch (error) { quoteFeatureReadFailure(res, error, "quote-review-workspace"); }
   });
 
+  for (const operation of ["preview", "save"] as const) {
+    app.post(`/api/admin/quotes/:quoteId/review-contact/${operation}`, ...reviewAdmin, async (req, res) => {
+      res.set("Cache-Control", "private, no-store");
+      try {
+        const action = operation === "preview" ? previewReviewContact : saveReviewContact;
+        res.json(await action(req.params.quoteId, req.body, getActiveUserId(req)!));
+      } catch (error: any) {
+        res.status(error instanceof z.ZodError ? 400 : error?.status || 503).json({
+          message: error instanceof z.ZodError ? "Valid name, email and phone required"
+            : error?.status ? error.message : "Customer contact propagation is unavailable; no changes were saved",
+        });
+      }
+    });
+  }
+
   app.get("/api/admin/quotes/:quoteId/addon-catalog", ...reviewAdmin, async (req, res) => {
     try {
       const quote = await storage.getQuote(req.params.quoteId);
@@ -5471,6 +5490,13 @@ export async function registerRoutes(
   app.patch("/api/admin/quotes/:quoteId/review-workspace", ...reviewAdmin, async (req, res) => {
     try {
       const body = reviewPatchSchema.parse(req.body);
+      if (["contactName", "contactEmail", "contactPhone"].some(key =>
+        Object.prototype.hasOwnProperty.call(body.intake || {}, key))) {
+        const current = await storage.getQuote(req.params.quoteId);
+        if (current && !current.isPartial && ["contactName", "contactEmail", "contactPhone"].some(key =>
+          (body.intake as any)?.[key] !== undefined && (body.intake as any)[key] !== (current as any)[key]))
+          return res.status(409).json({ message: "Preview and save linked-customer contact changes through the contact section first." });
+      }
       const actorId = getActiveUserId(req);
       const actor = actorId ? await storage.getUser(actorId) : null;
       const result = await inQuoteCommercialTransaction(async tx => {
@@ -5537,6 +5563,13 @@ export async function registerRoutes(
             throw Object.assign(new Error("Preliminary service date must be available within the requested window"), { status: 400 });
         }
         const metadata: Record<string, any> = {};
+        if (["storageSizeLabel", "storageSizeM2"].some(key => intake[key] !== undefined &&
+          intake[key] !== (quote as any)[key])) {
+          if (quote.storageReservationStatus === "confirmed" || quote.storageReservationRefHash)
+            throw Object.assign(new Error("Reconcile the storage reservation before changing its size"), { status: 409 });
+          Object.assign(patch, { storageSelectedUnitSnapshot: null, storageSelectedUnitCode: null,
+            storageAvailabilityStatus: null, storageAvailabilityCheckedAt: null, storageReservationStatus: "not_started" });
+        }
         const endpointIdentities = { ...quote.finalReview?.endpointIdentities,
           ...(routeChanged ? restoreQuoteEndpoints(patch as any).selection
             : { fromBranchId: oldFromBranch, toBranchId: oldToBranch }) };
@@ -5561,7 +5594,7 @@ export async function registerRoutes(
           && intake[`${side}PlaceId`] === undefined) endpointIdentities[`${side}PlaceId`] = null;
         let pricingImpact = false;
         const pricingIntake = ["fromAddress", "toAddress", "fromPlaceId", "toPlaceId", "storageExistingAreaM2", "storageExistingHeightM",
-          "storageContractStatus", "storageRentalIntent", "clientNotes", "moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates", "homeSize", "storageOption", "needsInsurance", "needsPacking", "needsUnpacking", "needsBox"];
+          "storageContractStatus", "storageRentalIntent", "storageSizeLabel", "storageSizeM2", "clientNotes", "moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates", "homeSize", "storageOption", "needsInsurance", "needsPacking", "needsUnpacking", "needsBox"];
         pricingImpact = routeChanged || changes.some(key => pricingIntake.includes(key.replace("intake.", "")));
         if (body.inventoryItems !== undefined) {
           const current = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
@@ -5634,7 +5667,8 @@ export async function registerRoutes(
         }
         if (!changes.length) return { quote, changes, pricingImpact };
         const reviewState = { ...(patch.finalReview as any || quote.finalReview),
-          fingerprintVersion: Math.max(2, quote.finalReview?.fingerprintVersion || 1), endpointIdentities };
+          fingerprintVersion: Math.max(changes.some(key => ["intake.storageSizeLabel", "intake.storageSizeM2"].includes(key)) ? 4 : 2,
+            quote.finalReview?.fingerprintVersion || 1), endpointIdentities };
         // A reviewed city belongs to the endpoint that was reviewed. Never
         // carry its authority across an address, branch or place-ID change.
         if (reviewState.preparationDraft) {

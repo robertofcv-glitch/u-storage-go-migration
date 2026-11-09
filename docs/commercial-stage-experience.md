@@ -7,6 +7,9 @@ Perdida branches before confirmation; Cancelada branches after confirmation.
 Cancellation sales amounts remain pending owner approval.
 
 Status: **implementation specification, not implemented behavior or activation approval**.
+The guided En revisión implementation and its live-contact/frozen-recipient
+boundaries are documented separately in [Guided review contract](guided-review-contract.md);
+that implementation does not activate later-stage features described here.
 Repository reconciliation: 2026-10-24. Scope: ES/EN staff screens, commands,
 evidence, integration gaps and acceptance/release gates. No application, canvas,
 role grant, database migration, provider call or customer communication is changed.

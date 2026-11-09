@@ -5,6 +5,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useCommercialActionSlot } from "@/components/quote/CommercialActionSlot";
+import { Eye, RefreshCw } from "lucide-react";
 
 export type PaymentReadiness = { state: string; ready: boolean; operationId?: string; safeError?: string };
 export type DeliveryReadiness = { email: { ready: boolean; reason: string }; whatsapp: { ready: boolean; reason: string } };
@@ -30,6 +31,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
   const [handoff, setHandoff] = useState<{ message: string; waUrl: string | null } | null>(null);
   const [notice, setNotice] = useState("");
   const [sendConfirmationOpen, setSendConfirmationOpen] = useState(false);
+  const [emailPreview, setEmailPreview] = useState<{ html: string; subject: string; recipient: string; version: number; language: "es"; paymentLinkPending: boolean } | null>(null);
   const sendLock = useRef(false);
   const sendTriggerRef = useRef<HTMLButtonElement>(null);
   const actionSlot = useCommercialActionSlot();
@@ -68,6 +70,10 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     onSuccess: setHandoff,
     onError: error => onError(safeActionError(error)),
   });
+  const previewEmail = useMutation({
+    mutationFn: () => call("email-preview"),
+    onSuccess: result => setEmailPreview(result),
+  });
   const unresolved = ["sending", "review"].includes(offer.deliveryState);
   const sendButton = <Button ref={sendTriggerRef} size="sm" className="w-full sm:w-auto"
     disabled={!canPrepare || locked || !ready?.ready || !delivery?.email.ready || action.isPending || unresolved || !!offer.acceptedAt}
@@ -79,6 +85,11 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       "1. Prepare revision → 2. Obtain approval and link → 3. Bind and preview PDF → 4. Choose channel and send"}</p>
     <p role="status" className="text-sm">{stateLabels[ready?.state || "existing"]?.[es ? 0 : 1] || ready?.state}
       {ready?.safeError ? ` · ${ready.safeError}` : ""}</p>
+    <Button size="sm" variant="outline" disabled={previewEmail.isPending} onClick={() => previewEmail.mutate()}>
+      {previewEmail.isPending ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />}
+      {es ? "Vista previa del correo exacto" : "Preview exact outgoing email"}
+    </Button>
+    {previewEmail.error && <p role="alert" className="text-sm text-[#8e352c]">{safeActionError(previewEmail.error)}</p>}
     {offer.paymentRequest?.method === "toku_pending" && !ready?.ready && <div className="flex flex-wrap gap-2">
       <Button variant="outline" size="sm" disabled={!canPrepare || locked || action.isPending || ready?.state !== "awaiting_request"}
         onClick={() => action.mutate("request")}>{es ? "Solicitar enlace de esta revisión" : "Request revision payment link"}</Button>
@@ -121,6 +132,29 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       {(action.error as Error & { supportReference?: string }).supportReference && <span className="block text-xs">{es ? "Referencia de soporte" : "Support reference"}: {(action.error as Error & { supportReference?: string }).supportReference}</span>}
     </p>}
     {offer.acceptedAt && <p className="text-xs">{es ? "Proveedor aceptó el correo. Entrega y lectura no confirmadas." : "Provider accepted the email. Delivery and reading are not confirmed."}</p>}
+    <Dialog open={!!emailPreview} onOpenChange={open => { if (!open) setEmailPreview(null); }}>
+      <DialogContent className="max-h-[92dvh] max-w-5xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{es ? "Vista previa exacta · correo en español" : "Exact preview · Spanish email"}</DialogTitle>
+          <DialogDescription>{es
+            ? "Contenido devuelto por el mismo renderizador de la revisión congelada. La vista previa no envía el correo."
+            : "Content returned by the renderer for this frozen revision. Previewing does not send the email."}</DialogDescription>
+        </DialogHeader>
+        {emailPreview && <div className="space-y-3">
+          <div className="grid gap-2 rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3 text-sm sm:grid-cols-3">
+            <p className="min-w-0 break-all"><strong>{es ? "Destinatario congelado" : "Frozen recipient"}:</strong> {emailPreview.recipient}</p>
+            <p className="min-w-0 break-words sm:col-span-2"><strong>{es ? "Asunto" : "Subject"}:</strong> {emailPreview.subject}</p>
+            <p><strong>{es ? "Revisión" : "Revision"}:</strong> v{emailPreview.version} · {emailPreview.language.toUpperCase()}</p>
+          </div>
+          {emailPreview.paymentLinkPending && <p role="status" className="rounded-lg border border-[#ead8bf] bg-[#fffaf1] p-3 text-sm text-[#745321]">{es
+            ? "El enlace de pago aún no está listo para esta revisión y se omite del correo. No es necesario un pago para salir de En revisión."
+            : "The payment link is not ready for this revision and is omitted from the email. Payment is not required to leave Under review."}</p>}
+          <iframe title={es ? "Vista previa del correo de cotización" : "Quote email preview"} srcDoc={emailPreview.html} sandbox="" referrerPolicy="no-referrer"
+            className="h-[58dvh] min-h-[360px] w-full rounded-lg border border-[#d9d0df] bg-white" />
+        </div>}
+        <DialogFooter><Button variant="outline" onClick={() => setEmailPreview(null)}>{es ? "Cerrar vista previa" : "Close preview"}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
     <Dialog open={sendConfirmationOpen} onOpenChange={open => { if (!action.isPending) setSendConfirmationOpen(open); }}>
       <DialogContent data-testid="offer-send-confirmation" onCloseAutoFocus={event => {
         event.preventDefault();

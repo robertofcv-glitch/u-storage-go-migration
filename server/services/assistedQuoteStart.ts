@@ -15,6 +15,7 @@ import { resolvePlatformContext } from "../platformAccessPolicy";
 import { PLATFORM_ADMIN_ROLE_VALUES, hasPlatformPermission } from "@shared/platformAdmin";
 import { quoteAuditContext } from "../quoteAuditContext";
 import { assistedWriteFailureStage, assistedWriteStage } from "./assistedWriteDiagnostics";
+import { commercialCustomerContact, commercialCustomerContacts } from "./customerCommercialContact";
 
 export const eligibleAssistedCustomer = (user: User) => user.userType === "client" && user.isActive === true;
 export const assistedCustomerDto = (user: User) => ({
@@ -81,7 +82,8 @@ export function assistedStartFailure(res: Response, error: unknown, stage = "ass
 }
 
 export async function startAssistedQuote(actorId: string, body: z.infer<typeof assistedQuoteDraftSchema>, selectedRole?: string | null) {
-  const selected = body.customerId ? await storage.getUser(body.customerId) : undefined;
+  const account = body.customerId ? await storage.getUser(body.customerId) : undefined;
+  const selected = account ? await commercialCustomerContact(account) : undefined;
   if (body.customerId && (!selected || !eligibleAssistedCustomer(selected)))
     throw new AssistedStartError("ASSISTED_CUSTOMER_UNAVAILABLE", 404);
   const name = (body.customerName || body.contactName || selected?.fullName || "").trim();
@@ -121,7 +123,7 @@ export async function startAssistedQuote(actorId: string, body: z.infer<typeof a
         throw new AssistedStartError("ASSISTED_START_ALREADY_SAVED", 409, { quoteId: quote.id });
       return { quote, duplicateMatches: [], recovered: true };
     }
-    const clients = (await storage.getAllUsers()).filter(eligibleAssistedCustomer);
+    const clients = await commercialCustomerContacts((await storage.getAllUsers()).filter(eligibleAssistedCustomer));
     const exact = clients.filter(user => {
       const match = duplicateMatch({ email, phone }, user);
       return match.email || match.phone;

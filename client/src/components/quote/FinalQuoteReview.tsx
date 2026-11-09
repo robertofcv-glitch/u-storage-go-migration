@@ -34,9 +34,19 @@ type ReviewPayload = {
   delivery?: DeliveryReadiness;
   quoteReviewVersion: number; details: ReviewDetails; contactOutcome: string;
   checklist: Checklist; missing: string[]; calculated: boolean; offers: FinalOffer[];
+  checkEvidence?: Partial<Record<keyof Checklist, {
+    actorId?: string | null; actorName?: string | null; checkedAt?: string | null;
+    reviewedAt?: string | null; reviewVersion?: number | null;
+    [key: string]: unknown;
+  }>>;
   preparationDraft?: Record<string, string | boolean | null> | null;
   calculationState?: "fresh" | "stale" | "unknown";
-  lastCalculation?: { at?: string; result?: { low: number; high: number; currency: string } } | null;
+  lastCalculation?: {
+    at?: string;
+    summary?: Record<string, unknown> | null;
+    inputs?: Record<string, unknown> | null;
+    result?: { low: number; high: number; currency: string; summary?: Record<string, unknown> | null; [key: string]: unknown };
+  } | null;
   calculationHistory?: Array<{ id: string; createdAt: string; actorId: string | null; metadata: any }>;
   agreedPrice?: { amount: string | null; currency: string | null };
   estimateHistory?: {
@@ -316,6 +326,13 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   });
 
   const data = review.data;
+  const calculationResult = data?.lastCalculation?.result as (Record<string, unknown> | undefined);
+  const calculationSummary = data?.lastCalculation?.summary || calculationResult?.summary as Record<string, unknown> | undefined
+    || data?.lastCalculation?.inputs || calculationResult || {};
+  const calculationMetric = (...keys: string[]) => {
+    const value = keys.map(key => calculationSummary[key]).find(candidate => candidate !== undefined && candidate !== null && candidate !== "");
+    return value === undefined ? tx(lang, "Desconocido", "Unknown") : String(value);
+  };
   const offers = data?.offers || [];
   const ancillaryItems = data?.ancillary?.selected || [];
   const hasAncillaryItems = ancillaryItems.length > 0;
@@ -394,6 +411,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       <Button variant="outline" onClick={() => review.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{tx(lang, "Verificar de nuevo", "Check again")}</Button>
     </CardContent>
   </Card>;
+  if (!data) return <Card className="border-[#e6b4ac] bg-[#fff8f6]"><CardContent className="flex items-center justify-between gap-3 p-5"><p role="alert" className="text-sm text-[#8e352c]">{tx(lang, "La revisión final no devolvió datos verificables.", "Final review returned no verifiable data.")}</p><Button variant="outline" onClick={() => review.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{tx(lang, "Reintentar", "Retry")}</Button></CardContent></Card>;
 
   return <Card className="min-w-0 max-w-full overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm [&_label]:min-w-0">
     <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
@@ -437,6 +455,31 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         </ul>}
         {sourcingRequired && !sourcingAccepted && <p role="status" className="mt-3 text-xs font-medium text-amber-900">{tx(lang, "Para preparar una oferta, sourcing debe tener una selección vigente aceptada.", "A current accepted sourcing selection is required before preparing an offer.")}</p>}
       </section>
+      <section id="guided-review-checks" className="scroll-mt-32 rounded-xl border border-[#d9d0df] bg-[#fffdfa] p-3" aria-label={tx(lang, "Resumen de comprobaciones guardadas", "Saved checks summary")} data-testid="review-checklist-sticky">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{tx(lang, "Comprobaciones guardadas", "Saved checks")}</p>
+            <p className="text-sm font-semibold text-[#24152e]">{groups.filter(group => data?.checklist?.[group.key]).length}/{groups.length} · {data?.missing?.length ? tx(lang, `${data.missing.length} pendientes`, `${data.missing.length} pending`) : allValidated ? tx(lang, "Todo revisado", "All reviewed") : tx(lang, "Revisión pendiente", "Review pending")}</p>
+          </div>
+          <span className="text-[10px] text-[#6d6075]">{tx(lang, "Evidencia del servidor", "Server evidence")}</span>
+        </div>
+        <ul className="mt-2 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+          {groups.map(group => {
+            const checked = !!data?.checklist?.[group.key];
+            const evidence = data?.checkEvidence?.[group.key];
+            const checkedAt = evidence?.checkedAt || evidence?.reviewedAt || evidence?.at || evidence?.timestamp;
+            const time = typeof checkedAt === "string" && Number.isFinite(Date.parse(checkedAt))
+              ? new Date(checkedAt).toLocaleString(lang === "es" ? "es-MX" : "en-US", { dateStyle: "short", timeStyle: "short" })
+              : tx(lang, "Hora no disponible", "Time unavailable");
+            const actor = evidence?.actorName || evidence?.actorId || evidence?.checkedBy || evidence?.actor;
+            return <li key={group.key} className={`min-w-0 rounded-md border px-2 py-1.5 text-xs ${checked ? "border-[#c8dfd1] bg-[#f3f8f4]" : "border-[#ead8bf] bg-[#fffaf1]"}`}>
+              <p className="font-semibold text-[#24152e]">{checked ? <Check className="mr-1 inline h-3.5 w-3.5" /> : <span className="mr-1">—</span>}{tx(lang, group.es, group.en)}</p>
+              <p className="mt-0.5 break-words text-[#6d6075]">{checked
+                ? `${typeof actor === "string" ? actor : tx(lang, "Actor no disponible", "Actor unavailable")} · ${time}`
+                : tx(lang, "Pendiente de marcar y guardar", "Not checked and saved")}</p>
+            </li>;
+          })}
+        </ul>
+      </section>
       <section className="space-y-3 rounded-xl border p-4" aria-label={tx(lang, "Horario local de la ciudad", "City-local scheduling")}>
         <p className="text-sm">{tx(lang, "Recolección: hora local del origen. Entrega: hora local del destino; no hay una cita de entrega acordada en este formulario.", "Pickup uses the origin's local time. Delivery uses the destination's local time; this form does not agree a delivery appointment.")}</p>
         {cityQuery.isError && <p role="alert">{tx(lang, "No se pudo cargar la configuración de ciudades.", "City settings could not be loaded.")}<Button variant="outline" onClick={() => cityQuery.refetch()}>{tx(lang, "Reintentar", "Retry")}</Button></p>}
@@ -455,18 +498,31 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
             { label: tx(lang, "Vigencia: hora repetida", "Deadline: repeated hour"), value: deadlineDisambiguation, change: setDeadlineDisambiguation }]).map(field => <label key={field.label} className="text-sm">{field.label}<PlatformSelect className="mt-1 block w-full rounded border p-2" value={field.value} disabled={!canPrepare || versionConflict} onChange={event => field.change(event.target.value)}><option value="">{tx(lang, "Sin selección (se solicita si es necesario)", "No selection (required only for repeated hours)")}</option><option value="earlier">{tx(lang, "Primera ocurrencia", "Earlier occurrence")}</option><option value="later">{tx(lang, "Segunda ocurrencia", "Later occurrence")}</option></PlatformSelect></label>)}
         </div>
       </section>
-      {!!data?.estimateHistory && <section className="grid gap-2 rounded-xl border border-[#d9d0df] bg-white p-4 sm:grid-cols-3" aria-label={tx(lang, "Historial de estimación", "Estimate history")}>
+      <section className="grid gap-2 rounded-xl border border-[#d9d0df] bg-white p-4 sm:grid-cols-3" aria-label={tx(lang, "Historial de estimación", "Estimate history")}>
         <p className="sm:col-span-3 text-sm" role="status">{tx(lang, "Rango preliminar", "Preliminary range")}: {data.calculationState === "fresh"
           ? tx(lang, "Calculado con el inventario vigente", "Calculated using current inventory")
           : data.calculationState === "stale" ? tx(lang, "Desactualizado; revisa los cambios y recalcula", "Stale; review changes and recalculate")
           : tx(lang, "Sin evidencia verificable de cálculo", "Calculation evidence unknown")}.
-          {" "}{tx(lang, "No reemplaza el precio final acordado.", "Does not replace the final agreed price.")}</p>
+          {" "}{tx(lang, "No reemplaza el precio final acordado. Un cálculo guardado no prueba envío ni lectura del cliente.", "Does not replace the final agreed price. A saved calculation is not proof of customer delivery or reading.")}</p>
         {[
-          [tx(lang, "Estimación original", "Original estimate"), data.estimateHistory.original],
-          [tx(lang, "Estimación anterior", "Previous estimate"), data.estimateHistory.previous],
-          [tx(lang, "Estimación actual", "Current estimate"), data.estimateHistory.current],
-        ].map(([label, estimate]: any) => <div key={label}><p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{label}</p><p className="mt-1 font-semibold tabular-nums">{estimate?.low != null && estimate?.high != null ? `${money(estimate.low, estimate.currency)} – ${money(estimate.high, estimate.currency)}` : tx(lang, "Sin evidencia", "Unknown")}</p></div>)}
-        {data.lastCalculation?.result && <p className="sm:col-span-3 text-sm">{tx(lang, "Último rango calculado", "Last calculated range")}: {money(String(data.lastCalculation.result.low), data.lastCalculation.result.currency)} – {money(String(data.lastCalculation.result.high), data.lastCalculation.result.currency)} · {data.lastCalculation.at ? new Date(data.lastCalculation.at).toLocaleString(lang) : "—"}</p>}
+          [tx(lang, "Estimación original", "Original estimate"), data.estimateHistory?.original],
+          [tx(lang, "Estimación anterior", "Previous estimate"), data.estimateHistory?.previous],
+          [tx(lang, "Estimación actual", "Current estimate"), data.estimateHistory?.current],
+        ].map(([label, estimate]: any) => <div key={label}><p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{label}</p><p className="mt-1 font-semibold tabular-nums">{estimate?.low != null && estimate?.high != null ? `${money(estimate.low, estimate.currency)} – ${money(estimate.high, estimate.currency)}` : tx(lang, "Desconocido · sin evidencia", "Unknown · no evidence")}</p></div>)}
+        <div className="sm:col-span-3 rounded-lg bg-[#fbf9fb] p-3">
+          <p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Métricas del último cálculo", "Last calculation metrics")}</p>
+          {data.lastCalculation?.result && <p className="mt-1 text-sm font-semibold">{tx(lang, "Rango", "Range")}: {money(String(data.lastCalculation.result.low), data.lastCalculation.result.currency)} – {money(String(data.lastCalculation.result.high), data.lastCalculation.result.currency)} · {data.lastCalculation.at ? new Date(data.lastCalculation.at).toLocaleString(lang) : tx(lang, "hora desconocida", "time unknown")}</p>}
+          <dl className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {[
+              [tx(lang, "Camiones", "Trucks"), calculationMetric("truckCount", "trucks", "vehicleCount")],
+              [tx(lang, "Cargadores", "Loaders"), calculationMetric("loaderCount", "loaders", "crewCount", "includedMovers")],
+              [tx(lang, "Horas", "Hours"), calculationMetric("estimatedHours", "hours", "totalHours")],
+              [tx(lang, "Artículos", "Items"), calculationMetric("itemCount", "totalItems", "totalUnits")],
+              [tx(lang, "Volumen", "Volume"), calculationMetric("volumeM3", "totalVolumeM3", "volume")],
+              [tx(lang, "Peso", "Weight"), calculationMetric("weightKg", "totalWeightKg", "weight")],
+            ].map(([label, value]) => <div key={label}><dt className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{label}</dt><dd className="mt-0.5 text-sm font-semibold">{value}</dd></div>)}
+          </dl>
+        </div>
         <p className="sm:col-span-3 text-sm font-semibold">{tx(lang, "Precio de oferta enviada", "Exact sent-offer price")}: {data.agreedPrice?.amount != null && data.agreedPrice.currency
           ? money(data.agreedPrice.amount, data.agreedPrice.currency) : tx(lang, "No registrado", "Not recorded")}.{" "}
           <span className="font-normal">{tx(lang, "Recalcular no cambia este precio ni una oferta enviada.", "Recalculation changes neither this price nor a sent offer.")}</span></p>
@@ -474,11 +530,11 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
           <p>{new Date(entry.createdAt).toLocaleString(lang)} · {tx(lang, "Actor", "Actor")}: {entry.actorId || tx(lang, "Desconocido", "Unknown")} · {entry.metadata?.outcome || tx(lang, "Histórico sin evidencia completa", "Historical evidence incomplete")}</p>
           <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(entry.metadata, null, 2)}</pre>
         </li>)}</ul></details>}
-        {!!data.estimateHistory.staleChanges.length && <p className="sm:col-span-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{tx(lang, "Cambios que requieren recalcular", "Changes requiring recalculation")}: {[...new Set(data.estimateHistory.staleChanges.map(field =>
+        {!!data.estimateHistory?.staleChanges.length && <p className="sm:col-span-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{tx(lang, "Cambios que requieren recalcular", "Changes requiring recalculation")}: {[...new Set(data.estimateHistory.staleChanges.map(field =>
           field.startsWith("inventory.") ? tx(lang, "Inventario", "Inventory") :
           field.startsWith("services") || field.startsWith("addOns") ? tx(lang, "Servicios y complementos", "Services and add-ons") :
           field.startsWith("intake.") ? tx(lang, "Datos de la solicitud y ruta", "Request details and route") : field))].join(", ")}</p>}
-      </section>}
+      </section>
       {actionError && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{actionError}<button className="ml-2 underline" onClick={() => setActionError("")}>{tx(lang, "Cerrar", "Dismiss")}</button></div>}
       {versionConflict && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
         <span>{tx(lang, "La revisión cambió en el servidor. Tus cambios locales se conservaron; recarga explícitamente para descartar y continuar con la versión vigente.", "The server review changed. Local edits are preserved; explicitly reload to discard them and continue with the current version.")}</span>

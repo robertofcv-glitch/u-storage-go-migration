@@ -1,6 +1,6 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { users, userRoles, authIdentities, adminPermissions, moverProfiles, companyMemberships,
-  partnerCompanyMemberships, clientProspects, quoteProspects, quoteClientIntakes, guestQuoteSubmissions, type Quote } from "@shared/schema";
+  partnerCompanyMemberships, clientProspects, quoteProspects, quoteClientIntakes, guestQuoteSubmissions, customerCommercialContacts, type Quote } from "@shared/schema";
 import { quoteContactEmailSchema } from "@shared/quoteSubmission";
 import type { db } from "../db";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -173,12 +173,19 @@ export async function prospectAdminMetadata(database: typeof db) {
   const conflicted = new Set([...groups.values()].filter(ids => ids.length > 1).flat());
   const verified = new Set(identities.map(row => row.userId));
   const profilesById = new Map(profiles.map(row => [row.userId, row]));
+  const contactReady = await database.execute(sql`SELECT to_regclass('public.customer_commercial_contacts') IS NOT NULL AS ready`);
+  const commercial = new Map((contactReady.rows[0]?.ready ? await database.select().from(customerCommercialContacts) : [])
+    .map(row => [row.userId, row]));
   return (userId: string) => {
     const profile = profilesById.get(userId);
     return { clientAccessState: verified.has(userId) ? "verified" : profile?.state === "unclaimed" ? "unclaimed" : "review",
       accountEmailConflict: conflicted.has(userId),
       accountEmailUnsupported: unsupported.has(userId),
       identityMetadataAvailable: Boolean(installed.rows[0]?.ready),
+      commercialContact: commercial.get(userId) ? {
+        name: commercial.get(userId)!.contactName, email: commercial.get(userId)!.contactEmail,
+        phone: commercial.get(userId)!.contactPhone,
+      } : null,
       intakeEmail: profile?.email, intakePhone: profile?.phone };
   };
 }

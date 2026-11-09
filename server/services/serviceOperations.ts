@@ -365,7 +365,10 @@ export async function recalculateReviewedQuoteEstimate(input: {
       inventoryFingerprint: reviewContext.fingerprints.inventory,
       actorId: input.actorId, at: now.toISOString(),
       previous: quote.estimatedCost != null ? estimateRange(quote) : history.previous,
-      result, inputs: { inventory: items, totalWeightKg: totalWeight, selectedTruck, truckCount,
+      result, summary: { truckCount, loaders: selectedTruck!.includedMovers * truckCount,
+        hours: selectedTruck!.baseServiceHours, itemCount: inventoryLoad.totalUnits,
+        volumeM3: inventoryLoad.volumeM3, weightKg: inventoryLoad.weightKg },
+      inputs: { inventory: items, totalWeightKg: totalWeight, selectedTruck, truckCount,
         categoryWeights: Object.fromEntries(categoryWeights) },
       pricingProvenance: { resolved: pricing, originCity, cityTruckRates: cityRates,
         fingerprint: createHash("sha256").update(JSON.stringify(pricing)).digest("hex"),
@@ -413,8 +416,8 @@ export async function recalculateReviewedQuoteEstimate(input: {
       estimate: { low: lowEstimate, high: highEstimate, currency: pricing.currency || "MXN" },
     };
   }).catch(async error => {
-    // Failure evidence is separate from the rolled-back calculation. Never
-    // change the range, its currentness or review checks when recording it.
+    // Keep the displayed historical range, but a failed requested refresh
+    // cannot leave the prior calculation approved for a new preparation/send.
     try {
       const recovered = await inQuoteCommercialTransaction(async tx => {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
@@ -427,6 +430,16 @@ export async function recalculateReviewedQuoteEstimate(input: {
           quote.quoteReviewVersion === input.expectedReviewVersion + 1 &&
           saved.outcome === "succeeded" && !saved.invalidatedAt)
           return { quote, estimate: saved.result as { low: number; high: number; currency: string }, replayed: true };
+        if (saved?.outcome === "succeeded" && !saved.invalidatedAt &&
+          quote.quoteReviewVersion === input.expectedReviewVersion && quote.commercialStage === "under_review") {
+          await setAuditActor(tx, input.actorId, "requested_refresh_failed");
+          const checks = { ...quote.finalReview?.checks };
+          delete checks.pricing;
+          await tx.update(quotes).set({ quoteReviewVersion: quote.quoteReviewVersion + 1, updatedAt: new Date(),
+            finalReview: { ...quote.finalReview, checks, calculation: { ...saved,
+              invalidatedAt: new Date().toISOString(), invalidationReason: "requested_refresh_failed" } },
+          }).where(eq(quotes.id, quote.id));
+        }
         await tx.insert(quoteActivityLog).values({
           quoteId: quote.id, actionType: "quote.estimate_recalculation_failed", actorType: "admin",
           actorId: input.actorId, actorName: input.actorName || null,

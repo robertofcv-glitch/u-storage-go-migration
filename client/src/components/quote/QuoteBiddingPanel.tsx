@@ -52,6 +52,20 @@ export function QuoteBiddingPanel({ quoteId, lang, editable, historyOnly = false
     onError: (e: Error & { status?: number }) => { if (e.status && e.status < 500) { setPending(null); refresh(); } },
   });
   const data = summary.data, current = data?.rounds?.find((r: any) => r.current);
+  const rounds = data?.rounds || [];
+  const phaseStatus = current?.status;
+  const hasRounds = rounds.length > 0;
+  const selected = phaseStatus === "selected";
+  const fallback = rounds.some((round: any) => round.status === "switched_direct");
+  const closed = phaseStatus === "closed";
+  const steps = [
+    { label: t("Preparar licitación", "Prepare bidding"), state: hasRounds ? "done" : "current" },
+    { label: t("Recibiendo propuestas", "Receiving bids"), state: phaseStatus === "open" ? "current" : hasRounds ? "done" : "pending" },
+    { label: t("Comparar propuestas", "Compare bids"), state: closed ? "current" : selected || fallback ? "done" : "pending" },
+    { label: t("Seleccionar Mover y confirmar condiciones", "Select mover & confirm terms"), state: selected ? "current" : "pending" },
+    { label: t("Definir propuesta al cliente", "Define customer proposal"), state: selected ? "next" : "pending" },
+    { label: t("Preparar y confirmar envío", "Prepare and confirm delivery"), state: selected ? "next" : "pending" },
+  ];
   const fields = () => ({ key: crypto.randomUUID(), expectedVersion: data.version, expectedReviewVersion: data.reviewVersion,
     expectedCommercialVersion: data.commercialVersion });
   const submit = (path: string, body: any) => {
@@ -77,6 +91,12 @@ export function QuoteBiddingPanel({ quoteId, lang, editable, historyOnly = false
       <Button variant="outline" onClick={() => setExpanded(!expanded)}>{expanded ? t("Ocultar", "Hide") : historyOnly ? t("Revisar historial", "Review history") : t("Elegir / revisar licitación", "Choose / review bidding")}</Button></div>
     {summary.isError && <p role="alert">{summary.error.message}</p>}
     {expanded && <>
+      <ol className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3" aria-label={t("Seis subpasos de licitación", "Six bidding substeps")}>
+        {steps.map((step, index) => <li key={step.label} className={`flex min-w-0 items-start gap-2 rounded-lg border p-2.5 text-xs ${step.state === "done" ? "border-[#c8dfd1] bg-[#f3f8f4] text-[#355b43]" : step.state === "current" ? "border-[#ff6c00]/40 bg-[#fff7ef] text-[#74411e]" : "border-[#e4dce5] bg-[#fbf9fb] text-[#6d6075]"}`}>
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white font-mono font-bold">{String(index + 1).padStart(2, "0")}</span>
+          <span><strong className="block font-semibold">{step.label}</strong><span>{step.state === "done" ? t("Registrado", "Recorded") : step.state === "current" ? t("Estado vigente de ronda", "Current round state") : step.state === "next" ? t("Continúa en revisión final", "Continues in final review") : t("Pendiente", "Pending")}</span></span>
+        </li>)}
+      </ol>
       {!data?.enabled && <p role="status">{t("Nuevas licitaciones deshabilitadas para el lanzamiento directo. El historial sigue disponible.", "New bidding is disabled for direct-first launch. History remains available.")}</p>}
       {data && !current && editable && data.enabled && <div className="space-y-3">
         {preview.isLoading && <p>{t("Cargando revisión…", "Loading review…")}</p>}
@@ -116,8 +136,12 @@ export function QuoteBiddingPanel({ quoteId, lang, editable, historyOnly = false
           onClick={() => submit("close", { ...fields(), roundId: r.id })}>{t("Cerrar al vencer el plazo", "Close after deadline")}</Button>}
         {r.bids.length === 0 && r.status !== "open" && <p>{t("No llegaron propuestas. Elige asignación directa o registra otra decisión.", "No bids received. Choose direct allocation or record another decision.")}</p>}
         {r.bids.map((b: any) => <div key={b.id} className="space-y-2 border-t pt-3">
-          <p className="font-semibold">{r.invitations.find((i: any) => i.invitation.moverProfileId === b.moverProfileId)?.companyName} · {formatQuantity(b.amount, lang)} {b.currency}</p>
+          <p className="font-semibold">{r.invitations.find((i: any) => i.invitation.moverProfileId === b.moverProfileId)?.companyName} · {t("Costo del Mover, no precio al cliente", "Mover cost, not customer selling price")}: {formatQuantity(b.amount, lang)} {b.currency}</p>
           <p className="text-sm">{b.bidTerms?.amountBasis} · {b.bidTerms?.terms}</p>
+          <p className="text-sm">{t("Horario propuesto", "Proposed schedule")}: {b.availabilityStart ? new Date(b.availabilityStart).toLocaleString(lang, { timeZone: b.bidTerms?.timezone || r.timezone }) : "—"} — {b.availabilityEnd ? new Date(b.availabilityEnd).toLocaleString(lang, { timeZone: b.bidTerms?.timezone || r.timezone }) : "—"} · {b.bidTerms?.timezone || r.timezone}</p>
+          <p className="text-sm">{t("Cargadores / vehículos / horas", "Loaders / vehicles / hours")}: {b.crewSize ?? "—"} / {b.vehiclesNeeded ?? "—"} / {b.estimatedHours ?? "—"}</p>
+          <p className="text-sm">{t("Vehículos y equipo", "Vehicles and equipment")}: {b.bidTerms?.vehicleInformation || t("No informado", "Not provided")}</p>
+          <p className="text-sm">{t("Excepciones", "Exceptions")}: {b.bidTerms?.exceptions || t("No informadas; verifica con el Mover", "Not provided; verify with the Mover")}</p>
           <p className="text-sm">{t("Estado", "Status")}: {sourcingLabel(b.status, lang)} · {t("Válida hasta", "Valid until")}: {b.validUntil && new Date(b.validUntil).toLocaleString(lang, { timeZone: b.bidTerms?.timezone || r.timezone })}</p>
           {r.current && r.status === "closed" && b.status === "submitted" && editable && !r.issue &&
             <WinnerForm bid={b} round={r} lang={lang} disabled={!!pending} onSelect={body => submit("select", { ...fields(), ...body })} />}

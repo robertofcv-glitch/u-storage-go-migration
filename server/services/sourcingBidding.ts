@@ -43,6 +43,11 @@ export const bidResponseInput = z.object({
   timezone: z.string().min(1).optional(), validUntil: z.coerce.date().optional(),
   validityEvidence: z.string().trim().min(1).max(2000).optional(),
   requiredServicesAccepted: z.literal(true).optional(),
+  crewSize: z.number().int().min(1).max(200).optional(),
+  vehiclesNeeded: z.number().int().min(1).max(100).optional(),
+  estimatedHours: z.number().positive().max(1000).optional(),
+  vehicleInformation: z.string().trim().max(4000).optional(),
+  exceptions: z.string().trim().max(4000).optional(),
 }).strict();
 export const bidSelectionInput = directSelectionInput.omit({ moverProfileId: true }).extend({
   roundId: z.string().min(1), bidId: z.string().min(1), expectedBidVersion: z.number().int().positive(),
@@ -231,8 +236,14 @@ export async function respondBid(quoteId: string, input: unknown, actorId: strin
       const problem = serviceDayProblem(q, b.startsAt!, b.timezone!);
       if (problem) fail(problem);
       const values = { amount: b.amount!, currency: b.currency!, status: "submitted", submittedAt: new Date(),
+        crewSize: b.crewSize ?? null, vehiclesNeeded: b.vehiclesNeeded ?? null, estimatedHours: b.estimatedHours ?? null,
         availabilityStart: b.startsAt!, availabilityEnd: b.endsAt!, validUntil: b.validUntil!,
         bidTerms: { version: b.expectedBidVersion + 1, terms: b.terms, amountBasis: b.amountBasis, timezone: b.timezone,
+          ...(b.crewSize !== undefined ? { crewSize: b.crewSize } : {}),
+          ...(b.vehiclesNeeded !== undefined ? { vehiclesNeeded: b.vehiclesNeeded } : {}),
+          ...(b.estimatedHours !== undefined ? { estimatedHours: b.estimatedHours } : {}),
+          ...(b.vehicleInformation !== undefined ? { vehicleInformation: b.vehicleInformation } : {}),
+          ...(b.exceptions !== undefined ? { exceptions: b.exceptions } : {}),
           validityEvidence: b.validityEvidence, requiredServicesAccepted: true, jobHash: r.jobHash, actorId, membershipId } };
       [result] = old
         ? await tx.update(quoteBids).set(values).where(eq(quoteBids.id, old.id)).returning()
@@ -351,7 +362,9 @@ export async function partnerBidInvitations(companyId: string) {
       bid: bid ? { id: bid.id, amount: bid.amount, currency: bid.currency, status: bid.status,
         startsAt: bid.availabilityStart, endsAt: bid.availabilityEnd, validUntil: bid.validUntil,
         terms: bid.bidTerms?.terms, amountBasis: bid.bidTerms?.amountBasis, timezone: bid.bidTerms?.timezone,
-        version: bid.bidTerms?.version, validityEvidence: bid.bidTerms?.validityEvidence } : null });
+         version: bid.bidTerms?.version, validityEvidence: bid.bidTerms?.validityEvidence,
+         crewSize: bid.crewSize, vehiclesNeeded: bid.vehiclesNeeded, estimatedHours: bid.estimatedHours,
+         vehicleInformation: bid.bidTerms?.vehicleInformation, exceptions: bid.bidTerms?.exceptions } : null });
   }
   return { invitations: rows };
 }

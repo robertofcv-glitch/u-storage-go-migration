@@ -49,9 +49,27 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     estimatedCost: "1000", estimatedCostHigh: "2000", estimatedCurrency: "MXN", quoteServices: [], quoteAddOns: [],
     inventoryItems: [{ id: `${id}-chair`, itemName: id === "review-one" ? "Chair" : "Other quote chair", quantity: 2, room: "living", category: "chairs", notes: "Keep customer notes" }],
   }]));
+  const contactSaves: any[] = [];
+  let contactConflict = true;
   await context.route("**/api/**", async route => {
     const p = new URL(route.request().url()).pathname;
     const id = p.split("/")[4], q = quotes[id];
+    if (p.endsWith("/review-contact/preview")) {
+      const after = route.request().postDataJSON();
+      return route.fulfill({ json: { token: "synthetic-reviewed-token", customer: { id: "customer", name: "Synthetic" },
+        before: { contactName: q.contactName, contactEmail: q.contactEmail, contactPhone: q.contactPhone }, after,
+        affected: [{ id: "review-one", quoteNumber: "Q-ONE", stage: "under_review" }, { id: "review-two", quoteNumber: "Q-TWO", stage: "under_review" }],
+        protected: [{ id: "closed", quoteNumber: "Q-CLOSED", stage: "completed", reason: "Closed lifecycle record" }] } });
+    }
+    if (p.endsWith("/review-contact/save")) {
+      const body = route.request().postDataJSON(); contactSaves.push(body);
+      if (contactConflict) { contactConflict = false; return route.fulfill({ status: 409, json: { message: "Contact changed; preview again" } }); }
+      for (const quote of Object.values(quotes)) {
+        Object.assign(quote, { contactName: body.contactName, contactEmail: body.contactEmail, contactPhone: body.contactPhone });
+        quote.quoteReviewVersion++; quote.updatedAt = new Date().toISOString();
+      }
+      return route.fulfill({ json: { saved: true } });
+    }
     if (p === "/api/clara/config") return route.fulfill({ json: { availability: "ready", name: "Clara", greeting: "Hello", greetingEs: "Hola" } });
     if (p.endsWith("/review-inventory/chat")) {
       const b = route.request().postDataJSON(); requests.push(b);
@@ -91,6 +109,23 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     // Keep the entire shared chat and review form consistently in English.
     await page.evaluate(() => localStorage.setItem("i18nextLng", "en"));
     await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
+    await page.getByLabel("Contact email", { exact: true }).fill("corrected@example.test");
+    await page.getByRole("button", { name: "Preview changes and scope", exact: true }).click();
+    await page.getByText("Q-CLOSED", { exact: true }).waitFor();
+    assert.equal(contactSaves.length, 0, "preview never writes contacts");
+    await page.getByRole("button", { name: "Confirm and save contact", exact: true }).click();
+    await page.getByText("Contact changed; preview again", { exact: false }).waitFor();
+    await page.getByRole("button", { name: "Confirm and save contact", exact: true }).click();
+    await page.waitForFunction(() => (document.querySelector('[id="review-email-review-one"]') as HTMLInputElement)?.value === "corrected@example.test");
+    await page.getByRole("button", { name: "Preview changes and scope", exact: true }).waitFor({ state: "visible" });
+    assert.equal(contactSaves.length, 2);
+    await mkdir("generated-artifacts", { recursive: true });
+    await page.screenshot({ path: "generated-artifacts/guided-review-desktop.png", animations: "disabled" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "guided review fits mobile");
+    await page.screenshot({ path: "generated-artifacts/guided-review-mobile.png", animations: "disabled" });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.getByRole("button", { name: "Show details", exact: true }).click();
     await page.getByRole("button", { name: "Edit inventory", exact: true }).click({ timeout: 60000 });
     const dialog = page.getByRole("dialog");
     const send = async (message: string) => {
@@ -133,6 +168,7 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     assert.equal(saves[0].inventoryItems[0].quantity, 3);
     assert.equal(saves[0].inventoryItems[0].notes, "Keep customer notes");
     await page.reload();
+    await page.getByRole("button", { name: "Show details", exact: true }).click();
     await page.getByRole("button", { name: "Edit inventory", exact: true }).click();
     assert.equal(await page.getByTestId("inventory-item-draft-box").count(), 0);
     assert.match(await page.getByTestId("inventory-item-review-one-chair").innerText(), /x3/);
@@ -147,11 +183,15 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     await dialog.getByRole("button", { name: "Save inventory", exact: true }).click();
     await dialog.getByText("Quote changed while the workspace was open", { exact: true }).waitFor();
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-    await page.getByRole("button", { name: "Switch quote" }).click();
+    await Promise.all([
+      page.waitForResponse(response => response.url().endsWith("/api/admin/quotes/review-two")),
+      page.getByRole("button", { name: "Switch quote" }).click(),
+    ]);
     await page.getByRole("button", { name: "Edit inventory", exact: true }).click();
+    await page.getByTestId("inventory-item-review-two-chair").waitFor();
     assert.equal(await page.getByTestId("inventory-item-review-one-chair").count(), 0);
     await send("other quote");
-    assert.equal(requests.at(-1).expectedReviewVersion, 0);
+    assert.equal(requests.at(-1).expectedReviewVersion, quotes["review-two"].quoteReviewVersion);
     assert.equal(requests.at(-1).inventory[0].name, "Other quote chair");
     assert.ok(!requests.at(-1).conversationHistory.some((m: any) => m.content === "Reply to add"));
     assert.deepEqual(errors, []);

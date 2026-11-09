@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
-import { and, eq, desc, inArray } from "drizzle-orm";
+import { and, eq, desc, asc, inArray, sql } from "drizzle-orm";
 import { db } from "./db";
-import { quotes, quoteFinalOfferStates, quoteOfferRevisions, quoteActivityLog } from "@shared/schema";
+import { quotes, quoteFinalOfferStates, quoteOfferRevisions, quoteActivityLog, activityLogs } from "@shared/schema";
+import { customerEstimateFromCalculation } from "./services/customerEstimate";
 import { requireAdmin, requireAdminPermission, requirePlatformPermission, requireClient, getActiveUserId } from "./authMiddleware";
-import { FinalOfferError, lockFinalQuote, finalReviewContext, finalOfferRows, saveFinalReview, prepareFinalOffer, sendFinalOffer, reconcileFinalOffer, assertFinalOfferCurrent } from "./services/finalOffers";
+import { FinalOfferError, lockFinalQuote, finalReviewContext, finalOfferRows, saveFinalReview, prepareFinalOffer, sendFinalOffer, reconcileFinalOffer, assertFinalOfferCurrent, finalOfferMessage, finalOfferSubject } from "./services/finalOffers";
 import { setAuditActor } from "./services/quoteLifecycle";
 import { paymentWindow } from "./services/quoteFinance";
 import { quoteCancellations } from "@shared/schema";
@@ -40,6 +41,15 @@ export function registerFinalOfferRouter() {
         quoteReviewVersion: q.quoteReviewVersion,
       });
       const c = await finalReviewContext(db, q);
+      const [historicalCalculation] = await db.select({ details: activityLogs.details, createdAt: activityLogs.createdAt })
+        .from(activityLogs).where(and(eq(activityLogs.action, "estimate.calculated"),
+          sql`${activityLogs.details}->>'linkedQuoteId' = ${q.id}`))
+        .orderBy(asc(activityLogs.createdAt), asc(activityLogs.id)).limit(1);
+      const historicalEstimate = customerEstimateFromCalculation(historicalCalculation);
+      const estimateHistory = reviewEstimateHistory(q);
+      if (!estimateHistory.original && historicalEstimate) estimateHistory.original = { low: historicalEstimate.estimatedCost,
+        high: historicalEstimate.estimatedCostHigh, currency: historicalEstimate.currency,
+        at: historicalEstimate.recordedAt, communicationVerified: false } as any;
       const offers = await finalOfferRows(db, q.id);
       const sentOffer = offers.find(o => o.acceptedAt && !o.supersededAt);
       res.json({ quoteReviewVersion: q.quoteReviewVersion, sourcingRequired: q.sourcingRequired, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
@@ -50,7 +60,7 @@ export function registerFinalOfferRouter() {
               destination: await configuredAppointmentCity(db, draft?.destinationCityId), needsReview: false };
           } catch (e) { return { needsReview: true, message: (e as Error).message }; }
         })(),
-        ancillary: c.ancillary, checklist: c.checklist, missing: c.missing, calculated: c.calculated,
+        ancillary: c.ancillary, checklist: c.checklist, checkEvidence: q.finalReview?.checks || {}, missing: c.missing, calculated: c.calculated,
         preparationDraft: q.finalReview?.preparationDraft || {},
         calculationState: c.calculated ? "fresh" : q.finalReview?.calculation?.outcome === "succeeded" ? "stale" : "unknown",
         lastCalculation: q.finalReview?.calculation || null,
@@ -61,7 +71,7 @@ export function registerFinalOfferRouter() {
           .from(quoteActivityLog).where(and(eq(quoteActivityLog.quoteId, q.id),
             inArray(quoteActivityLog.actionType, ["quote.estimate_recalculated", "quote.estimate_recalculation_failed"])))
           .orderBy(desc(quoteActivityLog.createdAt)).limit(50),
-        estimateHistory: reviewEstimateHistory(q), offers,
+        estimateHistory, offers,
         delivery: await (async () => {
           const m = await mailboxStatus();
           return { email: { ready: m.sendReady && m.transactionalPolicy === "allow" &&
@@ -93,13 +103,25 @@ export function registerFinalOfferRouter() {
   }
   r.get("/admin/quotes/:quoteId/final-offers/:offerId/share", ...admin, async (req, res) => {
     try {
-      if (runtimeGate()) throw new FinalOfferError("Toku payments need setup (or outgoing services are paused); live payment links cannot be shared yet. Nothing was sent.", 423);
       const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
       if (!q) throw new FinalOfferError("Quote not found", 404);
       const { offer, state } = await assertFinalOfferCurrent(db, q, req.params.offerId);
       if (!(await paymentReadiness(db, offer, state)).ready || state.deactivationEvidence)
         throw new FinalOfferError("Payment request is not ready");
-      res.json(finalOfferShare(outgoingOffer(offer, state), canonicalOrigin(), req.query.language === "en" ? "en" : "es"));
+      res.json(finalOfferShare(outgoingOffer(offer, state), canonicalOrigin(), "es"));
+    } catch (e) { errors(res, e); }
+  });
+  r.get("/admin/quotes/:quoteId/final-offers/:offerId/email-preview", ...admin, async (req, res) => {
+    try {
+      const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
+      if (!q) throw new FinalOfferError("Quote not found", 404);
+      const { offer, state } = await assertFinalOfferCurrent(db, q, req.params.offerId);
+      const readiness = await paymentReadiness(db, offer, state);
+      const outgoing = outgoingOffer(offer, state);
+      if (!readiness.ready) outgoing.paymentRequest = { ...outgoing.paymentRequest, hostedUrl: undefined };
+      res.json({ html: finalOfferMessage(outgoing, "es"), subject: finalOfferSubject(outgoing),
+        recipient: offer.snapshot.quote.contactEmail, version: offer.version, language: "es",
+        paymentLinkPending: !readiness.ready, dispatchReady: readiness.ready });
     } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/final-offers/:offerId/send", ...admin, async (req, res) => {

@@ -48,6 +48,11 @@ function PartnerBidForm({ invitation: i, companyId, lang }: { invitation: any; c
   const [endsAt, setEndsAt] = useState(i.bid?.endsAt ? utcToWallClockInput(i.bid.endsAt, timezone) : "");
   const [validUntil, setValidUntil] = useState(i.bid?.validUntil ? utcToWallClockInput(i.bid.validUntil, timezone) : "");
   const [validityEvidence, setValidityEvidence] = useState(i.bid?.validityEvidence || "");
+  const [crewSize, setCrewSize] = useState(i.bid?.crewSize?.toString() || "");
+  const [vehiclesNeeded, setVehiclesNeeded] = useState(i.bid?.vehiclesNeeded?.toString() || "");
+  const [estimatedHours, setEstimatedHours] = useState(i.bid?.estimatedHours?.toString() || "");
+  const [vehicleInformation, setVehicleInformation] = useState(i.bid?.vehicleInformation || "");
+  const [exceptions, setExceptions] = useState(i.bid?.exceptions || "");
   const [reviewed, setReviewed] = useState(false), [error, setError] = useState("");
   const [pending, setPending] = useState<any>(null);
   const submit = useMutation({
@@ -68,7 +73,9 @@ function PartnerBidForm({ invitation: i, companyId, lang }: { invitation: any; c
         expectedJobHash: i.jobHash, expectedBidVersion: i.bid?.version || 0,
         ...(action === "submit" ? { amount, currency: i.packet.preliminaryRange.currency, terms, amountBasis: basis,
           startsAt: wallClockToUTC(startsAt, timezone).toISOString(), endsAt: wallClockToUTC(endsAt, timezone).toISOString(),
-          validUntil: wallClockToUTC(validUntil, timezone).toISOString(), timezone, validityEvidence, requiredServicesAccepted: true } : {}) };
+          validUntil: wallClockToUTC(validUntil, timezone).toISOString(), timezone, validityEvidence, requiredServicesAccepted: true,
+          ...(crewSize ? { crewSize: Number(crewSize) } : {}), ...(vehiclesNeeded ? { vehiclesNeeded: Number(vehiclesNeeded) } : {}),
+          ...(estimatedHours ? { estimatedHours: Number(estimatedHours) } : {}), vehicleInformation, exceptions } : {}) };
       setPending(body); submit.mutate(body);
     } catch { setError(t("Verifica las fechas y la zona horaria.", "Check dates and timezone.")); }
   };
@@ -84,6 +91,13 @@ function PartnerBidForm({ invitation: i, companyId, lang }: { invitation: any; c
         <label className="block text-sm">{t("Importe de propuesta", "Bid amount")} ({i.packet.preliminaryRange.currency})<Input value={amount} onChange={e => setAmount(e.target.value)} /></label>
         <label className="block text-sm">{t("Qué representa el importe (sin asumir pago al socio)", "What the amount represents (no assumed partner payout)")}<Textarea value={basis} onChange={e => setBasis(e.target.value)} /></label>
         <label className="block text-sm">{t("Términos y alcance de la propuesta", "Bid terms and scope")}<Textarea value={terms} onChange={e => setTerms(e.target.value)} /></label>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="block text-sm">{t("Cargadores propuestos", "Proposed loaders")}<Input type="number" min={1} max={200} value={crewSize} onChange={e => setCrewSize(e.target.value)} /></label>
+          <label className="block text-sm">{t("Vehículos propuestos", "Proposed vehicles")}<Input type="number" min={1} max={100} value={vehiclesNeeded} onChange={e => setVehiclesNeeded(e.target.value)} /></label>
+          <label className="block text-sm">{t("Horas estimadas", "Estimated hours")}<Input type="number" min={0.1} max={1000} step="any" value={estimatedHours} onChange={e => setEstimatedHours(e.target.value)} /></label>
+        </div>
+        <label className="block text-sm">{t("Descripción de vehículos y equipo", "Vehicle and equipment information")}<Textarea maxLength={4000} value={vehicleInformation} onChange={e => setVehicleInformation(e.target.value)} /></label>
+        <label className="block text-sm">{t("Excepciones o ninguna explícitamente", "Exceptions or explicit none")}<Textarea maxLength={4000} value={exceptions} onChange={e => setExceptions(e.target.value)} /></label>
         <label className="block text-sm">{t("Zona IANA de las fechas", "IANA timezone for dates")}<Input value={timezone} onChange={e => setTimezone(e.target.value)} /></label>
         <label className="block text-sm">{t("Inicio de servicio propuesto", "Proposed service start")}<Input type="datetime-local" value={startsAt} onChange={e => setStartsAt(e.target.value)} /></label>
         <label className="block text-sm">{t("Fin de servicio propuesto", "Proposed service end")}<Input type="datetime-local" value={endsAt} onChange={e => setEndsAt(e.target.value)} /></label>

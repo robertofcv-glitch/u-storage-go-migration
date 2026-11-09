@@ -9,9 +9,12 @@ const client = new QueryClient({ defaultOptions: { queries: { retry: false, refe
 void i18n.changeLanguage("en");
 function Fixture() {
   const [id, setId] = useState("review-one");
+  const [tab, setTab] = useState<"stage" | "details">("stage");
   const q = useQuery({ queryKey: [`/api/admin/quotes/${id}`],
     queryFn: async () => (await fetch(`/api/admin/quotes/${id}`)).json() });
   return <main><button onClick={() => setId(id === "review-one" ? "review-two" : "review-one")}>Switch quote</button>
-    {q.data && <AdminCommercialLifecycle key={id} quoteId={id} quote={q.data} lang="en" activeTab="details" />}</main>;
+    <button onClick={() => setTab("details")}>Show details</button>
+    <button onClick={() => setTab("stage")}>Show stage</button>
+    {q.data && <AdminCommercialLifecycle key={id} quoteId={id} quote={q.data} lang="en" activeTab={tab} />}</main>;
 }
 createRoot(document.getElementById("root")!).render(<QueryClientProvider client={client}><Fixture /></QueryClientProvider>);

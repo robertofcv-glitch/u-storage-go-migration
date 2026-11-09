@@ -263,8 +263,12 @@ test("real catalog routes: Settings permissions, public/partner/assisted scope, 
       const unchanged = await save({ addOnIds: [], addOnQuantities: {} });
       assert.equal(unchanged.pricingImpact, false);
       assert.equal(current.estimatedCost, "1000.00", "No-op saves do not invalidate the moving estimate");
-      await save({ intake: { contactName: "Corrected customer name" }, addOnIds: [], addOnQuantities: {} });
-      assert.equal(current.estimatedCost, "1000.00", "Contact edits do not invent legacy service changes");
+      assert.equal((await request(`${path}/review-workspace`, "PATCH", {
+        expectedReviewVersion: current.quoteReviewVersion, intake: { contactName: "Corrected customer name" },
+        addOnIds: [], addOnQuantities: {},
+      })).status, 409, "Contact changes require identity-bound preview; an unrelated scope save cannot bypass it");
+      current = await exactLinks();
+      assert.equal(current.estimatedCost, "1000.00", "Rejected contact edits do not invent legacy service changes");
       await save({ intake: { clientNotes: "Confirmed scope" }, addOnIds: [], addOnQuantities: {} });
       await save({ inventoryItems: [{ itemName: "Silla", quantity: 2 }] });
       await save({ intake: { fromAddress: "Corrected synthetic origin", fromPlaceId: "synthetic-origin" } });

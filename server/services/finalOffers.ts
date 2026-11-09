@@ -58,6 +58,7 @@ async function context(tx: any, q: any, frozen?: any) {
   const groups = {
     inventory: inventory.map(({ id, quoteId, ...item }: any) => item),
     route: { ...pick("fromAddress", "toAddress", "homeSize", "storageOption", "storageBranchSnapshot", "serviceMode"),
+      ...((frozen?.fingerprintVersion ?? q.finalReview?.fingerprintVersion ?? 1) >= 4 ? pick("storageSizeLabel", "storageSizeM2") : {}),
       ...(cityScoped ? { appointmentCities: reviewedCities } : {}),
       ...(modern ? { ...pick("storageExistingAreaM2", "storageExistingHeightM", "storageContractStatus", "storageRentalIntent"),
         endpointIdentities: q.finalReview?.endpointIdentities } : {}),
@@ -150,7 +151,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     // Do not turn an absent/empty review shape into job drift merely by saving price.
     // Keep existing frozen job hashes compatible; real changed details still invalidate scope.
     const details = materialDetails.length ? body.details : q.finalReview?.details;
-    const finalReview = { ...q.finalReview, fingerprintVersion: selectedCities?.originCityId && selectedCities?.destinationCityId ? 3 : Math.max(2, q.finalReview?.fingerprintVersion || 1), details, contactOutcome: body.contactOutcome,
+    const finalReview = { ...q.finalReview, fingerprintVersion: Math.max(selectedCities?.originCityId && selectedCities?.destinationCityId ? 3 : 2, q.finalReview?.fingerprintVersion || 1), details, contactOutcome: body.contactOutcome,
       ...(body.preparationDraft ? { preparationDraft: body.preparationDraft } : {}) };
     if (materialDetails.length) {
       const history = reviewEstimateHistory(q);
@@ -168,7 +169,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       if (key === "contact" && !body.contactOutcome.trim()) fail("Document customer contact before validating");
       if (c.missing.some(m => m.startsWith(key))) fail(`Complete missing ${key} details before validating`);
       if (key === "pricing" && !c.calculated) fail("Recalculate current scope before approving pricing");
-      checks[key] = { fingerprint: c.fingerprints[key], actorId, at: new Date().toISOString() };
+      checks[key] = { fingerprint: c.fingerprints[key], actorId, at: new Date().toISOString(), reviewVersion: q.quoteReviewVersion + 1 };
     }
     await audit(tx, q, actorId, "quote.review_validated", { groups: body.validate });
     const [updated] = await tx.update(quotes).set({ finalReview: { ...finalReview, checks },
@@ -219,8 +220,13 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     const c = await context(tx, q);
     if (c.missing.length || !c.calculated || REVIEW_KEYS.some(k => !c.checklist[k]))
       fail(`Complete customer validation and current calculation/approval before finalizing: ${c.missing.join(", ")}`);
+    const low = moneyMinor(q.estimatedCost), high = moneyMinor(q.estimatedCostHigh), total = moneyMinor(b.amount);
+    if (b.currency !== q.estimatedCurrency || low === null || high === null || total === null)
+      fail("Final customer price must use the latest valid calculated currency and range");
     if ((q.finalReview?.fingerprintVersion ?? 1) >= 2 && !b.pricingAgreement)
       fail("Document the exact pricing agreement and its customer-contact evidence before preparing");
+    if ((total! < low! || total! > high!) && (b.pricingAgreement?.reason?.trim().length || 0) < 10)
+      fail("Explain the discount/incentive or additional complexity when the customer total is outside the calculated range");
     if (b.pricingAgreement) {
       const { baseAmount, maneuverAdjustment, reason } = b.pricingAgreement;
       const negative = maneuverAdjustment.startsWith("-");
@@ -288,16 +294,18 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       "storageExistingAreaM2", "storageExistingHeightM", "storageContractStatus", "storageRentalIntent",
       "needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes",
       "fromPlaceId", "toPlaceId", "fromBranchId", "toBranchId", "storageBranchId", "storageBranchBrand",
-      "storageMoveType", "storageSizeLabel", "storageSelectedUnitSnapshot", "storageReservationStatus",
+      "storageMoveType", "storageSizeLabel", "storageSizeM2", "storageSelectedUnitSnapshot", "storageReservationStatus",
       "requiredVehicleWeightKg", "requiredVehicleVolumeM3", "requiredCrewCount"].map(k => [k, (c.quote as any)[k]]));
+    const dashboardUrl = finalOfferDashboardUrl(quoteId);
     const snapshot = JSON.parse(JSON.stringify({ quote, inventory: c.inventory, services: c.services, addOns: c.addOns,
+      calculationSummary: q.finalReview?.calculation?.summary || null,
       // Internal linkage only. Partner compensation is never copied to customer price/PDF.
       ...(sourcing ? { sourcingCommitmentId: sourcing.id } : {}),
       ...(breakdown ? { ancillaryBreakdown: breakdown, ancillaryReview: c.ancillary.selected } : {}),
       details: c.details, terms: b.terms, exclusions: b.exclusions, subtotal: b.subtotal, taxes: b.taxes, fees: b.fees,
       ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
       editorial: await loadEditorial("reviewed_final_quote", tx),
-      communicationVersion: 2, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
+      communicationVersion: 3, customerDashboardUrl: dashboardUrl, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
       agreedServiceStart: serviceStart.toISOString(), serviceTimezone: b.serviceTimezone,
       appointmentContext: { version: 1, pickup: { ...pickup!, local: b.agreedServiceLocal || null,
         disambiguation: b.serviceDisambiguation || null }, destination: destination!,
@@ -345,10 +353,26 @@ export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) 
   // Once sent, catalog edits cannot change the financial/scope commitment.
   // Old snapshots never acquire a newly inferred ancillary charge or fingerprint.
   const c = await context(tx, q, s.acceptedAt || !o.snapshot.ancillaryReview ? o.snapshot : undefined);
+  if (s.acceptedAt) {
+    // The sent recipient is contractual evidence, not today's mutable contact.
+    // All other scope comparisons and payment-window protections remain active.
+    c.fingerprints.contact = o.snapshot.fingerprints.contact;
+  }
   if (canonical(c.fingerprints) !== canonical(o.snapshot.fingerprints)) fail("Quote details changed; prepare a new reviewed revision");
+  if (!s.acceptedAt && (c.missing.length || !c.calculated || REVIEW_KEYS.some(key => !c.checklist[key])))
+    fail("Recheck the current review sections and calculation before sending");
   return { offer: o, state: s };
 }
 const escape = (v: any) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+export function finalOfferDashboardUrl(quoteId: string) {
+  let origin: URL;
+  try { origin = new URL(process.env.APP_URL || ""); }
+  catch { throw new FinalOfferError("Configure the approved APP_URL before preparing customer dashboard links", 409); }
+  if (origin.protocol !== "https:" || origin.username || origin.password || origin.search || origin.hash ||
+    origin.pathname !== "/")
+    throw new FinalOfferError("APP_URL must be an approved HTTPS application origin", 409);
+  return `${origin.origin}/dashboard/quotes/${encodeURIComponent(quoteId)}`;
+}
 export function finalOfferMessage(o: any, language: "es" | "en") {
   return renderFinalOfferPreview(o, deliveryLanguage(language));
 }
@@ -369,6 +393,7 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
   const nl = (value: unknown) => escape(value).replace(/\n/g, "<br>");
   const intro = editorialText(o.snapshot.editorial, language, "intro");
   const closing = editorialText(o.snapshot.editorial, language, "closing");
+  const guided = o.snapshot.communicationVersion >= 3;
   return emailFrame(`${intro ? `<p>${nl(intro)}</p>` : ""}<h1 style="margin:0 0 8px;color:#4E2069;font-size:26px;line-height:1.2">${es ? "Tu cotización final" : "Your final quote"}</h1>
     <p style="margin:0 0 22px;color:#62576A">${es ? "Revisa los datos acordados antes de responder." : "Review the agreed details before replying."}</p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:0 0 22px;background:#F4EFF7;border-left:4px solid #FF6C00">
@@ -382,6 +407,7 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin-bottom:20px">
       <tr><td style="padding:7px 0;color:#62576A;width:34%;vertical-align:top">${es ? "Origen" : "Origin"}</td><td style="padding:7px 0;color:#24152E">${escape(quote.fromAddress)}</td></tr>
       <tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Destino" : "Destination"}</td><td style="padding:7px 0;color:#24152E">${escape(quote.toAddress)}</td></tr>
+      ${guided ? `<tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Bodega" : "Storage"}</td><td style="padding:7px 0;color:#24152E">${escape(quote.storageBranchName || (es ? "No aplica" : "Not applicable"))}${quote.storageBranchAddress ? ` · ${escape(quote.storageBranchAddress)}` : ""}${quote.storageSizeLabel ? ` · ${escape(quote.storageSizeLabel)}` : ""}${quote.storageSizeM2 ? ` · ${escape(quote.storageSizeM2)} m²` : ""}${quote.storageExistingAreaM2 ? ` · ${escape(quote.storageExistingAreaM2)} m² × ${escape(quote.storageExistingHeightM || "—")} m` : ""}</td></tr>` : ""}
       <tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Servicio · hora local del origen" : "Service · origin local time"}</td><td style="padding:7px 0;color:#24152E">${escape(formatAppointment(o.snapshot.agreedServiceStart, pickup, language))}</td></tr>
       <tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Vigencia · hora local del origen" : "Valid until · origin local time"}</td><td style="padding:7px 0;color:#24152E">${escape(formatAppointment(o.deadline, pickup, language))}</td></tr>
     </table>
@@ -391,6 +417,8 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
       ? (es ? "Consulta el inventario y el alcance acordados en el PDF de esta revisión." : "See this revision's PDF for the agreed inventory and scope.")
       : `${escape(scopeUnits)} ${es ? "unidades de inventario; detalle completo en el PDF adjunto." : "inventory units; complete detail in the attached PDF."}`}
       ${scopeServices ? `<br>${es ? "Servicios y complementos" : "Services and add-ons"}: ${escape(scopeServices)}` : ""}
+      ${guided ? `<br>${es ? "Recursos estimados, no reservados" : "Estimated resources, not reserved"}: ${escape(o.snapshot.calculationSummary?.truckCount ?? "—")} ${es ? "camiones" : "trucks"} · ${escape(o.snapshot.calculationSummary?.loaders ?? quote.requiredCrewCount ?? "—")} ${es ? "cargadores" : "loaders"} · ${escape(o.snapshot.calculationSummary?.hours ?? "—")} h · ${escape(o.snapshot.calculationSummary?.volumeM3 ?? quote.requiredVehicleVolumeM3 ?? "—")} m³ · ${escape(o.snapshot.calculationSummary?.weightKg ?? quote.requiredVehicleWeightKg ?? "—")} kg
+        ${(o.snapshot.ancillaryBreakdown?.lines || []).map((line: any) => `<br>${escape(es ? line.nameEs || line.name : line.name)}: ${(line.itemLines || []).map((item: any) => `${escape(item.quantity)} × ${escape(es ? item.nameEs || item.name : item.name)}`).join("; ") || escape(line.quantity || 1)}`).join("")}` : ""}
       ${o.snapshot.details?.specialRequirements ? `<br>${es ? "Requisitos acordados" : "Agreed requirements"}: ${nl(o.snapshot.details.specialRequirements)}` : ""}</p>
     <h2 style="margin:0 0 6px;color:#4E2069;font-size:17px">${es ? "Términos aprobados" : "Approved terms"}</h2>
     <p style="margin:0 0 18px">${nl(o.snapshot.terms)}</p>
@@ -399,6 +427,7 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
     <p style="margin:0 0 12px">${es ? "El pago verificado del 100% en la moneda cotizada es necesario para confirmar. Responder con aceptación o enviar un comprobante no confirma el servicio." : "Verified payment of 100% in the quoted currency is required to confirm. Replying with acceptance or sending a receipt does not confirm the service."}</p>
     <p style="margin:0 0 12px">${nl(o.paymentRequest.instructions)}</p>
     ${o.paymentRequest.hostedUrl ? `<p style="margin:0 0 18px">${emailButton(o.paymentRequest.hostedUrl, es ? "Abrir enlace de pago" : "Open payment link")}</p>` : ""}
+    ${guided ? `<p>${emailButton(o.snapshot.customerDashboardUrl, es ? "Abrir mi cotización" : "Open my quote")}</p><p style="font-size:13px">${es ? "Requiere iniciar sesión como cliente autorizado. Contacto de esta revisión" : "Authorized customer sign-in required. This revision's contact"}: ${escape(quote.contactName)} · ${escape(quote.contactEmail)} · ${escape(quote.contactPhone)}</p>` : ""}
     <p style="margin:0 0 12px">${es ? "Responde a este correo para dejar constancia de tu aceptación de esta revisión; la aceptación no sustituye el pago verificado." : "Reply to this email to record your acceptance of this revision; acceptance does not replace verified payment."}</p>
     <p style="margin:0;padding-top:14px;border-top:1px solid #D9D0DF;color:#62576A;font-size:14px">${es
       ? `El PDF adjunto corresponde a la referencia ${escape(reference)}, revisión v${escape(o.version)}. Es el documento de esta oferta y conserva el mismo importe, alcance, horario, términos y exclusiones. Consulta ese PDF y verifica la vigencia antes de proceder.`
@@ -481,7 +510,7 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
     const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
     if (s.deactivationEvidence) fail("Payment request was deactivated/reconciled; prepare a new offer");
     if (s.acceptedAt) { prepared = { accepted: true }; return; }
-    if (s.deliveryLanguage && o.snapshot?.communicationVersion !== 2)
+    if (s.deliveryLanguage && ![2, 3].includes(o.snapshot?.communicationVersion))
       fail("Contenido histórico inmutable: prepara una nueva revisión autorizada en español.");
     if (s.deliveryLanguage) assertFrozenSpanish(s.deliveryLanguage);
     const {revalidateQuoteCoverage}=await import("./serviceCoverage");

@@ -88,3 +88,15 @@ contact fields rather than editing only one quote. Preserve frozen sent artifact
 account identity and ownership; contact corrections do not authorize changing
 login credentials. Keep paid confirmation separate from review completion and
 do not send a real customer message merely to demonstrate the planned UX.
+
+Commercial contact email and authentication/claim email are separate authorities.
+Contact correction may update the local display name and phone, but must not
+transfer account verification, claim an unclaimed prospect or merge identities.
+
+**Why:** Open-quote contact propagation was approved without authorization to
+change credentials, ownership or frozen commercial recipients.
+
+**How to apply:** Use the durable customer ID for the commercial projection and
+its quote propagation. Use that projection in commercial customer selection only,
+never in login or claim matching. Accepted sent artifacts retain their original
+contact fingerprint; unsent preparations require re-preparation after correction.

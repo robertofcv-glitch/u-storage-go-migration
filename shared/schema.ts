@@ -76,6 +76,17 @@ export const users = pgTable("users", {
   check("users_account_email_supported", sql`${table.email} IS NULL OR ${supportedAccountEmailSql(table.email)}`),
 ]);
 
+// Commercial contacts are deliberately separate from account/login credentials.
+export const customerCommercialContacts = pgTable("customer_commercial_contacts", {
+  userId: varchar("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  contactName: text("contact_name").notNull(),
+  contactEmail: text("contact_email").notNull(),
+  contactPhone: text("contact_phone").notNull(),
+  version: integer("version").notNull().default(1),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedBy: varchar("updated_by").notNull(),
+});
+
 // User roles junction table - supports multiple roles per user
 export const userRoles = pgTable("user_roles", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
