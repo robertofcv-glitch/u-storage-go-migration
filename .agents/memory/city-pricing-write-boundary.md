@@ -27,12 +27,14 @@ production estimate inflated by the saved rate.
 **How to apply:** This confirms that specific rate correction, not a change to
 other tariffs, fleet-selection priorities, or historical quote estimates.
 
-Nezahualcóyotl pickups use the current Ciudad de México tariff.
+For now, Estado de México pickups (including Nezahualcóyotl) use the current
+Ciudad de México tariff until service-area definitions refine this boundary.
 
-**Why:** The owner explicitly approved CDMX pricing for Nezahualcóyotl after a
-production calculation used old country/default truck rates instead.
+**Why:** After approving CDMX pricing for Nezahualcóyotl, the owner expanded the
+interim rule: "for now state of mexico is considered part of mexico cty".
 
 **How to apply:** Keep this pricing-only: it does not authorize metropolitan
 service coverage, infer contractual/calendar cities, extend the same mapping to
-other municipalities, or reprice saved quotes. Read current CDMX rates rather
+other states, or reprice saved quotes. A country-only "México" does not establish
+Estado de México. Read current CDMX rates rather
 than maintaining a second copied tariff.
