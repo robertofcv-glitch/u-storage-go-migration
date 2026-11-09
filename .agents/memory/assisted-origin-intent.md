@@ -33,6 +33,9 @@ For Nueva before "Pasar a revisión", the owner wants only customer/contact
 information, a route/storage-branch/customer-selected bodega-size summary,
 selected add-ons, and lead origin. Assisted origin includes the original
 salesperson and their contact details.
+The request summary also includes an inventory summary (items, categories,
+volume and weight, not item-by-item detail) and the actual quote range given
+to the client.
 
 **Why:** The owner wants administrators to see only the information needed at
 each stage, explicitly narrowing the earlier broad Nueva intake.
