@@ -29,7 +29,7 @@ async function fixture() {
     ["admin", "client", "mover", "ops", "cx", "both", "finance"].map(role => ({
       email: `execution-${n}-${role}@example.test`, fullName: `Synthetic ${role}`, userType: role === "client" ? "client" : "admin",
     }))).returning();
-  await db.insert(s.userRoles).values({ userId: admin.id, role: "admin" });
+  await db.insert(s.userRoles).values([{ userId: admin.id, role: "admin" }, { userId: admin.id, role: "super_admin" }]);
   await db.insert(s.adminPermissions).values({ userId: admin.id, isSuperAdmin: true });
   const policies = {
     ops: [C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_OPERATIONS_EXECUTE], cx: [C.SERVICE_CX_PREPARE],
@@ -70,6 +70,8 @@ async function fixture() {
   const service = (await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.quoteId, q.id) }))!;
   const [partner] = await db.insert(s.moverProfiles).values({ userId: mover.id, companyName: `Synthetic Mover ${n}`,
     partnerStatus: "active", onboardingComplete: true }).returning();
+  await db.insert(s.companies).values({ id: partner.id, moverProfileId: partner.id, name: partner.companyName,
+    ownerUserId: mover.id, classification: "partner" });
   await db.insert(s.partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: admin.id });
   const [vehicle] = await db.insert(s.partnerVehicles).values({ moverProfileId: partner.id, name: "Synthetic van" }).returning();
   const [person] = await db.insert(s.partnerCrews).values({ moverProfileId: partner.id, name: "Synthetic driver", role: "driver", identityKind: "individual" }).returning();
@@ -134,6 +136,22 @@ test("dual explicit team approvals gate execution; immutable performance and com
   await assert.rejects(transitionService(f.service.id, "confirmed", f.admin.id), /terminal|Historical/i);
   await assert.rejects(db.update(s.servicePhysicalCompletions).set({ evidenceReference: "overwrite" }).where(eq(s.servicePhysicalCompletions.serviceId, f.service.id)), /immutable|Failed query/);
   await assert.rejects(db.update(s.operationalServices).set({ stage: "confirmed" }).where(eq(s.operationalServices.id, f.service.id)), /Terminal|Failed query/);
+});
+
+test("service readiness accepts company activation bypass but retains live resources and separate Operations/CX approvals", async () => {
+  const f = await fixture();
+  await db.update(s.moverProfiles).set({ onboardingComplete: false, operatingToolsOverride: true }).where(eq(s.moverProfiles.id, f.partner.id));
+  const report = await f.report();
+  assert.equal(report.teams.operations.blockers.includes("partner_ineligible"), false);
+  assert.equal(report.ready, false, "activation is not either team's preparation approval");
+  await f.evidence();
+  await f.approve();
+  assert.equal((await f.report()).ready, true);
+  await db.update(s.partnerVehicles).set({ isActive: false }).where(eq(s.partnerVehicles.id, f.vehicle.id));
+  assert.equal((await f.report()).ready, false, "company activation never bypasses resource identity");
+  await db.update(s.partnerVehicles).set({ isActive: true }).where(eq(s.partnerVehicles.id, f.vehicle.id));
+  await db.update(s.moverProfiles).set({ partnerStatus: "inactive" }).where(eq(s.moverProfiles.id, f.partner.id));
+  assert.equal((await f.report()).teams.operations.blockers.includes("partner_ineligible"), true);
 });
 
 test("fresh active role, revoked membership and Finance cannot substitute; retries reauthorize", async () => {

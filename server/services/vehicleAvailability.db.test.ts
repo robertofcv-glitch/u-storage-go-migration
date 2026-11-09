@@ -1,3 +1,4 @@
+import { companies } from "@shared/schema";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -14,6 +15,8 @@ test("persisted recurrence, legacy evidence, closures, conflict prevention and s
     { userId: owner.id, companyName: "Availability DB", operatingTimezone: "America/Mexico_City", partnerStatus: "active", onboardingComplete: true },
     { userId: owner.id, companyName: "Other DB", operatingTimezone: "America/Mexico_City", partnerStatus: "active" },
   ]).returning();
+  await db.insert(companies).values([company, other].map(p => ({ id: p.id, moverProfileId: p.id,
+    name: p.companyName, classification: "partner", ownerUserId: p.userId })));
   await db.insert(partnerParticipation).values({ moverProfileId: company.id, enabled: true, directAllocation: true, reviewedBy: owner.id });
   const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: company.id, name: "Legacy truck" }).returning();
   const day = "2040-01-02";

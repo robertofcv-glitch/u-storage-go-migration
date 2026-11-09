@@ -1,3 +1,4 @@
+import { activationParticipationReview, reconcileActivationParticipation } from "./services/moverOperatingAccess";
 import { Router } from "express";
 import { eq, or } from "drizzle-orm";
 import { z } from "zod";
@@ -70,7 +71,18 @@ export function registerOperationsPartnersRouter() {
     if (!profile) return res.status(404).json({ message: "Mover not found" });
     const activation = await readMoverOperatingAccess(profile.id);
     res.json({ history: await lifecycleHistory(profile.id), activation,
-      capabilities: await activationCapabilities(profile.id, actor(req), activation.available) });
+      capabilities: await activationCapabilities(profile.id, actor(req), activation.available, activation.participationAvailable) });
+  });
+  router.get("/admin/operations/partners/:id/activation-participation", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json(await activationParticipationReview(req.params.id));
+  });
+  router.post("/admin/operations/partners/:id/activation-participation", async (req, res) => {
+    try { res.json(await reconcileActivationParticipation(req.params.id, actor(req), req.body)); }
+    catch (error) {
+      if (error instanceof MoverWorkspaceError) return res.status(error.status).json({ message: error.message });
+      lifecycleError(res, error);
+    }
   });
   router.post("/admin/operations/partners/:id/lifecycle", async (req, res) => {
     try { res.json(req.body?.bypassRequirements === true

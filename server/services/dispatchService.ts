@@ -1,4 +1,5 @@
 import { db } from "../db";
+import { assertCompanyCommand } from "../companyCommandAuthority";
 import {
   assignmentReservations, assignmentVehicles, dispatchAssignments, partnerVehicles, truckTypes,
   partnerCrews, crewAvailabilityWindows, crewAssignmentReservations, assignmentCrews,
@@ -185,6 +186,10 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
     const pending = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, input.assignmentId) });
     if (!pending || pending.moverProfileId !== input.moverProfileId || pending.status !== DISPATCH_ASSIGNMENT_STATUS.PROPOSED) throw new DispatchError("Assignment is no longer awaiting a response", 409);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + pending.quoteId}, 0))`);
+    if (input.companyId || input.membershipId) {
+      await assertCompanyCommand(tx, input.moverProfileId, { userId: input.actorId,
+        companyId: input.companyId || "", membershipId: input.membershipId || "", permission: "dispatch:manage" });
+    } else await assertCompanyCommand(tx, input.moverProfileId);
     if (input.response === "accepted") {
       await lockPartnerParticipation(tx, input.moverProfileId);
        const source = await currentSourcing(tx, pending.quoteId);

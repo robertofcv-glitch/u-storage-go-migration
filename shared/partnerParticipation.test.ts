@@ -7,7 +7,7 @@ import { reconcileAdminWorkspaceLayout } from "./adminWorkspaces";
 import { PLATFORM_ROLE_PERMISSIONS } from "./platformAdmin";
 
 test("participation is independently reviewed and fails closed without changing historical status", () => {
-  const profile = { partnerStatus: "active", isInternal: true };
+  const profile = { partnerStatus: "active", isInternal: true, companyName: "Reviewed partner", onboardingComplete: true };
   assert.deepEqual(participationView(null), { reviewed: false, enabled: false, directAllocation: false, bidding: false, version: 0 });
   assert.equal(isPartnerEligible(profile, null, "directAllocation"), false);
   const settings = { enabled: true, directAllocation: true, bidding: false, version: 1 };

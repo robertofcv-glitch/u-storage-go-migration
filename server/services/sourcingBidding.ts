@@ -1,3 +1,4 @@
+import { assertCompanyCommand } from "../companyCommandAuthority";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
@@ -185,6 +186,7 @@ export async function closeRound(quoteId: string, input: unknown, actorId: strin
   });
 }
 async function partnerAuthority(tx: any, actorId: string, companyId: string, membershipId: string) {
+  await assertCompanyCommand(tx, companyId, { userId: actorId, companyId, membershipId, permission: "dispatch:manage" });
   const [row] = await tx.select({ m: partnerCompanyMemberships, c: companies, u: users })
     .from(partnerCompanyMemberships).innerJoin(companies, eq(companies.id, partnerCompanyMemberships.companyId))
     .innerJoin(users, eq(users.id, partnerCompanyMemberships.userId))

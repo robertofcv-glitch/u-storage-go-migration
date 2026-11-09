@@ -1,4 +1,6 @@
 import { appointmentDisplay } from "@shared/quoteDateDisplay";
+import { companyOperationalAccess } from "@shared/companyOperationalAccess";
+import { assertCompanyCommand } from "../companyCommandAuthority";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import sharp from "sharp";
@@ -45,6 +47,8 @@ async function authorize(tx: any, actor: PartnerJobActor, write: boolean, comman
       throw new PartnerJobError("Service permission required", 403);
     return;
   }
+  await assertCompanyCommand(tx, actor.companyId || "", { userId: actor.userId, companyId: actor.companyId || "",
+    membershipId: actor.membershipId || "", permission: write ? "dispatch:manage" : "company:read" });
   if (await hasRevokedPartnerProfile(actor.userId, tx, true))
     throw new PartnerJobError("Partner profile access was revoked", 403);
   const [row] = await tx.select({ member: partnerCompanyMemberships, profile: moverProfiles, company: companies })
@@ -56,8 +60,7 @@ async function authorize(tx: any, actor: PartnerJobActor, write: boolean, comman
     .for("share");
   if (!row || row.member.status !== "active" || !row.company.isActive ||
       !["partner", "both"].includes(row.company.classification) ||
-      !["active", "approved"].includes(row.profile.partnerStatus || "") ||
-      (!row.profile.onboardingComplete && !(row.profile.partnerStatus === "active" && row.profile.operatingToolsOverride === true)) ||
+      !companyOperationalAccess(row.profile).allowed ||
       !companyPermission(row.member.role, write ? "dispatch:manage" : "company:read"))
     throw new PartnerJobError("Active authorized partner membership required", 403);
 }

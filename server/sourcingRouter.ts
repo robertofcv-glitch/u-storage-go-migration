@@ -1,3 +1,4 @@
+import { CompanyCommandError } from "./companyCommandAuthority";
 import { Router } from "express";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -22,6 +23,7 @@ export function registerSourcingRouter() {
   const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")];
   r.use(["/admin/quotes/:quoteId/sourcing", "/partner/sourcing"], privateHeaders, tokuCsrf);
   const errors = (res: any, e: any) => {
+    if (e instanceof CompanyCommandError) return res.status(e.status).json({ message: e.message });
     if (e instanceof z.ZodError) return res.status(400).json({ message: e.message });
     if (e instanceof SourcingError || e instanceof PartnerParticipationError) return res.status(e.status).json({ message: e.message });
     console.error("Sourcing operation failed");

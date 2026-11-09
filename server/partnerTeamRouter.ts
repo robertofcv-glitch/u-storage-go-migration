@@ -15,13 +15,15 @@ import { createAdminMembership, MembershipCreationError } from "./services/admin
 import { deliverCompanyInvitation } from "./services/companyInvitationDelivery";
 import { eligibleOrganizationAccount } from "./services/adminMoverCreation";
 import { companyProfileSetup } from "@shared/companyProfileSetup";
+import { companyOperationalAccess } from "@shared/companyOperationalAccess";
+import { CompanyCommandError } from "./companyCommandAuthority";
 
 class TeamError extends Error {
   constructor(message: string, public status = 409) { super(message); }
 }
 const handle = (fn: (req: any, res: any, next: NextFunction) => Promise<unknown>): RequestHandler => (req, res, next) => {
   void fn(req, res, next).catch(error => {
-    if (error instanceof TeamError) return res.status(error.status).json({ message: error.message });
+    if (error instanceof TeamError || error instanceof CompanyCommandError) return res.status(error.status).json({ message: error.message });
     if (error instanceof z.ZodError) return res.status(400).json({ message: "Invalid team request / Solicitud de equipo inválida" });
     if (error.code === "23505") return res.status(409).json({ message: "Account, personnel or invitation already linked / Cuenta, persona o invitación ya vinculada" });
     next(error);
@@ -48,7 +50,7 @@ async function companyAdministrator(tx: any, req: any) {
   const [profile] = await tx.select().from(moverProfiles).where(eq(moverProfiles.id, req.company.id));
    if (!membership || !company?.isActive || !["partner", "both"].includes(company.classification) || profile?.partnerStatus !== "active")
     throw new TeamError("Active approved company owner or administrator required / Se requiere propietario o administrador de empresa habilitada", 403);
-   if (!profile.operatingToolsOverride && !companyProfileSetup(profile).complete)
+   if (!companyOperationalAccess(profile).allowed)
     throw new TeamError("Complete company setup before managing access / Completa la configuración de la empresa antes de administrar accesos", 403);
   if (req.body?.expectedCompanyId !== req.company.id) throw new TeamError("Company changed. Reopen this editor / La empresa cambió. Abre de nuevo el editor");
 }
@@ -248,8 +250,7 @@ export function registerPartnerTeamRouter() {
       const [company] = await tx.select({ company: companies, profile: moverProfiles }).from(companies)
         .innerJoin(moverProfiles, eq(moverProfiles.id, companies.id)).where(eq(companies.id, row.companyId));
       if (!company?.company.isActive || !["partner", "both"].includes(company.company.classification) ||
-        company.profile.partnerStatus !== "active" ||
-        (company.profile.operatingToolsOverride !== true && !companyProfileSetup(company.profile).complete))
+        !companyOperationalAccess(company.profile).allowed)
         throw new TeamError("Partner company is not ready for team access / La empresa aún no está habilitada para acceso de equipo", 403);
       const [duplicate] = await tx.select({ id: partnerCompanyMemberships.id }).from(partnerCompanyMemberships).where(and(eq(partnerCompanyMemberships.companyId, row.companyId), eq(partnerCompanyMemberships.userId, user.id)));
       if (duplicate) throw new TeamError("Account already belongs to this company / La cuenta ya pertenece a esta empresa");

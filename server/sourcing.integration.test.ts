@@ -101,6 +101,23 @@ test("internal and external use exact authorized acceptance, with no bookings, h
   }
 });
 
+test("administratively activated incomplete partner receives and accepts direct work without company document approval", async () => {
+  const f = await fixture();
+  const [required] = await db.insert(documentTypes).values({ key: `activation-required-${randomUUID()}`,
+    nameEs: "Documento de empresa pendiente", nameEn: "Missing company document", isRequired: true, scope: "company" }).returning();
+  try {
+  await db.update(moverProfiles).set({ onboardingComplete: false, operatingToolsOverride: true }).where(eq(moverProfiles.id, f.partner.id));
+  const c = await f.select();
+  const work = await moverWork(f.partner.id);
+  assert.equal(work.eligibility.directAllocation, true);
+  const accepted = await respondDirect(f.q.id, f.response(c), f.owner.id, f.partner.id, f.members[0].id);
+  assert.equal(accepted.status, "accepted");
+  await db.update(userRoles).set({ isActive: false }).where(and(eq(userRoles.userId, f.owner.id), eq(userRoles.role, "mover")));
+  await assert.rejects(respondDirect(f.q.id, f.response(c), f.owner.id, f.partner.id, f.members[0].id), /authority/);
+  assert.equal((await db.select().from(assignmentReservations)).length, 0);
+  } finally { await db.delete(documentTypes).where(eq(documentTypes.id, required.id)); }
+});
+
 async function liveFields(quoteId: string) {
   const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) }))!;
   return { key: randomUUID(), expectedVersion: q.sourcingVersion,

@@ -1,3 +1,4 @@
+import { companies } from "@shared/schema";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
@@ -86,6 +87,8 @@ async function startService(f: Awaited<ReturnType<typeof paidOutcomeFixture>>) {
   const [mover] = await db.insert(users).values({ email: `performance-mover-${f.q.id}@example.test`, userType: "mover" }).returning();
   const [partner] = await db.insert(moverProfiles).values({ userId: mover.id, companyName: "Synthetic performance mover",
     partnerStatus: "active", onboardingComplete: true }).returning();
+  await db.insert(companies).values({ id: partner.id, moverProfileId: partner.id, name: partner.companyName,
+    classification: "partner", ownerUserId: mover.id });
   await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: f.admin.id });
   const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: partner.id, name: "Synthetic van" }).returning();
   const [crew] = await db.insert(partnerCrews).values({ moverProfileId: partner.id, name: "Synthetic driver", role: "driver", identityKind: "individual" }).returning();
@@ -554,6 +557,8 @@ test("partner acceptance after quote-ledger confirmation cannot rewrite financia
   await recordCustomerDecision({ quoteId: f.q.id, decision: "accepted", actorId: f.customer.id, expectedProposalVersion: 1 });
   const before = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
   const [profile] = await db.insert(moverProfiles).values({ userId: f.operator.id, companyName: "Synthetic callback partner", partnerStatus: "active", onboardingComplete: true }).returning();
+  await db.insert(companies).values({ id: profile.id, moverProfileId: profile.id, name: profile.companyName,
+    classification: "partner", ownerUserId: profile.userId });
   await db.insert(partnerParticipation).values({ moverProfileId: profile.id, enabled: true, directAllocation: true, bidding: false, reviewedBy: f.admin.id });
   const [assignment] = await db.insert(dispatchAssignments).values({ quoteId: f.q.id, moverProfileId: profile.id,
     status: "proposed", startsAt: f.start, endsAt: new Date(f.start.getTime() + 3600_000) }).returning();

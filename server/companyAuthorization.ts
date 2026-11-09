@@ -6,6 +6,7 @@ import { getActiveUserId } from "./authMiddleware";
 import { partnerPermissionsForRole, partnerProfileAccessRevoked, type PartnerPermission } from "@shared/partnerAccess";
 import { partnerMembershipAccountColumns } from "./accountSchemaContract";
 import { companyOperationalAccess } from "@shared/companyOperationalAccess";
+import { companyCommandContext } from "./companyCommandAuthority";
 
 export type CompanyPermission = PartnerPermission;
 
@@ -85,9 +86,8 @@ export function requireCompanyPermission(permission: CompanyPermission) {
         return res.status(403).json({ message: "This company is not active" });
       }
       const operationalAccess = companyOperationalAccess(active.company);
-      const operational = ["fleet:manage", "availability:manage", "dispatch:manage", "own:read", "assigned-jobs:read"].includes(permission);
-      if ((operational && !operationalAccess.allowed) ||
-          (permission === "members:manage" && active.company.partnerStatus !== "active"))
+      const operational = ["members:manage", "fleet:manage", "availability:manage", "dispatch:manage", "own:read", "assigned-jobs:read"].includes(permission);
+      if (operational && !operationalAccess.allowed)
         return res.status(403).json({ code: operationalAccess.code, message: operationalAccess.code === "PROFILE_COMPLETION_REQUIRED"
           ? "Confirm profile completion or ask Operations to confirm the administrative activation exception"
           : "This company must be active before using operational tools" });
@@ -96,7 +96,8 @@ export function requireCompanyPermission(permission: CompanyPermission) {
       (req as any).company = active.company;
       (req as any).companyMembership = active.membership;
       (req as any).companyPermissions = permissionsForRole(active.membership.role);
-      next();
+      companyCommandContext.run({ userId: getActiveUserId(req)!, companyId: active.company.id,
+        membershipId: active.membership.id, permission }, next);
     } catch (error) {
       console.error("Company authorization error:", error);
       res.status(500).json({ message: "Company authorization failed" });

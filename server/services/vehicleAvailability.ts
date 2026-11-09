@@ -5,6 +5,7 @@ import { boundedRange, coversInterval, dailyBlocks, localBoundary, nextDate, res
 import { formatDateOnly } from "@shared/timezone";
 import { assertFleetReadReady } from "../fleetReadiness";
 import { bufferedInterval, resourceBuffers } from "@shared/resourceScheduling";
+import { assertCompanyCommand } from "../companyCommandAuthority";
 
 type Executor = Pick<typeof db, "select" | "query" | "execute" | "insert" | "update" | "delete">;
 export class AvailabilityError extends Error {
@@ -16,6 +17,7 @@ export function checkedRange(from: Date, to: Date) {
 export const liveReservation = inArray(assignmentReservations.status, ["tentative", "confirmed"]);
 export async function lockCompany(tx: Executor, companyId: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"availability-company:" + companyId}, 0))`);
+  await assertCompanyCommand(tx, companyId);
 }
 export async function lockVehicle(tx: Executor, vehicleId: string) {
   // Same namespace as dispatch proposal locks. Always company first, then sorted resources.

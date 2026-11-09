@@ -109,13 +109,28 @@ export async function guardedAssistedJourney({ setup, app, server, call, identit
         assert.equal((await call(`${prefix}/drafts/${quote.id}`, "PATCH", data)).status, 409);
       }
     }
-    // Neither submitted history nor the initial-owner scope confers reassignment.
-    assert.equal((await setup.execute(sql`SELECT platform_quote_owner_eligible(${identities.other.id}) AS eligible`)).rows[0].eligible, false);
+    // The current role (not legacy admin flags) defines owner eligibility.
+    // Keep both negative targets: the capture-only account and the account
+    // without quote access. The separate manager is genuinely eligible.
+    const eligibility = (await setup.execute(sql`SELECT
+      platform_quote_owner_eligible(${identities.manager.id}) AS eligible,
+      platform_quote_owner_eligible(${identities.other.id}) AS capture_only,
+      platform_quote_owner_eligible(${identities.denied.id}) AS ineligible`)).rows[0];
+    assert.equal(eligibility.eligible, true);
+    assert.equal(eligibility.capture_only, false);
+    assert.equal(eligibility.ineligible, false);
     await assert.rejects(setup.execute(sql`UPDATE quotes SET follow_up_owner_id=${identities.other.id}
       WHERE id=${savedId}`));
+    await assert.rejects(setup.execute(sql`UPDATE quotes SET follow_up_owner_id=${identities.denied.id}
+      WHERE id=${savedId}`));
+    assert.equal((await setup.execute(sql`SELECT follow_up_owner_id FROM quotes WHERE id=${savedId}`)).rows[0].follow_up_owner_id,
+      identities.sales.id, "a rejected ineligible-owner change leaves the original owner intact");
+    // Eligible target or not, creator-only capture still grants no reassignment.
     const fresh = await expect(await call(`${prefixes[0]}/drafts`, "POST", lead()), 201);
     assert.equal((await call(`${prefixes[0]}/drafts/${fresh.quote.id}/follow-up-owner`, "PATCH",
       { followUpOwnerId: identities.other.id })).status, 403);
+    assert.equal((await call(`${prefixes[0]}/drafts/${fresh.quote.id}/follow-up-owner`, "PATCH",
+      { followUpOwnerId: identities.manager.id })).status, 403);
     // Transaction-local initial authority cannot leak to an unrelated insert.
     await assert.rejects(setup.execute(sql`INSERT INTO quotes
       (from_address,to_address,home_size,is_partial,quote_origin,acting_employee_id,created_by_admin_id,follow_up_owner_id)

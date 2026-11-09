@@ -1,3 +1,4 @@
+import { CompanyCommandError } from "./companyCommandAuthority";
 import { Router } from "express";
 import { z } from "zod";
 import { getActiveUserId, getCallerUserId, requireAuth, requireAdmin } from "./authMiddleware";
@@ -19,7 +20,7 @@ export function registerPartnerJobsRouter() {
     internal, adminRole: req.session?.activePlatformRole,
   });
   const error = (res: any, e: unknown) => {
-    if (e instanceof PartnerJobError || e instanceof SourcingError) return res.status(e.status).json({ message: e.message });
+    if (e instanceof PartnerJobError || e instanceof SourcingError || e instanceof CompanyCommandError) return res.status(e.status).json({ message: e.message });
     if (e instanceof z.ZodError) return res.status(400).json({ message: "Invalid partner service request" });
     // Never log notes, attachment bytes, customer snapshots or raw SQL errors.
     console.error("Partner service request failed");

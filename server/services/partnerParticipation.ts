@@ -5,6 +5,7 @@ import { activityLogs, companies, moverProfiles, partnerParticipation, users } f
 import { isPartnerEligible, participationView, type PartnerSourcingMethod } from "@shared/partnerParticipation";
 import { companyDocumentCompliance } from "./moverLifecycle";
 import { moverLifecycle, lifecycleLabels } from "@shared/moverLifecycle";
+import { companyOperationalAccess } from "@shared/companyOperationalAccess";
 
 export class PartnerParticipationError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -46,13 +47,32 @@ export async function assertPartnerEligibility(id: string, method: PartnerSourci
     .leftJoin(partnerParticipation, eq(partnerParticipation.moverProfileId, moverProfiles.id))
     .leftJoin(companies, eq(companies.moverProfileId, moverProfiles.id))
     .where(eq(moverProfiles.id, id));
-  if (!row || !row.profile.onboardingComplete || !isPartnerEligible(row.profile, row.settings, method,
-    !row.company || row.company.isActive && ["partner", "both"].includes(row.company.classification))) {
+  if (!row || !isPartnerEligible(row.profile, row.settings, method,
+    !!row.company && row.company.isActive && ["partner", "both"].includes(row.company.classification))) {
     throw new PartnerParticipationError("Partner is not reviewed and active for this sourcing method");
   }
-  const documents = await companyDocumentCompliance(id, executor);
-  if (documents.compliant !== true)
-    throw new PartnerParticipationError("Required company documents are not compliant or could not be verified");
+  if (!companyOperationalAccess(row.profile).exception) {
+    const documents = await companyDocumentCompliance(id, executor);
+    if (documents.compliant !== true)
+      throw new PartnerParticipationError("Required company documents are not compliant or could not be verified");
+  }
+}
+
+/** Called only by a reviewed activation command under the participation lock.
+ * A stored row is an explicit decision, even when every method is disabled. */
+export async function initializeActivationParticipation(tx: any, id: string, actorId: string) {
+  await requireParticipationSchema(tx);
+  const [existing] = await tx.select().from(partnerParticipation)
+    .where(eq(partnerParticipation.moverProfileId, id)).for("update");
+  if (existing) return { initialized: false, settings: participationView(existing) };
+  const [created] = await tx.insert(partnerParticipation).values({
+    moverProfileId: id, enabled: true, directAllocation: true, bidding: true,
+    version: 1, reviewedBy: actorId, reviewedAt: new Date(),
+  }).returning();
+  await tx.insert(activityLogs).values({ userId: actorId, action: "partner.participation_changed",
+    entityType: "partner_company", entityId: id, companyId: id,
+    details: { source: "administrative_activation", before: participationView(null), after: participationView(created) } });
+  return { initialized: true, settings: participationView(created) };
 }
 
 export async function withPartnerEligibility<T>(id: string, method: PartnerSourcingMethod, command: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<T>) {
@@ -95,11 +115,13 @@ export async function listOperationsPartners() {
   // Scheduling is an optional resource rollout, not a directory prerequisite.
   const optionalColumns = await db.execute(sql`SELECT column_name FROM information_schema.columns
     WHERE table_schema='public' AND table_name='mover_profiles'
-      AND column_name IN ('operating_timezone','travel_buffer_minutes','turnaround_buffer_minutes')`);
+      AND column_name IN ('operating_timezone','travel_buffer_minutes','turnaround_buffer_minutes','operating_tools_override')`);
   const available = new Set(optionalColumns.rows.map((row: any) => row.column_name));
   const rows = await db.select({
     id: moverProfiles.id, companyName: moverProfiles.companyName,
     isInternal: moverProfiles.isInternal, partnerStatus: moverProfiles.partnerStatus,
+    onboardingComplete: moverProfiles.onboardingComplete,
+    operatingToolsOverride: available.has("operating_tools_override") ? moverProfiles.operatingToolsOverride : sql<boolean>`false`,
     serviceAreas: moverProfiles.serviceAreas,
     createdAt: moverProfiles.createdAt, stageChangedAt: moverProfiles.partnerStatusUpdatedAt,
     operatingTimezone: available.has("operating_timezone") ? moverProfiles.operatingTimezone : sql<string | null>`NULL`,
@@ -114,9 +136,14 @@ export async function listOperationsPartners() {
   }).from(users).innerJoin(partnerParticipation, eq(partnerParticipation.reviewedBy, users.id)) : [];
   const reviewerById = new Map(reviewers.map(user => [user.id, user]));
   const settingsByPartner = new Map(settingsRows.map(settings => [settings.moverProfileId, settings]));
-  return rows.map(row => {
+  return Promise.all(rows.map(async row => {
     const settings = settingsByPartner.get(row.id);
     const lifecycle = moverLifecycle(row.partnerStatus);
+    const relationship = row.companyActive === true && ["partner", "both"].includes(row.classification || "");
+    const operational = companyOperationalAccess(row, relationship);
+    const candidate = operational.allowed && !!settings?.enabled && (settings.directAllocation || settings.bidding);
+    const documents = candidate && !operational.exception ? await companyDocumentCompliance(row.id) : null;
+    const evidenceAllowed = operational.exception || documents?.compliant === true;
     return {
       ...row, lifecycle, lifecycleLabel: lifecycleLabels[lifecycle],
       // Last participation reviewer is evidence, not an assigned review owner.
@@ -124,8 +151,11 @@ export async function listOperationsPartners() {
       lastReviewedAt: settings?.reviewedAt ?? null,
       readiness: { state: "unavailable" as const, reason: "Load the independent readiness assessment" },
       participationAvailable, serviceAreas: row.serviceAreas || [], participation: participationView(settings),
-      eligibleDirectAllocation: isPartnerEligible(row, settings, "directAllocation", row.companyActive !== false && (!row.classification || ["partner", "both"].includes(row.classification))),
-      eligibleBidding: isPartnerEligible(row, settings, "bidding", row.companyActive !== false && (!row.classification || ["partner", "both"].includes(row.classification))),
+      companyOperationalAccess: operational,
+      sourcingEvidence: !candidate ? "not_eligible" : operational.exception ? "administrative_activation" :
+        documents?.compliant === undefined ? "unavailable" : documents.compliant ? "compliant" : "company_documents_required",
+      eligibleDirectAllocation: evidenceAllowed && isPartnerEligible(row, settings, "directAllocation", relationship),
+      eligibleBidding: evidenceAllowed && isPartnerEligible(row, settings, "bidding", relationship),
     };
-  });
+  }));
 }

@@ -1,3 +1,4 @@
+import { companyOperationalAccess } from "@shared/companyOperationalAccess";
 import { createHash } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
@@ -60,14 +61,15 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
   if (assignment) {
     if (assignment.quoteId !== service.quoteId || assignment.status !== "accepted") opsBlockers.push("accepted_linked_assignment_required");
     const partner = (await rows(moverProfiles, eq(moverProfiles.id, assignment.moverProfileId)))[0];
-    if (!partner || partner.partnerStatus !== "active" || !partner.onboardingComplete) opsBlockers.push("partner_ineligible");
     const company = (await rows(companies, eq(companies.moverProfileId, assignment.moverProfileId)))[0];
-    if (company && (!company.isActive || !["partner", "both"].includes(company.classification))) opsBlockers.push("partner_ineligible");
+    if (!partner || !companyOperationalAccess(partner, !!company && company.isActive &&
+      ["partner", "both"].includes(company.classification)).allowed) opsBlockers.push("partner_ineligible");
     if (Number.isFinite(Date.parse(agreedStart)) && (new Date(agreedStart) < assignment.startsAt || new Date(agreedStart) >= assignment.endsAt))
       opsBlockers.push("agreed_time_outside_assignment");
     resources.assignment = { id: assignment.id, quoteId: assignment.quoteId, partner: assignment.moverProfileId,
       status: assignment.status, startsAt: assignment.startsAt, endsAt: assignment.endsAt };
     resources.partner = partner && { id: partner.id, active: partner.partnerStatus, onboarded: partner.onboardingComplete,
+      administrativeActivation: partner.operatingToolsOverride,
       company: company && { active: company.isActive, classification: company.classification } };
     for (const [name, table] of Object.entries({ vehicles: assignmentVehicles, people: assignmentCrews, vehicleReservations: assignmentReservations, personnelReservations: crewAssignmentReservations })) {
       resources[name] = byId(await rows(table, eq(table.assignmentId, assignment.id)));

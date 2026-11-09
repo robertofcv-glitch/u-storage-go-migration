@@ -1,3 +1,4 @@
+import { assertCompanyCommand, CompanyCommandError } from "./companyCommandAuthority";
 import { appointmentDisplay } from "@shared/quoteDateDisplay";
 import { Router } from "express";
 import { z } from "zod";
@@ -34,6 +35,7 @@ const vehicleSchema = z.object({ moverProfileId: id, name: z.string().trim().min
 const crewSchema = z.object({ name: z.string().trim().min(1), role: z.string().trim().max(100).optional(), memberUserId: id.optional().nullable(), isActive: z.boolean().optional() });
 
 export function dispatchErrors(res: any, e: any) {
+  if (e instanceof CompanyCommandError) return res.status(e.status).json({ message: e.message });
   if (e instanceof FleetSchemaUnavailable) return fleetUnavailableResponse(res, e);
   if (e instanceof PersonnelError) return res.status(e.status).json({ message: e.message, commitments: e.commitments });
   if (e instanceof PartnerParticipationError) return res.status(e.status).json({ message: e.message });
@@ -273,7 +275,20 @@ export function registerDispatchRouter() {
   r.get("/partner/dispatch/truck-types", requireCompanyPermission("company:read"), async (_req, res) => {
     res.json(await db.select().from(truckTypes).where(eq(truckTypes.isActive, true)).orderBy(truckTypes.sortOrder));
   });
-  r.post("/partner/dispatch/fleet", requireCompanyPermission("fleet:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = vehicleSchema.omit({ moverProfileId: true }).extend({ truckTypeId: id }).parse(req.body); const type = await db.query.truckTypes.findFirst({ where: and(eq(truckTypes.id, body.truckTypeId), eq(truckTypes.isActive, true)) }); if (!type) return res.status(400).json({ message: "An active canonical truck type is required" }); const [row] = await db.insert(partnerVehicles).values({ ...body, moverProfileId: p.id, legacyCapacityNeedsReview: false }).returning(); res.status(201).json(row); } catch (e) { errors(res, e); } });
+  r.post("/partner/dispatch/fleet", requireCompanyPermission("fleet:manage"), async (req, res) => {
+    try {
+      const p = await partnerForUser(req);
+      const body = vehicleSchema.omit({ moverProfileId: true }).extend({ truckTypeId: id }).parse(req.body);
+      const row = await db.transaction(async tx => {
+        await assertCompanyCommand(tx, p.id);
+        const [type] = await tx.select().from(truckTypes).where(and(eq(truckTypes.id, body.truckTypeId), eq(truckTypes.isActive, true))).for("share");
+        if (!type) throw new AvailabilityError("An active canonical truck type is required");
+        const [created] = await tx.insert(partnerVehicles).values({ ...body, moverProfileId: p.id, legacyCapacityNeedsReview: false }).returning();
+        return created;
+      });
+      res.status(201).json(row);
+    } catch (e) { errors(res, e); }
+  });
   r.patch("/partner/dispatch/fleet/:id", requireCompanyPermission("fleet:manage"), async (req, res) => { try { const p = await partnerForUser(req); const body = vehicleSchema.omit({ moverProfileId: true }).partial().parse(req.body); const version = z.string().datetime().optional().parse(req.body.expectedUpdatedAt); res.json(await updateVehicle(req.params.id, p.id, body, version)); } catch (e) { errors(res, e); } });
   r.delete("/partner/dispatch/fleet/:id", requireCompanyPermission("fleet:manage"), async (req, res) => { try { const p = await partnerForUser(req); const version = z.string().datetime().optional().parse(req.body?.expectedUpdatedAt); res.json(await updateVehicle(req.params.id, p.id, { isActive: false }, version)); } catch (e) { errors(res, e); } });
   r.get("/partner/dispatch/effective-availability", requireCompanyPermission("company:read"), async (req, res) => {

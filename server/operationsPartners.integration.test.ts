@@ -33,8 +33,8 @@ test("isolated partner configuration, authorization, migration, sourcing and com
   await db.insert(adminPermissions).values({ userId: actors.operator, canManageQuotes: true, canManageMovers: false });
   await db.insert(platformRoleModules).values({ roleId: customRole.id, moduleKey: "module:quotes" });
   const [partner, other] = await db.insert(moverProfiles).values([
-    { userId: actors.owner, companyName: "Internal real identity", partnerStatus: "active", isInternal: true, businessEmail: "private@example.test", contactPhone: "private-phone", serviceAreas: ["CDMX"] },
-    { userId: actors.outsider, companyName: "Other company", partnerStatus: "active" },
+    { userId: actors.owner, companyName: "Internal real identity", partnerStatus: "active", onboardingComplete: true, isInternal: true, businessEmail: "private@example.test", contactPhone: "private-phone", serviceAreas: ["CDMX"] },
+    { userId: actors.outsider, companyName: "Other company", partnerStatus: "active", onboardingComplete: true },
   ]).returning();
   await db.insert(companies).values([partner, other].map(p => ({ id: p.id, name: p.companyName, ownerUserId: p.userId, moverProfileId: p.id, classification: "partner" })));
   await db.insert(partnerCompanyMemberships).values([partner, other].map(p => ({ companyId: p.id, userId: p.userId, role: "owner", status: "active" })));

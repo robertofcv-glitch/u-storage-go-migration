@@ -1,3 +1,4 @@
+import { companies } from "@shared/schema";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -32,6 +33,8 @@ test("personnel journey, SQL guards, dispatch races, immutable booked rosters an
     { userId: owner.id, companyName: "Personnel company", partnerStatus: "active", onboardingComplete: true, operatingTimezone: "America/Mexico_City" },
     { userId: actor.id, companyName: "Other", partnerStatus: "active", onboardingComplete: true },
   ]).returning();
+  await db.insert(companies).values([company, other].map(p => ({ id: p.id, moverProfileId: p.id,
+    name: p.companyName, classification: "partner", ownerUserId: p.userId })));
   await db.insert(partnerParticipation).values({ moverProfileId: company.id, enabled: true, directAllocation: true, reviewedBy: actor.id });
   const vehicles = await db.insert(partnerVehicles).values(["A", "B"].map(name => ({ name, moverProfileId: company.id }))).returning();
   const from = new Date("2040-06-04T14:00Z"), to = new Date("2040-06-04T18:00Z");

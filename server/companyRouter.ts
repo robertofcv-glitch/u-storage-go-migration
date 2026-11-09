@@ -2,7 +2,7 @@ import { Router } from "express";
 import crypto from "crypto";
 import { db, getAccountDatabase } from "./db";
 import { getActiveUserId, getCallerUserId, requireAuth, requireAdmin, requireClient, requireMover, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
-import { companyPermission, getCompanyMemberships, eligibleMoverUserIds, permissionsForRole, resolveActiveCompany } from "./companyAuthorization";
+import { companyPermission, getCompanyMemberships, eligibleMoverUserIds, permissionsForRole, resolveActiveCompany, requireCompanyPermission } from "./companyAuthorization";
 import { and, eq, sql, ilike, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { activityLogs, moverProfiles, partnerCompanyMemberships, partnerCrews, users, userRoles, companies, companyMemberships, quotes, COMPANY_CLASSIFICATIONS } from "@shared/schema";
@@ -134,19 +134,7 @@ async function guardedGeneralizedMembershipMutation(companyId: string, membershi
   });
 }
 function requirePermission(permission: any) {
-  return async (req: any, res: any, next: any) => {
-    const active = await resolveActiveCompany(req);
-    if (!active) return res.status(403).json({ message: "Active company membership required" });
-    if (["suspended", "inactive", "deactivated"].includes(active.company.partnerStatus || "")) return res.status(403).json({ message: "This company is not active" });
-    if (["pending", "documents_review", "approved", "applied", "under_review"].includes(active.company.partnerStatus || "") && !["company:read", "company:manage"].includes(permission)) {
-      return res.status(403).json({ message: "This company must be approved before managing its team or operations" });
-    }
-    if (["fleet:manage", "availability:manage", "dispatch:manage"].includes(permission) && active.company.onboardingComplete !== true) {
-      return res.status(403).json({ message: "Complete the company onboarding profile before using operational tools" });
-    }
-    if (!companyPermission(active.membership.role, permission)) return res.status(403).json({ message: "Insufficient company permissions" });
-    req.company = active.company; req.companyMembership = active.membership; req.companyPermissions = permissionsForRole(active.membership.role); next();
-  };
+  return requireCompanyPermission(permission);
 }
 
 export function registerCompanyRouter() {

@@ -3,6 +3,7 @@ import test from "node:test";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../db";
 import { partnerParticipation } from "@shared/schema";
+import { companies } from "@shared/schema";
 import {
   assignmentReservations,
   dispatchAssignments,
@@ -73,6 +74,7 @@ test("dispatch lifecycle reserves, rejects overlap, releases, and confirms multi
       onboardingComplete: true,
     }).returning();
     await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: admin.id });
+    await db.insert(companies).values({ id: partner.id, moverProfileId: partner.id, name: partner.companyName, classification: "partner", ownerUserId: partner.userId });
     const vehicles = await db.insert(partnerVehicles).values([
       { moverProfileId: partner.id, name: "Test van A" },
       { moverProfileId: partner.id, name: "Test van B" },
@@ -237,6 +239,7 @@ test("dispatch rejects insufficient canonical capacity and snapshots the selecte
     const [type] = await db.select().from(truckTypes).where(eq(truckTypes.isActive, true)).limit(1);
     assert.ok(type, "seeded canonical truck type required");
     const [partner] = await db.insert(moverProfiles).values({ userId: mover.id, companyName: `Capacity partner ${suffix}`, partnerStatus: "active", onboardingComplete: true }).returning();
+    await db.insert(companies).values({ id: partner.id, moverProfileId: partner.id, name: partner.companyName, classification: "partner", ownerUserId: partner.userId });
     await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: admin.id });
     partnerId = partner.id;
     const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: partner.id, name: "Canonical truck", truckTypeId: type.id }).returning();
@@ -281,6 +284,7 @@ test("dispatch keeps crew resources separate and prevents cross-company or overl
       { userId: moverB.id, companyName: `Crew B ${suffix}`, partnerStatus: "active", onboardingComplete: true },
     ]).returning();
     await db.insert(partnerParticipation).values(partners.map(partner => ({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: admin.id })));
+    await db.insert(companies).values(partners.map(partner => ({ id: partner.id, moverProfileId: partner.id, name: partner.companyName, classification: "partner", ownerUserId: partner.userId })));
     partnerIds.push(...partners.map(p => p.id));
     const crews = await db.insert(partnerCrews).values([
       { moverProfileId: partners[0].id, name: "Person A", identityKind: "individual" },
@@ -326,6 +330,7 @@ test("concurrent proposals for one crew serialize even across different vehicles
       userId: mover.id, companyName: `Crew race ${suffix}`, partnerStatus: "active", onboardingComplete: true,
     }).returning();
     await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: admin.id });
+    await db.insert(companies).values({ id: partner.id, moverProfileId: partner.id, name: partner.companyName, classification: "partner", ownerUserId: partner.userId });
     partnerId = partner.id;
     const [crew] = await db.insert(partnerCrews).values({ moverProfileId: partner.id, name: "Shared person", identityKind: "individual" }).returning();
     const [truckType] = await db.select().from(truckTypes).where(eq(truckTypes.isActive, true)).limit(1);

@@ -16,3 +16,11 @@ unfinished named checks in bounded validation batches and retain every result.
 Do not remove tests, relax authorization, or remove concurrency protections to
 fit the timer. If avoiding a duplicate aggregate run at completion, give an
 audited explanation that identifies the successful bounded validation runs.
+
+Restored validation workflows can start again when a task resumes and queue
+behind the same browser lock, even after the earlier bounded runs finished.
+Stop duplicate workflow executions before running a focused repair check;
+leave the registered validation commands and their locking intact.
+
+**Why:** A focused check exhausted its timeout waiting behind automatically
+restored, already-verified suites rather than executing a test.

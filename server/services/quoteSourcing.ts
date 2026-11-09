@@ -1,3 +1,5 @@
+import { companyOperationalAccess } from "@shared/companyOperationalAccess";
+import { assertCompanyCommand } from "../companyCommandAuthority";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -247,6 +249,7 @@ export async function respondDirect(quoteId: string, input: unknown, actorId: st
   return db.transaction(async tx => {
     const q = await lockedQuote(tx, quoteId);
     await lockPartnerParticipation(tx, companyId);
+    await assertCompanyCommand(tx, companyId, { userId: actorId, companyId, membershipId, permission: "dispatch:manage" });
     const [member] = await tx.select({ membership: partnerCompanyMemberships, company: companies, profile: moverProfiles, user: users })
       .from(partnerCompanyMemberships).innerJoin(companies, eq(companies.id, partnerCompanyMemberships.companyId))
       .innerJoin(moverProfiles, eq(moverProfiles.id, partnerCompanyMemberships.companyId))
@@ -254,8 +257,8 @@ export async function respondDirect(quoteId: string, input: unknown, actorId: st
       .where(and(eq(partnerCompanyMemberships.id, membershipId), eq(partnerCompanyMemberships.userId, actorId),
         eq(partnerCompanyMemberships.companyId, companyId))).for("share");
     if (!member || member.membership.status !== "active" || !member.user.isActive || !member.company.isActive ||
-      !["partner", "both"].includes(member.company.classification) || member.profile.partnerStatus !== "active" ||
-      !member.profile.onboardingComplete || !companyPermission(member.membership.role, "dispatch:manage"))
+      !["partner", "both"].includes(member.company.classification) || !companyOperationalAccess(member.profile).allowed ||
+      !companyPermission(member.membership.role, "dispatch:manage"))
       throw new SourcingError("Company response authority is no longer active", 403);
     // Check tenant before returning any saved response.
     const c = await tx.query.sourcingCommitments.findFirst({ where: and(

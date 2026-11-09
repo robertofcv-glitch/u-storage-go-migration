@@ -1,3 +1,15 @@
+test("active administrative exception can discover an invitation and bid without onboarding or company document approval", async () => {
+  const f = await fixture();
+  await db.update(moverProfiles).set({ onboardingComplete: false, operatingToolsOverride: true })
+    .where(eq(moverProfiles.id, f.partners[0].id));
+  const round = await f.open(30000);
+  const work = await moverWork(f.partners[0].id);
+  assert.equal(work.eligibility.bidding, true);
+  const bid = await f.bid(round);
+  assert.equal(bid.status, "submitted");
+  await db.update(partnerParticipation).set({ bidding: false }).where(eq(partnerParticipation.moverProfileId, f.partners[0].id));
+  await assert.rejects(f.bid(round, { expectedBidVersion: 1 }), /not reviewed/);
+});
 import assert from "node:assert/strict";
 import test, { before, after } from "node:test";
 import { readFile } from "node:fs/promises";

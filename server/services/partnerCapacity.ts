@@ -3,6 +3,7 @@ import { db } from "../db";
 import { companies, moverProfiles, partnerParticipation, partnerCrews, personnelAllocations,
   crewAssignmentReservations, quotes, quoteServices, truckTypes } from "@shared/schema";
 import { moverLifecycle } from "@shared/moverLifecycle";
+import { companyOperationalAccess } from "@shared/companyOperationalAccess";
 import { participationView } from "@shared/partnerParticipation";
 import { capacityDimension as dim, combineCapacity, type CapacityAssessment, type CapacityDimension,
   type CapacityCombination } from "@shared/partnerCapacity";
@@ -48,9 +49,10 @@ async function assessSnapshot(tx: any, input: Input): Promise<CapacityAssessment
   };
   const company = await tx.query.companies.findFirst({ where: eq(companies.moverProfileId, p.id) });
   const lifecycle = moverLifecycle(p.partnerStatus);
+  const operational = companyOperationalAccess(p, !!company && company.isActive &&
+    ["partner", "both"].includes(company.classification));
   result.companyApproval = lifecycle === "unknown" ? dim("unknown", "company_not_verified") :
-    lifecycle === "active" && (!company || company.isActive && ["partner", "both"].includes(company.classification))
-      ? ready() : dim("blocked", "company_not_active");
+    operational.allowed ? ready() : dim("blocked", operational.code === "PROFILE_COMPLETION_REQUIRED" ? "profile_completion_required" : "company_not_active");
   if (await partnerParticipationSchemaReady(tx)) {
     const settings = await tx.query.partnerParticipation.findFirst({ where: eq(partnerParticipation.moverProfileId, p.id) });
     const v = participationView(settings);
@@ -76,7 +78,10 @@ async function assessSnapshot(tx: any, input: Input): Promise<CapacityAssessment
       ({ code: r.state === "expired" ? "document_expired" : "document_required",
         resourceId: r.targetId, detail: `${r.nameEs} / ${r.nameEn}: ${r.state}` })) } : ready();
   };
-  const companyDocs = docs("company");
+  // This decision bypasses company requirements only. Vehicle/personnel docs
+  // below continue to use the actual approval/expiry/waiver evidence.
+  const companyDocs = operational.allowed && operational.exception
+    ? dim("ready", "administrative_activation_exception") : docs("company");
   for (const method of ["directAllocation", "bidding"] as const)
     result.methodEligibility[method] = combineCapacity([result.companyApproval, result.methodEligibility[method], companyDocs]);
   const calendar = await attempt("calendar", t => effectiveAvailability(from, to, p.id, t));

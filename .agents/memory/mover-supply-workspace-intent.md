@@ -41,6 +41,20 @@ Preserve normal team roles, explicit vehicle availability and genuine
 resource/job/security/finance constraints. Do not silently test by deactivating
 the live partner or fabricate profile/document completion.
 
+Administrative activation includes initial direct-allocation and bidding
+participation for this rollout. Preserve explicit later method restrictions.
+Already-active exceptions must not be toggled off/on just to repair access;
+missing historical participation initialization needs target-specific review,
+not an automatic backfill.
+
+**Why:** The owner distinguished ordinary company activation from another hidden
+participation-approval checklist, while requiring retained restrictions and
+historical data changes to remain explicit.
+
+**How to apply:** Treat existing reviewed participation as a separate deliberate
+restriction, initialize only missing settings during new activation, and keep
+legacy reconciliation reviewed, idempotent and separate from reads/profile saves.
+
 Activation repairs must resolve and reuse the intended existing company rather
 than create a duplicate or expand into unrelated third-party onboarding.
 

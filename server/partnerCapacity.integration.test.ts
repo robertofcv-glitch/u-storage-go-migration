@@ -17,6 +17,7 @@ import { effectiveAvailability } from "./services/vehicleAvailability";
 import { effectivePersonnel } from "./services/personnel";
 import { scopedDocumentWaiver, setWaiverPolicy } from "./services/moverOnboarding";
 import { transitionMover } from "./services/moverLifecycle";
+import { grantFixtureRolePermissions } from "./testSupport/currentRoleFixtures";
 
 test("capacity evidence is explicit, company-local, staffed, bounded and never reserves resources", { timeout: 120000 }, async t => {
   for (const path of ["migrations/0069_mover_lifecycle.sql", "migrations/0070_mover_document_review.sql"])
@@ -28,8 +29,10 @@ test("capacity evidence is explicit, company-local, staffed, bounded and never r
     await db.insert(userRoles).values({ userId: u.id, role, isActive: true });
   }
   await db.insert(adminPermissions).values([actors.ops, actors.sales].map(userId => ({ userId, canManageQuotes: true })));
+  await grantFixtureRolePermissions("operations", ["action:quotes:manage", "action:companies:manage"]);
+  await grantFixtureRolePermissions("commercial", ["action:quotes:manage"]);
   const [company] = await db.insert(moverProfiles).values({ userId: actors.client, companyName: "Capacity synthetic",
-    partnerStatus: "active", operatingTimezone: "America/Tijuana", travelBufferMinutes: 60, turnaroundBufferMinutes: 30 }).returning();
+    partnerStatus: "active", onboardingComplete: true, operatingTimezone: "America/Tijuana", travelBufferMinutes: 60, turnaroundBufferMinutes: 30 }).returning();
   await db.insert(companies).values({ id: company.id, name: company.companyName, moverProfileId: company.id, ownerUserId: actors.client, classification: "partner" });
   const [type] = await db.insert(truckTypes).values({ name: "Capacity truck", nameEs: "Camión", capacityTons: "1",
     capacityKg: 1000, capacityM3: "10", baseRate: "1", hourlyRate: "1", perKmRate: "1" }).returning();
@@ -147,12 +150,14 @@ test("capacity evidence is explicit, company-local, staffed, bounded and never r
     assert.equal((await get({ quoteId: quote.id })).quoteSuitability.state, "ready");
   });
   await t.test("resource documents expire in company-local time and scoped waiver revocation affects only new checks", async () => {
+    await db.update(moverProfiles).set({ onboardingComplete: false, operatingToolsOverride: true }).where(eq(moverProfiles.id, company.id));
     const [required] = await db.insert(documentTypes).values({ key: "capacity-synthetic-doc", nameEs: "Permiso", nameEn: "Permit",
       scope: "vehicle", handlingMode: "review", requiresExpiry: true, isRequired: true }).returning();
     await db.insert(partnerDocuments).values({ moverProfileId: company.id, documentTypeId: required.id, vehicleId: vehicle.id,
       scope: "vehicle", handlingMode: "review", fileName: "synthetic.txt", status: "approved", expiresOn: "2029-12-31" });
     let evidence = await get({ quoteId: quote.id });
     assert.ok(evidence.vehicles[0].reasons.some(r => r.code === "document_expired"));
+    assert.equal(evidence.companyApproval.state, "ready", "company activation never supplies a vehicle's safety document");
     const actor = { userId: actors.root, role: "super_admin" };
     await setWaiverPolicy(required.id, actor, { expectedVersion: 0, waivability: "allowed", reason: "Synthetic allowed requirement" });
     const waiver = { documentTypeId: required.id, scope: "vehicle", targetId: vehicle.id, policyVersion: 1,

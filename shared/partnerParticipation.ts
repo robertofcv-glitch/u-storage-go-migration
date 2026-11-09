@@ -1,4 +1,4 @@
-import { moverLifecycle } from "./moverLifecycle";
+import { companyOperationalAccess } from "./companyOperationalAccess";
 export type ParticipationSettings = {
   enabled: boolean;
   directAllocation: boolean;
@@ -19,11 +19,11 @@ export function participationView(settings?: ParticipationSettings | null) {
 
 /** Internal designation never substitutes for review, resources or acceptance. */
 export function isPartnerEligible(
-  profile: { partnerStatus: string | null },
+  profile: Parameters<typeof companyOperationalAccess>[0],
   settings: ParticipationSettings | null | undefined,
   method: PartnerSourcingMethod,
   companyActive = true,
 ) {
-  return companyActive && moverLifecycle(profile.partnerStatus) === "active" &&
+  return companyOperationalAccess(profile, companyActive).allowed &&
     !!settings?.enabled && settings[method] === true;
 }
