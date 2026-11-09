@@ -26,6 +26,21 @@ flow.. not a new thing”.
 decision; turning activation off deactivates the partner. Keep technical failures,
 suspended identities and job-specific/financial safeguards explicit.
 
+The owner repeated that an administratively activated partner must have normal
+Mover dashboard functionality, be able to publish vehicle availability and
+receive direct allocations or bid for services, with no recurring onboarding
+or separate operating-tools gate. Robust onboarding remains deferred.
+
+**Why:** The partner portal still showed an operational-tools/requirements
+notice after activation, and the owner explicitly asked for a thorough
+cross-layer permissions simplification rather than another partial override.
+
+**How to apply:** Audit actual write, sourcing participation and service-readiness
+guards as well as UI notices; removing a banner is not a functional repair.
+Preserve normal team roles, explicit vehicle availability and genuine
+resource/job/security/finance constraints. Do not silently test by deactivating
+the live partner or fabricate profile/document completion.
+
 Activation repairs must resolve and reuse the intended existing company rather
 than create a duplicate or expand into unrelated third-party onboarding.
 
