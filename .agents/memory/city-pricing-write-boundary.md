@@ -17,3 +17,12 @@ saving separate. Before a live save, obtain confirmation of the actual target an
 exact intended changes. Do not automatically recalculate historical quotes or
 make unapproved live metered provider calls. Retesting should use the browser;
 the user must not be asked to run SQL.
+
+The owner confirmed that the Ciudad de México 10-ton truck base rate should
+be **22,400 MXN**, not 224,000 MXN.
+
+**Why:** The owner explicitly confirmed the intended amount after reviewing a
+production estimate inflated by the saved rate.
+
+**How to apply:** This confirms that specific rate correction, not a change to
+other tariffs, fleet-selection priorities, or historical quote estimates.
