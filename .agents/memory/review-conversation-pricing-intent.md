@@ -61,3 +61,30 @@ payment-link embedding.
 **How to apply:** Improve the real final-quote renderer rather than a disconnected
 mockup; preserve existing revision-bound link capability without treating this
 request as authorization to activate payment or send live messages.
+
+The owner wants En revisión organized around explicitly checked sections:
+customer contact, route and U-Storage endpoints, selected bodega, Clara inventory,
+deliberate recalculation even without edits, and direct-versus-bidding sourcing.
+The final price needs an explanation outside the calculated range; use date/time
+inputs until a fleet-availability selection experience is ready.
+
+**Why:** The owner requested stage-specific editing and visible pending checks
+rather than showing all quote information indiscriminately.
+
+**How to apply:** Reuse existing request, inventory, sourcing and pricing
+contracts. Preserve original customer estimates and sent commitments; do not
+infer available fleet from a chosen time.
+
+Customer contact edits should update the customer record and all open quotes.
+En revisión ends after sending, before payment. Final quote email should use
+the email service already connected.
+
+**Why:** The owner explicitly selected these rules when clarifying the review
+flow. The earlier mention of payment before leaving review was resolved in favor
+of sending before payment.
+
+**How to apply:** Resolve the actual linked customer/lead identity and shared
+contact fields rather than editing only one quote. Preserve frozen sent artifacts,
+account identity and ownership; contact corrections do not authorize changing
+login credentials. Keep paid confirmation separate from review completion and
+do not send a real customer message merely to demonstrate the planned UX.
