@@ -157,10 +157,14 @@ changing application loading or retry behavior.
 
 Persistent hidden panels still mount their child components and fetch their
 dependencies; their browser fixtures need complete API response shapes too.
+Permission changes can also enable a management projection that replaces the
+basic directory, so both projections must describe the same synthetic resources.
 
 **Why:** A stage-only commercial-state stub was sufficient while the stage was
 unmounted, but crashed nested controls once tab preservation kept it mounted.
 The resulting detached-element timeout obscured the actual response-shape error.
+An activated-company check likewise appeared to lose personnel because its
+previously disabled management fixture returned an empty list.
 
 **How to apply:** When preserving panels across tab changes, update isolated
 fixtures for every newly mounted dependency and surface browser exceptions even

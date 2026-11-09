@@ -65,7 +65,7 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
     if (resourceUnavailable || managementUnavailable && req.params.resource === "personnel")
       return res.status(503).json({ message: "Technical prerequisite unavailable", code: "DISPATCH_SCHEMA_UNAVAILABLE" });
     if (req.params.resource === "fleet") return res.json([{ id: "fixture-truck", name: "Synthetic visible truck", isActive: true, availabilityRevision: 1 }]);
-    if (req.params.resource === "crews") return res.json([{ id: "fixture-person", name: "Synthetic visible person", role: "driver", identityKind: "individual", isActive: true }]);
+    if (["crews", "personnel"].includes(req.params.resource)) return res.json([{ id: "fixture-person", name: "Synthetic visible person", role: "driver", identityKind: "individual", isActive: true }]);
     if (req.params.resource === "effective-availability") return res.json({ vehicles: [] });
     if (req.params.resource === "calendar") return res.json({ crews: [], assignments: [], exceptions: [] });
     return res.json([]);
@@ -314,6 +314,21 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
     await page.reload();
     await page.waitForFunction(() => Array.from(document.querySelectorAll("button")).some(button => button.textContent?.trim() === "Add vehicle" && !button.disabled));
     assert.equal(await page.getByText(/The profile meets the requirements/).count(), 0);
+    for (const [language, width] of [["en", 1280], ["es", 390]] as const) {
+      await page.setViewportSize({ width, height: 850 });
+      for (const route of ["fleet", "drivers", "calendar", "company"]) {
+        await page.goto(`${base}/mover/dashboard/${route}?partnerCompany=${other}&language=${language}`);
+        await page.getByText(route === "fleet" ? "Synthetic visible truck" : route === "drivers" ? "Synthetic visible person"
+          : route === "calendar" ? (language === "es" ? "Calendario operativo" : "Operations calendar")
+          : (language === "es" ? "Empresa y equipo" : "Company & team"), { exact: true }).first().waitFor();
+        await page.getByRole("button", { name: /Refresh requirements|Actualizar requisitos/ }).waitFor({ state: "hidden" });
+        assert.equal(await page.getByRole("button", { name: /Refresh requirements|Actualizar requisitos/ }).count(), 0);
+        assert.equal(await page.getByText(/Tools enabled by administration|Herramientas habilitadas por administración/).count(), 0);
+        assert.equal(await page.getByRole("link", { name: /Complete company profile|Completar perfil de empresa/ }).count(), 0);
+        assert.equal(await page.locator("body").evaluate(node => node.scrollWidth <= window.innerWidth), true);
+      }
+    }
+    await page.goto(`${base}/mover/dashboard/fleet?partnerCompany=${other}&language=en`);
     const persisted = await page.request.get(lifecycleUrl, { headers: { "x-test-user": administrator } });
     assert.equal((await persisted.json()).activation.bypassed, true);
     assert.equal((await db.select().from(moverProfiles).where(eq(moverProfiles.id, other)))[0].onboardingComplete, false);

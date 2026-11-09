@@ -47,7 +47,7 @@ test("rendered personnel tabs, profiles, availability, allocations, company reti
         const req = route.request(), url = new URL(req.url()), p = url.pathname;
         if (p === "/api/partner/company") {
           const role = await page.evaluate(() => (window as any).__personnelRole || "owner");
-          return route.fulfill({ json: { company: { id: req.headers()["x-partner-company"], companyName: "Synthetic Mover", partnerStatus: "active", onboardingComplete: true }, membership: { id: "synthetic", role, status: "active" }, permissions: role === "owner" ? ["*"] : ["company:read"] } });
+          return route.fulfill({ json: { company: { id: req.headers()["x-partner-company"], companyName: "", partnerStatus: "active", onboardingComplete: false, operatingToolsOverride: true }, membership: { id: "synthetic", role, status: "active" }, permissions: role === "owner" ? ["*"] : ["company:read"] } });
         }
         if (req.method() !== "GET") {
           const body = req.postDataJSON(); writes.push({ path: p, body });

@@ -6,7 +6,7 @@ import { useCurrentIdentity } from "@/hooks/useAuth";
 import { runGuardedNavigation } from "@/lib/navigationGuard";
 import { PARTNER_ACCESS_PRESETS, partnerPermissionsForRole } from "@shared/partnerAccess";
 
-export type PartnerCompany = { id: string; companyName: string; isInternal?: boolean; partnerStatus?: string; verified?: boolean; operatingTimezone?: string | null; travelBufferMinutes?: number | null; turnaroundBufferMinutes?: number | null };
+export type PartnerCompany = { id: string; companyName: string; isInternal?: boolean; partnerStatus?: string; operatingToolsOverride?: boolean; verified?: boolean; operatingTimezone?: string | null; travelBufferMinutes?: number | null; turnaroundBufferMinutes?: number | null };
 export type CompanyMembership = { id: string; role: string; status: string };
 export type CompanyAccess = { company: PartnerCompany; membership: CompanyMembership; permissions: string[] };
 type CompanyResponse = { companies: CompanyAccess[]; activeCompanyId?: string | null };
@@ -44,7 +44,8 @@ export function PartnerCompanyProvider({ children }: { children: ReactNode }) {
     }
   }, [search]);
   const identity = useCurrentIdentity();
-  const scope = `${identity.sessionId}:${identity.data?.user?.id}:${identity.data?.isImpersonated}:${profileVisit.revision}`;
+  const scope = JSON.stringify([identity.sessionId, identity.data?.user?.id, identity.data?.isImpersonated,
+    identity.data?.user?.activePlatformRole, profileVisit.revision]);
   const query = useQuery({
     queryKey: ["partner-companies", scope, selected],
     queryFn: async ({ signal }) => {
@@ -109,7 +110,20 @@ export function PartnerCompanyProvider({ children }: { children: ReactNode }) {
   }, [query.isSuccess, membershipSignature, scope]);
   const authorization = JSON.stringify([scope, verifiedActive?.company.id,
     verifiedActive?.membership.id, verifiedActive?.membership.role, verifiedActive?.membership.status,
+    verifiedActive?.company.partnerStatus, verifiedActive?.company.operatingToolsOverride,
     [...(verifiedActive?.permissions || [])].sort()]);
+  // Membership polling also revalidates open resource/capability views. In
+  // particular, participation may change without changing the member's role.
+  // Invalidation preserves ordinary drafts; authorization changes retire them.
+  const lastCapabilityRead = useRef(0);
+  useEffect(() => {
+    if (!query.isSuccess || lastCapabilityRead.current === query.dataUpdatedAt) return;
+    lastCapabilityRead.current = query.dataUpdatedAt;
+    void queryClient.invalidateQueries({
+      predicate: q => isPartnerDataQuery(q.queryKey),
+      refetchType: "active",
+    });
+  }, [query.isSuccess, query.dataUpdatedAt, queryClient]);
   const [retiredAuthorization, setRetiredAuthorization] = useState(authorization);
   const retiring = authorization !== retiredAuthorization;
   useLayoutEffect(() => {

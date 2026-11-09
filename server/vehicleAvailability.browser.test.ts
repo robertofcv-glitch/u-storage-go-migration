@@ -90,7 +90,7 @@ test("vehicle availability: rendered navigation, schedule persistence, conflicts
       if (method !== "GET" && p.startsWith("/api/")) writes.push({ path: p, method, body, company });
       const vehicles = vehiclesFor(company);
       let response: any = {};
-      if (p === "/api/partner/company") response = { company: { id: company, companyName: "Synthetic Mover", partnerStatus: "active", onboardingComplete: true }, membership: { id: `membership-${company}`, role: "owner", status: "active" }, permissions: ["*"] };
+      if (p === "/api/partner/company") response = { company: { id: company, companyName: "", partnerStatus: "active", onboardingComplete: false, operatingToolsOverride: true }, membership: { id: `membership-${company}`, role: "owner", status: "active" }, permissions: ["*"] };
       else if (p === "/api/partner/dispatch/fleet" && method === "GET") {
         if (fleetUnavailable) return route.fulfill({ status: 503, json: { code: "DISPATCH_SCHEMA_UNAVAILABLE", supportReference: "11111111-1111-4111-8111-111111111111", message: "Database preparation required" } });
         response = vehicles;

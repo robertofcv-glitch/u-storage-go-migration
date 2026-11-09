@@ -35,7 +35,7 @@ test("real fleet API company isolation, role denials, both calendars and dispatc
     const identities: Record<string, any> = {};
     for (const actor of ["root", "owner", "other", "fleet", "viewer", "dispatcher"]) identities[actor] = (await ok(await request("/api/impersonate/current", "GET", undefined, actor))).user;
     const [company, other] = await db.insert(moverProfiles).values([
-      { userId: identities.owner.id, companyName: "Synthetic fleet", partnerStatus: "active", onboardingComplete: true },
+      { userId: identities.owner.id, companyName: "", partnerStatus: "active", onboardingComplete: false, operatingToolsOverride: true },
       { userId: identities.other.id, companyName: "Other fleet", partnerStatus: "active", onboardingComplete: true },
     ]).returning();
     for (const c of [company, other]) await db.insert(companies).values({ id: c.id, name: c.companyName, moverProfileId: c.id, classification: "partner", ownerUserId: c.userId });

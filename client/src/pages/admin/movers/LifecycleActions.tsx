@@ -5,6 +5,7 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { activationError, MoverRequestError, requestJson } from "./api";
 import type { Partner } from "./types";
+import { isPartnerDataQuery } from "@/contexts/PartnerCompanyContext";
 
 type Activation = { enabled: boolean; bypassed: boolean; available: boolean; updatedAt: string };
 type HistoryResponse = {
@@ -43,9 +44,9 @@ export function LifecycleActions({ partner, scope }: { partner: Partner; scope: 
     };
   }, [url, scope, client]);
   const mutation = useMutation({
-    mutationFn: (command: { enabled: boolean; url: string; scope: string; partnerId: string; updatedAt: string; version: number }) => {
+    mutationFn: async (command: { enabled: boolean; url: string; scope: string; partnerId: string; updatedAt: string; version: number }) => {
       controller.current = new AbortController();
-      return requestJson<{ activation: Activation; version: number }>(command.url, {
+      const result = await requestJson<{ activation: Activation; version: number }>(command.url, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: command.enabled ? "activate" : "deactivate", bypassRequirements: true,
@@ -54,6 +55,10 @@ export function LifecycleActions({ partner, scope }: { partner: Partner; scope: 
           reason: command.enabled ? "Partner activated by Operations with company-requirement exception" : "Partner deactivated by Operations",
         }), signal: controller.current.signal,
       });
+      if (!result?.activation?.available || result.activation.enabled !== command.enabled
+        || command.enabled && result.activation.bypassed !== true || !Number.isInteger(result.version))
+        throw new MoverRequestError(503, "ACTIVATION_SETUP_REQUIRED");
+      return result;
     },
     onSuccess: (result, command) => {
       if (active.current.url !== command.url || active.current.scope !== command.scope) return;
@@ -67,13 +72,16 @@ export function LifecycleActions({ partner, scope }: { partner: Partner; scope: 
         `/api/admin/operations/partners/${encodeURIComponent(command.partnerId)}`,
         `/api/admin/operations/partners/${encodeURIComponent(command.partnerId)}/readiness`])
         void client.invalidateQueries({ queryKey: [endpoint, command.scope] });
-      void client.invalidateQueries({ predicate: q => ["partner-company", "partner-companies"].includes(String(q.queryKey[0])) });
+      void client.invalidateQueries({ predicate: q => isPartnerDataQuery(q.queryKey) || q.queryKey[0] === "partner-companies"
+        || typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith(`/api/admin/operations/partners/${encodeURIComponent(command.partnerId)}/`) });
       void query.refetch();
     },
     onError: (error: Error, command) => {
       if (active.current.url !== command.url || active.current.scope !== command.scope || error.name === "AbortError") return;
       setNotice("");
-      // A permission denial is not a stale-state retry.
+      // An uncertain response may follow a committed write. Re-read without
+      // retrying the command or optimistically claiming activation succeeded.
+      void query.refetch();
     },
   });
   const save = (enabled: boolean) => {

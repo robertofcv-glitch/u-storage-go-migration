@@ -102,7 +102,7 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
   const to = localStamp(calendarEnd, "00:00", timezone);
   const effective = useQuery({ queryKey: [...readKey("partner-effective-availability"), from, to], enabled: !!companyId && access.canRead && tab === "availability", retry: false, queryFn: ({ signal }) => dispatchRequest<Effective>(`${resourceRead("effective-availability")}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { signal }) });
   const canAvailability = can("availability:manage") && fleet.isSuccess && effective.isSuccess;
-  const editorScope = `${accessKey}:${access.setup?.complete}:${access.approved}`;
+  const editorScope = `${accessKey}:${access.operationallyActive}:${access.approved}`;
   const currentScope = useRef(editorScope);
   currentScope.current = editorScope;
   useEffect(() => { currentScope.current = editorScope; return () => { currentScope.current = ""; }; }, [editorScope]);
@@ -134,7 +134,7 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
     if (!selected) return;
     setPattern(selected.availabilityPattern ? { ...selected.availabilityPattern, weekdays: [...selected.availabilityPattern.weekdays] } : { baseline: "unavailable", weekdays: [1, 2, 3, 4, 5], blockCount: 1, closingTime: "17:00", effectiveFrom: date });
     setPreview(null);
-  }, [selected?.id, companyId]);
+  }, [selected?.id, selected?.availabilityRevision, companyId]);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const nextTab = params.get("tab");

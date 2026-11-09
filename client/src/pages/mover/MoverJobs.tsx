@@ -39,7 +39,7 @@ export default function MoverJobs() {
           <p className="text-muted-foreground">{isSpanish ? "Decisiones de despacho, sin ambigüedad." : "Dispatch decisions, without ambiguity."}</p>
         </div>
 
-        {access.canRead && <OperationalSetupNotice access={access} destination="jobs" />}
+        <OperationalSetupNotice access={access} destination="jobs" />
         {detailParams?.serviceId ? <PartnerJobsWorkspace serviceId={detailParams.serviceId} /> :
           invitationId ? <PartnerBidInvitations /> :
           commitmentId ? <PartnerDirectProposals showBids={false} /> :

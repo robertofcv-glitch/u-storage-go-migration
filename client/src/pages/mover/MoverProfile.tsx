@@ -18,6 +18,7 @@ import { useToast } from "@/hooks/use-toast";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { usePartnerFetch } from "@/hooks/usePartnerRequest";
+import { OperationalResourceError } from "@/components/mover/OperationalSetupNotice";
 
 const MOVE_TYPES = [
   { id: "local", labelKey: "onboarding.moveTypes.local" },
@@ -58,11 +59,12 @@ export default function MoverProfile() {
     return () => { mounted.current = false; };
   }, []);
   const { active, can } = usePartnerCompany();
-  const scope = JSON.stringify([active?.company.id, active?.membership.id, active?.membership.role, active?.membership.status]);
+  const scope = JSON.stringify([active?.company.id, active?.membership.id, active?.membership.role, active?.membership.status,
+    [...(active?.permissions || [])].sort()]);
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
 
-  const { data: details, isLoading } = usePartnerDetails();
+   const { data: details, isLoading, error: loadError, refetch } = usePartnerDetails();
   const profileData = details?.company;
 
   const [editForm, setEditForm] = useState({
@@ -231,6 +233,9 @@ export default function MoverProfile() {
       </DashboardLayout>
     );
   }
+  if (loadError) return <DashboardLayout links={sidebarLinks} userType="mover">
+    <OperationalResourceError error={loadError} retry={() => void refetch()} />
+  </DashboardLayout>;
 
   return (
     <DashboardLayout links={sidebarLinks} userType="mover">
@@ -322,13 +327,13 @@ export default function MoverProfile() {
               <CardHeader>
                 <CardTitle className="flex flex-wrap items-center justify-between gap-3">
                   {t('dashboard.mover.profile.company')}
-                  <Badge variant={profileData.verificationStatus === 'verified' ? 'default' : 'secondary'} className={profileData.verificationStatus === 'verified' ? 'bg-green-500' : ''}>
+                  {profileData.partnerStatus === "active" ? <Badge variant="outline">{isSpanish ? "Mover activo" : "Active Mover"}</Badge> : <Badge variant={profileData.verificationStatus === 'verified' ? 'default' : 'secondary'} className={profileData.verificationStatus === 'verified' ? 'bg-green-500' : ''}>
                     {profileData.verificationStatus === 'verified' ? (
                       <><CheckCircle2 className="h-3 w-3 mr-1" />{t('dashboard.mover.profile.verified')}</>
                     ) : (
                       <><AlertCircle className="h-3 w-3 mr-1" />{t('dashboard.mover.profile.pending')}</>
                     )}
-                  </Badge>
+                  </Badge>}
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">

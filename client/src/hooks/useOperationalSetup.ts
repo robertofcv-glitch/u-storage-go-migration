@@ -24,7 +24,7 @@ export function useOperationalSetup(staffView = false) {
     && !["suspended", "inactive"].includes(status || "");
   const can = (permission: PartnerPermission) => canRead && operational?.allowed === true && hasRole(permission);
   return {
-    staffView, setup, approved, administrativeOverride, canRead, can, hasRole,
+    staffView, setup, approved, administrativeOverride, operationallyActive: operational?.allowed === true, canRead, can, hasRole,
     canComplete: hasRole("company:manage") && !["suspended", "inactive"].includes(status || ""),
     companyId: membership.active?.company.id || "",
     loading: !staffView && details.isLoading,

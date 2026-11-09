@@ -70,6 +70,9 @@ export function ParticipationSection({ partner, id, scope }: { partner: Partner;
         } : p),
       } : old);
       void client.invalidateQueries({ queryKey: [`/api/admin/operations/partners/${encodeURIComponent(id)}/readiness`, scope] });
+      void client.invalidateQueries({ predicate: q => typeof q.queryKey[0] === "string"
+        && (q.queryKey[0].startsWith("partner-") || q.queryKey[0] === "mover-work"
+          || q.queryKey[0] === `/api/admin/operations/partners/${encodeURIComponent(id)}/work`) });
       setDraft({ ...updated.participation, isInternal: updated.isInternal });
       setConflict(false);
       setNotice(es ? "Configuración guardada." : "Configuration saved.");

@@ -122,7 +122,7 @@ export default function MoverTeam() {
   const membershipId = active?.membership.id || "";
   const role = active?.membership.role || "";
   const status = active?.membership.status || "";
-  const scope = JSON.stringify([companyId, membershipId, role, status]);
+  const scope = JSON.stringify([companyId, membershipId, role, status, [...(active?.permissions || [])].sort()]);
   const scopeRef = useRef(scope);
   useEffect(() => {
     scopeRef.current = scope;
@@ -147,7 +147,7 @@ export default function MoverTeam() {
   }, [scope]);
 
   const team = useQuery({
-    queryKey: ["partner-company-team", companyId, membershipId, role, status],
+    queryKey: ["partner-company-team", companyId, membershipId, role, status, scope],
     enabled: !!active && partnerCan(role, "company:read") && can("company:read"),
     queryFn: ({ signal }) => dispatchRequest<TeamData>("/api/partner/company/team", { signal }),
     retry: false,
@@ -387,7 +387,7 @@ export default function MoverTeam() {
         <div className="rounded-xl border border-white/15 bg-white/10 px-4 py-3"><p className="text-xs uppercase tracking-wide text-white/60">{es ? "Empresa activa" : "Active company"}</p><p className="mt-1 font-semibold">{active.company.companyName}</p></div>
       </div>
       <div className="grid border-t border-white/10 sm:grid-cols-3">
-        {[["owner", es ? "Propietario" : "Owner", es ? "Control y visibilidad de toda la empresa." : "Company-wide control and visibility."], ["admin", es ? "Administrador" : "Administrator", es ? "Gestiona la operación; no administra accesos." : "Runs operations; cannot administer access."], ["operative", es ? "Operativo" : "Operative", es ? "Su perfil y trabajos asignados." : "Their own profile and assigned jobs."]].map(([preset, title, description]) => <div key={preset} className="border-t border-white/10 p-4 first:border-0 sm:border-l sm:first:border-l-0"><div className="flex items-center gap-2 text-sm font-semibold"><Shield className="h-4 w-4 text-[#ffb26e]" />{title}</div><p className="mt-1 text-xs leading-relaxed text-white/65">{description}</p></div>)}
+        {[["owner", es ? "Propietario" : "Owner", es ? "Control y visibilidad de toda la empresa." : "Company-wide control and visibility."], ["admin", es ? "Administrador" : "Administrator", es ? "Gestiona la operación y los accesos del equipo." : "Manages operations and team access."], ["operative", es ? "Operativo" : "Operative", es ? "Su perfil y trabajos asignados." : "Their own profile and assigned jobs."]].map(([preset, title, description]) => <div key={preset} className="border-t border-white/10 p-4 first:border-0 sm:border-l sm:first:border-l-0"><div className="flex items-center gap-2 text-sm font-semibold"><Shield className="h-4 w-4 text-[#ffb26e]" />{title}</div><p className="mt-1 text-xs leading-relaxed text-white/65">{description}</p></div>)}
       </div>
     </header>
     {team.data && !setup && <p role="alert" className="rounded-xl border p-4 text-sm">{es ? "No se pudieron verificar los requisitos de la empresa. Actualiza el equipo antes de invitar." : "Company requirements could not be verified. Refresh the team before inviting."}<Button variant="outline" onClick={() => void team.refetch()}>{es ? "Reintentar" : "Retry"}</Button></p>}
@@ -395,7 +395,7 @@ export default function MoverTeam() {
       <h2 className="font-semibold">{es ? "Requisitos para administrar accesos" : "Requirements for managing access"}</h2>
       {!isOwner && <p>{es ? "Solo un propietario o administrador activo puede invitar o administrar accesos. Solicita ayuda al administrador." : "Only an active owner or administrator can invite or manage access. Ask an administrator for help."}</p>}
       {!setup.approved && <p>{es ? "La empresa necesita aprobación activa de la plataforma. Guardar el perfil no aprueba la empresa." : "The company needs active platform approval. Saving the profile does not approve the company."}</p>}
-      {!setup.complete && <>
+      {!setup.complete && !setup.administrativeOverride && <>
         <p>{setup.needsReconciliation
           ? (es ? "El perfil cumple los requisitos, pero falta confirmar su finalización. Revisa y guarda el perfil existente; no es necesario que la persona invitada haya iniciado sesión." : "The profile meets the requirements, but completion has not been confirmed. Review and save the existing profile; the invitee does not need to have signed in.")
           : (es ? "Completa estos datos del perfil de empresa antes de invitar:" : "Complete these company profile details before inviting:")}</p>

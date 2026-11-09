@@ -69,7 +69,7 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
         serviceAreas: ["CDMX"], serviceCapabilities: null, travelBufferMinutes: null, turnaroundBufferMinutes: null,
       }]));
       let lifecycleVersion = 0;
-      let activationFailure = false;
+      let activationFailure: boolean | "partial" = false;
       let optionalUnavailable = false, profileDenied = false, pendingRead: (() => void) | undefined;
       let holdNext = false, readStarted: (() => void) | undefined, writes = 0;
       let resourceDenied = false, resourceSaveFails = false, resourceUnavailable = false, resourceVersion = 0;
@@ -116,8 +116,12 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
             bypassed: profiles[id].operatingToolsOverride === true, available: true,
             updatedAt: profiles[id].updatedAt || "2026-11-03T00:00:00.000Z" });
           if (method === "POST") {
-            if (activationFailure) return route.fulfill({ status: 403, json: {
+            if (activationFailure === true) return route.fulfill({ status: 403, json: {
               code: "PLATFORM_ROLE_DENIED", message: "This workspace role cannot access this module",
+            } });
+            if (activationFailure === "partial") return route.fulfill({ json: {
+              activation: { enabled: true, bypassed: false, available: true, updatedAt: activation().updatedAt },
+              version: lifecycleVersion,
             } });
             const body = route.request().postDataJSON();
             assert.equal(body.expectedVersion, lifecycleVersion);
@@ -201,6 +205,12 @@ test("unified Movers links, canonical editor, isolated tabs and retired drafts w
       assert.equal(new URL(page.url()).searchParams.get("q"), "CDMX");
       const activation = page.getByRole("switch", { name: es ? "Activar partner" : "Activate partner", exact: true });
       console.info(`Checking partner activation: ${lang}, ${width}px`);
+       activationFailure = "partial";
+       await activation.click();
+       await page.getByRole("alert").filter({ hasText: es ? "configuración técnica de activación" : "Technical activation setup" }).waitFor();
+       assert.equal(await activation.isChecked(), false, "a partial activation response never claims success");
+       assert.equal(partners[0].partnerStatus, "pending");
+       activationFailure = false;
       await activation.click();
       await page.getByText(es ? "Partner activado. Su equipo autorizado puede utilizar las herramientas operativas." : "Partner activated. Its authorized team can use operating tools.", { exact: true }).waitFor();
       assert.equal(partners[0].partnerStatus, "active", "activation uses the existing partner lifecycle");

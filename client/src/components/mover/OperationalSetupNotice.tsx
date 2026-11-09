@@ -6,7 +6,8 @@ import type { OperationalSetup } from "@/hooks/useOperationalSetup";
 export function OperationalSetupNotice({ access, destination }: { access: OperationalSetup; destination: "fleet" | "drivers" | "calendar" | "jobs" }) {
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
-  if (access.staffView) return null;
+  if (access.staffView || access.canRead && access.operationallyActive) return null;
+  if (access.loading) return <p role="status" className="text-sm text-muted-foreground">{es ? "Verificando acceso…" : "Checking access…"}</p>;
   return <section role="status" className="min-w-0 space-y-3 rounded-xl border bg-amber-50 p-4 text-sm [overflow-wrap:anywhere]">
     <h2 className="font-semibold">{es ? "Acceso a herramientas operativas" : "Operational tool access"}</h2>
     {access.loading ? <p>{es ? "Verificando requisitos de la empresa…" : "Checking company requirements…"}</p> : access.unavailable ? <p>{access.denied
@@ -16,7 +17,6 @@ export function OperationalSetupNotice({ access, destination }: { access: Operat
         ? (es ? "Puedes consultar la información básica disponible. Cada acción requiere sus propios permisos y requisitos técnicos." : "You can view the available basic information. Each action still requires its own permissions and technical prerequisites.")
         : (es ? "La consulta operativa requiere acceso de empresa y aprobación vigente." : "Operational viewing requires company access and current approval.")}</p>
       {!access.approved && <p>{es ? "La empresa necesita aprobación activa de la plataforma. Guardar el perfil no aprueba ni reactiva la empresa." : "The company needs active platform approval. Saving the profile does not approve or reactivate the company."}</p>}
-      {access.administrativeOverride && <p>{es ? "Herramientas habilitadas por administración. Los requisitos de perfil y aprobación están exceptuados; los permisos y controles técnicos siguen vigentes." : "Tools enabled by administration. Profile and approval prerequisites are bypassed; permissions and technical checks still apply."}</p>}
       {access.setup && !access.setup.complete && !access.administrativeOverride && <div className="space-y-2">
         <p>{es ? "Los cambios de flota, personal, disponibilidad y despacho requieren completar el perfil, además de aprobación y permisos." : "Fleet, personnel, availability and dispatch changes require profile completion as well as approval and permissions."}</p>
         <p>{access.setup.needsReconciliation
@@ -44,7 +44,7 @@ export function OperationalResourceError({ error, retry }: { error: unknown; ret
   const reference = (error as { supportReference?: string })?.supportReference;
   return <div role="alert" className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm">
     <p>{denied
-      ? (es ? "No tienes acceso a este recurso. Actualiza los requisitos y revisa tus permisos." : "You do not have access to this resource. Refresh requirements and check your permissions.")
+      ? (es ? "No tienes acceso a este recurso. Revisa la empresa seleccionada y tus permisos." : "You do not have access to this resource. Check the selected company and your permissions.")
       : (es ? "Este recurso no está disponible por un problema técnico o de configuración de base de datos. Guardar el perfil no lo corrige; solicita ayuda al equipo técnico si persiste." : "This resource is unavailable due to a technical or database setup problem. Saving the profile does not fix it; ask the technical team for help if it persists.")}</p>
     <Button variant="outline" onClick={retry}>{es ? "Reintentar" : "Retry"}</Button>
     {reference && /^[0-9a-f-]{36}$/i.test(reference) && <p>{es ? "Referencia de soporte" : "Support reference"}: {reference}</p>}
