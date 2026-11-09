@@ -28,3 +28,15 @@ infrastructure to avoid downstream bugs from parallel systems.
 **How to apply:** Prefer the existing quote/contact snapshot, authenticated
 activity history and wizard. Opening or resuming is not successful completion;
 retain the existing Started-to-submitted lifecycle and do not infer sale credit.
+
+For Nueva before "Pasar a revisión", the owner wants only customer/contact
+information, a route/storage-branch/customer-selected bodega-size summary,
+selected add-ons, and lead origin. Assisted origin includes the original
+salesperson and their contact details.
+
+**Why:** The owner wants administrators to see only the information needed at
+each stage, explicitly narrowing the earlier broad Nueva intake.
+
+**How to apply:** Keep this scope specific to Nueva; define later stages with
+the owner separately. Preserve underlying details and commercial safeguards,
+and distinguish the original salesperson from the current follow-up owner.
