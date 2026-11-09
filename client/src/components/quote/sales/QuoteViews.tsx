@@ -4,7 +4,8 @@ import { CalendarDays, ChevronLeft, ChevronRight, MapPin, UserRound } from "luci
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { COMMERCIAL_LABELS, type CommercialStage } from "@shared/quoteLifecycle";
-import { SALES_STAGES, SALES_STAGE_COLORS, salesStage, type SalesStage } from "@shared/quoteSalesWorkspace";
+import { COMMERCIAL_GROUP_LABELS, commercialGroup } from "@shared/quoteLifecycle";
+import { SALES_STAGE_COLORS, salesStage, type SalesStage } from "@shared/quoteSalesWorkspace";
 import { QuoteTable, type QuoteTableState } from "./QuoteTable";
 
 export type SalesQuoteRow = {
@@ -45,6 +46,7 @@ type Props<T extends SalesQuoteRow> = {
   view: "list" | "board";
   onOpen: (id: string, quote?: T) => void;
   onDelete?: (quote: T) => ReactNode;
+  onLossClose?: (quote: T) => ReactNode;
   tableState?: QuoteTableState;
 };
 
@@ -57,11 +59,13 @@ function QuoteCard<T extends SalesQuoteRow>({
   spanish,
   onOpen,
   onDelete,
+  onLossClose,
 }: {
   quote: T;
   spanish: boolean;
   onOpen: (id: string, quote?: T) => void;
   onDelete?: (quote: T) => React.ReactNode;
+  onLossClose?: (quote: T) => React.ReactNode;
 }) {
   const stage = salesStage(quote);
   const phone = quote.contactPhone?.trim() || quote.user?.phone?.trim();
@@ -142,12 +146,13 @@ function QuoteCard<T extends SalesQuoteRow>({
         </span>
       </div>
 
-      <div className="mt-3 flex min-w-0 items-center justify-between gap-2">
+      <div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
         <span className="min-w-0 break-words text-sm font-bold tabular-nums text-[#24152e]" title={amountLabel}>
           {amountLabel}
         </span>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
           {onDelete?.(quote)}
+          {["submitted_new", "under_review", "sent"].includes(stage) && onLossClose?.(quote)}
           <Button
             type="button"
             variant="outline"
@@ -162,6 +167,9 @@ function QuoteCard<T extends SalesQuoteRow>({
       {quote.commercialClassificationFallback && <p className="mt-2 text-[11px] leading-4 text-[#6d6075]">
         {spanish ? "Nueva · clasificación histórica; no es una nueva solicitud." : "New · historical classification, not a new submission."}
       </p>}
+      {stage === "confirmed" && !quote.moveDate && <p className="mt-2 text-[11px] leading-4 text-[#355b43]">
+        {spanish ? "Fecha/hora pendiente · no promete recursos reservados." : "Date/time pending · does not promise reserved resources."}
+      </p>}
       {quote.commercialEvidenceUnavailable && (
         <p className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-4 text-amber-950">
           {stage === "submitted_new"
@@ -173,7 +181,7 @@ function QuoteCard<T extends SalesQuoteRow>({
   );
 }
 
-export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onOpen, onDelete, tableState }: Props<T>) {
+export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onOpen, onDelete, onLossClose, tableState }: Props<T>) {
   const board = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ previous: false, next: false });
   const updateEdges = useCallback(() => {
@@ -203,13 +211,18 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
     });
   };
-  const columns = useMemo(
-    () => [...SALES_STAGES].map(stage => ({ stage, quotes: quotes.filter(quote => salesStage(quote) === stage) })),
-    [quotes],
-  );
+  const columns = useMemo(() => {
+    const stages = ["draft", "submitted_new", "under_review", "sent", "closed", "needs_review"] as const;
+    return stages.map(stage => ({
+      stage,
+      quotes: quotes.filter(quote => stage === "closed"
+        ? commercialGroup(salesStage(quote)) === "closed"
+        : salesStage(quote) === stage),
+    }));
+  }, [quotes]);
   const emptyLabel = spanish ? "Sin cotizaciones en esta etapa" : "No quotes in this stage";
   if (view === "list") {
-    return <QuoteTable quotes={quotes} spanish={spanish} onOpen={onOpen} onDelete={onDelete} tableState={tableState} />;
+    return <QuoteTable quotes={quotes} spanish={spanish} onOpen={onOpen} onDelete={onDelete} onLossClose={onLossClose} tableState={tableState} />;
   }
 
   return (
@@ -242,18 +255,21 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
       >
         <div className="sales-kanban-columns flex w-max min-w-full items-stretch gap-3 px-0.5 pb-1">
           {columns.map(({ stage, quotes: rows }) => (
+            (() => {
+              const color = stage === "closed" ? "#63576e" : SALES_STAGE_COLORS[stage as SalesStage];
+              return (
             <section
               key={stage}
               aria-labelledby={`sales-column-${stage}`}
               className="sales-kanban-column flex w-[min(84vw,312px)] shrink-0 snap-start flex-col overflow-hidden rounded-xl border border-[#4e2069]/15 bg-[#f7f4f8] shadow-[0_2px_10px_rgba(36,21,46,0.035)] sm:w-[304px]"
             >
-              <header className="flex min-h-[62px] items-center justify-between gap-3 border-b border-[#4e2069]/10 border-t-[3px] bg-card px-3.5 py-2.5" style={{ borderTopColor: SALES_STAGE_COLORS[stage] }}>
+              <header className="flex min-h-[62px] items-center justify-between gap-3 border-b border-[#4e2069]/10 border-t-[3px] bg-card px-3.5 py-2.5" style={{ borderTopColor: color }}>
                 <h3 id={`sales-column-${stage}`} className="min-w-0 break-words text-sm font-bold leading-snug text-[#24152e]">
-                  {stageLabel(stage, spanish)}
+                  {stage === "closed" ? COMMERCIAL_GROUP_LABELS.closed[spanish ? "es" : "en"] : stageLabel(stage as SalesStage, spanish)}
                 </h3>
                 <span
                   className="shrink-0 rounded-full px-2 py-1 font-mono text-[11px] font-semibold tabular-nums"
-                  style={{ color: SALES_STAGE_COLORS[stage], backgroundColor: `${SALES_STAGE_COLORS[stage]}18` }}
+                  style={{ color, backgroundColor: `${color}18` }}
                   aria-label={`${rows.length} ${spanish ? "cotizaciones" : "quotes"}`}
                 >
                   {rows.length}
@@ -261,14 +277,16 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
               </header>
               <div className="flex min-h-[190px] flex-1 flex-col gap-2.5 p-2.5">
                 {rows.length
-                  ? rows.map(quote => <QuoteCard key={quote.id} quote={quote} spanish={spanish} onOpen={onOpen} onDelete={onDelete} />)
+                  ? rows.map(quote => <QuoteCard key={quote.id} quote={quote} spanish={spanish} onOpen={onOpen} onDelete={onDelete} onLossClose={onLossClose} />)
                   : <div className="flex min-h-[164px] flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-[#4e2069]/20 bg-card/60 px-4 py-5 text-center">
-                    <span className="mb-2 h-1 w-8 rounded-full" style={{ backgroundColor: `${SALES_STAGE_COLORS[stage]}70` }} />
+                    <span className="mb-2 h-1 w-8 rounded-full" style={{ backgroundColor: `${color}70` }} />
                     <p className="text-xs font-medium text-foreground">{emptyLabel}</p>
                     <p className="mt-1 text-[11px] text-muted-foreground">{spanish ? "Las nuevas oportunidades aparecerán aquí." : "New opportunities will appear here."}</p>
                   </div>}
               </div>
             </section>
+              );
+            })()
           ))}
         </div>
       </div>

@@ -69,3 +69,17 @@ test("reversals, overpayments, other currencies and unknown identity stay explic
   input.receipts[0].currency = "USD";
   assert.equal(commercialOutcomeReport(input).currencies.find(r => r.currency === "USD")?.financialReviewCount, 1);
 });
+test("closed outcomes and reasons deduplicate identities and keep legacy losses uncategorized", () => {
+  const input = fixture();
+  input.quotes.push(
+    { ...input.quotes[0], id: "booked", commercialStage: "confirmed" },
+    { ...input.quotes[0], id: "lost", commercialStage: "lost", commercialClosedReason: "duplicate_invalid" } as any,
+    { ...input.quotes[0], id: "legacy", commercialStage: "lost" },
+    { ...input.quotes[0], id: "cancelled", commercialStage: "cancelled" });
+  input.quotes.push({ ...input.quotes[2] });
+  const r = commercialOutcomeReport(input);
+  assert.deepEqual(r.closedOutcomes, { confirmed: 1, completed: 1, lost: 2, cancelled: 1, total: 5 });
+  assert.deepEqual(r.lossReasons, [{ reasonCode: "duplicate_invalid", count: 1 }, { reasonCode: "uncategorized", count: 1 }]);
+  assert.equal(r.creditedSales, 1);
+  assert.equal(r.currencies[0].completedContractValue, "10000.00");
+});

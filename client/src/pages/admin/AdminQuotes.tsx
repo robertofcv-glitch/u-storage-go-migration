@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { canContinueAssistedQuote } from "@shared/platformAdmin";
+import { hasPlatformManagement, PLATFORM_MANAGEMENT_PERMISSIONS } from "@shared/platformAdmin";
 import { useLocation, useSearch } from "wouter";
 import { Download, FileText, LayoutGrid, List, Search } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
@@ -15,7 +16,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { useWorkspaceHeadingFocus } from "@/hooks/useWorkspaceHeadingFocus";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { canAccessAdminPage } from "@shared/adminPageAccess";
-import { COMMERCIAL_LABELS, COMMERCIAL_STAGES, type CommercialStage } from "@shared/quoteLifecycle";
+import { COMMERCIAL_LABELS, COMMERCIAL_STAGES, COMMERCIAL_GROUP_LABELS, commercialGroup, type CommercialStage } from "@shared/quoteLifecycle";
+import { LOSS_REASON_LABELS } from "@shared/quoteFinance";
 import {
   matchesQuoteOwner,
 } from "@shared/quoteWorkspace";
@@ -29,6 +31,7 @@ import {
 import { useSalesAttribution } from "@/hooks/useSalesAttribution";
 import { QuoteViews, type SalesQuoteRow } from "@/components/quote/sales/QuoteViews";
 import { BiddingReadNotice } from "@/components/quote/BiddingReadNotice";
+import { LossClosureControl } from "@/components/quote/LossClosureControl";
 import { captureOrigin, identityLabel, listPeople, matchesCreator, readQuoteListState, sortQuoteList, LIST_PAGE_SIZE, CAPTURE_ORIGINS, type ListSort } from "@shared/quoteList";
 
 type Quote = SalesQuoteRow & {
@@ -38,6 +41,8 @@ type Quote = SalesQuoteRow & {
   biddingMetadataUnavailable?: boolean;
   commercialState?: string;
   commercialStage?: string | null;
+  lossClosure?: { reasonCode?: string | null; explanation?: string | null } | null;
+  commercialClosedReason?: string | null;
   followUpOwnerId?: string | null;
   createdAt?: string | null;
 };
@@ -52,18 +57,18 @@ const englishStages: Record<string, string> = {
   all: "All work",
   draft: "Started",
   active: "Active",
-  booked: "Confirmed bookings",
-  won: "Completed services",
-  closed: "Cancelled / lost",
+  booked: "Closed — Booked",
+  won: "Closed — Performed",
+  closed: "Closed",
   needs_review: "Needs review",
 };
 const spanishStages: Record<string, string> = {
   all: "Todo el trabajo",
   draft: "Iniciada",
   active: "Activas",
-  booked: "Reservas confirmadas",
-  won: "Servicios realizados",
-  closed: "Canceladas / perdidas",
+  booked: "Cerrada – Programada",
+  won: "Cerrada – Realizada",
+  closed: "Cerrada",
   needs_review: "Requieren revisión",
 };
 
@@ -75,7 +80,12 @@ export default function AdminQuotes() {
   const spanish = i18n.language.startsWith("es");
   const lang = spanish ? "es" : "en";
   const params = new URLSearchParams(query);
-  const { search, stage: stageFilter, owner: ownerFilter, creator: creatorFilter, origin: originFilter, cohort, view, sort, direction, page } = readQuoteListState(params);
+  const { search, stage: parsedStageFilter, owner: ownerFilter, creator: creatorFilter, origin: originFilter, cohort, view, sort, direction, page } = readQuoteListState(params);
+  // Keep older shared links useful while the canonical labels now expose the
+  // closed group and its four authoritative substates.
+  const legacyStageFilter = params.get("stage");
+  const stageFilter = legacyStageFilter === "closed_won" ? "confirmed"
+    : legacyStageFilter === "closed_lost" ? "lost" : parsedStageFilter;
   const updateFilters = (values: Record<string, string>, replace = false) => {
     const next = new URLSearchParams(query);
     if (Object.keys(values).some(key => ["search", "stage", "owner", "creator", "origin", "cohort", "sort", "direction"].includes(key))) next.delete("page");
@@ -95,6 +105,7 @@ export default function AdminQuotes() {
   const sidebarLinks = getAdminSidebarLinks(i18n.language);
   const permissions = (sessionData?.isImpersonated ? sessionData.operatorAccess : user)?.effectivePermissions || [];
   const assistedAccess = canAccessAdminPage("/admin/dashboard/assisted-sales", permissions);
+  const canCloseLoss = hasPlatformManagement(permissions, PLATFORM_MANAGEMENT_PERMISSIONS.canManageQuotes);
   const continuationAllowed = (quote: { quoteOrigin?: string | null; createdByAdminId?: string | null }) =>
     canContinueAssistedQuote(permissions, sessionData?.isImpersonated ? undefined : user?.id, quote);
 
@@ -168,7 +179,13 @@ export default function AdminQuotes() {
 
   const filteredBase = useMemo(() => (cohort === "mine" ? submitted : worklist).filter(quote => {
     const customer = [quote.contactName, quote.contactEmail, quote.contactPhone, quote.user?.fullName, quote.user?.email, quote.user?.phone].filter(Boolean).join(" ").toLocaleLowerCase();
-    const haystack = [quote.quoteNumber, quote.id, quote.fromAddress, quote.toAddress, customer].filter(Boolean).join(" ").toLocaleLowerCase();
+    const stage = salesStage(quote);
+    const category = LOSS_REASON_LABELS[quote.lossClosure?.reasonCode || quote.commercialClosedReason || ""];
+    const haystack = [quote.quoteNumber, quote.id, quote.fromAddress, quote.toAddress, customer,
+      COMMERCIAL_LABELS[stage].es, COMMERCIAL_LABELS[stage].en,
+      COMMERCIAL_GROUP_LABELS[commercialGroup(stage)].es, COMMERCIAL_GROUP_LABELS[commercialGroup(stage)].en,
+      category?.es, category?.en,
+      quote.lossClosure?.reasonCode, quote.lossClosure?.explanation, quote.commercialClosedReason].filter(Boolean).join(" ").toLocaleLowerCase();
     return (!search.trim() || haystack.includes(search.trim().toLocaleLowerCase())) &&
       (ownerFilter === "unknown" ? !!(quote.followUpOwnerId || quote.followUpOwner?.id) && !identityLabel(quote.followUpOwner, "")
         : matchesQuoteOwner({ followUpOwnerId: quote.followUpOwnerId, followUpOwner: quote.followUpOwner }, ownerFilter, user?.id)) &&
@@ -176,7 +193,14 @@ export default function AdminQuotes() {
       (originFilter === "all" || captureOrigin(quote) === originFilter) &&
       (cohort === "all" || mineIds.has(quote.id));
   }), [submitted, worklist, search, ownerFilter, creatorFilter, originFilter, user?.id, cohort, mineIds]);
-  const displayed = useMemo(() => filteredBase.filter(quote => matchesSalesStage(quote, stageFilter)), [filteredBase, stageFilter]);
+  const displayed = useMemo(() => filteredBase.filter(quote => {
+    const stage = salesStage(quote);
+    if (stageFilter === "closed") return commercialGroup(stage) === "closed";
+    if (stageFilter === "booked") return stage === "confirmed";
+    if (stageFilter === "won") return stage === "completed";
+    if (stageFilter === "active") return ["submitted_new", "under_review", "sent"].includes(stage);
+    return matchesSalesStage(quote, stageFilter);
+  }), [filteredBase, stageFilter]);
   const ordered = useMemo(() => sortQuoteList(displayed, sort, direction), [displayed, sort, direction]);
   const pageCount = Math.max(1, Math.ceil(ordered.length / LIST_PAGE_SIZE));
   const safePage = Math.min(page, pageCount);
@@ -195,11 +219,15 @@ export default function AdminQuotes() {
   }[origin] || origin);
 
   const stageCount = (stage: string) => {
-    if (["active", "booked", "won", "closed", "needs_review"].includes(stage))
+    if (stage === "closed") return filteredBase.filter(quote => commercialGroup(salesStage(quote)) === "closed").length;
+    if (["active", "booked", "won", "needs_review"].includes(stage))
       return filteredBase.filter(quote => matchesSalesStage(quote, stage)).length;
     return counts[stage as SalesStage] || 0;
   };
   const stageLabel = (stage: string) => {
+    if (stage === "closed") return COMMERCIAL_GROUP_LABELS.closed[lang];
+    if (stage === "booked") return COMMERCIAL_LABELS.confirmed[lang];
+    if (stage === "won") return COMMERCIAL_LABELS.completed[lang];
     if (stage === "all" || stage === "active" || stage === "booked" || stage === "won" || stage === "closed")
       return (spanish ? spanishStages : englishStages)[stage];
     if (stage === "needs_review") return COMMERCIAL_LABELS.needs_review[lang];
@@ -327,7 +355,9 @@ export default function AdminQuotes() {
                   <Button variant="outline" size="sm" onClick={() => assistedQuery.refetch()}>{spanish ? "Reintentar iniciadas" : "Retry Started quotes"}</Button>
                 </div>}
                 <BiddingReadNotice unavailable={displayed.some(quote => quote.biddingMetadataUnavailable)} spanish={spanish} />
-                {!quotesQuery.isError && !quotesQuery.isLoading && !(cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading)) && (displayed.length ? <QuoteViews quotes={(view === "list" ? pageRows : displayed).map(quote => ({ ...quote, continuation: { allowed: continuationAllowed(quote) } }))} spanish={spanish} view={view} tableState={{ sort, direction, onSort, page: safePage, pageCount, total: displayed.length, totalVerified: !filterCountsUnavailable, onPage: value => updateFilters({ page: String(value) }) }} onOpen={(id, quote) => {
+                 {!quotesQuery.isError && !quotesQuery.isLoading && !(cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading)) && (displayed.length ? <QuoteViews quotes={(view === "list" ? pageRows : displayed).map(quote => ({ ...quote, continuation: { allowed: continuationAllowed(quote) } }))} spanish={spanish} view={view} tableState={{ sort, direction, onSort, page: safePage, pageCount, total: displayed.length, totalVerified: !filterCountsUnavailable, onPage: value => updateFilters({ page: String(value) }) }}
+                   onLossClose={canCloseLoss ? quote => <LossClosureControl key={`loss-${quote.id}`} quoteId={quote.id} lang={lang} customer={quote.contactName || quote.user?.fullName || quote.contactEmail || quote.user?.email || undefined} reference={quote.quoteNumber || quote.id} compact /> : undefined}
+                   onOpen={(id, quote) => {
                   const origin = (quote?.quoteOrigin || "").toLowerCase();
                   const isDraft = quote ? salesStage(quote) === "draft" : false;
                   const route = isDraft && quote && continuationAllowed(quote) && (origin === "public" || origin === "assisted")

@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { COMMERCIAL_STAGES, classifyHistoricalQuote, hasFullVerifiedPayment, moneyMinor, transitionBlockedReason } from "./quoteLifecycle";
+import { COMMERCIAL_STAGES, COMMERCIAL_LABELS, commercialGroup, classifyHistoricalQuote, hasFullVerifiedPayment, moneyMinor, transitionBlockedReason } from "./quoteLifecycle";
 
 const quote = { priceProposalAmount: "10000.00", priceProposalCurrency: "MXN" };
 const paid = { status: "verified", amount: "10000.00", currency: "MXN", verifiedAt: new Date() };
+test("closed presentation groups authoritative substates without changing payment or completion authority", () => {
+  for (const [stage, es] of Object.entries({ confirmed: "Cerrada – Programada", completed: "Cerrada – Realizada",
+    lost: "Cerrada – Perdida", cancelled: "Cerrada – Cancelada" })) {
+    assert.equal(commercialGroup(stage as any), "closed");
+    assert.equal(COMMERCIAL_LABELS[stage as keyof typeof COMMERCIAL_LABELS].es, es);
+  }
+  for (const stage of ["draft", "submitted_new", "under_review", "sent", "needs_review"] as const)
+    assert.equal(commercialGroup(stage), stage);
+  assert.equal(transitionBlockedReason("sent", "confirmed", { currentSend: true, fullyPaid: true, hasFundsOrUncertainty: true }), null,
+    "No schedule, fleet assignment or reserved resources required by booking");
+  assert.match(transitionBlockedReason("confirmed", "completed", { currentSend: true, fullyPaid: true, hasFundsOrUncertainty: true })!, /completion/);
+});
 test("100% verified same-currency payment is the only confirmation evidence", () => {
   assert.equal(hasFullVerifiedPayment(quote, paid), true);
   assert.equal(hasFullVerifiedPayment(quote, { ...paid, amount: "10000.01" }), true);

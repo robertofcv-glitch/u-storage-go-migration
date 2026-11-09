@@ -1,5 +1,10 @@
 # Commercial outcomes and release gates
 
+The current visible Cerrada grouping and reasoned manual-loss commands are
+defined in [the current lifecycle presentation contract](quote-lifecycle-policy.md#current-presentation-and-manual-loss-contract).
+That grouping supersedes the older exclusive completed-service use of Cerrada
+below without changing the evidence or financial rules.
+
 This is an additive forward-looking contract. It supersedes the former use of
 unpaid Cancelada and “won” meaning Confirmada for **sales results** only. It does
 not rewrite the submission-cohort conversion or cash history. It does not approve

@@ -21,7 +21,7 @@ const text: Record<string, { en: string; es: string }> = {
   active: { en: "Active", es: "Activas" },
   booked: { en: "Confirmed bookings", es: "Reservas confirmadas" },
   won: { en: "Completed services", es: "Servicios realizados" },
-  closed: { en: "Cancelled / lost", es: "Canceladas / perdidas" },
+  closed: { en: "Closed outcomes", es: "Resultados cerrados" },
   review: { en: "Needs review", es: "Requieren revisión" },
   chart: { en: "Current stage breakdown", es: "Desglose por etapa actual" },
   scope: { en: "All available history · personal submission attribution", es: "Todo el historial disponible · atribución personal de envío" },
@@ -71,8 +71,8 @@ export function SalesOverview<T extends SalesQuoteLike>({ quotes, spanish, onDri
        <details className="sales-qualifications" data-testid="sales-attribution-details">
          <summary>{spanish ? "Cómo leer este resumen · atribución y etapas" : "How to read this overview · attribution & stages"}</summary>
          <p>{spanish
-           ? "Solicitudes distintas atribuidas a tu envío registrado o creación original asistida; no a tu asignación de seguimiento. Activas = Nueva + En revisión + Enviada al cliente. Reservas = Confirmada, pendiente de ejecución. Servicios realizados = Cerrada. Cancelada y Perdida son resultados distintos. Son estados actuales de tus solicitudes, no crédito de ventas ni ingresos; los resultados de venta usan al responsable original de confirmación."
-           : "Distinct requests attributed to your recorded submission or original assisted creation, not follow-up assignment. Active = New + In review + Sent. Bookings = Confirmed, awaiting execution. Completed services = Closed. Cancelled and Lost are distinct outcomes. These are current states of your submissions, not sales credit or earnings; sales results use the original confirmation owner."}</p>
+           ? "Solicitudes distintas atribuidas a tu envío registrado o creación original asistida; no a tu asignación de seguimiento. Activas = Nueva + En revisión + Enviada al cliente. Cerrada agrupa Programada, Realizada, Perdida y Cancelada; cada solicitud cuenta una sola vez. Son estados actuales, no crédito de ventas ni ingresos; los resultados de venta usan al responsable original de confirmación."
+           : "Distinct requests attributed to your recorded submission or original assisted creation, not follow-up assignment. Active = New + In review + Sent. Closed groups Booked, Performed, Lost, and Cancelled; each request is counted once. These are current states, not sales credit or earnings; sales results use the original confirmation owner."}</p>
        </details>
        <div className="sales-summary-grid grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         {metrics.map(item => (

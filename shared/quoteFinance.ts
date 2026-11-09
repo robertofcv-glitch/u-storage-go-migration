@@ -5,7 +5,27 @@ export const COMMERCIAL_POLICY = Object.freeze({
   graceHours: 24, noRefundBeforeServiceHours: 48, laterRefundPercent: 50,
   expiredClosureHours: 24, followupAttempts: 2, refundApprover: "super_admin",
 });
+export const MANUAL_LOSS_REASONS = ["price_declined", "competitor_selected", "customer_no_longer_needs", "date_unavailable",
+  "outside_coverage", "no_mover_capacity", "customer_unreachable", "scope_not_accepted", "duplicate_invalid", "other"] as const;
+export const LOSS_REASON_LABELS: Record<string, { es: string; en: string }> = {
+  price_declined: { es: "Precio fuera de presupuesto", en: "Price exceeds budget" },
+  competitor_selected: { es: "Eligió otra empresa", en: "Chose another company" },
+  customer_no_longer_needs: { es: "Ya no necesita la mudanza", en: "Move no longer needed" },
+  date_unavailable: { es: "Fecha u horario no disponible", en: "Date or time unavailable" },
+  outside_coverage: { es: "Fuera de cobertura", en: "Outside coverage" },
+  no_mover_capacity: { es: "Sin Mover o capacidad disponible", en: "No Mover or capacity available" },
+  customer_unreachable: { es: "No logramos contactar al cliente", en: "Unable to contact customer" },
+  scope_not_accepted: { es: "Condiciones o alcance no aceptados", en: "Terms or scope not accepted" },
+  duplicate_invalid: { es: "Registro duplicado o solicitud no válida", en: "Duplicate or invalid request" },
+  other: { es: "Otro motivo", en: "Other reason" },
+  uncategorized: { es: "Sin categoría registrada", en: "Uncategorized" },
+  scope_unserviceable: { es: "Alcance no atendible (histórico)", en: "Unserviceable scope (legacy)" },
+  customer_postponed: { es: "Cliente pospuso (histórico)", en: "Customer postponed (legacy)" },
+  no_response_after_followup: { es: "Sin respuesta tras seguimiento", en: "No response after follow-up" },
+  expired_offer_closed: { es: "Oferta vencida cerrada automáticamente", en: "Expired offer automatically closed" },
+};
 export const LOST_REASONS = ["price_declined", "competitor_selected", "date_unavailable", "scope_unserviceable",
+  "outside_coverage", "no_mover_capacity", "customer_unreachable", "scope_not_accepted", "duplicate_invalid",
   "customer_no_longer_needs", "customer_postponed", "no_response_after_followup", "expired_offer_closed", "other"] as const;
 export const CANCELLATION_REASONS = ["customer_requested", "duplicate_request", "invalid_request",
   "provider_unable_to_fulfil", "force_majeure", "other"] as const;

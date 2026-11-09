@@ -122,6 +122,14 @@ args = "unified-inbox"
 task = "workflow.run"
 args = "activated-mover-portal"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "closed-outcomes-contracts"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "closed-outcomes-ui"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -372,6 +380,29 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/activatedMoverPortal.browser.test.ts server/partnerCapabilityRefresh.browser.test.ts server/vehicleAvailability.browser.test.ts server/personnel.browser.test.ts server/vehicleAvailability.integration.test.ts server/activeMoverAuthority.integration.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+
+[[workflows.workflow]]
+name = "closed-outcomes-contracts"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "node scripts/run-isolated-tests.mjs shared/quoteLifecycle.test.ts shared/quoteSalesWorkspace.test.ts shared/commercialOutcome.test.ts shared/workflowStages.test.ts server/services/manualQuoteLoss.db.test.ts server/manualQuoteLoss.integration.test.ts server/services/quoteLifecycle.db.test.ts server/quoteLifecycleCompatibility.db.test.ts server/services/quoteFunnel.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "closed-outcomes-ui"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock bash -c 'QUOTE_CLOSED_MATRIX_ONLY=true node scripts/run-isolated-tests.mjs server/quoteWorkspaces.browser.test.ts && node scripts/run-isolated-tests.mjs client/src/components/quote/LossClosure.browser.test.ts server/quoteSalesWorkspace.browser.test.ts server/quoteFinance.browser.test.ts'"
 
 [workflows.workflow.metadata]
 isValidation = true

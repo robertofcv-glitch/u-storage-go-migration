@@ -7,7 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { COMMERCIAL_LABELS, type CommercialStage, type CommercialState } from "@shared/quoteLifecycle";
+import { LOSS_REASON_LABELS } from "@shared/quoteFinance";
 import { useCommercialActionSlot } from "@/components/quote/CommercialActionSlot";
+import { LossClosureControl } from "@/components/quote/LossClosureControl";
+import { useAuth } from "@/hooks/useAuth";
+import { hasPlatformManagement, PLATFORM_MANAGEMENT_PERMISSIONS } from "@shared/platformAdmin";
 
 type State = {
   completion?: { serviceId: string; completedAt: string; actorId: string; evidenceReference: string } | null;
@@ -17,10 +21,14 @@ type State = {
   transitions: Array<{ toStage: CommercialStage; blockedReason: string | null }>;
   safeguards?: { currentSend: boolean; fullyPaid: boolean; hasFundsOrUncertainty: boolean };
   reopenBlockedReason?: string | null;
+  lossClosure?: { reasonCode: string; explanation: string; previousState: string; offerRevisionId: string | null; actorId: string; createdAt: string } | null;
   audit: Array<{ id: string; eventType: string; actorType: string; actorId: string | null; ownerId: string | null; revision: number; createdAt: string }>;
 };
 
 export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }) {
+  const { user, sessionData } = useAuth();
+  const principal = sessionData?.isImpersonated ? sessionData.operatorAccess : user;
+  const canManageQuotes = hasPlatformManagement(principal?.effectivePermissions || [], PLATFORM_MANAGEMENT_PERMISSIONS.canManageQuotes);
   const cache = useQueryClient();
   const [reason, setReason] = useState("");
   const [selected, setSelected] = useState("");
@@ -114,10 +122,22 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
       </div>)}</div>
     </div>
   </section> : null;
-  return <Card data-testid="commercial-guard-controls">
+  return <Card data-testid="commercial-guard-controls" className="min-w-0 [&_button]:max-w-full [&_button]:whitespace-normal">
     {actionSlot && createPortal(transitionAction, actionSlot)}
     <CardHeader><CardTitle>{COMMERCIAL_LABELS[data.stage][lang]}</CardTitle></CardHeader>
     <CardContent className="space-y-4">
+      {canManageQuotes && ["submitted_new", "under_review", "sent"].includes(data.stage) && <section className="rounded-xl border border-[#9a4c49]/20 bg-[#fff8f6] p-3">
+        <p className="mb-2 text-sm text-[#6f3838]">{lang === "es"
+          ? "Si esta oportunidad no continuará, registra una categoría y una explicación. El cierre verifica pagos, compromisos y la versión vigente."
+          : "If this opportunity will not proceed, record a category and explanation. Closure checks funds, obligations, and the current version."}</p>
+        <LossClosureControl quoteId={quoteId} lang={lang} />
+      </section>}
+      {data.lossClosure && <section className="rounded-lg border border-[#9a4c49]/25 bg-[#fff8f6] p-3 text-sm" data-testid="loss-closure-history">
+        <p className="font-semibold">{lang === "es" ? "Pérdida registrada" : "Recorded loss"}</p>
+        <p className="mt-1">{lang === "es" ? "Categoría" : "Category"}: {(LOSS_REASON_LABELS as Record<string, { es: string; en: string }>)[data.lossClosure.reasonCode]?.[lang] || data.lossClosure.reasonCode || (lang === "es" ? "Sin categoría histórica" : "Historical reason uncategorized")}</p>
+        <p className="mt-1 whitespace-pre-wrap">{data.lossClosure.explanation || (lang === "es" ? "Sin explicación registrada." : "No explanation recorded.")}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{new Date(data.lossClosure.createdAt).toLocaleString(lang === "es" ? "es-MX" : "en-US")} · {data.lossClosure.actorId}</p>
+      </section>}
       <p className="text-sm text-muted-foreground">{lang === "es"
         ? "Confirmada requiere pago verificado del 100% en la moneda cotizada. Anticipos, recibos, aceptación y saldos condonados o diferidos no confirman."
         : "Confirmation requires verified payment of 100% in the quoted currency. Deposits, receipts, acceptance and waived or deferred balances do not confirm."}</p>
@@ -168,7 +188,7 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
           ? "Confirmación, pérdida y cancelación se gestionan desde el flujo financiero para conservar evidencia y conciliación."
           : "Confirmation, lost outcomes, and cancellation are managed through Finance so evidence and reconciliation remain intact."}</p>
          {!actionSlot && transitionAction}
-        {["sent", "lost", "cancelled"].includes(data.stage) && <Button variant="outline"
+        {["sent", "lost"].includes(data.stage) && <Button variant="outline"
           disabled={!!data.reopenBlockedReason || !reason.trim() || command.isPending} onClick={() => submitCommand({ command: "reopen" })}>
           {lang === "es" ? "Reabrir e invalidar oferta anterior" : "Reopen and invalidate old offer"}
         </Button>}

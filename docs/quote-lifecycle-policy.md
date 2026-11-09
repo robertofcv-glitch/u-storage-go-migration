@@ -1,5 +1,59 @@
 # Quote lifecycle and commercial policy contract
 
+## Current presentation and manual loss contract
+
+The current commercial tracker is **Nueva → En revisión → Enviada al cliente →
+Cerrada**, with drafts/**Iniciada** separate. Cerrada groups the unchanged stored
+states `confirmed` (**Cerrada – Programada**), `completed` (**Cerrada – Realizada**),
+`lost` (**Cerrada – Perdida**) and `cancelled` (**Cerrada – Cancelada**).
+`commercialGroup` is presentation only. Existing API values, stage links and
+`closed_won` / `closed_lost` compatibility aliases retain their meanings. The
+`closed` group filter now includes all four, each quote once; `booked` and `won`
+remain compatible substate aliases.
+
+Programada means payment-confirmed, even with **Fecha/hora pendiente**. It does
+not reserve resources or require a fleet assignment. Realizada continues to
+require immutable successful linked-service performance. Pending cancellation
+requests retain the authoritative state until approval; Cancelada preserves
+initiator provenance, financial obligations and refund status, and never proves
+that a refund succeeded. No sales, cancellation-credit or accounting formula changes.
+
+Authorized quote-management staff may deliberately close an open submitted Nueva,
+En revisión or Enviada opportunity without completing the normal review checklist.
+The shared dialog requires a preset category and case-specific explanation,
+including Otro motivo. Stable ES/EN categories live in `shared/quoteFinance.ts`;
+`customer_unreachable` imposes no invented contact attempts or numeric threshold.
+The existing automatic expired-offer reason, grace period and follow-up evidence
+thresholds remain distinct and unchanged.
+
+The existing commercial command serializes authorization, expected-version and
+idempotency checks with finance/payment writers. Closure then uses the guarded
+finance loss workflow: authoritative funds/outcome/service evidence is checked,
+old payable offers are superseded only after external link retirement is proven,
+and unresolved provider operations stay recoverable blockers rather than being
+hidden. Unaccepted sourcing is retired using one-way cancellation/withdrawal;
+accepted terms or live dispatch work require Operations reconciliation. Historical
+Nueva placement is never proof of no obligations. Nothing is deleted or sent.
+
+Immutable activity records retain previous state, reason code, explanation,
+actor, timestamp and offer revision. Historical losses without a known structured
+category remain uncategorized. Controlled unpaid loss reactivation requires a
+reason, retires prior offers and advances the offer revision into En revisión.
+Cancelled paid services cannot be reopened through this command.
+
+Reporting exposes unique current closed substates and loss-category breakdowns,
+including duplicate/invalid and uncategorized separately. Existing submission
+cohorts, historical attribution, currency-separated monetary values and financial
+recognition formulas remain unchanged. Programada and Realizada are disjoint
+current substates, never two sales for one quote.
+
+`migrations/0079_manual_quote_loss.sql` is a source-only reviewed guard migration;
+it is not installed at startup. Manual closure fails explicitly if the guard is
+missing or stale. This work does not approve production schema/data changes,
+historical category backfills, live messages or publication.
+
+The older policy text below is historical where it conflicts with this section.
+
 Forward outcome contract: [Commercial outcomes](commercial-outcome-contract.md)
 adds Cerrada, restricts new cancellation to confirmed services, and separates
 bookings from completed-service sales. Older unpaid-cancellation/won-stage wording

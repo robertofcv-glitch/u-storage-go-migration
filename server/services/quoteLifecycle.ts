@@ -7,6 +7,7 @@ import { getPlatformAdminAccess } from "../authMiddleware";
 import { COMMERCIAL_STAGES, classifyHistoricalQuote, hasFullVerifiedPayment, transitionBlockedReason,
   type CommercialStage } from "@shared/quoteLifecycle";
 import { commercialReadSchemaReady } from "./quoteReadSchema";
+import { MANUAL_LOSS_REASONS } from "@shared/quoteFinance";
 
 export class QuoteLifecycleError extends Error {
   constructor(message: string, public status = 409, public details?: Record<string, unknown>) { super(message); }
@@ -188,7 +189,8 @@ export async function eligibleQuoteOwners() {
 
 export async function quoteCommand(input: {
   quoteId: string; actorId: string; expectedVersion: number; key: string;
-  command: "transition" | "assign" | "claim_review" | "reopen" | "cancel_paid" | "followup"; toStage?: CommercialStage; ownerId?: string | null; reason: string; authorizationId?: string;
+  command: "transition" | "assign" | "claim_review" | "close_lost" | "reopen" | "cancel_paid" | "followup"; toStage?: CommercialStage; ownerId?: string | null; reason: string; authorizationId?: string;
+  reasonCode?: string;
   channel?: "email" | "phone" | "sms" | "whatsapp"; evidenceReference?: string;
 }, activeRole?: string | null) {
   const fingerprint = createHash("sha256").update(JSON.stringify(input)).digest("hex");
@@ -239,7 +241,21 @@ export async function quoteCommand(input: {
     if (quote.commercialVersion !== input.expectedVersion) throw conflict();
     await setAuditActor(tx, input.actorId, input.reason);
     let result: any;
-    if (input.command === "followup") {
+    if (input.command === "close_lost") {
+      if (!(MANUAL_LOSS_REASONS as readonly string[]).includes(input.reasonCode || "") ||
+          !input.reason?.trim() || input.reason.trim().length > 2000)
+        throw new QuoteLifecycleError("A preset loss category and case-specific explanation are required", 400);
+      const ready = await tx.execute(sql`select to_regprocedure('quote_manual_loss_ready()') is not null as ready`);
+      if (ready.rows[0]?.ready !== true)
+        throw new QuoteLifecycleError("Loss closure setup is incomplete. No changes were saved.", 503);
+      const contract = await tx.execute(sql`select quote_manual_loss_ready() as ready`);
+      if (contract.rows[0]?.ready !== true)
+        throw new QuoteLifecycleError("Loss closure guards require repair. No changes were saved.", 503);
+      await tx.execute(sql`select set_config('app.quote_manual_loss', ${quote.id}, true),
+        set_config('app.quote_loss_explanation', ${input.reason.trim()}, true)`);
+      const { closeLost } = await import("./quoteFinance");
+      result = await closeLost(tx, quote, input.actorId, input.reasonCode!, input.reason.trim());
+    } else if (input.command === "followup") {
       if (!input.reason.trim() || !input.channel || !input.evidenceReference?.trim())
         throw new QuoteLifecycleError("Follow-up needs channel, outcome and contact evidence", 400);
       // Lifecycle-wide notes do not replace the revision-scoped, evidence-gated
@@ -310,8 +326,8 @@ export async function quoteCommand(input: {
     } else if (input.command === "reopen") {
       const e = await commercialEvidence(tx, quote);
       const stage = classifyHistoricalQuote(quote, e).stage;
-      if (!["sent", "lost", "cancelled"].includes(stage)) throw new QuoteLifecycleError("Only unpaid sent or closed opportunities may be reopened");
-      if (e.hasFundsOrUncertainty || e.service) throw new QuoteLifecycleError("Financial or operational obligations must be resolved before reopening");
+      if (!["sent", "lost"].includes(stage)) throw new QuoteLifecycleError("Only unpaid sent or lost opportunities may be reopened; cancelled paid obligations cannot reopen");
+      if (e.hasFundsOrUncertainty || e.service || quote.commercialConfirmedAt || e.hasOutcomeEvidence) throw new QuoteLifecycleError("Financial or operational obligations must be resolved before reopening");
       if (!input.reason.trim()) throw new QuoteLifecycleError("A reopening reason is required", 400);
       const { supersedeFinalOffers } = await import("./finalOffers");
       await supersedeFinalOffers(tx, quote);
@@ -322,6 +338,10 @@ export async function quoteCommand(input: {
         quoteReviewVersion: sql`${quotes.quoteReviewVersion} + 1`, updatedAt: new Date(),
       }).where(eq(quotes.id, quote.id)).returning();
       await tx.insert(quoteStatusHistory).values({ quoteId: quote.id, fromStatus: stage, toStatus: "under_review", actorType: "admin", actorId: input.actorId, note: input.reason });
+      await tx.insert(quoteActivityLog).values({ quoteId: quote.id, actorId: input.actorId, actorType: "admin",
+        actionType: "commercial.reopened", description: "Unpaid opportunity reactivated for review",
+        descriptionEs: "Oportunidad sin pagos reactivada para revisión",
+        metadata: { previousState: stage, reason: input.reason, invalidatedOfferVersion: quote.priceProposalVersion } });
     } else if (input.command === "cancel_paid") {
       throw new QuoteLifecycleError("Use the policy-calculated cancellation and refund workflow");
     } else {

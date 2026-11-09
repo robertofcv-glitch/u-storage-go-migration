@@ -1,4 +1,4 @@
-import { COMMERCIAL_STAGES, type CommercialStage, type CommercialState } from "./quoteLifecycle";
+import { COMMERCIAL_STAGES, commercialGroup, type CommercialStage, type CommercialState } from "./quoteLifecycle";
 
 export type SalesStage = CommercialStage | "needs_review" | "draft";
 export const SALES_STAGES: SalesStage[] = ["draft", ...COMMERCIAL_STAGES, "needs_review"];
@@ -61,7 +61,7 @@ export function salesSummary(quotes: SalesQuoteLike[]) {
   // submissions, verified personal credit, or conversion.
   return { total: Object.values(c).reduce((a, b) => a + b, 0) - c.draft,
     active: c.submitted_new + c.under_review + c.sent, booked: c.confirmed, won: c.completed,
-    closed: c.cancelled + c.lost, review: c.needs_review };
+    closed: c.confirmed + c.completed + c.cancelled + c.lost, review: c.needs_review };
 }
 
 export function matchesSalesStage(q: SalesQuoteLike, filter: string): boolean {
@@ -70,5 +70,7 @@ export function matchesSalesStage(q: SalesQuoteLike, filter: string): boolean {
     (filter === "active" && ["submitted_new", "under_review", "sent"].includes(stage)) ||
     (filter === "booked" && stage === "confirmed") ||
     (filter === "won" && stage === "completed") ||
-    (filter === "closed" && ["cancelled", "lost"].includes(stage));
+    (filter === "closed" && commercialGroup(stage) === "closed") ||
+    (filter === "closed_won" && stage === "confirmed") ||
+    (filter === "closed_lost" && stage === "lost");
 }

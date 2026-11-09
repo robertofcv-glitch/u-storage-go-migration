@@ -13,7 +13,8 @@ import {
 } from "./services/serviceOperations";
 import { commercialEvidence, commercialQuoteReadProjection, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
 import { COMMERCIAL_STAGES, classifyHistoricalQuote, transitionBlockedReason } from "@shared/quoteLifecycle";
-import { quotes, quoteAuditEvents, quoteCancellationAuthorizations, quoteServiceCompletions } from "@shared/schema";
+import { quotes, quoteAuditEvents, quoteCancellationAuthorizations, quoteServiceCompletions, quoteActivityLog, quoteFinanceEvents } from "@shared/schema";
+import { MANUAL_LOSS_REASONS, LOST_REASONS } from "@shared/quoteFinance";
 import { financeCommand, getQuoteFinance } from "./services/quoteFinance";
 import { getSentQuoteFollowup, sentFollowupCommand } from "./services/sentQuoteFollowup";
 import { additionalChargeCommand, manualPaymentRequest } from "./services/quoteAdditionalCharges";
@@ -134,7 +135,21 @@ export function registerServiceOperationsRouter() {
         eq(quoteCancellationAuthorizations.approvedBy, getActiveUserId(req)!),
       ) });
        const completion = await db.query.quoteServiceCompletions.findFirst({ where: eq(quoteServiceCompletions.quoteId, quote.id) });
-       res.json({ ...classification, completion, version: quote.commercialVersion, ownerId: quote.followUpOwnerId, owner,
+       const closure = classification.stage === "lost" ? await db.query.quoteActivityLog.findFirst({
+         where: and(eq(quoteActivityLog.quoteId, quote.id), eq(quoteActivityLog.actionType, "commercial.lost")),
+         orderBy: desc(quoteActivityLog.createdAt),
+       }) : null;
+       const priorClosure = classification.stage === "lost" && !closure ? await db.query.quoteFinanceEvents.findFirst({
+         where: and(eq(quoteFinanceEvents.quoteId, quote.id), eq(quoteFinanceEvents.type, "quote.lost")),
+         orderBy: desc(quoteFinanceEvents.createdAt),
+       }) : null;
+       res.json({ ...classification, completion, lossClosure: closure ? {
+         ...(closure.metadata as Record<string, unknown>), actorId: closure.actorId, createdAt: closure.createdAt,
+       } : priorClosure && (LOST_REASONS as readonly string[]).includes(priorClosure.reason) ? {
+         reasonCode: priorClosure.reason, explanation: (priorClosure.data as any)?.notes || "",
+         actorId: priorClosure.actorId, createdAt: priorClosure.createdAt, offerRevisionId: priorClosure.entityId,
+         previousState: (priorClosure.data as any)?.previousState || null,
+       } : null, version: quote.commercialVersion, ownerId: quote.followUpOwnerId, owner,
         creatorId: quote.createdByAdminId, ownerAtSendId: quote.ownerAtSendId, ownerAtConfirmationId: quote.ownerAtConfirmationId,
         fullyPaid: evidence.fullyPaid,
         transitions: COMMERCIAL_STAGES.map(toStage => ({ toStage, blockedReason: transitionBlockedReason(classification.stage, toStage, { ...evidence, reason: "reason_required_on_submit" }) })),
@@ -146,7 +161,7 @@ export function registerServiceOperationsRouter() {
           linkedService: !!evidence.service,
         },
         intakeBlockedReason: null,
-        reopenBlockedReason: evidence.hasFundsOrUncertainty || evidence.service
+        reopenBlockedReason: classification.stage === "cancelled" || quote.commercialConfirmedAt || evidence.hasOutcomeEvidence || evidence.hasFundsOrUncertainty || evidence.service
           ? "Financial or operational obligations must be resolved before reopening" : null,
         paidCancellationAuthorization: approval ? { id: approval.id, policyVersion: approval.policyVersion } : null,
         audit });
@@ -159,10 +174,11 @@ export function registerServiceOperationsRouter() {
   });
   r.post("/admin/quotes/:quoteId/commercial", ...admin, async (req, res) => {
     try {
-      const body = z.object({ command: z.enum(["transition", "assign", "claim_review", "reopen", "cancel_paid", "followup"]),
+      const body = z.object({ command: z.enum(["transition", "assign", "claim_review", "close_lost", "reopen", "cancel_paid", "followup"]),
         expectedVersion: z.number().int().nonnegative(), key: z.string().min(8).max(150),
         toStage: z.enum(COMMERCIAL_STAGES).optional(), ownerId: z.string().min(1).nullable().optional(),
         authorizationId: z.string().min(1).optional(),
+        reasonCode: z.enum(MANUAL_LOSS_REASONS).optional(),
         channel: z.enum(["email", "phone", "sms", "whatsapp"]).optional(),
         evidenceReference: z.string().trim().min(1).max(2000).optional(),
         reason: z.string().trim().min(1).max(2000),

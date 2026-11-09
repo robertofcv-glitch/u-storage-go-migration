@@ -181,9 +181,14 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
 export async function supersedeFinalOffers(tx: any, q: any) {
   const e = await commercialEvidence(tx, q);
   if (e.hasFundsOrUncertainty || e.service) fail("Financial or service obligations require reconciliation before reissue");
-  const rows = await finalOfferRows(tx, q.id);
-  for (const o of rows.filter(o => o.snapshot && !o.supersededAt)) {
-    if (["sending", "review"].includes(o.deliveryState)) fail("Unresolved send requires provider reconciliation before revision");
+  // Read authoritative stored links, never the customer-safe read projection:
+  // that projection deliberately hides URLs when readiness is unavailable.
+  const rows = await tx.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, q.id));
+  for (const o of rows) {
+    const state = await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) });
+    if (state?.supersededAt) continue;
+    if (["sending", "review"].includes(state?.deliveryState)) fail("Unresolved send requires provider reconciliation before revision");
+    const paymentRequest = state?.paymentBinding?.paymentRequest || o.paymentRequest;
     const managed = await tx.query.tokuLinks.findFirst({ where: eq(tokuLinks.offerRevisionId, o.id) });
     if (managed && !managed.dryRun && managed.expiresAt > new Date() && managed.providerState !== "EXPIRED") {
       const op = await tx.query.tokuOperations.findFirst({ where: and(eq(tokuOperations.linkId, managed.id), eq(tokuOperations.kind, "create")) });
@@ -192,8 +197,10 @@ export async function supersedeFinalOffers(tx: any, q: any) {
       // The quote lock makes any later worker eligibility check reject this
       // superseded revision. No provider claim has existed on this branch.
     }
-    if (!managed && o.paymentRequest?.hostedUrl && !o.deactivationEvidence) fail("Verify external link deactivation or record explicit manual reconciliation before revision");
-    await tx.update(quoteFinalOfferStates).set({ supersededAt: new Date(), updatedAt: new Date() })
+    if (!managed && (paymentRequest?.hostedUrl || o.paymentRequest?.hostedUrl) && !state?.deactivationEvidence)
+      fail("Verify external link deactivation or record explicit manual reconciliation before revision");
+    if (o.snapshot && !state) fail("Frozen offer retirement evidence is missing; reconcile before revision");
+    if (state) await tx.update(quoteFinalOfferStates).set({ supersededAt: new Date(), updatedAt: new Date() })
       .where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
   }
 }

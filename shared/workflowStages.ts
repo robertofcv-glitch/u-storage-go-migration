@@ -1,4 +1,5 @@
 import { serviceTransitionBlock } from "./serviceLifecycle";
+import { COMMERCIAL_LABELS } from "./quoteLifecycle";
 export const QUOTE_STAGE = {
   DRAFT: "draft",
   SUBMITTED_NEW: "submitted_new",
@@ -61,10 +62,10 @@ export const QUOTE_STAGE_LABELS: Record<QuoteStage, { en: string; es: string; de
   sent: { en: "Sent to customer", es: "Enviada al cliente", descriptionEn: "The offer has been sent.", descriptionEs: "La oferta fue enviada." },
   awaiting_decision: { en: "Awaiting decision", es: "Esperando decisión", descriptionEn: "The customer is deciding.", descriptionEs: "El cliente está evaluando la oferta." },
   accepted_pending_booking_payment: { en: "Accepted — booking and payment pending", es: "Aceptada — reserva y pago pendientes", descriptionEn: "Customer accepted; booking and payment are still pending.", descriptionEs: "El cliente aceptó; la reserva y el pago siguen pendientes." },
-  closed_won: { en: "Confirmed", es: "Confirmada", descriptionEn: "Verified payment covers 100% of the final total in the quoted currency.", descriptionEs: "El pago verificado cubre el 100% del total final en la moneda cotizada." },
-  completed: { en: "Closed — service completed", es: "Cerrada", descriptionEn: "The linked confirmed service was successfully performed.", descriptionEs: "El servicio confirmado vinculado se realizó exitosamente." },
-  closed_lost: { en: "Closed lost", es: "Perdida", descriptionEn: "The opportunity was not won.", descriptionEs: "La oportunidad no fue ganada." },
-  cancelled: { en: "Cancelled", es: "Cancelada", descriptionEn: "The quote was cancelled.", descriptionEs: "La cotización fue cancelada." },
+  closed_won: { ...COMMERCIAL_LABELS.confirmed, descriptionEn: "Verified payment covers 100% of the final total in the quoted currency; scheduling may remain pending.", descriptionEs: "El pago verificado cubre el 100% del total final en la moneda cotizada; fecha/hora pueden estar pendientes." },
+  completed: { ...COMMERCIAL_LABELS.completed, descriptionEn: "The linked confirmed service was successfully performed.", descriptionEs: "El servicio confirmado vinculado se realizó exitosamente." },
+  closed_lost: { ...COMMERCIAL_LABELS.lost, descriptionEn: "The opportunity was not won.", descriptionEs: "La oportunidad no fue ganada." },
+  cancelled: { ...COMMERCIAL_LABELS.cancelled, descriptionEn: "The confirmed service was cancelled; refund obligations remain separate.", descriptionEs: "El servicio confirmado fue cancelado; los reembolsos siguen siendo obligaciones separadas." },
   expired: { en: "Expired", es: "Vencida", descriptionEn: "The quote expired before completion.", descriptionEs: "La cotización venció antes de completarse." },
 };
 

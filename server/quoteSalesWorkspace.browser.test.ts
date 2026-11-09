@@ -7,7 +7,7 @@ import express from "express";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { chromium, type Route } from "playwright";
-import { COMMERCIAL_STAGES, COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
+import { COMMERCIAL_STAGES, COMMERCIAL_LABELS, COMMERCIAL_GROUP_LABELS } from "@shared/quoteLifecycle";
 import { commercialOutcomeReport } from "@shared/commercialOutcome";
 import { aggregateLeadGeneratorReport } from "./services/leadGeneratorReport";
 import { navigateSalesSection } from "./testSupport/salesNavigation";
@@ -240,10 +240,21 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       assert.ok(!(await ids()).includes("submitted_new"), "Started filter excludes formal quotes");
       await page.getByRole("button", { name: es ? "Volver a todas las cotizaciones" : "Back to all quotes" }).click();
       assert.equal(await page.getByTestId("button-export-quote-operations").getAttribute("href"), "/api/admin/quotes/export.csv");
+      await page.getByTestId("input-search-quotes").fill(es ? "Cerrada" : "Closed");
+      await page.getByTestId("quote-row-confirmed").waitFor();
+      assert.deepEqual((await ids()).sort(), ["confirmed", "completed", "cancelled", "lost"].sort(), "closed grouping is searchable without duplicate quotes");
+      await page.getByTestId("input-search-quotes").fill(es ? "Realizada" : "Performed");
+      await page.getByTestId("quote-row-completed").waitFor();
+      assert.deepEqual(await ids(), ["completed"], "exact substatus is searchable");
+      await page.getByTestId("input-search-quotes").fill("");
+      await page.getByTestId("quote-row-submitted_new").waitFor();
       await page.getByRole("button", { name: "Kanban", exact: true }).click();
       assert.deepEqual(await ids(), all);
-      for (const stage of COMMERCIAL_STAGES)
+      for (const stage of ["submitted_new", "under_review", "sent"] as const)
         await page.getByRole("heading", { name: COMMERCIAL_LABELS[stage][lang], exact: true }).waitFor();
+      await page.getByRole("heading", { name: COMMERCIAL_GROUP_LABELS.closed[lang], exact: true }).waitFor();
+      for (const state of ["confirmed", "completed", "lost", "cancelled"] as const)
+        assert.ok(await page.getByText(COMMERCIAL_LABELS[state][lang], { exact: true }).count(), "exact closed substatus stays visible on cards");
       await page.getByRole("heading", { name: COMMERCIAL_LABELS.needs_review[lang], exact: true }).waitFor();
       assert.equal(await page.locator("[draggable=true]").count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang} board fits viewport`);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { COMMERCIAL_LABELS, type CommercialState } from "@shared/quoteLifecycle";
+import { COMMERCIAL_GROUP_LABELS, COMMERCIAL_LABELS, commercialGroup, type CommercialState } from "@shared/quoteLifecycle";
 
 type QuoteLifecycleSummaryProps = {
   lang: "es" | "en";
@@ -16,15 +16,7 @@ type QuoteLifecycleSummaryProps = {
   nextAction: string;
 };
 
-const linearStages = ["draft", "submitted_new", "under_review", "sent", "confirmed", "completed"] as const;
-const stageLabels: Record<(typeof linearStages)[number], { en: string; es: string }> = {
-  draft: { en: "Started", es: "Iniciada" },
-  submitted_new: { en: "New", es: "Nueva" },
-  under_review: { en: "In review", es: "En revisión" },
-  sent: { en: "Sent", es: "Enviada" },
-  confirmed: { en: "Confirmed", es: "Confirmada" },
-   completed: { en: "Completed", es: "Cerrada" },
-};
+const linearStages = ["submitted_new", "under_review", "sent", "closed"] as const;
 
 export function QuoteLifecycleSummary({
   lang,
@@ -56,7 +48,9 @@ export function QuoteLifecycleSummary({
     return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
   }, []);
   const isSpanish = lang === "es";
-  const currentIndex = verification === "verified" ? linearStages.indexOf(stage as (typeof linearStages)[number]) : -1;
+  const group = commercialGroup(stage);
+  const currentIndex = verification === "verified"
+    ? linearStages.indexOf(group as (typeof linearStages)[number]) : -1;
   const canShowProgress = currentIndex >= 0;
   const visibleStatus = verification === "verified"
     ? COMMERCIAL_LABELS[stage][lang]
@@ -108,10 +102,11 @@ export function QuoteLifecycleSummary({
             {visibleStatus}
           </p>
         </div>
-        <ol className="mt-2 grid grid-cols-3 gap-2 md:grid-cols-5" aria-label={isSpanish ? "Progresión comercial" : "Commercial progression"}>
+        {stage === "draft" && verification === "verified" && <p className="sr-only">{isSpanish ? "Iniciada está separada del embudo comercial." : "Started is separate from the commercial funnel."}</p>}
+        <ol className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label={isSpanish ? "Progresión comercial" : "Commercial progression"}>
           {linearStages.map((item, index) => {
             const state = canShowProgress
-              ? index < currentIndex ? "complete" : index === currentIndex ? "current" : "pending"
+               ? index === currentIndex ? "current" : index < currentIndex && !["lost", "cancelled"].includes(stage) ? "complete" : "pending"
               : "pending";
             return (
               <li key={item} data-state={state} aria-current={state === "current" ? "step" : undefined} className="min-w-0">
@@ -126,7 +121,7 @@ export function QuoteLifecycleSummary({
                     state === "current" ? "border-[#ff6c00] bg-[#ff6c00] text-white" :
                       state === "complete" ? "border-[#4e2069] bg-[#4e2069] text-white" : "border-[#cfc5d3] text-[#6d6075]"
                   }`}>{index + 1}</span>
-                  <span className="break-words">{stageLabels[item][lang]}</span>
+                  <span className="break-words">{item === "closed" ? COMMERCIAL_GROUP_LABELS.closed[lang] : COMMERCIAL_LABELS[item][lang]}</span>
                 </div>
               </li>
             );

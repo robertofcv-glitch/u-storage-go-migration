@@ -36,7 +36,8 @@ import { ReviewPendingChecklist } from "@/components/quote/ReviewPendingChecklis
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { useReportedStorageSizes } from "@/hooks/useReportedStorageSizes";
 import { AddressAutocomplete, type UStorageBranch } from "@/components/ui/address-autocomplete";
-import { COMMERCIAL_LABELS, hasCommercialConfirmation, type CommercialState } from "@shared/quoteLifecycle";
+import { COMMERCIAL_GROUP_LABELS, COMMERCIAL_LABELS, commercialGroup, hasCommercialConfirmation, type CommercialState } from "@shared/quoteLifecycle";
+import { LOSS_REASON_LABELS } from "@shared/quoteFinance";
 import { quoteDeadlineOverdue } from "@shared/quoteWorkspace";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, type QuoteStage } from "@shared/workflowStages";
 
@@ -266,7 +267,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   useEffect(() => {
     for (const item of reviewCatalogItems) seenAddOns.current.set(item.id, item);
   }, [addOnCatalog.data]);
-  const commercial = useQuery<{ stage: CommercialState; fallback?: boolean }>({
+  const commercial = useQuery<{ stage: CommercialState; fallback?: boolean; lossClosure?: { reasonCode: string; explanation: string; previousState: string; offerRevisionId: string | null; actorId: string; createdAt: string } | null }>({
     queryKey: [`/api/admin/quotes/${quoteId}/commercial`],
     queryFn: async () => {
       const response = await fetch(`/api/admin/quotes/${quoteId}/commercial`, { credentials: "include" });
@@ -592,22 +593,22 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       action: t(lang, "Ir al seguimiento de esta etapa", "Go to this stage's follow-up"),
     },
     confirmed: {
-      title: t(lang, "Reserva confirmada", "Booking confirmed"),
+      title: COMMERCIAL_LABELS.confirmed[lang],
       summary: t(lang, "Pago completo y servicio vinculado, pendiente de ejecución. Aún no cuenta como venta realizada. La ejecución continúa en Servicios.", "Fully paid booking linked to one service, awaiting execution. Not yet a completed-service sale. Execution continues in Services."),
       action: t(lang, "Ver evidencia y pagos", "Review evidence and payments"),
     },
     completed: {
-      title: t(lang, "Cerrada — servicio realizado", "Closed — service completed"),
+      title: COMMERCIAL_LABELS.completed[lang],
       summary: t(lang, "El servicio vinculado se realizó exitosamente. El cierre conserva actor, fecha y evidencia. Los ajustes financieros no cambian este resultado.", "The linked service was successfully performed. Closure retains actor, time and evidence. Financial adjustments do not change this outcome."),
       action: t(lang, "Ver servicio realizado", "View completed service"),
     },
     cancelled: {
-      title: t(lang, "Cancelación y obligaciones", "Cancellation and obligations"),
+      title: COMMERCIAL_LABELS.cancelled[lang],
       summary: t(lang, "Revisa la política aplicada, obligaciones pendientes y evidencia de reembolso en Finanzas.", "Review the applied policy, outstanding obligations, and refund evidence in Finance."),
       action: t(lang, "Revisar política y reembolso", "Review policy and refund"),
     },
     lost: {
-      title: t(lang, "Resultado perdido", "Lost outcome"),
+      title: COMMERCIAL_LABELS.lost[lang],
       summary: t(lang, "El motivo y el seguimiento permanecen en el historial; revisa la oportunidad antes de reabrirla.", "The reason and follow-up remain in history; review the opportunity before reopening."),
       action: t(lang, "Ver seguimiento y reapertura", "Review follow-up and reopen"),
     },
@@ -631,7 +632,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     <>
       <CoverageRecoveryDialog open={coverageRecoveryOpen} onOpenChange={setCoverageRecoveryOpen} code={coverageFailure?.code} evidence={coverageFailure}
         onChangeAddress={()=>{setCoverageRecoveryOpen(false);setWorkspaceOpen(true);requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-testid="review-from-address"]')?.focus());}} />
-        <section id="quote-workspace-stage" role="tabpanel" aria-label={t(lang, "Espacio de etapa", "Stage workspace")} hidden={activeTab !== "stage"} className="space-y-4">
+        <section id="quote-workspace-stage" role="tabpanel" aria-label={t(lang, "Espacio de etapa", "Stage workspace")} hidden={activeTab !== "stage"} className="min-w-0 space-y-4 [&_div]:min-w-0 [&_button]:min-w-0 [&_button]:max-w-full [&_button]:whitespace-normal [&_input]:min-w-0 [&_textarea]:min-w-0">
         {stage === QUOTE_STAGE.UNDER_REVIEW && <ReviewPendingChecklist quoteId={quoteId} lang={lang} />}
         <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
           <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
@@ -641,7 +642,11 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                 <CardTitle className="mt-1 text-[#24152e]">{workspaceStageMessage.title}</CardTitle>
                 <CardDescription className="mt-1 max-w-2xl">{workspaceStageMessage.summary}</CardDescription>
               </div>
-              <Badge className="bg-[#4e2069] text-white">{commercial.isError ? t(lang, "Etapa no verificada", "Stage unverified") : commercial.isLoading ? t(lang, "Verificando etapa…", "Checking stage…") : COMMERCIAL_LABELS[commercialStage][lang]}</Badge>
+              {commercial.isError || commercial.isLoading
+                ? <Badge className="bg-[#4e2069] text-white">{commercial.isError ? t(lang, "Etapa no verificada", "Stage unverified") : t(lang, "Verificando etapa…", "Checking stage…")}</Badge>
+                : commercialGroup(commercialStage) === "closed"
+                  ? <div className="flex flex-wrap items-center gap-1.5"><Badge className="bg-[#4e2069] text-white">{COMMERCIAL_GROUP_LABELS.closed[lang]}</Badge><Badge variant="outline">{COMMERCIAL_LABELS[commercialStage][lang]}</Badge></div>
+                  : <Badge className="bg-[#4e2069] text-white">{COMMERCIAL_LABELS[commercialStage][lang]}</Badge>}
             </div>
           </CardHeader>
           <CardContent className="space-y-4 p-4 sm:p-5">
@@ -696,13 +701,19 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             {commercialStage === "confirmed" && <div className="rounded-xl border border-[#1e6b50]/25 bg-[#edf7f1] p-4">
               <p className="flex items-center gap-2 font-semibold text-[#1e6b50]"><ClipboardCheck className="h-4 w-4" />{t(lang, "Evidencia confirmada", "Confirmed evidence")}</p>
               <p className="mt-1 text-sm text-[#355b43]">{t(lang, "La confirmación exige pago verificado del total cotizado en la moneda de la oferta. Revisa evidencia y saldos en Finanzas.", "Confirmation requires verified payment of the quoted total in the offer currency. Review evidence and balances in Finance.")}</p>
+              {!paidHandoff.data?.confirmation?.payload?.serviceStart && <p className="mt-2 rounded-md border border-[#b6cbbd] bg-white/70 px-3 py-2 text-sm font-semibold text-[#355b43]">{t(lang, "Fecha/hora pendiente. La fecha solicitada no confirma un horario; la confirmación no reserva cuadrilla ni otros recursos.", "Date/time pending. A requested date does not confirm a time; confirmation does not reserve a crew or other resources.")}</p>}
             </div>}
             {paidHandoff.isFetching && <div className="space-y-2 rounded-xl border border-[#d9d0df] bg-white p-4"><div className="h-4 w-48 animate-pulse rounded bg-[#eee7ef]" /><div className="h-3 w-full max-w-lg animate-pulse rounded bg-[#f3eef3]" /></div>}
             {paidHandoff.isError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e6b4ac] bg-[#fff8f6] p-4 text-sm text-[#8e352c]"><span>{t(lang, "No se pudo cargar el resumen de entrega a Servicios.", "The Services handoff summary could not be loaded.")}</span><Button variant="outline" size="sm" onClick={() => paidHandoff.refetch()}>{t(lang, "Reintentar", "Retry")}</Button></div>}
             {paidHandoff.data && <PaidHandoffSummary data={paidHandoff.data} lang={lang} onService={id => setLocation(`/admin/dashboard/services/${id}`)} onRetry={() => retryPaidHandoff.mutate()} retrying={retryPaidHandoff.isPending} retryError={retryPaidHandoff.isError ? (retryPaidHandoff.error as Error).message : undefined} />}
             {commercialStage === "cancelled" && <div className="rounded-xl border border-[#e6b4ac] bg-[#fff8f6] p-4 text-sm text-[#6f2631]"><b>{t(lang, "Obligaciones preservadas", "Obligations retained")}.</b> {t(lang, "La cancelación no elimina pagos ni ejecuta automáticamente un reembolso. Usa Finanzas para revisar política y evidencia.", "Cancellation does not erase payments or execute a refund automatically. Use Finance to review policy and evidence.")}</div>}
             {commercialStage === "lost" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4 text-sm text-[#514657]"><p className="font-semibold text-[#24152e]">{t(lang, "Motivo y reactivación", "Reason and follow-up")}</p><p className="mt-1">{t(lang, "Revisa la razón estructurada y el seguimiento registrado. La reapertura invalida la oferta anterior y requiere un motivo.", "Review the structured reason and recorded follow-up. Reopening invalidates the previous offer and requires a reason.")}</p></div>}
-            {["lost", "cancelled"].includes(commercialStage) && <p className="rounded-lg border p-3 text-sm"><b>{t(lang, "Motivo registrado", "Recorded reason")}:</b> {quote?.commercialClosedReason || [...statusHistory].reverse().find(entry => ["lost", "closed_lost", "cancelled"].includes(entry.toStatus))?.note || t(lang, "No disponible; revisar historial.", "Not available; review history.")}</p>}
+            {["lost", "cancelled"].includes(commercialStage) && <div className="rounded-lg border p-3 text-sm" data-testid="commercial-closure-reason">
+              <b>{t(lang, "Motivo registrado", "Recorded reason")}:</b>
+              {commercialStage === "lost" && commercial.data?.lossClosure
+                ? <><p className="mt-1">{t(lang, "Categoría", "Category")}: {(LOSS_REASON_LABELS as Record<string, { es: string; en: string }>)[commercial.data.lossClosure.reasonCode]?.[lang] || commercial.data.lossClosure.reasonCode}</p><p className="mt-1 whitespace-pre-wrap">{commercial.data.lossClosure.explanation}</p></>
+                : <><p className="mt-1">{quote?.commercialClosedReason || [...statusHistory].reverse().find(entry => ["lost", "closed_lost", "cancelled"].includes(entry.toStatus))?.note || t(lang, "No disponible; revisar historial.", "Not available; review history.")}</p>{commercialStage === "lost" && <p className="mt-1 text-xs text-muted-foreground">{t(lang, "Pérdida histórica sin categoría estructurada; no se asignó una causa.", "Historical loss is uncategorized; no cause has been assigned.")}</p>}</>}
+            </div>}
             <div className="flex flex-wrap gap-2">
               {commercialStage !== "submitted_new" && (["confirmed", "completed"].includes(commercialStage) ? <Button onClick={() => setLocation(service.data?.id ? `/admin/dashboard/services/${service.data.id}` : "/admin/dashboard/services")}><ArrowRight className="mr-2 h-4 w-4" />{t(lang, "Ir a Servicios", "Go to Services")}</Button> : <Button disabled={commercialStage === "draft" && !canContinue} onClick={() => {
                 if (commercialStage === "sent") {

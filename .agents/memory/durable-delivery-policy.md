@@ -39,3 +39,14 @@ full-amount payment request during that uncertainty risks duplicate collection.
 **How to apply:** Keep contact recording available while withholding payment
 CTAs until the existing financial review resolves the evidence. Do not silently
 subtract unverified declarations from the balance or treat them as settled.
+
+Financial retirement decisions must use authoritative stored payment evidence,
+not customer-facing readiness projections.
+
+**Why:** A customer-safe view intentionally hid hosted payment URLs during a
+readiness failure. Treating the missing visible URL as absence of an external
+obligation could incorrectly permit commercial closure or reissue.
+
+**How to apply:** When adding closure, reactivation or replacement actions, keep
+display suppression separate from proof that provider links have been retired.
+Missing readiness is uncertainty, not evidence that collection is impossible.

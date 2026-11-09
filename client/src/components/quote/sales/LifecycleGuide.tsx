@@ -1,11 +1,11 @@
-import { ArrowRight, BadgeCheck, CircleAlert, CircleDot, FileCheck2, FileText, Send, XCircle } from "lucide-react";
+import { ArrowRight, BadgeCheck, CircleAlert, CircleDot, FileCheck2, FileText, Send } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
-import { COMMERCIAL_LABELS, type CommercialStage } from "@shared/quoteLifecycle";
+import { COMMERCIAL_GROUP_LABELS, COMMERCIAL_LABELS, type CommercialStage } from "@shared/quoteLifecycle";
 import { SALES_STAGE_COLORS } from "@shared/quoteSalesWorkspace";
 
-type GuideStage = "draft" | CommercialStage;
-const stages: GuideStage[] = ["draft", "submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost"];
-const icons = [CircleDot, FileText, CircleAlert, Send, BadgeCheck, FileCheck2, XCircle, XCircle];
+type GuideStage = "draft" | CommercialStage | "closed";
+const stages: GuideStage[] = ["draft", "submitted_new", "under_review", "sent", "closed"];
+const icons = [CircleDot, FileText, CircleAlert, Send, BadgeCheck];
 const copy = {
   draft: { en: "Started, not submitted. The saved route stays on this same request while staff continue the capture wizard; it is not yet a sale or a personal verified submission.", es: "Iniciada, aún no enviada. La ruta guardada permanece en esta misma solicitud mientras el equipo continúa la captura; todavía no es una venta ni un envío personal verificado." },
   submitted_new: { en: "A submitted request enters the sales queue.", es: "La solicitud enviada entra a la cola comercial." },
@@ -15,6 +15,7 @@ const copy = {
   completed: { en: "The linked confirmed service was successfully performed, with authorized completion evidence.", es: "El servicio confirmado vinculado se realizó exitosamente, con evidencia de cierre autorizado." },
   cancelled: { en: "Branch after confirmation: customer, company or provider cancellation. Financial obligations remain; initiator does not determine refund entitlement.", es: "Rama después de Confirmada: cancelación del cliente, empresa o proveedor. Conserva obligaciones; el iniciador no determina el reembolso." },
   lost: { en: "Branch before confirmation: an unconverted opportunity without funds or uncertainty, including customer withdrawal.", es: "Rama antes de Confirmada: oportunidad sin conversión, fondos ni incertidumbre, incluido el desistimiento del cliente." },
+  closed: { en: "One group with four distinct outcomes. Booked is not performed; cancellation preserves the existing refund and obligation workflow; lost is an unpaid, non-converted opportunity.", es: "Un grupo con cuatro resultados distintos. Programada no significa realizada; la cancelación conserva el flujo vigente de reembolsos y obligaciones; Perdida es una oportunidad no convertida y sin pagos." },
 };
 
 export function LifecycleGuide({ spanish }: { spanish: boolean }) {
@@ -29,14 +30,18 @@ export function LifecycleGuide({ spanish }: { spanish: boolean }) {
       <div className="sales-lifecycle-grid grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         {stages.map((stage, index) => {
           const Icon = icons[index];
-          const terminal = stage === "cancelled" || stage === "lost";
+          const terminal = stage === "closed";
+          const stageColor = stage === "closed" ? "#63576e" : SALES_STAGE_COLORS[stage as Exclude<GuideStage, "closed">];
           return <Card key={stage} className="overflow-hidden border-[#4e2069]/15">
             <CardContent className="flex gap-3 p-4">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ color: SALES_STAGE_COLORS[stage], backgroundColor: `${SALES_STAGE_COLORS[stage]}16` }}><Icon className="h-5 w-5" /></span>
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ color: stageColor, backgroundColor: `${stageColor}16` }}><Icon className="h-5 w-5" /></span>
               <div className="min-w-0">
-                <div className="flex items-center gap-2"><span className="font-mono text-xs text-muted-foreground">{terminal ? (spanish ? "Rama" : "Branch") : stage === "draft" ? (spanish ? "Inicio" : "Start") : `0${index}`}</span><h3 className="font-semibold">{COMMERCIAL_LABELS[stage][lang]}</h3></div>
+                <div className="flex items-center gap-2"><span className="font-mono text-xs text-muted-foreground">{terminal ? (spanish ? "Resultados" : "Outcomes") : stage === "draft" ? (spanish ? "Inicio" : "Start") : `0${index}`}</span><h3 className="font-semibold">{stage === "closed" ? COMMERCIAL_GROUP_LABELS.closed[lang] : COMMERCIAL_LABELS[stage][lang]}</h3></div>
                 <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{copy[stage][lang]}</p>
-                {index < 5 && !terminal && <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[#4e2069]">{spanish ? "Progresión habitual" : "Typical progression"}<ArrowRight className="h-3 w-3" /></span>}
+                {stage === "closed" && <ul className="mt-3 space-y-1.5 border-t pt-3 text-xs">
+                  {(["confirmed", "completed", "lost", "cancelled"] as CommercialStage[]).map(state => <li key={state}><strong>{COMMERCIAL_LABELS[state][lang]}</strong>{state === "confirmed" ? ` — ${copy.confirmed[lang]}` : state === "completed" ? ` — ${copy.completed[lang]}` : state === "lost" ? ` — ${copy.lost[lang]}` : ` — ${copy.cancelled[lang]}`}</li>)}
+                </ul>}
+                {index < 3 && !terminal && <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[#4e2069]">{spanish ? "Progresión habitual" : "Typical progression"}<ArrowRight className="h-3 w-3" /></span>}
               </div>
             </CardContent>
           </Card>;

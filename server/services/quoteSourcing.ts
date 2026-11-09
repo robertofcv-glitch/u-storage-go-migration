@@ -4,7 +4,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db";
-import { quotes, sourcingLaunch, sourcingCommitments, sourcingCommands, inventoryItems, quoteServices, quoteAddOns, dispatchAssignments, operationalServices, quoteActivityLog, partnerCompanyMemberships, moverProfiles, companies, users } from "@shared/schema";
+import { quotes, sourcingLaunch, sourcingCommitments, sourcingCommands, sourcingRounds, quoteInvitations, inventoryItems, quoteServices, quoteAddOns, dispatchAssignments, operationalServices, quoteActivityLog, partnerCompanyMemberships, moverProfiles, companies, users } from "@shared/schema";
 import { companyPermission } from "../companyAuthorization";
 import { canonical } from "@shared/finalOffer";
 import { moneyMinor } from "@shared/quoteLifecycle";
@@ -296,6 +296,32 @@ export async function cancelDirect(quoteId: string, input: unknown, actorId: str
     if (!c || c.id !== b.commitmentId || c.status === "accepted") fail("Only unresolved, unaccepted proposals can be cancelled");
     const [result] = await tx.update(sourcingCommitments).set({ status: "cancelled" }).where(eq(sourcingCommitments.id, c.id)).returning();
     return record(tx, q, "cancel", b, actorId, payloadHash, result);
+  });
+}
+
+/** Under the commercial quote lock, after funds and offer retirement checks.
+ * Uses the same one-way retirement as cancel/fallback. Never erases bid packets,
+ * accepted partner terms or operational reservations, and never sends notices. */
+export async function retireUnacceptedSourcingForLoss(tx: any, q: any, actorId: string | null) {
+  const commitments = await tx.select().from(sourcingCommitments).where(and(
+    eq(sourcingCommitments.quoteId, q.id), eq(sourcingCommitments.current, true)));
+  const assignments = await tx.select().from(dispatchAssignments).where(and(
+    eq(dispatchAssignments.quoteId, q.id), inArray(dispatchAssignments.status, ["proposed", "accepted"])));
+  if (commitments.some((c: any) => c.status === "accepted") || assignments.length)
+    fail("Accepted sourcing or live assignments require Operations reconciliation before Lost");
+  const rounds = await tx.select().from(sourcingRounds).where(and(eq(sourcingRounds.quoteId, q.id), eq(sourcingRounds.current, true)));
+  for (const c of commitments) await tx.update(sourcingCommitments).set({
+    current: false, ...(c.status === "pending" ? { status: "cancelled" } : {}),
+  }).where(eq(sourcingCommitments.id, c.id));
+  for (const r of rounds) {
+    await tx.update(quoteInvitations).set({ status: "withdrawn" }).where(eq(quoteInvitations.roundId, r.id));
+    await tx.update(sourcingRounds).set({ current: false, status: "closed", closedAt: r.closedAt || new Date(),
+      fallbackReason: "commercial_loss" }).where(eq(sourcingRounds.id, r.id));
+  }
+  if (commitments.length || rounds.length) await tx.insert(quoteActivityLog).values({
+    quoteId: q.id, actorId, actorType: actorId ? "admin" : "automation", actionType: "sourcing.loss_retired",
+    description: "Unaccepted sourcing retired on loss; bid history retained",
+    metadata: { commitmentIds: commitments.map((c: any) => c.id), roundIds: rounds.map((r: any) => r.id) },
   });
 }
 export async function sourcingIssue(tx: any, q: any, c: any) {

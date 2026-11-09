@@ -81,8 +81,8 @@ test("current-state personal counts reconcile and paid cancellation is closed, n
   const records = SALES_STAGES.filter(stage => stage !== "draft").map((stage, i) => ({ id: String(i), commercialState: stage }));
   records.push({ id: "6", commercialState: "lost" });
   const result = salesSummary([...records, { id: "draft", commercialState: "draft" }]);
-  assert.deepEqual(result, { total: 8, active: 3, booked: 1, won: 1, closed: 2, review: 1 });
-  assert.equal(result.total, result.active + result.booked + result.won + result.closed + result.review);
+  assert.deepEqual(result, { total: 8, active: 3, booked: 1, won: 1, closed: 4, review: 1 });
+  assert.equal(result.total, result.active + result.closed + result.review);
   assert.equal(Object.values(salesStageCounts(records)).reduce((a, b) => a + b), 8);
   assert.equal(matchesSalesStage({ id: "paid-cancelled", commercialStage: "cancelled" }, "closed"), true);
   assert.equal(matchesSalesStage({ id: "paid-cancelled", commercialStage: "cancelled" }, "won"), false);

@@ -8,7 +8,7 @@ import express from "express";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
-import { COMMERCIAL_STAGES, COMMERCIAL_LABELS, type CommercialState } from "../shared/quoteLifecycle";
+import { COMMERCIAL_STAGES, COMMERCIAL_LABELS, commercialGroup, type CommercialState } from "../shared/quoteLifecycle";
 
 // This harness renders actual pages with browser-only synthetic API responses.
 // Real route authorization/payment guards are covered by the DB integration tests.
@@ -210,11 +210,13 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     assert.equal(await tracker.count(), 1, "exactly one tracker across all workspaces");
     assert.equal(await summary.getByTestId("quote-lifecycle-tracker").count(), 1);
     assert.equal(await page.getByRole("heading", { name: lang === "es" ? "Ciclo de la cotización" : "Quote lifecycle", exact: true }).count(), 1);
-    const linear = ["draft", "submitted_new", "under_review", "sent", "confirmed", "completed"];
-    const index = expected ? linear.indexOf(expected) : -1;
-    assert.equal(await tracker.locator('[data-state="complete"]').count(), Math.max(0, index));
+    const linear = ["submitted_new", "under_review", "sent", "closed"];
+    const index = expected ? linear.indexOf(commercialGroup(expected)) : -1;
+    const reached = expected && ["lost", "cancelled"].includes(expected) ? 0 : Math.max(0, index);
+    assert.equal(await tracker.locator('[data-state="complete"]').count(), reached);
     assert.equal(await tracker.locator('[aria-current="step"]').count(), index >= 0 ? 1 : 0,
-      "Started is the first step; historical, terminal and unverified states never imply successful progress");
+      "Started stays separate; a closed loss/cancellation never fabricates completed review/send steps");
+    assert.equal(await tracker.locator("ol > li").count(), 4, "one closed group, not four sequential sales");
     if (expected) assert.equal((await page.getByTestId("quote-lifecycle-status").textContent())?.trim(), COMMERCIAL_LABELS[expected][lang]);
     assert.ok(await summary.evaluate(element => {
       const tabs = document.querySelector('[role="tablist"]')!;
@@ -229,11 +231,12 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
      const intakeMatrixOnly = process.env.QUOTE_INTAKE_MATRIX_ONLY === "true";
      const startedMatrixOnly = process.env.QUOTE_STARTED_MATRIX_ONLY === "true";
      const commercialMatrixOnly = process.env.QUOTE_COMMERCIAL_MATRIX_ONLY === "true";
-     const boundedMatrix = intakeMatrixOnly || startedMatrixOnly || commercialMatrixOnly;
-     for (const width of commercialMatrixOnly ? [1440, 320] : boundedMatrix ? [1440, 390] : [1440, 390, 320]) {
+     const closedMatrixOnly = process.env.QUOTE_CLOSED_MATRIX_ONLY === "true";
+     const boundedMatrix = intakeMatrixOnly || startedMatrixOnly || commercialMatrixOnly || closedMatrixOnly;
+     for (const width of commercialMatrixOnly ? [1440, 320] : closedMatrixOnly ? [1440, 320] : boundedMatrix ? [1440, 390] : [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       for (const lang of ["en", "es"] as const) {
-         for (stage of commercialMatrixOnly ? ["under_review", "completed"] as const : startedMatrixOnly ? ["draft", "submitted_new"] as const : intakeMatrixOnly ? ["submitted_new", "under_review"] as const : [...COMMERCIAL_STAGES, "draft", "needs_review"] as const) {
+         for (stage of closedMatrixOnly ? [...COMMERCIAL_STAGES, "draft", "needs_review"] as const : commercialMatrixOnly ? ["under_review", "completed"] as const : startedMatrixOnly ? ["draft", "submitted_new"] as const : intakeMatrixOnly ? ["submitted_new", "under_review"] as const : [...COMMERCIAL_STAGES, "draft", "needs_review"] as const) {
           if (commercialMatrixOnly) console.info("Commercial header matrix", width, lang, stage);
           if (intakeMatrixOnly) console.info("Intake matrix case", width, lang, stage);
           if (intakeMatrixOnly) origin = { commercialStage: "submitted_new", workflowStatus: "submitted", commercialState: "submitted_new" };
@@ -363,8 +366,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
             `${width}/${lang}/${stage} must fit viewport: ${JSON.stringify(overflow)}`);
         }
      if (boundedMatrix) {
-       console.info(`${commercialMatrixOnly ? "Commercial header" : startedMatrixOnly ? "Iniciada/Nueva" : "Nueva/under-review"} matrix only: full editor/payment journey intentionally not run`);
-       if (width === (commercialMatrixOnly ? 320 : 390) && lang === "es") return;
+       console.info(`${closedMatrixOnly ? "Closed outcome" : commercialMatrixOnly ? "Commercial header" : startedMatrixOnly ? "Iniciada/Nueva" : "Nueva/under-review"} matrix only: full editor/payment journey intentionally not run`);
+       if (width === (commercialMatrixOnly || closedMatrixOnly ? 320 : 390) && lang === "es") return;
        continue;
      }
      // Exercise the actual call editor, not just static tab navigation.

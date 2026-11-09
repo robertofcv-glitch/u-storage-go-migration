@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { formatQuantity } from "@shared/numberPresentation";
 import { COMMERCIAL_LABELS, type CommercialStage } from "@shared/quoteLifecycle";
+import { COMMERCIAL_GROUP_LABELS, commercialGroup } from "@shared/quoteLifecycle";
 import { SALES_STAGE_COLORS, salesStage, type SalesStage } from "@shared/quoteSalesWorkspace";
 import { captureOrigin, identityLabel, numericValue, quoteAmount, LIST_PAGE_SIZE } from "@shared/quoteList";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Columns3 } from "lucide-react";
@@ -34,6 +35,7 @@ type QuoteTableProps<T extends SalesQuoteRow> = {
   spanish: boolean;
   onOpen: (id: string, quote?: T) => void;
   onDelete?: (quote: T) => ReactNode;
+  onLossClose?: (quote: T) => ReactNode;
   tableState?: QuoteTableState;
 };
 
@@ -107,6 +109,7 @@ export function QuoteTable<T extends SalesQuoteRow>({
   spanish,
   onOpen,
   onDelete,
+  onLossClose,
   tableState,
 }: QuoteTableProps<T>) {
   const [visible, setVisible] = useState(INITIAL_COLUMNS);
@@ -232,6 +235,7 @@ export function QuoteTable<T extends SalesQuoteRow>({
                       <Badge variant="outline" className="max-w-full border-0 px-2 py-1 text-[10px] font-semibold leading-tight" style={{ color: SALES_STAGE_COLORS[stage], backgroundColor: `${SALES_STAGE_COLORS[stage]}18` }}>
                         {stageLabel(stage, spanish)}
                       </Badge>
+                      {commercialGroup(stage) === "closed" && <p className="mt-1 text-[10px] font-medium text-muted-foreground">{COMMERCIAL_GROUP_LABELS.closed[spanish ? "es" : "en"]}</p>}
                       {quote.commercialClassificationFallback && <p className="mt-1 max-w-52 text-[11px] text-muted-foreground">{label("New · historical classification, not a new submission.", "Nueva · clasificación histórica; no es una nueva solicitud.")}</p>}
                       {quote.commercialEvidenceUnavailable && <p className="mt-1 max-w-52 text-[11px] text-amber-900">{label("Evidence verification pending; existing obligations remain. Does not confirm payment.", "Verificación de evidencia pendiente; se conservan las obligaciones. No confirma pagos.")}</p>}
                       {quote.acquisitionAvailable === false && <p className="mt-1 max-w-52 text-[11px] text-muted-foreground">{label("Acquisition history unavailable; saved capture origin is separate.", "Historial de adquisición no disponible; el origen de captura guardado es independiente.")}</p>}
@@ -266,10 +270,11 @@ export function QuoteTable<T extends SalesQuoteRow>({
                       {volume === null ? "—" : `${formatQuantity(String(volume), spanish ? "es" : "en")} m³`}
                     </td>}
                     {visible.createdAt && <td className="whitespace-nowrap px-3 py-2.5 text-[11px] tabular-nums text-[#55475f]">{formatDate(quote.createdAt, spanish)}</td>}
-                    {visible.moveDate && <td className="whitespace-nowrap px-3 py-2.5 text-[11px] tabular-nums text-[#55475f]">{formatDate(quote.moveDate, spanish)}</td>}
+                    {visible.moveDate && <td className="whitespace-nowrap px-3 py-2.5 text-[11px] tabular-nums text-[#55475f]">{stage === "confirmed" && !quote.moveDate ? label("Date/time pending", "Fecha/hora pendiente") : formatDate(quote.moveDate, spanish)}</td>}
                     <td className="lg:sticky right-0 z-0 border-l border-[#4e2069]/10 bg-card px-2.5 py-2 group-hover:bg-[#faf8fb]">
                       <div className="flex items-center justify-end gap-1">
                         {onDelete?.(quote)}
+                        {["submitted_new", "under_review", "sent"].includes(stage) && onLossClose?.(quote)}
                         <Button type="button" size="sm" variant="outline" className="h-7 border-[#4e2069]/25 px-2 text-[11px] font-semibold text-[#4e2069] hover:bg-[#f4eff7] focus-visible:ring-2 focus-visible:ring-[#4e2069]" onClick={() => onOpen(quote.id, quote)}>
                           {isContinuableDraft ? label("Continue", "Continuar") : label("Open", "Abrir")}
                         </Button>

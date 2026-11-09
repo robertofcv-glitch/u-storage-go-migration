@@ -155,9 +155,13 @@ async function cleanupOperations(tx: any, q: any, actorId: string) {
     await tx.insert(serviceTimelineEvents).values({ serviceId: s.id, type: "service.commercial_cancellation", actorId, note: "Financial obligations preserved in quote ledger" });
   }
 }
-async function closeLost(tx: any, q: any, actorId: string | null, reasonCode: string, notes: string, evidenceReference: string) {
+export async function closeLost(tx: any, q: any, actorId: string | null, reasonCode: string, notes: string, evidenceReference?: string) {
   const e = await commercialEvidence(tx, q);
    if (e.hasFundsOrUncertainty || q.commercialConfirmedAt || e.service) fail("Paid, linked-service or uncertain funds cannot be Lost");
+  if (e.hasOutcomeEvidence) fail("Existing completion or cancellation evidence requires Finance / Operations reconciliation");
+  const previousState = (await import("@shared/quoteLifecycle")).classifyHistoricalQuote(q, e).stage;
+  if (!["submitted_new", "under_review", "sent"].includes(previousState))
+    fail("Only open submitted opportunities can be marked Lost");
   if (reasonCode === "expired_offer_closed") {
     const w = e.offer ? await paymentWindow(tx, q.id, e.offer.id) : null;
     const attempts = w ? await tx.select().from(quoteFollowupAttempts).where(and(eq(quoteFollowupAttempts.offerRevisionId, w.offerRevisionId), sql`${quoteFollowupAttempts.createdAt} >= ${w.expiresAt}`)) : [];
@@ -169,9 +173,38 @@ async function closeLost(tx: any, q: any, actorId: string | null, reasonCode: st
   }
   const { supersedeFinalOffers } = await import("./finalOffers");
   await supersedeFinalOffers(tx, q);
+  // No new provider cancellation or resource-release policy is implied by loss.
+  // Existing unaccepted sourcing can be retired; accepted terms stay explicit.
+  const { retireUnacceptedSourcingForLoss } = await import("./quoteSourcing");
+  try { await retireUnacceptedSourcingForLoss(tx, q, actorId); }
+  catch (error) {
+    const { SourcingError } = await import("./quoteSourcing");
+    if (error instanceof SourcingError) throw new QuoteLifecycleError(error.message, error.status, {
+      code: "LOSS_SOURCING_RECONCILIATION_REQUIRED", workspace: "details",
+    });
+    throw error;
+  }
   await tx.execute(sql`select set_config('app.quote_loss_command', ${reasonCode}, true)`);
-  await applyCommercialStage(tx, q, "lost", actorId, reasonCode);
-  await event(tx, q.id, "quote.lost", actorId, reasonCode, e.offer?.id, evidenceReference, { notes });
+  // Unresolved Nueva is only a workflow classification, not proof of no
+  // obligations. Initialize it only after all authoritative checks above.
+  if (!q.commercialStage || !["submitted_new", "under_review", "sent"].includes(q.commercialStage)) {
+    await tx.execute(sql`select set_config('app.quote_initialize_unresolved', ${q.id}, true)`);
+    const original = q;
+    [q] = await tx.update(quotes).set({ commercialStage: "submitted_new" }).where(eq(quotes.id, q.id)).returning();
+    await tx.insert(quoteActivityLog).values({ quoteId: q.id, actorId, actorType: actorId ? "admin" : "automation",
+      actionType: "commercial.classification_initialized", description: "Unresolved workflow initialized for deliberate loss",
+      descriptionEs: "Flujo sin resolver inicializado para cierre deliberado por pérdida",
+      metadata: { originalCommercialStage: original.commercialStage, originalWorkflowStatus: original.workflowStatus,
+        classification: "submitted_new", initializedVersion: q.commercialVersion, reason: "unresolved_workflow_classification" } });
+  }
+  const updated = await applyCommercialStage(tx, q, "lost", actorId, reasonCode);
+  const metadata = { notes, explanation: notes, previousState, offerRevisionId: e.offer?.id || null,
+    offerVersion: e.offer?.version || null, reasonCode };
+  await event(tx, q.id, "quote.lost", actorId, reasonCode, e.offer?.id, evidenceReference, metadata);
+  await tx.insert(quoteActivityLog).values({ quoteId: q.id, actorId, actorType: actorId ? "admin" : "automation",
+    actionType: "commercial.lost", description: "Opportunity deliberately closed as lost",
+    descriptionEs: "Oportunidad cerrada como perdida", metadata });
+  return updated;
 }
 export async function financeCommand(quoteId: string, input: unknown, actorId: string) {
   const b = financeInput.parse(input);

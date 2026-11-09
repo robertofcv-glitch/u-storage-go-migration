@@ -1,4 +1,5 @@
 import { moneyMinor } from "./quoteLifecycle";
+import { LOST_REASONS } from "./quoteFinance";
 
 // Deliberately not a settings switch: a separately approved calculation and
 // reviewed activation change are required before positive cancellation credit.
@@ -13,6 +14,8 @@ export type CommercialOutcomeReport = {
   cancellationSales: number;
   cancellationPending: number;
   reviewNeeded: number;
+  closedOutcomes: { confirmed: number; completed: number; lost: number; cancelled: number; total: number };
+  lossReasons: Array<{ reasonCode: string; count: number }>;
   currencies: Array<{ currency: string; completedContractValue: string | null; cancellationSalesAmount: null;
     pendingCancellationCount: number; financialReviewCount: number }>;
   owners: Array<{ id: string; bookings: number; completed: number; creditedSales: number; cancellationPending: number }>;
@@ -43,7 +46,9 @@ export function commercialOutcomeReport(input: {
 }): CommercialOutcomeReport {
   const result: CommercialOutcomeReport = { basis: "submission_cohort_utc", attribution: "owner_at_original_confirmation",
     cancellationPolicy: CANCELLATION_SALES_POLICY, bookings: 0, completed: 0, creditedSales: 0,
-    cancellationSales: 0, cancellationPending: 0, reviewNeeded: 0, currencies: [], owners: [], compatibility: [] };
+    cancellationSales: 0, cancellationPending: 0, reviewNeeded: 0, currencies: [], owners: [], compatibility: [],
+    closedOutcomes: { confirmed: 0, completed: 0, lost: 0, cancelled: 0, total: 0 }, lossReasons: [] };
+  const lossReasons = new Map<string, number>();
   const currencies = new Map<string, { currency: string; value: bigint; valueUnknown: boolean; pending: number; review: number }>();
   const currencyRow = (currency: string) => {
     if (!currencies.has(currency)) currencies.set(currency, { currency, value: 0n, valueUnknown: false, pending: 0, review: 0 });
@@ -55,6 +60,16 @@ export function commercialOutcomeReport(input: {
     const s = services.length === 1 ? services[0] : null;
     const evidence = input.completions.find(c => c.quoteId === q.id && c.serviceId === s?.id && c.actorId && c.evidenceReference && c.completedAt);
     const completed = hasVerifiedServiceCompletion(q, evidence, s);
+    // Presentation counts are current unique-quote classifications, not a new
+    // recognition formula. Missing completion evidence stays a review conflict.
+    if (["confirmed", "lost", "cancelled"].includes(q.commercialStage) || completed) {
+      result.closedOutcomes[q.commercialStage as "confirmed" | "completed" | "lost" | "cancelled"]++;
+      result.closedOutcomes.total++;
+    }
+    if (q.commercialStage === "lost") {
+      const reason = (LOST_REASONS as readonly string[]).includes(q.commercialClosedReason) ? q.commercialClosedReason : "uncategorized";
+      lossReasons.set(reason, (lossReasons.get(reason) || 0) + 1);
+    }
     const booked = q.commercialStage === "confirmed" && !!q.commercialConfirmedAt && !!s &&
       !["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(s.stage);
     const cancelled = q.commercialStage === "cancelled" && !!q.commercialConfirmedAt && s?.stage === "cancelled";
@@ -112,5 +127,6 @@ export function commercialOutcomeReport(input: {
   result.currencies = [...currencies.values()].map(r => ({ currency: r.currency, completedContractValue: r.valueUnknown ? null : decimal(r.value),
     cancellationSalesAmount: null, pendingCancellationCount: r.pending, financialReviewCount: r.review }));
   result.owners = [...owners.values()].filter(o => o.bookings || o.completed || o.cancellationPending);
+  result.lossReasons = [...lossReasons].map(([reasonCode, count]) => ({ reasonCode, count }));
   return result;
 }

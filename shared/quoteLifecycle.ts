@@ -14,11 +14,18 @@ export const COMMERCIAL_LABELS: Record<CommercialState, { en: string; es: string
   submitted_new: { en: "New", es: "Nueva" },
   under_review: { en: "In review", es: "En revisión" },
   sent: { en: "Sent to customer", es: "Enviada al cliente" },
-  confirmed: { en: "Confirmed", es: "Confirmada" },
-  completed: { en: "Closed — service completed", es: "Cerrada" },
-  cancelled: { en: "Cancelled", es: "Cancelada" },
-  lost: { en: "Lost", es: "Perdida" },
+  confirmed: { en: "Closed – Booked", es: "Cerrada – Programada" },
+  completed: { en: "Closed – Performed", es: "Cerrada – Realizada" },
+  cancelled: { en: "Closed – Cancelled", es: "Cerrada – Cancelada" },
+  lost: { en: "Closed – Lost", es: "Cerrada – Perdida" },
 };
+
+/** Presentation only: persisted/API stages and financial authority stay intact. */
+export const CLOSED_COMMERCIAL_STAGES = ["confirmed", "completed", "lost", "cancelled"] as const;
+export const COMMERCIAL_GROUP_LABELS = { ...COMMERCIAL_LABELS, closed: { es: "Cerrada", en: "Closed" } };
+export function commercialGroup(stage: CommercialState): Exclude<CommercialState, typeof CLOSED_COMMERCIAL_STAGES[number]> | "closed" {
+  return (CLOSED_COMMERCIAL_STAGES as readonly string[]).includes(stage) ? "closed" : stage as Exclude<CommercialState, typeof CLOSED_COMMERCIAL_STAGES[number]>;
+}
 
 /** Never round a payment up, accept exponent notation or compare floating money. */
 export function moneyMinor(value: unknown): bigint | null {

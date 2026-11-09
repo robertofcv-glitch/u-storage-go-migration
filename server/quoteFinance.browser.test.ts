@@ -20,7 +20,7 @@ test("finance summaries and guided actions work bilingually on desktop/mobile wi
     optimizeDeps: { noDiscovery: true, include: ["react", "react-dom/client", "react/jsx-runtime",
       "react/jsx-dev-runtime", "@tanstack/react-query", "lucide-react", "@radix-ui/react-slot",
       "@radix-ui/react-label", "@radix-ui/react-dialog", "class-variance-authority", "clsx", "tailwind-merge",
-      "@radix-ui/react-select", "@radix-ui/react-popover", "cmdk", "react-i18next"] },
+      "@radix-ui/react-select", "@radix-ui/react-popover", "cmdk", "react-i18next", "wouter", "use-sync-external-store/shim"] },
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
     server: { middlewareMode: true, hmr: false }, appType: "custom" });
   const app = express();

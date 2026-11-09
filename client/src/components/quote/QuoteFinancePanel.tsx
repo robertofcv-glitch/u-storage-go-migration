@@ -14,7 +14,7 @@ import { OfferFinanceWorkspace } from "@/components/quote/OfferFinanceWorkspace"
 type Lang = "es" | "en";
 type FinanceRow = { id: string; status?: string; exception?: string; amount?: string; currency?: string; reference?: string; evidenceReference?: string; providerManaged?: boolean };
 type FinanceData = {
-  canCancel?: boolean; canCloseLost?: boolean;
+  canCancel?: boolean;
   commercialStage?: string | null;
   offer?: { id: string; amount: string; currency: string; deadline: string; snapshot?: any; paymentRequest?: { hostedUrl?: string }; deliveryState?: string; sentAt?: string; verifiedAt?: string } | null;
   state?: { deliveryState?: string; acceptedAt?: string; supersededAt?: string }; sentAt?: string; verifiedAt?: string;
@@ -46,7 +46,6 @@ const request = async (url: string, body?: unknown) => {
   return response.json();
 };
 
-const lostCodes = ["price_declined", "competitor_selected", "date_unavailable", "scope_unserviceable", "customer_no_longer_needs", "customer_postponed", "no_response_after_followup", "other"];
 const cancelCodes = ["customer_requested", "duplicate_request", "invalid_request", "provider_unable_to_fulfil", "force_majeure", "other"];
 const outcomeReasonLabels: Record<string, [string, string]> = {
   price_declined: ["Precio no aceptado", "Price declined"],
@@ -81,7 +80,6 @@ export function QuoteFinancePanel({ quoteId, lang }: { quoteId: string; lang: La
   const [verifyReason, setVerifyReason] = useState("");
   const [verifyEvidence, setVerifyEvidence] = useState("");
   const [followup, setFollowup] = useState({ channel: "phone", outcome: "", evidenceReference: "" });
-  const [lost, setLost] = useState({ reasonCode: "price_declined", notes: "", evidenceReference: "" });
   const [cancel, setCancel] = useState({ reasonCode: "customer_requested", reason: "", initiator: "customer", evidenceReference: "" });
   const [approvalReason, setApprovalReason] = useState("");
   const [refundAmount, setRefundAmount] = useState("");
@@ -94,7 +92,6 @@ export function QuoteFinancePanel({ quoteId, lang }: { quoteId: string; lang: La
     setReceipt({ amount: "", currency: "MXN", reference: "", evidenceReference: "", effectiveAt: "", transactionFee: "0", feeEvidence: "" });
     setVerifyReason(""); setVerifyEvidence("");
     setFollowup({ channel: "phone", outcome: "", evidenceReference: "" });
-    setLost({ reasonCode: "price_declined", notes: "", evidenceReference: "" });
     setCancel({ reasonCode: "customer_requested", reason: "", initiator: "customer", evidenceReference: "" });
     setApprovalReason(""); setRefundAmount(""); setRefundOps({});
     idempotencyKeys.current = {};
@@ -207,11 +204,9 @@ export function QuoteFinancePanel({ quoteId, lang }: { quoteId: string; lang: La
            <Button variant="outline" disabled={!data?.canOperate || !offerId || !followup.outcome || !followup.evidenceReference.trim() || action.isPending} onClick={() => submit(withIdempotencyKey({ action: "followup", offerRevisionId: offerId, channel: followup.channel, outcome: followup.outcome, evidenceReference: followup.evidenceReference.trim() }))}>{tx(lang, "Registrar seguimiento", "Record follow-up")}</Button></>}
           {!!data?.followups?.length && <div className="space-y-2 border-t pt-2">{data.followups.map(item => <p key={item.id} className="text-xs text-[#514657]"><b>{item.channel}</b> · {item.outcome} · {localDate(item.createdAt)} · {item.evidenceReference || "—"}</p>)}</div>}
         </div>
-        <div className="space-y-3 rounded-xl border border-[#e5dfe8] bg-white p-4"><div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Registrar pérdida", "Record lost outcome")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "Usa este resultado cuando la oportunidad se pierde, sin alterar la oferta histórica.", "Use this outcome when the opportunity is lost; the offer history remains unchanged.")}</p></div>
-          <PlatformSelect aria-label={tx(lang, "Motivo de pérdida", "Loss reason")} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={lost.reasonCode} onChange={e => setLost({ ...lost, reasonCode: e.target.value })}>{lostCodes.map(code => <option key={code} value={code}>{outcomeReasonLabels[code][lang === "es" ? 0 : 1]}</option>)}</PlatformSelect>
-          <Textarea value={lost.notes} onChange={e => setLost({ ...lost, notes: e.target.value })} placeholder={tx(lang, "Notas del resultado", "Outcome notes")} />
-          <Input value={lost.evidenceReference} onChange={e => setLost({ ...lost, evidenceReference: e.target.value })} placeholder={tx(lang, "Referencia de evidencia", "Evidence reference")} />
-           <Button variant="outline" disabled={!data?.canCloseLost || !data?.canSupervise || !lost.notes.trim() || !lost.evidenceReference.trim() || action.isPending} onClick={() => submit({ action: "lost", reasonCode: lost.reasonCode, notes: lost.notes.trim(), evidenceReference: lost.evidenceReference.trim() })}>{tx(lang, "Registrar pérdida", "Record lost outcome")}</Button>
+        <div className="rounded-xl border border-[#e5dfe8] bg-[#fbf9fc] p-4 text-sm">
+          <h3 className="font-semibold text-[#24152e]">{tx(lang, "Oportunidad no convertida", "Unconverted opportunity")}</h3>
+          <p className="mt-1 text-xs text-[#6d6075]">{tx(lang, "El cierre manual de oportunidades se registra desde la etapa comercial para exigir categoría, explicación del caso y verificación de versión.", "Manual loss closure is recorded from the commercial stage so it includes a reason category, case-specific explanation, and version check.")}</p>
         </div>
       </section>
 
