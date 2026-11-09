@@ -10,7 +10,10 @@ The user wants an inbox inside this platform where staff can see automated outbo
 **How to apply:** Plan email conversations as part of the longer-term support workflow, not merely as outbound send logs.
 
 The first unified inbox is email-only and operationally separate from template
-and trigger management. Embedded quote/service panels are a later phase.
+and trigger management. The owner now requests the embedded quote panel in
+Actividad e historial, using the same unified inbox implementation filtered
+customer-wide, with live threads, replies and new communications. Service-panel
+embedding remains separate scope.
 Customer-wide history and quote/service subsets are different scopes; service
 relationships may cover several quotes. Linking never grants customer account
 authority or permission to merge identities.
@@ -21,6 +24,19 @@ production-only inbox without activating WhatsApp or importing unrelated history
 **How to apply:** Require explicit, permission-checked relationships rather than
 display-name, email/phone or company-membership guesses. Preserve provider thread
 identities, unmatched contacts and distinct customer/context scopes.
+
+Quote activity must also allow admins to log commercial/customer-service
+activities such as outreach, messages, calls, failed calls and requote requests.
+Customer-wide digital conversations may concern another quote and must not be
+presented as proven communications about the current quote.
+
+**Why:** The owner explicitly wants offline activity capture and the functional
+unified inbox together, initially scoped to the user because quote attribution
+is uncertain. Shared inbox improvements must appear in the embedded view too.
+
+**How to apply:** Reuse shared inbox components and server-enforced customer
+scope, preserve existing read/send authority and production-only operation, and
+keep manual quote activity distinct from provider-confirmed digital messages.
 
 The user wants a pre-quote confirmation email and a corresponding WhatsApp
 message housed under Communications Hub → Automated Communications. WhatsApp
