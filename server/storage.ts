@@ -1,4 +1,5 @@
 import { validCompanyName } from "./companyNameValidation";
+import { pricingCityAlias } from "./services/pricingCityAliases";
 import { prepareAccountEmail, isAccountEmailConflict, AccountEmailConflict } from "./accountEmail";
 import { recordMoverApplication } from "./services/moverLifecycle";
 import { withPartnerEligibility, lockPartnerParticipation, assertPartnerEligibility } from "./services/partnerParticipation";
@@ -3477,7 +3478,18 @@ export class DatabaseStorage implements IStorage {
 
     // Try to find city first
     if (cityName) {
-      const city = await this.getCityByName(cityName);
+      // A reviewed pricing alias reads the current city tariff on every call;
+      // never copy prices or let a missing alias target use old truck defaults.
+      const alias = pricingCityAlias(cityName, countryCode);
+      const aliasCountry = alias ? await this.getCountryByCode("MX") : undefined;
+      const city = alias
+        ? aliasCountry ? await this.getCityByName(alias, aliasCountry.id) : undefined
+        : await this.getCityByName(cityName);
+      if (alias && (!city?.isActive || !aliasCountry?.isActive)) {
+        throw Object.assign(new Error("The configured pricing city is unavailable."), {
+          code: "CITY_PRICING_UNAVAILABLE",
+        });
+      }
       if (city) {
         const country = await this.getCountry(city.countryId);
         if (country) {

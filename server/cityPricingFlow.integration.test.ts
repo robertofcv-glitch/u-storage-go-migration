@@ -99,7 +99,11 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
       createdByAdminId: admin.id, quoteOrigin: "assisted", userId: admin.id }).returning();
     const estimateInput = (quote: typeof guest) => ({ items, quoteId: quote.id, quoteSessionId: quote.quoteSessionId,
       fromAddress: origin, toAddress: quote.toAddress, originCity: origin, originCountry: "MX" });
+    const metroOrigin = "Calle 7, Agrícola Pantitlán, Ciudad Nezahualcóyotl, Méx., México";
+    const metroInput = (quote: typeof guest) => ({ ...estimateInput(quote), fromAddress: metroOrigin, originCity: metroOrigin });
     const before = await ok(await request("/api/quotes/calculate-estimate", "POST", estimateInput(guest), false));
+    const metroBefore = await ok(await request("/api/quotes/calculate-estimate", "POST", metroInput(guest), false));
+    assert.deepEqual(metroBefore.estimatedCost, before.estimatedCost);
     await ok(await request(`/api/admin/cities/${city.id}/pricing`, "PUT",
       { extraMoverRate: "917.25", moverHourlyRate: "321.75", complicatedMoveMultiplier: "1.47", defaultDistanceKm: "23.50" }));
     await ok(await request(`/api/admin/cities/${city.id}/truck-pricing`, "POST",
@@ -108,6 +112,11 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
     const resolved = await storage.getResolvedPricing(origin, "MX");
     assert.equal(resolved.source, "city");
     assert.equal(resolved.truckPricing[0].baseRate, 7432.1);
+    const metroResolved = await storage.getResolvedPricing(metroOrigin, "MX");
+    assert.equal(metroResolved.source, "city");
+    assert.equal(metroResolved.cityId, city.id);
+    assert.equal(metroResolved.truckPricing[0].baseRate, 7432.1);
+    assert.equal(metroResolved.truckPricing[0].perKmRate, 27.25);
     // A neighborhood occupies address component 1. Slicing it loses city pricing.
     assert.equal((await storage.getResolvedPricing(origin.split(",")[1].trim(), "MX")).source, "country");
     const chat = await ok(await request("/api/clara/chat", "POST", { message: "Revisa el inventario.", inventory: items,
@@ -120,8 +129,13 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
     assert.ok(chat.estimatedCost?.low > before.estimatedCost.low);
     const after = await ok(await request("/api/quotes/calculate-estimate", "POST", estimateInput(guest), false));
     assert.ok(after.estimatedCost.low > before.estimatedCost.low, "identical fresh calculation must not reuse pre-save pricing");
+    const metroAfter = await ok(await request("/api/quotes/calculate-estimate", "POST", metroInput(guest), false));
+    assert.deepEqual(metroAfter.estimatedCost, after.estimatedCost, "metro pickup must use current city rates, not default truck rates");
+    assert.ok(metroAfter.estimatedCost.low > metroBefore.estimatedCost.low, "a city save must retire reused metro calculations too");
     const staffEstimate = await ok(await request("/api/quotes/calculate-estimate", "POST", estimateInput(assisted)));
     assert.deepEqual(staffEstimate.estimatedCost, after.estimatedCost);
+    const metroStaff = await ok(await request("/api/quotes/calculate-estimate", "POST", metroInput(assisted)));
+    assert.deepEqual(metroStaff.estimatedCost, after.estimatedCost);
     const persistedFields = { estimatedCost: after.estimatedCost.low, estimatedCostHigh: after.estimatedCost.high,
       estimatedCurrency: after.estimatedCost.currency, truckRecommendation: after.truckRecommendation };
     await ok(await request("/api/quotes/partial", "POST", { id: guest.id, quoteSessionId: guest.quoteSessionId,
