@@ -88,6 +88,7 @@
 - [Account recovery scope](account-recovery-scope.md) — cover customer, Mover and admin login sections; preserve destinations and permissions across recovery and code access.
 - [Read schema cache safety](read-schema-cache-policy.md) — read-only cooldowns must not hide authoritative schema repairs or allow retired probes to restore stale unavailability.
 - [Quote list currencies](quote-list-currency-policy.md) — compare amounts within currency groups; exchange-rate conversion needs separate approval.
+- [En revisión guided steps](review-guided-steps.md) — seven collapsible steps, check-or-action completion; tax-inclusive single total; 48h default validity.
 - [Review conversation and pricing](review-conversation-pricing-intent.md) — Clara inventory editing, administrator-requested ranges and durable recalculation evidence; branded final email.
 - [City pricing write boundary](city-pricing-write-boundary.md) — pricing-only recovery is not general write enablement or historical repricing; live saves need target/value approval.
 - [Website traffic evidence](website-traffic-evidence.md) — sessions are not people; page views use an on-by-default switch, not fingerprint approval.
