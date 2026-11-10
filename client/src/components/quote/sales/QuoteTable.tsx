@@ -135,7 +135,7 @@ export function QuoteTable<T extends SalesQuoteRow>({
   const lastResult = tableState ? Math.min((page - 1) * pageSize + quotes.length, total) : quotes.length;
 
   return (
-    <section className="min-w-0 w-full" aria-label={label("Quote requests", "Solicitudes de cotización")}>
+      <section className="sales-quote-table-workspace flex min-h-0 min-w-0 w-full flex-1 flex-col" aria-label={label("Quote requests", "Solicitudes de cotización")}>
       <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-[#756a7c]">
           {tableState?.totalVerified === false
@@ -184,24 +184,24 @@ export function QuoteTable<T extends SalesQuoteRow>({
       <p className="mb-2 text-xs text-muted-foreground">{label("Customer quote amount, not internal cost. Amount sorting groups currencies alphabetically (unknown last), then sorts within each currency; no currency conversion.", "Importe cotizado al cliente, no costo interno. El orden por importe agrupa monedas alfabéticamente (sin moneda al final), luego ordena dentro de cada moneda; sin conversión.")}</p>
 
       <div
-        className="sales-quote-table-scroll w-full min-w-0 overflow-x-auto overscroll-x-contain rounded-lg border border-[#4e2069]/15 bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069] focus-visible:ring-offset-2"
+        className="sales-quote-table-scroll min-h-0 w-full min-w-0 flex-1 overflow-auto overscroll-contain rounded-lg border border-[#4e2069]/15 bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069] focus-visible:ring-offset-2"
         role="region"
         tabIndex={0}
         aria-label={label("Quote table, scroll horizontally for all columns and vertically to browse requests", "Tabla de cotizaciones, desplácese horizontalmente para ver todas las columnas y verticalmente para recorrer solicitudes")}
       >
-        <table className="w-full min-w-[1120px] border-collapse text-left text-xs">
-          <thead className="sticky top-0 z-[1] border-b border-[#4e2069]/15 bg-[#f7f4f8]">
+        <table className="w-full min-w-[1120px] border-separate border-spacing-0 text-left text-xs">
+          <thead className="border-b border-[#4e2069]/15 bg-[#f7f4f8]">
             <tr>
-              <th scope="col" className="lg:sticky left-0 z-[2] min-w-[210px] border-r border-[#4e2069]/10 bg-[#f7f4f8] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Customer", "Cliente")}</th>
-              <th scope="col" className="min-w-[126px] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Stage", "Etapa")}</th>
-              {visible.origin && <th scope="col" className="min-w-[116px] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Capture origin", "Origen")}</th>}
-              {visible.creator && <th scope="col" className="min-w-[180px] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Entered by", "Registrada por")}</th>}
-              {visible.owner && <th scope="col" className="min-w-[180px] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Current owner", "Responsable actual")}</th>}
-              {visible.amount && <th scope="col" aria-sort={tableState?.sort === "amount" ? (tableState.direction === "asc" ? "ascending" : "descending") : "none"} className="min-w-[145px] px-2 py-1.5"><SortButton spanish={spanish} label={label("Quote amount", "Importe cotizado")} sortKey="amount" tableState={tableState} /></th>}
-              {visible.volume && <th scope="col" aria-sort={tableState?.sort === "volume" ? (tableState.direction === "asc" ? "ascending" : "descending") : "none"} className="min-w-[130px] px-2 py-1.5"><SortButton spanish={spanish} label={label("Volume (m³)", "Volumen (m³)")} sortKey="volume" tableState={tableState} /></th>}
-              {visible.createdAt && <th scope="col" aria-sort={tableState?.sort === "createdAt" ? (tableState.direction === "asc" ? "ascending" : "descending") : "none"} className="min-w-[130px] px-2 py-1.5"><SortButton spanish={spanish} label={label("Created", "Creada")} sortKey="createdAt" tableState={tableState} /></th>}
-              {visible.moveDate && <th scope="col" aria-sort={tableState?.sort === "moveDate" ? (tableState.direction === "asc" ? "ascending" : "descending") : "none"} className="min-w-[130px] px-2 py-1.5"><SortButton spanish={spanish} label={label("Move date", "Mudanza")} sortKey="moveDate" tableState={tableState} /></th>}
-              <th scope="col" className="lg:sticky right-0 z-[2] min-w-[128px] border-l border-[#4e2069]/10 bg-[#f7f4f8] px-3 py-2.5 text-right text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Actions", "Acciones")}</th>
+              <th scope="col" className="sticky left-0 top-0 z-30 min-w-[210px] border-r border-[#4e2069]/10 bg-[#f7f4f8] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Customer", "Cliente")}</th>
+              <th scope="col" className="sticky top-0 z-20 min-w-[126px] bg-[#f7f4f8] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Stage", "Etapa")}</th>
+              {visible.origin && <th scope="col" className="sticky top-0 z-20 min-w-[116px] bg-[#f7f4f8] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Capture origin", "Origen")}</th>}
+              {visible.creator && <th scope="col" className="sticky top-0 z-20 min-w-[180px] bg-[#f7f4f8] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Entered by", "Registrada por")}</th>}
+              {visible.owner && <th scope="col" className="sticky top-0 z-20 min-w-[180px] bg-[#f7f4f8] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Current owner", "Responsable actual")}</th>}
+              {visible.amount && <th scope="col" aria-sort={tableState?.sort === "amount" ? (tableState.direction === "asc" ? "ascending" : "descending") : "none"} className="sticky top-0 z-20 min-w-[145px] bg-[#f7f4f8] px-2 py-1.5"><SortButton spanish={spanish} label={label("Quote amount", "Importe cotizado")} sortKey="amount" tableState={tableState} /></th>}
+              {visible.volume && <th scope="col" aria-sort={tableState?.sort === "volume" ? (tableState.direction === "asc" ? "ascending" : "descending") : "none"} className="sticky top-0 z-20 min-w-[130px] bg-[#f7f4f8] px-2 py-1.5"><SortButton spanish={spanish} label={label("Volume (m³)", "Volumen (m³)")} sortKey="volume" tableState={tableState} /></th>}
+              {visible.createdAt && <th scope="col" aria-sort={tableState?.sort === "createdAt" ? (tableState.direction === "asc" ? "ascending" : "descending") : "none"} className="sticky top-0 z-20 min-w-[130px] bg-[#f7f4f8] px-2 py-1.5"><SortButton spanish={spanish} label={label("Created", "Creada")} sortKey="createdAt" tableState={tableState} /></th>}
+              {visible.moveDate && <th scope="col" aria-sort={tableState?.sort === "moveDate" ? (tableState.direction === "asc" ? "ascending" : "descending") : "none"} className="sticky top-0 z-20 min-w-[130px] bg-[#f7f4f8] px-2 py-1.5"><SortButton spanish={spanish} label={label("Move date", "Mudanza")} sortKey="moveDate" tableState={tableState} /></th>}
+              <th scope="col" className="sticky right-0 top-0 z-30 min-w-[128px] border-l border-[#4e2069]/10 bg-[#f7f4f8] px-3 py-2.5 text-right text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Actions", "Acciones")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#4e2069]/10">
@@ -223,7 +223,7 @@ export function QuoteTable<T extends SalesQuoteRow>({
               const identifier = quote.quoteNumber || quote.id;
               return (
                   <tr key={quote.id} data-testid={`quote-row-${quote.id}`} className="group bg-card transition-colors hover:bg-[#faf8fb]">
-                    <th scope="row" className="lg:sticky left-0 z-0 border-r border-[#4e2069]/10 bg-card px-3 py-2.5 text-left group-hover:bg-[#faf8fb]">
+                    <th scope="row" className="sticky left-0 z-10 border-r border-[#4e2069]/10 bg-card px-3 py-2.5 text-left group-hover:bg-[#faf8fb]">
                       <div className="max-w-[260px]">
                         <p className="truncate text-[13px] font-semibold text-[#24152e]" title={customer}>{customer}</p>
                         {email && <p className="truncate text-[11px] leading-4 text-[#786d7f]" title={email}>{email}</p>}
@@ -271,7 +271,7 @@ export function QuoteTable<T extends SalesQuoteRow>({
                     </td>}
                     {visible.createdAt && <td className="whitespace-nowrap px-3 py-2.5 text-[11px] tabular-nums text-[#55475f]">{formatDate(quote.createdAt, spanish)}</td>}
                     {visible.moveDate && <td className="whitespace-nowrap px-3 py-2.5 text-[11px] tabular-nums text-[#55475f]">{stage === "confirmed" && !quote.moveDate ? label("Date/time pending", "Fecha/hora pendiente") : formatDate(quote.moveDate, spanish)}</td>}
-                    <td className="lg:sticky right-0 z-0 border-l border-[#4e2069]/10 bg-card px-2.5 py-2 group-hover:bg-[#faf8fb]">
+                    <td className="sticky right-0 z-10 border-l border-[#4e2069]/10 bg-card px-2.5 py-2 group-hover:bg-[#faf8fb]">
                       <div className="flex items-center justify-end gap-1">
                         {onDelete?.(quote)}
                         {["submitted_new", "under_review", "sent"].includes(stage) && onLossClose?.(quote)}

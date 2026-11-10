@@ -223,7 +223,7 @@
 @layer utilities {
   /* The document owns dashboard scrolling. Page toolbars stay below the
      4rem global header; keyboard/anchor targets also clear it when revealed. */
-  .dashboard-content .sticky.top-0 {
+  .dashboard-content:not(.sales-quotes-layout) .sticky.top-0 {
     top: calc(4rem + env(safe-area-inset-top, 0px));
   }
   .dashboard-content,
@@ -240,6 +240,12 @@
   .dashboard-content {
     min-height: calc(100svh - 4rem);
   }
+}
+
+/* Keep the explicitly bounded quotes canvas from inheriting the generic
+   dashboard minimum height when mobile browser chrome changes viewport units. */
+.dashboard-content.sales-quotes-layout {
+  min-height: 0;
 }
 
 @layer components {
@@ -495,9 +501,6 @@
     outline-offset: 4px;
     border-radius: 3px;
   }
-  .sales-quotes-page .sales-kanban-column {
-    height: max(180px, min(720px, calc(var(--sales-quotes-results-height, 60dvh) - 148px)));
-  }
   .sales-quote-card {
     box-shadow: 0 3px 12px color-mix(in srgb, var(--usg-purple) 5%, transparent);
   }
@@ -515,75 +518,86 @@
     background: color-mix(in srgb, var(--usg-lavender) 78%, var(--usg-paper));
   }
 
-  /* Keep the quotes title and all active filters in view while staff work
-     through long lists or scroll individual Kanban stages. */
+  /* Quotes is a viewport-bounded work surface: only the list table body or
+     individual Kanban columns scroll vertically. */
+  .dashboard-content.sales-quotes-layout {
+    min-height: 0;
+    padding-inline: 16px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    gap: 0;
+  }
+  .sales-quotes-shell {
+    min-height: 0;
+    overflow: hidden;
+  }
+  .sales-quotes-page {
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+  }
   .sales-quotes-toolbar {
-    position: sticky;
-    z-index: 20;
-    top: calc(4rem + env(safe-area-inset-top, 0px) + 4px);
-    margin-inline: -8px;
-    padding: 8px 8px 12px;
+    position: relative;
+    z-index: 10;
+    padding: 0 0 8px;
     border-bottom: 1px solid color-mix(in srgb, var(--usg-purple) 14%, var(--usg-border));
-    background: color-mix(in srgb, var(--usg-paper) 96%, transparent);
-    box-shadow: 0 8px 18px color-mix(in srgb, var(--usg-purple) 6%, transparent);
-    backdrop-filter: blur(12px);
+    background: var(--usg-paper);
   }
   .sales-quotes-toolbar > header {
-    padding-block: 0 8px;
-  }
-  .sales-quotes-toolbar .sales-worklist {
-    gap: 10px;
+    padding-block: 0;
   }
   .sales-worklist-results {
+    display: flex;
+    flex: 1 1 0%;
+    flex-direction: column;
+    min-height: 0;
     min-width: 0;
+    padding-top: 8px;
+  }
+  .sales-quotes-results-card {
+    display: flex;
+    flex: 1 1 0%;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .sales-quotes-results-content {
+    display: flex;
+    flex: 1 1 0%;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    padding: 8px !important;
+  }
+  .sales-quotes-view {
+    display: flex;
+    flex: 1 1 0%;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+  }
+  .sales-quotes-view > * {
+    flex: 1 1 0%;
+    min-height: 0;
+  }
+  .sales-quotes-view > section {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .sales-quote-filters > [data-radix-select-trigger] {
+    min-width: 0;
+  }
+  .sales-quotes-page .sales-kanban-columns {
+    height: 100%;
+    min-height: 0;
+    align-items: stretch;
+  }
+  .sales-quotes-page .sales-kanban-column {
+    height: 100%;
+    min-height: 0;
   }
   .sales-quotes-page .sales-kanban-cards {
     scrollbar-gutter: stable;
-  }
-  .sales-quotes-page[data-contained="true"] .sales-worklist-results {
-    height: var(--sales-quotes-results-height);
-    flex: 0 0 var(--sales-quotes-results-height);
-    min-height: 0;
-  }
-  .sales-quotes-page[data-contained="true"] .sales-quotes-results-card {
-    display: flex;
-    height: 100%;
-    min-height: 0;
-    flex-direction: column;
-  }
-  .sales-quotes-page[data-contained="true"] .sales-quotes-results-content {
-    display: flex;
-    min-height: 0;
-    flex: 1;
-    flex-direction: column;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-  .sales-quotes-page[data-contained="true"] .sales-quotes-view {
-    display: flex;
-    min-height: 0;
-    flex: 1;
-    flex-direction: column;
-  }
-  .sales-quotes-page[data-contained="true"] .sales-quotes-view > * {
-    min-height: 0;
-    flex: 1;
-  }
-  .sales-quotes-page[data-contained="true"] .sales-quotes-view > section {
-    display: flex;
-    flex-direction: column;
-  }
-  .sales-quotes-page[data-contained="true"] .sales-quote-table-scroll {
-    min-height: 100px;
-    max-height: none;
-    flex: 1;
-    overscroll-behavior: contain;
-  }
-  .sales-quotes-page:not([data-contained="true"]) .sales-quote-table-scroll {
-    max-height: none;
-  }
-  .sales-quotes-page:not([data-contained="true"]) .sales-quotes-toolbar {
-    position: static;
   }
 }
 
@@ -607,32 +621,9 @@
     align-items: flex-start;
   }
   .sales-quotes-toolbar {
-    position: static;
-    margin-inline: 0;
-    padding: 0;
-    border: 0;
-    background: none;
-    box-shadow: none;
-    backdrop-filter: none;
+    padding-bottom: 8px;
   }
-  .sales-quote-table-scroll {
-    max-height: none;
-  }
-}
-
-@media (max-height: 680px) {
-  /* Compact viewports and browser zoom use the document as a safe outer
-     scroller instead of trapping the controls above a short results pane. */
-  .sales-quotes-toolbar {
-    position: static;
-    margin-inline: 0;
-    padding: 0;
-    border: 0;
-    background: none;
-    box-shadow: none;
-    backdrop-filter: none;
-  }
-  .sales-quote-table-scroll {
-    max-height: none;
+  .dashboard-content.sales-quotes-layout {
+    padding-inline: 10px;
   }
 }

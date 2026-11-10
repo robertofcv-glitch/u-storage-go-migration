@@ -227,7 +227,7 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
 
   return (
     <section
-      className="min-w-0 max-w-full"
+      className="sales-kanban-workspace flex min-h-0 min-w-0 max-w-full flex-1 flex-col"
       aria-label={spanish ? "Tablero Kanban de solo lectura" : "Read-only quote board"}
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-0.5">
@@ -248,7 +248,7 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
       </div>
       <div
         ref={board}
-        className="max-w-full snap-x snap-proximity overflow-x-auto overscroll-x-contain rounded-xl pb-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069] focus-visible:ring-offset-2"
+        className="sales-kanban-scroll min-h-0 min-w-0 max-w-full flex-1 snap-x snap-proximity overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-xl pb-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069] focus-visible:ring-offset-2"
         tabIndex={0}
         role="region"
         aria-label={spanish ? "Etapas comerciales, desplazamiento horizontal" : "Commercial stages, horizontal scrolling"}

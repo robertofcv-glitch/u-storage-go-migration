@@ -96,6 +96,9 @@ export function DashboardLayout({ children, links, userType }: DashboardLayoutPr
 function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProps) {
   useNoIndex();
   const [location, setLocation] = useLocation();
+  // The persistent outer shell owns sizing. Nested page layouts intentionally
+  // return their children, so a page-only prop cannot configure the live shell.
+  const quotesWorkspace = userType === "admin" && location === "/admin/dashboard/quotes";
   const isWebsiteAnalytics = userType === "admin" && location === "/admin/dashboard/website-analytics";
    const isSalesWorkspace = userType === "admin" && (location === "/admin/dashboard/commercial-overview" ||
      location === "/admin/dashboard/assisted-sales" ||
@@ -474,7 +477,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
       </aside>
       {/* Reserve the fixed header's height while keeping the document as the
           primary vertical scroller; wide data tables scroll in their own region. */}
-      <div className={cn("flex min-h-[100dvh] flex-col min-w-0 pt-[calc(4rem+env(safe-area-inset-top,0px))] transition-[margin] duration-300", isSidebarOpen ? "lg:ml-64" : "lg:ml-16")}>
+      <div className={cn("flex min-h-[100dvh] flex-col min-w-0 pt-[calc(4rem+env(safe-area-inset-top,0px))] transition-[margin] duration-300", isSidebarOpen ? "lg:ml-64" : "lg:ml-16", quotesWorkspace && "h-[100dvh] overflow-hidden")}>
         <header className={cn("fixed top-0 left-0 right-0 flex h-[calc(4rem+env(safe-area-inset-top,0px))] min-w-0 shrink-0 items-center gap-1 pt-[env(safe-area-inset-top,0px)] sm:gap-4 border-b border-white/10 bg-primary px-2 sm:px-3 lg:px-7 z-30 shadow-[0_4px_18px_rgba(36,21,46,.14)] transition-[left] duration-300", isSidebarOpen ? "lg:left-64" : "lg:left-16")}>
           <div className="flex min-w-0 shrink items-center gap-1 lg:mr-4">
              <Link href="/" className="flex min-w-0 items-center gap-2 transition-opacity hover:opacity-80">
@@ -599,7 +602,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
             </DropdownMenu>
           </div>
         </header>
-        <main className={cn("dashboard-content flex min-w-0 w-full flex-1 flex-col gap-4 pb-44 md:pb-28 lg:gap-6 lg:pb-28 bg-background isolate", isSalesWorkspace ? "sales-dashboard-content" : "p-4 lg:p-6")}>
+        <main className={cn("dashboard-content flex min-w-0 w-full flex-1 flex-col gap-4 pb-44 md:pb-28 lg:gap-6 lg:pb-28 bg-background isolate", isSalesWorkspace ? "sales-dashboard-content" : "p-4 lg:p-6", quotesWorkspace && "sales-quotes-layout min-h-0 overflow-hidden !pb-3")}>
            {userType !== "admin" && <div className="flex justify-end text-sm">
              <a href={PLATFORM_PHONE_HREF} className="rounded-md px-2 py-2 font-semibold text-go-purple underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="dashboard-support-phone">
                {i18n.language.startsWith("es") ? "Ayuda" : "Support"} · {PLATFORM_PHONE}
@@ -607,7 +610,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
            </div>}
            {/* Sales owns the entire available area, not the generic centered
                max-width page. This persistent shell reserves no sidebar space. */}
-           <div className={cn("min-w-0", isSalesWorkspace ? "sales-dashboard-shell" : isWebsiteAnalytics ? "w-full" : "workspace-page")}>{children}</div>
+            <div className={cn("min-w-0", isSalesWorkspace ? "sales-dashboard-shell" : isWebsiteAnalytics ? "w-full" : "workspace-page", quotesWorkspace && "sales-quotes-shell flex min-h-0 flex-1 flex-col")}>{children}</div>
         </main>
         <ClaraFloatingChat />
       </div>

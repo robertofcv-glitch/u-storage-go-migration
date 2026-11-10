@@ -48,3 +48,15 @@ whose controls disappear when browsing long quote lists.
 **How to apply:** Preserve room for results rather than expanding repeated
 introductory text. Keep controls reachable on phones, short windows and zoomed
 layouts, where safe document scrolling may be necessary.
+
+The owner rejected the reduced-height Cotizaciones results and repeated that
+the top controls must be substantially compressed so list/Kanban reach the
+bottom of the available page, not stop in a small panel.
+
+**Why:** Screenshots showed excessive toolbar height and a table heading
+floating among rows. Treat this as a working-data surface, not a stack of
+introductory cards.
+
+**How to apply:** Verify the real persistent dashboard shell, not just an
+isolated child. Document-relative sticky offsets must not apply inside a
+bounded table scroller; verify rendered header alignment after scrolling.

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { canContinueAssistedQuote } from "@shared/platformAdmin";
@@ -102,9 +102,6 @@ export default function AdminQuotes() {
   const setView = (value: string) => updateFilters({ view: value });
   const heading = useWorkspaceHeadingFocus("quotes");
   const searchInput = useRef<HTMLInputElement>(null);
-  const quotesPage = useRef<HTMLDivElement>(null);
-  const quotesToolbar = useRef<HTMLDivElement>(null);
-  const quotesResults = useRef<HTMLElement>(null);
   const sidebarLinks = getAdminSidebarLinks(i18n.language);
   const permissions = (sessionData?.isImpersonated ? sessionData.operatorAccess : user)?.effectivePermissions || [];
   const assistedAccess = canAccessAdminPage("/admin/dashboard/assisted-sales", permissions);
@@ -241,81 +238,40 @@ export default function AdminQuotes() {
     updateFilters({ cohort: "all", stage: "all", owner: "all", creator: "all", origin: "all", search: "" });
   };
 
-  useLayoutEffect(() => {
-    const page = quotesPage.current;
-    const toolbar = quotesToolbar.current;
-    const results = quotesResults.current;
-    if (!page || !toolbar || !results) return;
-
-    const measure = () => {
-      const occupiedTop = Math.max(toolbar.getBoundingClientRect().bottom, results.getBoundingClientRect().top);
-      const available = Math.floor(window.innerHeight - occupiedTop - 48);
-      const contained = window.innerWidth >= 768 && window.innerHeight > 680 && available >= 360;
-      const containedValue = String(contained);
-      if (page.dataset.contained !== containedValue) page.dataset.contained = containedValue;
-      const height = `${Math.max(0, available)}px`;
-      if (page.style.getPropertyValue("--sales-quotes-results-height") !== height)
-        page.style.setProperty("--sales-quotes-results-height", height);
-    };
-
-    measure();
-    let frame = 0;
-    const scheduleMeasure = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measure);
-    };
-    const observer = new ResizeObserver(scheduleMeasure);
-    observer.observe(toolbar);
-    window.addEventListener("resize", scheduleMeasure);
-    return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-      window.removeEventListener("resize", scheduleMeasure);
-    };
-  }, []);
-
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
-      <div ref={quotesPage} className="sales-workspace sales-workspace-page sales-quotes-page flex flex-col gap-4 pb-8">
-        <div ref={quotesToolbar} className="sales-quotes-toolbar">
-        <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <div>
-            <p className="workspace-kicker">{spanish ? "Comercial · espacio de ventas" : "Commercial · sales workspace"}</p>
-            <h1 ref={heading} tabIndex={-1} className="mt-1 text-2xl font-bold tracking-tight">{spanish ? "Cotizaciones" : "Quotes"}</h1>
-          </div>
-          <div className="space-y-1 sm:max-w-xs"><Button variant="outline" asChild className="w-fit">
-            <a href="/api/admin/quotes/export.csv" data-testid="button-export-quote-operations" aria-label={spanish ? "Exportar todas las operaciones; incluye Iniciadas e ignora los filtros de esta página" : "Export all operations; includes Started quotes and ignores this page’s filters"}>
-              <Download className="mr-2 h-4 w-4" />{spanish ? "Exportar todas las operaciones" : "Export all operations"}
-            </a>
-          </Button><p className="text-xs text-muted-foreground">{spanish ? "CSV completo · sin filtros" : "Full CSV · unfiltered"}</p></div>
-        </header>
-
-          <section id="received-quotes-panel" className="sales-worklist space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold">{spanish ? "Solicitudes y oportunidades" : "Requests & opportunities"}</h2>
-                <details className="mt-1 text-xs text-muted-foreground">
-                  <summary className="cursor-pointer">{spanish ? "Acerca de las etapas" : "About the stages"}</summary>
-                  <p className="mt-2 max-w-xl">{spanish ? "Iniciada incluye cotizaciones sin terminar, públicas y asistidas; aún no se han enviado ni cuentan como venta. El resumen personal solo incluye envíos verificados." : "Started includes unfinished public and assisted quotes; they are not submitted and do not count as sales. Personal overview includes verified submissions only."}</p>
-                </details>
-              </div>
-              <div className="inline-flex rounded-lg border bg-card p-1" role="group" aria-label={spanish ? "Cambiar presentación" : "Change presentation"}>
-                <Button type="button" size="sm" variant={view === "board" ? "default" : "ghost"} onClick={() => setView("board")} aria-pressed={view === "board"}><LayoutGrid className="mr-1.5 h-4 w-4" />Kanban</Button>
-                <Button type="button" size="sm" variant={view === "list" ? "default" : "ghost"} onClick={() => setView("list")} aria-pressed={view === "list"}><List className="mr-1.5 h-4 w-4" />{spanish ? "Lista" : "List"}</Button>
-              </div>
+      <div className="sales-workspace sales-workspace-page sales-quotes-page flex min-h-0 flex-1 flex-col gap-2">
+        <div className="sales-quotes-toolbar shrink-0">
+          <header className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <div className="flex min-w-0 items-baseline gap-x-2 gap-y-0.5">
+              <h1 ref={heading} tabIndex={-1} className="shrink-0 text-xl font-bold tracking-tight">{spanish ? "Cotizaciones" : "Quotes"}</h1>
+              <span className="truncate text-xs text-muted-foreground">{spanish ? "Comercial · solicitudes y oportunidades" : "Sales workspace · requests & opportunities"}</span>
+              <details className="relative text-xs text-muted-foreground">
+                <summary className="cursor-pointer whitespace-nowrap">{spanish ? "Etapas" : "Stages"}</summary>
+                <p className="absolute left-0 top-6 z-30 w-72 rounded-md border bg-card p-3 shadow-lg">{spanish ? "Iniciada incluye cotizaciones sin terminar, públicas y asistidas; aún no se han enviado ni cuentan como venta. El resumen personal solo incluye envíos verificados." : "Started includes unfinished public and assisted quotes; they are not submitted and do not count as sales. Personal overview includes verified submissions only."}</p>
+              </details>
             </div>
-
-            <div className="grid min-w-0 gap-2 rounded-xl border bg-card p-3 sm:grid-cols-2 lg:grid-cols-3">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input ref={searchInput} data-testid="input-search-quotes" value={search} onChange={event => setSearch(event.target.value)} placeholder={spanish ? "Buscar folio, cliente o ruta" : "Search quote, customer or route"} className="pl-9" aria-label={spanish ? "Buscar cotizaciones" : "Search quotes"} />
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border bg-card p-0.5" role="group" aria-label={spanish ? "Cambiar presentación" : "Change presentation"}>
+                <Button type="button" size="sm" className="h-8 px-2" variant={view === "board" ? "default" : "ghost"} onClick={() => setView("board")} aria-pressed={view === "board"}><LayoutGrid className="mr-1.5 h-4 w-4" />Kanban</Button>
+                <Button type="button" size="sm" className="h-8 px-2" variant={view === "list" ? "default" : "ghost"} onClick={() => setView("list")} aria-pressed={view === "list"}><List className="mr-1.5 h-4 w-4" />{spanish ? "Lista" : "List"}</Button>
               </div>
-              <Select value={cohort} onValueChange={value => setCohort(value as "all" | "mine")}>
-                <SelectTrigger aria-label={spanish ? "Atribución de envío" : "Submission attribution"}><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="all">{spanish ? "Todo el equipo" : "All team work"}</SelectItem><SelectItem value="mine">{spanish ? "Mis envíos verificados" : "My verified submissions"}</SelectItem></SelectContent>
-              </Select>
+              <Button variant="outline" size="sm" asChild className="h-8">
+                <a href="/api/admin/quotes/export.csv" data-testid="button-export-quote-operations" aria-label={spanish ? "Exportar todas las operaciones; incluye Iniciadas e ignora los filtros de esta página" : "Export all operations; includes Started quotes and ignores this page’s filters"}>
+                  <Download className="mr-1.5 h-4 w-4" />{spanish ? "Exportar CSV" : "Export CSV"}
+                </a>
+              </Button>
+            </div>
+          </header>
+
+          <section id="received-quotes-panel" className="sales-worklist mt-2 space-y-1.5">
+            <div className="sales-quote-filters flex min-w-0 flex-wrap items-center gap-1.5">
+              <div className="relative min-w-[min(100%,220px)] flex-[1.7]">
+                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input ref={searchInput} data-testid="input-search-quotes" value={search} onChange={event => setSearch(event.target.value)} placeholder={spanish ? "Buscar folio, cliente o ruta" : "Search quote, customer or route"} className="h-9 pl-9" aria-label={spanish ? "Buscar cotizaciones" : "Search quotes"} />
+              </div>
               <Select value={ownerFilter} onValueChange={setOwnerFilter}>
-                <SelectTrigger aria-label={spanish ? "Filtrar por responsable actual" : "Filter by current follow-up owner"}><SelectValue /></SelectTrigger>
+                <SelectTrigger className="h-9 min-w-[180px] flex-1" aria-label={spanish ? "Filtrar por responsable actual" : "Filter by current follow-up owner"}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">{spanish ? "Todos los responsables" : "All follow-up owners"}</SelectItem>
                   <SelectItem value="mine">{spanish ? "A mi seguimiento" : "Assigned to me"}</SelectItem>
@@ -327,50 +283,62 @@ export default function AdminQuotes() {
                 </SelectContent>
               </Select>
               <Select value={stageFilter} onValueChange={setStageFilter}>
-                <SelectTrigger data-testid="select-status-filter" aria-label={spanish ? "Filtrar por etapa comercial" : "Filter by commercial stage"}><SelectValue /></SelectTrigger>
+                <SelectTrigger className="h-9 min-w-[155px] flex-1" data-testid="select-status-filter" aria-label={spanish ? "Filtrar por etapa comercial" : "Filter by commercial stage"}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {["all", "draft", "active", "booked", "won", "closed", "needs_review", ...COMMERCIAL_STAGES].map(stage => <SelectItem key={stage} value={stage}>{stageLabel(stage)}{stage === "all" ? "" : ` · ${filterCountsUnavailable ? "—" : stageCount(stage)}`}</SelectItem>)}
                 </SelectContent>
               </Select>
-              <Select value={originFilter} onValueChange={value => updateFilters({ origin: value })}>
-                <SelectTrigger aria-label={spanish ? "Filtrar por origen de captura" : "Filter by capture origin"}><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="all">{spanish ? "Todos los orígenes" : "All capture origins"}</SelectItem>
-                  {CAPTURE_ORIGINS.map(origin => <SelectItem key={origin} value={origin}>{originLabel(origin)}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              <Select value={creatorFilter} onValueChange={value => updateFilters({ creator: value })}>
-                <SelectTrigger aria-label={spanish ? "Filtrar por creador original" : "Filter by original creator"}><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{spanish ? "Todos los creadores" : "All original creators"}</SelectItem>
-                  <SelectItem value="mine">{spanish ? "Creada por mí" : "Entered by me"}</SelectItem>
-                  <SelectItem value="unknown">{spanish ? "Creador no registrado / no disponible" : "Creator not recorded / unavailable"}</SelectItem>
-                  {creators.map(creator => <SelectItem key={creator.id} value={creator.id!}>{identityLabel(creator, creator.id!)}</SelectItem>)}
-                  {!["all", "mine", "unknown"].includes(creatorFilter) && !creators.some(creator => creator.id === creatorFilter) &&
-                    <SelectItem value={creatorFilter}>{spanish ? "Identidad no disponible" : "Identity unavailable"}</SelectItem>}
-                </SelectContent>
-              </Select>
+              <details className="relative">
+                <summary className="flex h-9 cursor-pointer list-none items-center gap-1 rounded-md border border-input bg-card px-3 text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {spanish ? "Más filtros" : "More filters"}
+                  {([creatorFilter, originFilter, cohort].some(value => value !== "all")) && <span className="h-1.5 w-1.5 rounded-full bg-[#ff6c00]" aria-label={spanish ? "Hay filtros adicionales activos" : "Additional filters active"} />}
+                </summary>
+                <div className="absolute right-0 top-10 z-20 grid w-[min(92vw,620px)] grid-cols-1 gap-2 rounded-lg border bg-card p-3 shadow-lg sm:grid-cols-3">
+                  <Select value={cohort} onValueChange={value => setCohort(value as "all" | "mine")}>
+                    <SelectTrigger aria-label={spanish ? "Atribución de envío" : "Submission attribution"}><SelectValue /></SelectTrigger>
+                    <SelectContent><SelectItem value="all">{spanish ? "Todo el equipo" : "All team work"}</SelectItem><SelectItem value="mine">{spanish ? "Mis envíos verificados" : "My verified submissions"}</SelectItem></SelectContent>
+                  </Select>
+                  <Select value={originFilter} onValueChange={value => updateFilters({ origin: value })}>
+                    <SelectTrigger aria-label={spanish ? "Filtrar por origen de captura" : "Filter by capture origin"}><SelectValue /></SelectTrigger>
+                    <SelectContent><SelectItem value="all">{spanish ? "Todos los orígenes" : "All capture origins"}</SelectItem>
+                      {CAPTURE_ORIGINS.map(origin => <SelectItem key={origin} value={origin}>{originLabel(origin)}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Select value={creatorFilter} onValueChange={value => updateFilters({ creator: value })}>
+                    <SelectTrigger aria-label={spanish ? "Filtrar por creador original" : "Filter by original creator"}><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">{spanish ? "Todos los creadores" : "All original creators"}</SelectItem>
+                      <SelectItem value="mine">{spanish ? "Creada por mí" : "Entered by me"}</SelectItem>
+                      <SelectItem value="unknown">{spanish ? "Creador no registrado / no disponible" : "Creator not recorded / unavailable"}</SelectItem>
+                      {creators.map(creator => <SelectItem key={creator.id} value={creator.id!}>{identityLabel(creator, creator.id!)}</SelectItem>)}
+                      {!["all", "mine", "unknown"].includes(creatorFilter) && !creators.some(creator => creator.id === creatorFilter) &&
+                        <SelectItem value={creatorFilter}>{spanish ? "Identidad no disponible" : "Identity unavailable"}</SelectItem>}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </details>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
               <p className="text-muted-foreground">{filterCountsUnavailable ? "—" : displayed.length} {spanish ? "de" : "of"} {filterCountsUnavailable ? "—" : (cohort === "mine" ? submitted.filter(quote => mineIds.has(quote.id)).length : worklist.length)} {cohort === "mine" ? (spanish ? "envíos verificados" : "verified submissions") : (spanish ? "registros de trabajo del equipo" : "team work records")}{cohort === "mine" ? ` · ${spanish ? "atribución de envío personal" : "personal submission attribution"}` : ""}</p>
-              <div className="flex min-w-0 flex-wrap gap-2">
+              <div className="flex min-w-0 flex-wrap gap-1">
                 {Object.entries({ search, stage: stageFilter, owner: ownerFilter, creator: creatorFilter, origin: originFilter, cohort }).filter(([, value]) => value && value !== "all").map(([key, value]) => {
                   const label = key === "stage" ? stageLabel(value) : key === "origin" ? originLabel(value)
                     : key === "owner" || key === "creator" ? identityLabel((key === "owner" ? owners : creators).find(p => p.id === value),
                       value === "mine" ? (spanish ? "Yo" : "Me") : value === "unassigned" ? (spanish ? "Sin responsable" : "Unassigned") : (spanish ? "No disponible" : "Unavailable"))
                     : key === "cohort" ? (spanish ? "Mis envíos verificados" : "My verified submissions") : value;
                   const field = ({search: spanish ? "Búsqueda" : "Search", stage: spanish ? "Etapa" : "Stage", owner: spanish ? "Responsable" : "Owner", creator: spanish ? "Creador" : "Creator", origin: spanish ? "Origen" : "Origin", cohort: spanish ? "Atribución" : "Attribution"} as Record<string,string>)[key];
-                  return <Button key={key} variant="outline" size="sm" className="h-auto max-w-full whitespace-normal break-all text-left" onClick={() => updateFilters({ [key]: key === "search" ? "" : "all" })} aria-label={`${spanish ? "Quitar" : "Remove"} ${field}: ${label}`}>{field}: {label} ×</Button>;
+                  return <Button key={key} variant="outline" size="sm" className="h-6 max-w-full whitespace-normal px-2 text-[10px]" onClick={() => updateFilters({ [key]: key === "search" ? "" : "all" })} aria-label={`${spanish ? "Quitar" : "Remove"} ${field}: ${label}`}>{field}: {label} ×</Button>;
                 })}
-                <Button variant="ghost" size="sm" onClick={allQuotes}>{spanish ? "Volver a todas las cotizaciones" : "Back to all quotes"}</Button>
+                {Object.entries({ search, stage: stageFilter, owner: ownerFilter, creator: creatorFilter, origin: originFilter, cohort }).some(([, value]) => value && value !== "all") &&
+                  <Button variant="ghost" size="sm" className="h-6 px-2 text-[10px]" onClick={allQuotes}>{spanish ? "Limpiar filtros" : "Clear filters"}</Button>}
               </div>
             </div>
-
-        </section>
+          </section>
         </div>
 
-        <section ref={quotesResults} className="sales-worklist-results min-w-0" aria-label={spanish ? "Resultados de cotizaciones" : "Quote results"}>
+        <section className="sales-worklist-results min-w-0" aria-label={spanish ? "Resultados de cotizaciones" : "Quote results"}>
             <Card className="sales-quotes-results-card overflow-hidden">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b bg-[#f9f7fa] px-4 py-3">
+              <CardHeader className="flex shrink-0 flex-row items-center justify-between space-y-0 border-b bg-[#f9f7fa] px-4 py-2">
                 <CardTitle className="flex items-center gap-2 text-base"><FileText className="h-4 w-4 text-[#4e2069]" />{spanish ? "Trabajo comercial" : "Sales worklist"}</CardTitle>
                 <Badge variant="outline">{filterCountsUnavailable ? "—" : displayed.length}</Badge>
               </CardHeader>

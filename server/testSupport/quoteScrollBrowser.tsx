@@ -1,28 +1,20 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { QuoteViews } from "../../client/src/components/quote/sales/QuoteViews";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ClerkProvider } from "@clerk/react";
+import AdminQuotes from "../../client/src/pages/admin/AdminQuotes";
+import i18n from "../../client/src/lib/i18n";
+import { PartnerCompanyProvider } from "../../client/src/contexts/PartnerCompanyContext";
+import { DashboardLayout } from "../../client/src/components/layout/DashboardLayout";
 import "../../client/src/index.css";
 
-const quotes = Array.from({ length: 40 }, (_, index) => ({
-  id: String(index), quoteNumber: `SCROLL-${index}`, contactName: `Customer ${index}`,
-  commercialState: index < 20 ? "draft" : "submitted_new",
-  fromAddress: "Origin", toAddress: "Destination",
-}));
-function Fixture() {
-  const [view, setView] = React.useState<"list" | "board">("board");
-  return <div className="sales-workspace sales-quotes-page" data-contained="true"
-    style={{ padding: 20, "--sales-quotes-results-height": "550px" } as React.CSSProperties}>
-    <div className="sales-quotes-toolbar">
-      <h1>Quotes</h1><input aria-label="Search quotes" />
-      <button onClick={() => setView(view === "board" ? "list" : "board")}>Switch view</button>
-    </div>
-    <section className="sales-worklist-results">
-      <div className="sales-quotes-results-card"><div className="sales-quotes-results-content">
-        <div className="sales-quotes-view">
-          <QuoteViews quotes={quotes} spanish={false} view={view} onOpen={() => {}} />
-        </div>
-      </div></div>
-    </section>
-  </div>;
-}
-createRoot(document.getElementById("root")!).render(<Fixture />);
+await i18n.changeLanguage("es");
+const client = new QueryClient({ defaultOptions: { queries: {
+  retry: false, refetchOnWindowFocus: false,
+  queryFn: async ({ queryKey }) => (await fetch(String(queryKey[0]))).json(),
+} } });
+createRoot(document.getElementById("root")!).render(
+  <ClerkProvider><QueryClientProvider client={client}><PartnerCompanyProvider>
+    <DashboardLayout userType="admin" links={[]}><AdminQuotes /></DashboardLayout>
+  </PartnerCompanyProvider></QueryClientProvider></ClerkProvider>,
+);
