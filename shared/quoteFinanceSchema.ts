@@ -1,4 +1,4 @@
-import { pgTable, varchar, text, timestamp, jsonb, decimal, uniqueIndex, index } from "drizzle-orm/pg-core";
+import { pgTable, varchar, text, timestamp, jsonb, decimal, uniqueIndex, index, integer } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 // Quote-scoped ledger deliberately does not depend on an operational service.
@@ -94,3 +94,45 @@ export const quoteAdditionalChargeReceipts = pgTable("quote_additional_charge_re
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, t => [uniqueIndex("quote_additional_receipt_reference").on(t.reference),
   index("quote_additional_receipt_quote").on(t.quoteId)]);
+
+// Paid-agreement price adjustments. The original offer, receipts and booking stay
+// immutable; an adjustment only records a proposed revised total and its settlement.
+export const quotePriceAdjustments = pgTable("quote_price_adjustments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  quoteId: varchar("quote_id").notNull(), baseOfferRevisionId: varchar("base_offer_revision_id").notNull(),
+  key: text("key").notNull(), fingerprint: text("fingerprint").notNull(),
+  status: text("status").notNull().default("draft"),
+  reviewVersion: integer("review_version").notNull().default(0),
+  version: integer("version").notNull().default(1),
+  terms: jsonb("terms").notNull().default({}),
+  preparedDocument: jsonb("prepared_document"),
+  deliveryState: text("delivery_state").notNull().default("not_sent"),
+  providerId: text("provider_id"),
+  reason: text("reason").notNull(), changes: text("changes").notNull(),
+  currency: text("currency").notNull(),
+  originalTotal: decimal("original_total", { precision: 12, scale: 2 }).notNull(),
+  agreedTotal: decimal("agreed_total", { precision: 12, scale: 2 }).notNull(),
+  revisedTotal: decimal("revised_total", { precision: 12, scale: 2 }).notNull(),
+  difference: decimal("difference", { precision: 12, scale: 2 }).notNull(),
+  kind: text("kind").notNull(),
+  amountDue: decimal("amount_due", { precision: 12, scale: 2 }).notNull().default("0.00"),
+  preview: jsonb("preview").notNull().default({}),
+  chargeId: varchar("charge_id"),
+  sentChannel: text("sent_channel"), sentEvidence: text("sent_evidence"),
+  sentAt: timestamp("sent_at", { withTimezone: true }), sentBy: varchar("sent_by"),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }), resolvedBy: varchar("resolved_by"), resolution: text("resolution"),
+  actorId: varchar("actor_id").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [uniqueIndex("quote_adjustment_key").on(t.quoteId, t.key), index("quote_adjustment_quote").on(t.quoteId),
+  uniqueIndex("quote_adjustment_one_open").on(t.quoteId).where(sql`${t.status} in ('draft','proposed','awaiting_settlement')`)]);
+export const quoteAdjustmentRefunds = pgTable("quote_adjustment_refunds", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  quoteId: varchar("quote_id").notNull(), adjustmentId: varchar("adjustment_id").notNull(),
+  key: text("key").notNull(), amount: decimal("amount", { precision: 12, scale: 2 }).notNull(), currency: text("currency").notNull(),
+  status: text("status").notNull().default("pending_approval"),
+  reference: text("reference"), evidenceReference: text("evidence_reference"), reason: text("reason"),
+  actorId: varchar("actor_id").notNull(), decidedBy: varchar("decided_by"), decidedAt: timestamp("decided_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [uniqueIndex("quote_adjustment_refund_key").on(t.quoteId, t.key), index("quote_adjustment_refund_adj").on(t.adjustmentId)]);

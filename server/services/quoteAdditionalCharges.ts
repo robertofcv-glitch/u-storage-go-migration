@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "../db";
 import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCancellations, quoteAdditionalCharges,
   quoteAdditionalChargeReceipts, quoteBusinessActions, quoteFinanceEvents, quoteActivityLog, quotePaymentReceipts,
-  users, adminPermissions } from "@shared/schema";
+  users, adminPermissions, quotePriceAdjustments } from "@shared/schema";
 import { canonical } from "@shared/finalOffer";
 import { moneyMinor } from "@shared/quoteLifecycle";
 import { decimalMoney } from "@shared/quoteFinance";
@@ -46,6 +46,7 @@ export async function additionalChargeRows(tx: any, quoteId: string) {
   const receipts = await tx.select().from(quoteAdditionalChargeReceipts).where(eq(quoteAdditionalChargeReceipts.quoteId, quoteId));
   const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
   const cancellation = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, quoteId) });
+  const adjustments = await tx.select().from(quotePriceAdjustments).where(eq(quotePriceAdjustments.quoteId, quoteId));
   return charges.map((c: any) => {
     const rows = receipts.filter((r: any) => r.chargeId === c.id);
     const valid = rows.filter((r: any) => r.status === "verified");
@@ -55,16 +56,16 @@ export async function additionalChargeRows(tx: any, quoteId: string) {
     return { ...safe, hostedUrl: c.linkCreatedAt ? c.hostedUrl || `/api/additional-payment-requests/${token}` : null,
       verified: decimalMoney(verified), balance: decimalMoney(balance), receipts: rows,
       verifiedAt: valid.reduce((latest: Date | null, r: any) => !latest || r.verifiedAt > latest ? r.verifiedAt : latest, null),
-      status: balance === 0n ? "paid" : cancellation || quote?.userId !== c.customerId || !["sent", "confirmed"].includes(quote?.commercialStage || "") ? "closed" : c.expiresAt <= new Date() ? "expired" :
+      status: balance === 0n ? "paid" : cancellation || adjustments.some((a: any) => a.chargeId === c.id && a.status !== "awaiting_settlement") || quote?.userId !== c.customerId || !["sent", "confirmed"].includes(quote?.commercialStage || "") ? "closed" : c.expiresAt <= new Date() ? "expired" :
         verified > 0n ? "partially_paid" : c.sentAt ? "sent" : c.linkCreatedAt ? "ready" : "prepared" };
   });
 }
-export async function additionalChargeCommand(quoteId: string, input: unknown, actorId: string) {
+export async function additionalChargeCommand(quoteId: string, input: unknown, actorId: string, transaction?: any) {
   const b = additionalChargeInput.parse(input);
   // Router also requires active quote management. Verification has separate authority.
   if (b.action === "verify") await requireFinanceAuthority(actorId, "verify");
   if (!await additionalChargeAuthority(actorId)) fail("Active quote management authority required", 403);
-  return db.transaction(async tx => {
+  const execute = async (tx: any) => {
     const q = await financeQuoteLock(tx, quoteId);
     if (!await additionalChargeAuthority(actorId, tx)) fail("Active quote management authority required", 403);
     if (b.action === "verify") await requireFinanceAuthority(actorId, "verify", tx);
@@ -97,6 +98,9 @@ export async function additionalChargeCommand(quoteId: string, input: unknown, a
       const charge = await tx.query.quoteAdditionalCharges.findFirst({ where: and(eq(quoteAdditionalCharges.id, b.chargeId), eq(quoteAdditionalCharges.quoteId, quoteId)) });
       if (!charge) fail("Additional charge not found", 404);
       if (q.userId !== charge.customerId) fail("Customer changed; reconcile the original charge before proceeding");
+      const adjustment = await tx.query.quotePriceAdjustments.findFirst({ where: eq(quotePriceAdjustments.chargeId, charge.id) });
+      if (b.action !== "receipt" && adjustment && adjustment.status !== "awaiting_settlement")
+        fail("This amendment is no longer payable; recorded funds require finance reconciliation");
       if (b.action === "verify") {
         const receipt = await tx.query.quoteAdditionalChargeReceipts.findFirst({ where: and(
           eq(quoteAdditionalChargeReceipts.id, b.receiptId), eq(quoteAdditionalChargeReceipts.chargeId, charge.id),
@@ -109,7 +113,7 @@ export async function additionalChargeCommand(quoteId: string, input: unknown, a
           await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, quoteId) }))
           fail("Closed or cancellation-pending charge requires individual finance review");
         const all = await tx.select().from(quoteAdditionalChargeReceipts).where(eq(quoteAdditionalChargeReceipts.chargeId, charge.id));
-        const paid = all.filter(r => r.status === "verified").reduce((n, r) => n + moneyMinor(r.amount)!, 0n);
+        const paid = all.filter((r: any) => r.status === "verified").reduce((n: bigint, r: any) => n + moneyMinor(r.amount)!, 0n);
         if (paid + moneyMinor(receipt.amount)! > moneyMinor(charge.amount)!) fail("Additional payment exceeds remaining charge balance");
         [result] = await tx.update(quoteAdditionalChargeReceipts).set({ status: "verified", verifiedBy: actorId, verifiedAt: new Date() })
           .where(eq(quoteAdditionalChargeReceipts.id, receipt.id)).returning();
@@ -152,7 +156,8 @@ export async function additionalChargeCommand(quoteId: string, input: unknown, a
     const { token, ...safe } = result;
     if (operationKey) await tx.insert(quoteBusinessActions).values({ quoteId, key: operationKey, fingerprint, result: safe });
     return safe;
-  });
+  };
+  return transaction ? execute(transaction) : db.transaction(execute);
 }
 
 /** Opaque, read-only bank-transfer request. Never claims a payment or executes a debit. */
@@ -164,7 +169,7 @@ export async function manualPaymentRequest(token: string) {
   const cancellation = await db.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, c.quoteId) });
   const view = (await additionalChargeRows(db, c.quoteId)).find((row: any) => row.id === c.id);
   const available = q && q.userId === c.customerId && ["sent", "confirmed"].includes(q.commercialStage || "") &&
-    !cancellation && c.expiresAt > new Date() && view.balance !== "0.00";
+    !cancellation && c.expiresAt > new Date() && view.balance !== "0.00" && view.status !== "closed";
   return { id: c.id, amount: c.amount, currency: c.currency, concept: c.concept,
     expiresAt: c.expiresAt, available, balance: view.balance,
     paymentInstructions: available ? c.paymentInstructions : null };

@@ -370,6 +370,7 @@ test("final-offer gate requires selected accepted source; sent finance identity 
   await financeCommand(q.id, { action: "verify", receiptId: receipt.id, reason: "Synthetic verified", evidenceReference: "Synthetic bank evidence" }, f.admin.id);
   await financeCommand(q.id, receiptInput, f.admin.id);
   await financeCommand(q.id, { action: "verify", receiptId: receipt.id, reason: "Synthetic verified", evidenceReference: "Synthetic bank evidence" }, f.admin.id);
+  await financeCommand(q.id, { action: "confirm_booking", offerRevisionId: offer.id, reason: "Synthetic explicit confirmation" }, f.admin.id);
   const service = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id));
   assert.equal(service.length, 1); assert.equal(service[0].assignmentId, null);
   q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;

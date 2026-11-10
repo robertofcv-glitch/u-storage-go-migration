@@ -665,7 +665,9 @@ test("customer APIs protect ownership, hide drafts and internal evidence, serve 
     await db.update(quoteFinalOfferStates).set({ deactivationEvidence: "Provider revoked hosted request; finance reconciled absence of received funds" }).where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
     assert.equal((await get(`/final-offers/${o.id}/checkout`)).status, 409);
     await reopenQuoteForInventoryRevision({ quoteId: q.id, actorId: f.actor, expectedReviewVersion: q.quoteReviewVersion, reason: "Customer revised inventory" });
-    assert.equal((await get(`/final-offers/${o.id}/pdf`)).status, 409);
+    const archived = await get(`/final-offers/${o.id}/pdf`);
+    assert.equal(archived.status, 200, "a superseded artifact remains exact historical evidence, not a payment authority");
+    assert.equal(Buffer.from(await archived.arrayBuffer()).toString("base64"), state.pdfEs);
     assert.equal((await get(`/final-offers/${o.id}/checkout`)).status, 409);
     assert.equal((await (await get("/final-offer")).json()).offer, null);
   } finally { await new Promise<void>((resolve, reject) => server.close(e => e ? reject(e) : resolve())); }

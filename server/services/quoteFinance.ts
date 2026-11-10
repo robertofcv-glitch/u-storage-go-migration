@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db";
 import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, quotePaymentReceipts,
-  quoteOfferPaymentWindows, quoteFinanceEvents, quoteFollowupAttempts, quoteCancellations, quoteRefunds,
+  quoteOfferPaymentWindows, quoteFinanceEvents, quoteFollowupAttempts, quoteCancellations, quoteRefunds, quotePriceAdjustments,
   quoteCancellationAuthorizations, operationalServices, dispatchAssignments, assignmentReservations,
    crewAssignmentReservations, serviceTimelineEvents, quoteStatusHistory, users, quoteActivityLog,
    quoteAdditionalChargeReceipts, quoteAdditionalCharges } from "@shared/schema";
@@ -24,6 +24,7 @@ export const financeInput = z.discriminatedUnion("action", [
     reference: required, evidenceReference: required, effectiveAt: z.union([z.date(), z.string().datetime({ offset: true }).transform(value => new Date(value))]), transactionFee: amount,
     feeEvidence: z.string().trim().max(2000).default("") }).strict(),
   z.object({ action: z.enum(["verify", "reconcile"]), receiptId: id, reason: required, evidenceReference: required }).strict(),
+  z.object({ action: z.literal("confirm_booking"), offerRevisionId: id, reason: required }).strict(),
   z.object({ action: z.literal("followup"), key, offerRevisionId: id, channel: z.enum(["email", "phone", "sms", "whatsapp"]),
     outcome: z.enum(["no_response", "contacted", "declined", "postponed"]), evidenceReference: required }).strict(),
   z.object({ action: z.literal("lost"), reasonCode: z.enum(LOST_REASONS), notes: required, evidenceReference: required }).strict(),
@@ -91,12 +92,31 @@ export async function quoteLedgerEvidence(tx: any, q: any, offer: any) {
     sql`${quoteFinanceEvents.type} in ('toku.refunded','toku.chargeback','toku.chargeback_reversed')`) });
   return { fullyPaid: !reversal && hasReviewedFullPayment(offer, totals.receipts, !!acknowledged), hasReversal: !!reversal, totals };
 }
-export async function confirmQuoteFromLedger(tx: any, q: any, actorId: string) {
+export type ConfirmationOrigin = "manual_command" | "provider_evidence" | "ledger_recovery";
+const providerReceipt = (r: any) => r.source === "toku_provider" && /^toku:/.test(r.key || "");
+/** Why the shared booking transition cannot run now, or null when every existing
+ * guard holds. Pure read: reminders, refreshes and provider initiation never call the writer. */
+export async function confirmationBlocker(tx: any, q: any): Promise<string | null> {
+  if (!["sent", "confirmed"].includes(q.commercialStage)) return "Only a sent offer can be confirmed";
   const e = await commercialEvidence(tx, q);
-  if (!["sent", "confirmed"].includes(q.commercialStage) || !e.fullyPaid || !e.currentSend) return;
+  if (!e.currentSend) return "Current-version delivery evidence is required";
+  if (!e.fullyPaid) return "Verified payment must cover 100% of the final total and the customer acknowledgment is required";
   const window = await paymentWindow(tx, q.id, e.offer!.id);
   const cancellation = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) });
-  if (!window || (q.commercialStage === "sent" && new Date() >= window.expiresAt) || cancellation) return;
+  if (!window || cancellation) return "Payment window or cancellation state blocks confirmation";
+  if (q.commercialStage === "sent" && new Date() >= window.expiresAt) return "The offer expired; late payment requires finance reconciliation";
+  return null;
+}
+/** The single, idempotent booking transition. Manual verification never calls it;
+ * only the explicit command, authenticated provider ingestion or acknowledgment
+ * recovery over provider-verified funds do, all through this contract. */
+export async function confirmQuoteFromLedger(tx: any, q: any, actorId: string, origin: ConfirmationOrigin = "provider_evidence") {
+  if (await confirmationBlocker(tx, q)) return;
+  const e = await commercialEvidence(tx, q);
+  if (origin === "ledger_recovery") {
+    const t = await receiptTotals(tx, q, e.offer);
+    if (!t.valid.length || !t.valid.every(providerReceipt)) return;
+  }
   const alreadyConfirmed = q.commercialStage === "confirmed";
   const updated = alreadyConfirmed ? q : await applyCommercialStage(tx, q, "confirmed", actorId, "verified_full_payment_and_acknowledgment");
   if (!alreadyConfirmed) await tx.update(quotes).set({ status: "confirmed",
@@ -210,14 +230,14 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
   const b = financeInput.parse(input);
   const { additionalChargeAuthority } = await import("./quoteAdditionalCharges");
   if (!await additionalChargeAuthority(actorId)) fail("Active quote management authority required", 403);
-  if (["verify", "reconcile"].includes(b.action)) await requireFinanceAuthority(actorId, "verify");
+  if (["verify", "reconcile", "confirm_booking"].includes(b.action)) await requireFinanceAuthority(actorId, "verify");
   if (["lost", "cancel"].includes(b.action)) await requireFinanceAuthority(actorId, "supervisor");
   if (["approve_cancel", "refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve");
   return db.transaction(async tx => {
     const q = await financeQuoteLock(tx, quoteId);
     // Waiting for an outcome/payment lock is not a permission lease.
     if (!await additionalChargeAuthority(actorId, tx)) fail("Active quote management authority required", 403);
-    if (["verify", "reconcile"].includes(b.action)) await requireFinanceAuthority(actorId, "verify", tx);
+    if (["verify", "reconcile", "confirm_booking"].includes(b.action)) await requireFinanceAuthority(actorId, "verify", tx);
     if (["lost", "cancel"].includes(b.action)) await requireFinanceAuthority(actorId, "supervisor", tx);
     if (["approve_cancel", "refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve", tx);
     const now = new Date();
@@ -249,10 +269,7 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
       if (!r) fail("Receipt not found", 404);
       if (r.source === "toku_declaration" || /^toku[:_]/i.test(r.key) || /^toku[:_]/i.test(r.reference))
         fail("Toku settlement requires authenticated provider evidence; human override is disabled");
-      if (r.status === "verified") {
-        await confirmQuoteFromLedger(tx, q, actorId);
-        return r;
-      }
+      if (r.status === "verified") return r;
       const exception = await eligibleReceipt(tx, q, r, now);
       // Real duplicates, late and wrong-currency funds cannot be allocated by this command.
       const duplicate = await tx.select().from(quotePaymentReceipts).where(and(eq(quotePaymentReceipts.quoteId, q.id), eq(quotePaymentReceipts.reference, r.reference)));
@@ -265,8 +282,19 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
       if (r.status === "reconciliation" && b.action !== "reconcile") fail("Finance must explicitly reconcile this receipt");
       const [verified] = await tx.update(quotePaymentReceipts).set({ status: "verified", exception: null, verifiedAt: now, verifiedBy: actorId }).where(eq(quotePaymentReceipts.id, r.id)).returning();
       await event(tx, quoteId, "receipt.verified", actorId, b.reason, r.id, b.evidenceReference);
-      await confirmQuoteFromLedger(tx, q, actorId);
+      // Verification records funds only; Confirmar y pasar a Cerrada is a separate command.
       return verified;
+    }
+    if (b.action === "confirm_booking") {
+      const offer = await current(tx, q);
+      if (!offer || b.offerRevisionId !== offer.id) fail("The offer changed; refresh before confirming this booking");
+      const blocker = await confirmationBlocker(tx, q);
+      if (blocker) fail(blocker);
+      const was = q.commercialStage === "confirmed";
+      await confirmQuoteFromLedger(tx, q, actorId, "manual_command");
+      const saved = await tx.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
+      if (!was) await event(tx, quoteId, "booking.confirmation_commanded", actorId, b.reason);
+      return { confirmed: saved?.commercialStage === "confirmed", alreadyConfirmed: was };
     }
     if (b.action === "followup") {
       const o = await current(tx, q);
@@ -285,6 +313,11 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
     }
     if (b.action === "lost") { await closeLost(tx, q, actorId, b.reasonCode, b.notes, b.evidenceReference); return { status: "lost" }; }
     if (b.action === "cancel") {
+      const settledAdjustment = await tx.query.quotePriceAdjustments.findFirst({ where: and(eq(quotePriceAdjustments.quoteId, quoteId),
+        eq(quotePriceAdjustments.status, "settled"), sql`${quotePriceAdjustments.kind} <> 'none'`) });
+      if (await tx.query.quotePriceAdjustments.findFirst({ where: and(eq(quotePriceAdjustments.quoteId, quoteId),
+        sql`${quotePriceAdjustments.status} in ('draft','proposed','awaiting_settlement')`) }))
+        fail("Resolve or decline the pending price adjustment before paid cancellation");
       const existing = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, quoteId) });
       if (existing) return existing;
       await assertAdditionalFundsReviewed(tx, quoteId);
@@ -301,12 +334,12 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
         const fees = totals.valid.reduce((n: bigint, r: any) => n + moneyMinor(r.transactionFee)!, 0n);
         const reversal = await tx.query.quoteFinanceEvents.findFirst({ where: and(eq(quoteFinanceEvents.quoteId, q.id),
           sql`${quoteFinanceEvents.type} in ('toku.refunded','toku.chargeback','toku.chargeback_reversed')`) });
-         if (b.initiator !== "customer" || (o.snapshot as any)?.paymentPolicy?.version !== COMMERCIAL_POLICY.version ||
+         if (settledAdjustment || b.initiator !== "customer" || (o.snapshot as any)?.paymentPolicy?.version !== COMMERCIAL_POLICY.version ||
              reversal || !q.commercialConfirmedAt || totals.unresolved || totals.verified !== totals.total || !totals.valid.length) {
           calculation = { ...calculation, paid: decimalMoney(totals.verified), received: decimalMoney(totals.received), fee: decimalMoney(fees),
             eligible: null, nonRefundable: null, band: "individual_finance_review", eligibility: "pending_finance_review",
             receiptEvidence: totals.receipts.map((r: any) => ({ id: r.id, status: r.status, currency: r.currency, amount: r.amount, exception: r.exception })),
-             explanation: "Funds preserved. Exceptional receipts and company/provider cancellation entitlement require individual determination; initiator alone is not a refund formula." };
+             explanation: "Funds preserved. Price-adjustment settlement, exceptional receipts and company/provider cancellation entitlement require individual determination; no new cancellation formula is inferred." };
         } else calculation = refundCalculation({ paid: decimalMoney(totals.verified), total: o.amount, fee: decimalMoney(fees), alreadyReturned: "0.00",
           taxes: (o.snapshot as any)?.taxes || "0.00", currency: o.currency, requestedAt: now, fullyPaidAt: q.commercialConfirmedAt, serviceStart: w.serviceStart });
       }
@@ -442,10 +475,12 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
   const providerManaged = totals.valid.some((r: any) => r.key?.startsWith("toku:") || r.reference?.startsWith("toku:"));
   const verifiedAt = totals.valid.reduce((latest: Date | null, r: any) => r.verifiedAt && (!latest || r.verifiedAt > latest) ? r.verifiedAt : latest, null);
   const fees = totals.valid.reduce((n: bigint, r: any) => n + moneyMinor(r.transactionFee)!, 0n);
+  const adjustments = await (await import("./quoteAdjustments")).getQuoteAdjustments(quoteId);
   const refundPreview = !cancellation && o ? {
     policy: (o.snapshot as any)?.paymentPolicy || null,
     calculation: q.commercialConfirmedAt && totals.verified === totals.total && !totals.unresolved &&
-      !providerReversals.length && w && now < w.serviceStart && (o.snapshot as any)?.paymentPolicy?.version === COMMERCIAL_POLICY.version
+      !providerReversals.length && !adjustments.items.some((x: any) => x.status === "settled" && x.kind !== "none") &&
+      w && now < w.serviceStart && (o.snapshot as any)?.paymentPolicy?.version === COMMERCIAL_POLICY.version
       ? refundCalculation({ paid: decimalMoney(totals.verified), total: o.amount, fee: decimalMoney(fees),
           alreadyReturned: decimalMoney(returned), taxes: (o.snapshot as any)?.taxes || "0.00", currency: o.currency,
           requestedAt: now, fullyPaidAt: q.commercialConfirmedAt, serviceStart: w.serviceStart })
@@ -453,7 +488,13 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
           eligible: null, eligibility: "pending_finance_review" },
     authorized: false,
   } : null;
-  return { offer: o, commercialStage: q.commercialStage, deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || (o?.snapshot as any)?.serviceTimezone || null,
+  const confirmationBlock = q.commercialStage === "sent" ? await confirmationBlocker(db, q) : null;
+  const canAmend = active && q.commercialStage === "confirmed" && !!q.commercialConfirmedAt && !cancellation && !adjustments.pending &&
+    await additionalChargeAuthority(actorId);
+  const canManageAdjustments = active && await additionalChargeAuthority(actorId);
+  return { offer: o, adjustments, canAmend, canManageAdjustments, quoteReviewVersion: q.quoteReviewVersion,
+    confirmation: { confirmed: q.commercialStage === "confirmed", eligible: q.commercialStage === "sent" && !confirmationBlock, blocker: confirmationBlock },
+    commercialStage: q.commercialStage, deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || (o?.snapshot as any)?.serviceTimezone || null,
     canCancel: q.commercialStage === "confirmed" && !!q.commercialConfirmedAt &&
       !!await db.query.operationalServices.findFirst({ where: and(eq(operationalServices.quoteId, q.id),
         sql`${operationalServices.stage} not in ('in_progress','finished','completed','cancelled')`) }),

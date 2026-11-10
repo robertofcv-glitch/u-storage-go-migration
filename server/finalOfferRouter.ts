@@ -8,7 +8,7 @@ import { requireAdmin, requireAdminPermission, requirePlatformPermission, requir
 import { FinalOfferError, lockFinalQuote, finalReviewContext, finalOfferRows, saveFinalReview, prepareFinalOffer, sendFinalOffer, reconcileFinalOffer, assertFinalOfferCurrent, finalOfferMessage, finalOfferSubject } from "./services/finalOffers";
 import { setAuditActor } from "./services/quoteLifecycle";
 import { paymentWindow } from "./services/quoteFinance";
-import { quoteCancellations } from "@shared/schema";
+import { quoteCancellations, quotePriceAdjustments } from "@shared/schema";
 import { reviewEstimateHistory } from "@shared/reviewPreparation";
 import { offerPayment, outgoingOffer, outgoingPdf, paymentReadiness } from "./services/finalOfferPayments";
 import { privateHeaders, tokuCsrf } from "./tokuRouter";
@@ -20,6 +20,7 @@ import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import { commercialReadSchemaReady } from "./services/quoteReadSchema";
 import { reviewInventoryConversation } from "./services/reviewInventoryConversation";
 import { meteredQuoteBudget, sendQuoteBudgetError } from "./services/quoteAbuseBudgets";
+import { customerQuoteAdjustments } from "./services/customerQuoteAdjustments";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
@@ -160,8 +161,10 @@ export function registerFinalOfferRouter() {
     try {
       const q = await owned(req);
       const rows = await finalOfferRows(db, q.id);
+      const revisions = rows.filter(x => x.acceptedAt).map(x => ({ id: x.id, version: x.version, amount: x.amount,
+        currency: x.currency, superseded: !!x.supersededAt }));
       const o = rows.find(x => x.version === q.priceProposalVersion && x.snapshot && x.acceptedAt && !x.supersededAt);
-      if (!o) return res.json({ offer: null });
+      if (!o) return res.json({ offer: null, revisions });
       // Do not expose internal customer validation, staff IDs or link-verification notes.
       const { fingerprints, reviewVersion, deadlineOverride, renewalAuthorization, ...snapshot } = o.snapshot;
       const { linkVerification, authorization, preparationHash, ...paymentRequest } = o.paymentRequest;
@@ -170,20 +173,39 @@ export function registerFinalOfferRouter() {
       const rawState = await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) });
       const payable = q.commercialStage === "sent" && !!window && new Date() < window.expiresAt && !cancellation && !o.deactivationEvidence &&
         !!rawState && (await paymentReadiness(db, o, rawState)).ready;
-      res.json({ offer: { id: o.id, version: o.version, amount: o.amount, currency: o.currency, deadline: window?.expiresAt || o.deadline,
+      const priceAdjustments = await customerQuoteAdjustments(q.id);
+      res.json({ revisions, offer: { id: o.id, version: o.version, priceAdjustments, amount: o.amount, currency: o.currency, deadline: window?.expiresAt || o.deadline,
         acceptedAt: o.acceptedAt, snapshot, paymentRequest: { ...paymentRequest, ...(!payable ? { hostedUrl: undefined } : {}) },
         payable, expired: new Date(window?.expiresAt || o.deadline!) <= new Date(), timezone: window?.timezone || snapshot.serviceTimezone,
         cancellation: cancellation ? { status: cancellation.status, refundStatus: cancellation.refundStatus, refundAmount: cancellation.refundAmount } : null } });
     } catch (e) { errors(res, e); }
   });
+  const adjustmentPdf = async (req: any, res: any, customer: boolean) => {
+    try {
+      const q = customer ? await owned(req) : await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
+      if (!q) throw new FinalOfferError("Quote not found", 404);
+      const a = await db.query.quotePriceAdjustments.findFirst({ where: and(eq(quotePriceAdjustments.id, req.params.adjustmentId),
+        eq(quotePriceAdjustments.quoteId, q.id)) });
+      if (!a?.preparedDocument || customer && !a.sentAt) throw new FinalOfferError("Adjustment document not available", 404);
+      res.set({ "Content-Type": "application/pdf", "Cache-Control": "no-store", "Content-Disposition": `inline; filename="Ajuste_v${a.version}.pdf"` });
+      res.send(Buffer.from((a.preparedDocument as any).pdf, "base64"));
+    } catch (e) { errors(res, e); }
+  };
+  r.get("/admin/quotes/:quoteId/price-adjustments/:adjustmentId/pdf", ...admin, (req, res) => adjustmentPdf(req, res, false));
+  r.get("/client/quotes/:quoteId/price-adjustments/:adjustmentId/pdf", requireClient, (req, res) => adjustmentPdf(req, res, true));
   const pdf = async (req: any, res: any, customer: boolean) => {
     try {
       const q = customer ? await owned(req) : await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
       if (!q) throw new FinalOfferError("Quote not found", 404);
-      const { offer, state } = await assertFinalOfferCurrent(db, q, req.params.offerId);
+      const historical = await db.query.quoteOfferRevisions.findFirst({ where: and(
+        eq(quoteOfferRevisions.id, req.params.offerId), eq(quoteOfferRevisions.quoteId, q.id)) });
+      const retained = historical && await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, historical.id) });
+      const { offer, state } = historical && retained?.acceptedAt
+        ? { offer: historical, state: retained }
+        : await assertFinalOfferCurrent(db, q, req.params.offerId);
       if (customer && !state.acceptedAt) throw new FinalOfferError("Offer has not been sent");
       const language = req.query.language === "en" ? "en" : "es";
-      if ((offer.paymentRequest?.hostedUrl || state.paymentBinding) &&
+      if (!state.supersededAt && (offer.paymentRequest?.hostedUrl || state.paymentBinding) &&
         !(await paymentReadiness(db, offer, state)).ready) throw new FinalOfferError("Live payment artifact is unavailable while payment is blocked");
       const buffer = Buffer.from(outgoingPdf(state, language), "base64");
       res.set({ "Content-Type": "application/pdf", "Cache-Control": "no-store", "Content-Disposition": `inline; filename="Final_v${offer.version}.pdf"` });

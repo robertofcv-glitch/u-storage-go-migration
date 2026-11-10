@@ -331,6 +331,15 @@ export async function quoteCommand(input: {
       if (!input.reason.trim()) throw new QuoteLifecycleError("A reopening reason is required", 400);
       const { supersedeFinalOffers } = await import("./finalOffers");
       await supersedeFinalOffers(tx, quote);
+      // Active unaccepted sourcing is retired with the guarded loss helper; accepted terms or live
+      // assignments stop the requote and need Operations reconciliation. Bid history is retained.
+      const { retireUnacceptedSourcingForLoss, SourcingError } = await import("./quoteSourcing");
+      try { await retireUnacceptedSourcingForLoss(tx, quote, input.actorId, "requote"); }
+      catch (error) {
+        if (error instanceof SourcingError) throw new QuoteLifecycleError(
+          error.message.replace("before Lost", "before returning to review"), error.status);
+        throw error;
+      }
       [result] = await tx.update(quotes).set({
         commercialStage: "under_review", workflowStatus: "under_review",
         priceProposalVersion: sql`${quotes.priceProposalVersion} + 1`, priceProposalAmount: null,

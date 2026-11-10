@@ -75,7 +75,10 @@ interface DispatchDetail {
     vehicles?: Array<{ vehicle?: { name?: string; vehicleType?: string; capacity?: string } }>;
   } | null;
 }
+import { CustomerPriceAdjustments } from "@/components/quote/CustomerPriceAdjustments";
+
 interface FinalOffer {
+  priceAdjustments?: import("@/components/quote/CustomerPriceAdjustments").CustomerAdjustments;
   id: string;
   version: number;
   amount: string;
@@ -181,7 +184,7 @@ export default function ClientQuoteDetails() {
     queryFn: async () => { const r = await fetch(`/api/client/dispatch/quotes/${quoteId}/detail`, { credentials: "include" }); if (!r.ok) throw new Error("dispatch"); return r.json(); },
     enabled: !!quoteId && !!authUser && isDispatch,
   });
-  const finalOfferQuery = useQuery<{ offer: FinalOffer | null }>({
+  const finalOfferQuery = useQuery<{ offer: FinalOffer | null; revisions?: Array<{ id: string; version: number; amount: string; currency: string; superseded: boolean }> }>({
     queryKey: [`/api/client/quotes/${quoteId}/final-offer`],
     queryFn: async () => { const r = await fetch(`/api/client/quotes/${quoteId}/final-offer`, { credentials: "include" }); if (!r.ok) throw new Error("final-offer"); return r.json(); },
     enabled: !!quoteId && !!authUser && isDispatch,
@@ -283,6 +286,12 @@ export default function ClientQuoteDetails() {
       {isDispatch && ["solicited", "triage", "intake"].includes(status) && <Card className="border-[#d9c4bd] bg-[#f7f1ed]"><CardContent className="flex items-start gap-4 p-5"><Clock className="mt-1 h-6 w-6 shrink-0 text-[#b85631]" /><div><h2 className="text-lg text-[#351d3d]">{copy(lang, "Estamos revisando tu solicitud", "We are reviewing your request")}</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">{copy(lang, "Nuestro equipo está validando los detalles de tu mudanza antes de preparar una propuesta clara. No necesitas hacer nada por ahora.", "Our team is validating your move details before preparing a clear proposal. There is nothing you need to do right now.")}</p></div></CardContent></Card>}
 
        {isDispatch && finalOfferQuery.isError && <Card className="border-[#d9c4bd] bg-[#fff8f2]"><CardContent className="flex flex-wrap items-center justify-between gap-3 p-4"><p role="alert" className="text-sm text-[#8d3f3a]">{copy(lang, "No pudimos cargar la oferta final.", "We could not load the final offer.")}</p><Button variant="outline" onClick={() => finalOfferQuery.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{copy(lang, "Reintentar", "Retry")}</Button></CardContent></Card>}
+       <CustomerPriceAdjustments data={finalOffer?.priceAdjustments} lang={lang} />
+       {!!finalOfferQuery.data?.revisions?.some(r => r.superseded) && <details className="rounded-lg border p-3 text-sm">
+         <summary className="cursor-pointer">{copy(lang, "Revisiones anteriores · no pagables", "Prior revisions · not payable")}</summary>
+         <ul className="mt-2 space-y-2">{finalOfferQuery.data.revisions.filter(r => r.superseded).map(r => <li key={r.id}>
+           <a className="underline" target="_blank" rel="noreferrer" href={`/api/client/quotes/${quoteId}/final-offers/${r.id}/pdf?language=${lang}`}>v{r.version} · {formatAmount(r.amount, lang)} {r.currency}</a>
+         </li>)}</ul></details>}
        {isDispatch && finalOffer && <Card className="overflow-hidden border-[#ee9c68] bg-[#fff8f2] shadow-sm">
          <CardHeader className="bg-[#351d3d] text-[#fff8f2]"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#f7b17c]">{copy(lang, "Oferta final", "Final offer")} · v{finalOffer.version}</p><CardTitle className="mt-1 text-[#fff8f2]">{copy(lang, "Tu propuesta confirmada", "Your accountable offer")}</CardTitle></div><Badge className="border border-white/20 bg-white/10 text-white">{copy(lang, "Pago completo requerido", "Full payment required")}</Badge></div></CardHeader>
          <CardContent className="space-y-5 p-5">

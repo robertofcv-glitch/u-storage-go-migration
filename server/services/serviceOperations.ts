@@ -151,7 +151,7 @@ export async function handoffAcceptedQuote(quoteId: string, actorId: string | nu
     const e = await commercialEvidence(tx, quote);
     if (e.offer?.snapshot && (!e.fullyPaid || quote.commercialStage !== "confirmed")) throw new ServiceOperationError("Full verified payment and customer acknowledgment required", 409);
     if (e.offer?.snapshot) {
-      await (await import("./quoteFinance")).confirmQuoteFromLedger(tx, quote, actorId || "system");
+      await (await import("./quoteFinance")).confirmQuoteFromLedger(tx, quote, actorId || "system", "ledger_recovery");
       return tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quoteId) });
     }
     return ensureAcceptedServiceTx(tx, quote, actorId);
@@ -546,7 +546,7 @@ export async function recordCustomerDecision(input: { quoteId: string; decision:
       description: `Customer ${input.decision} the offer`, metadata: { fromStage, toStage, note: input.note || null, offerRevisionId: revisionId || null },
     });
     if (input.decision === "accepted") {
-      if (evidence.offer?.snapshot) await (await import("./quoteFinance")).confirmQuoteFromLedger(tx, updatedQuote, input.actorId);
+      if (evidence.offer?.snapshot) await (await import("./quoteFinance")).confirmQuoteFromLedger(tx, updatedQuote, input.actorId, "ledger_recovery");
       else await ensureAcceptedServiceTx(tx, updatedQuote, input.actorId);
     }
     return decision;
@@ -623,29 +623,10 @@ async function confirmCollectionTx(tx: any, serviceId: string, actorId: string |
   const quote = service ? await tx.query.quotes.findFirst({ where: eq(quotes.id, service.quoteId) }) : null;
   const evidence = quote ? await commercialEvidence(tx, quote) : null;
   const fullyPaid = evidence?.fullyPaid || false;
-  if (quote && evidence?.offer?.snapshot) {
-    if (fullyPaid) await (await import("./quoteFinance")).confirmQuoteFromLedger(tx, quote, actorId || "system");
-    return updated;
-  }
-  if (service && quote && fullyPaid) {
-    await setAuditActor(tx, actorId, "verified_full_payment");
-    if (service.assignmentId) {
-      const assignment = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, service.assignmentId) });
-      if (assignment?.status === "accepted") {
-        await tx.update(assignmentReservations).set({ status: RESERVATION_STATUS.CONFIRMED }).where(and(eq(assignmentReservations.assignmentId, service.assignmentId), eq(assignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
-        await tx.update(crewAssignmentReservations).set({ status: RESERVATION_STATUS.CONFIRMED }).where(and(eq(crewAssignmentReservations.assignmentId, service.assignmentId), eq(crewAssignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
-      }
-    }
-    if (quote.commercialStage !== "confirmed") {
-      await applyCommercialStage(tx, quote, "confirmed", actorId, "verified_full_payment");
-      await tx.update(quotes).set({ status: "confirmed", workflowStatus: "closed_won", updatedAt: new Date() }).where(eq(quotes.id, quote.id));
-      await tx.insert(quoteActivityLog).values({ quoteId: quote.id, actionType: "quote.payment_confirmed", actorType: actorId ? "admin" : "system", actorId,
-        description: "Full verified payment confirmed the quote", metadata: { serviceId, offerRevisionId: collection.offerRevisionId } });
-    }
-  }
-  if (service && fullyPaid && normalizeServiceStage(service.stage) === SERVICE_STAGE_V2.ON_HOLD) {
-    await tx.update(operationalServices).set({ stage: SERVICE_STAGE_V2.CONFIRMED, exceptionReason: null, updatedAt: new Date() }).where(eq(operationalServices.id, serviceId));
-  }
+  // Legacy collection verification retains its evidence, but is no longer a
+  // second booking/reservation writer. Missing historical offer/window evidence
+  // remains a finance exception; it cannot be replaced by a collection status.
+  if (quote && fullyPaid) await (await import("./quoteFinance")).confirmQuoteFromLedger(tx, quote, actorId || "system", "ledger_recovery");
   return updated;
 }
 

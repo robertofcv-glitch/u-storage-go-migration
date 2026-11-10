@@ -136,3 +136,12 @@ terms or ordinary unpaid reopening. Preserve existing refund approval authority,
 original payment history and service identity. This approves the amendment
 workflow direction, not provider activation, guessed fees, cancellation penalty
 application to price corrections or automated refund/recharge execution.
+
+Paid amendment settlement does not authorize changing booked resources or dates
+automatically. Keep original confirmation while proposed changes are reviewed.
+
+**Why:** The owner explicitly separated financial difference settlement from
+operational changes and prohibited automatic amended-service dispatch.
+
+**How to apply:** Require existing sourcing/operations authority before promising
+the changed service, even after collecting an increase or executing a refund.

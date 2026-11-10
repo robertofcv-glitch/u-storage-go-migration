@@ -67,6 +67,7 @@ async function fixture() {
     amount: "10000.00", currency: "MXN", reference: `synthetic-bank-${n}`, evidenceReference: "synthetic-bank",
     effectiveAt: new Date().toISOString(), transactionFee: "0.00", feeEvidence: "synthetic-zero-fee" }, admin.id);
   await financeCommand(q.id, { action: "verify", receiptId: receipt.id, reason: "Synthetic verified settlement", evidenceReference: "synthetic-bank" }, admin.id);
+  await financeCommand(q.id, { action: "confirm_booking", offerRevisionId: offer.id, reason: "Synthetic explicit confirmation" }, admin.id);
   const service = (await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.quoteId, q.id) }))!;
   const [partner] = await db.insert(s.moverProfiles).values({ userId: mover.id, companyName: `Synthetic Mover ${n}`,
     partnerStatus: "active", onboardingComplete: true }).returning();

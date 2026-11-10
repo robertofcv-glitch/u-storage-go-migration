@@ -1,5 +1,84 @@
 # Quote lifecycle and commercial policy contract
 
+## Sent payment monitoring and manual-first confirmation
+
+Enviada is scoped to the current accepted offer: same quote number, explicit
+offer revision, frozen PDF/message/recipient, validity and dashboard destination.
+Historical accepted PDFs remain downloadable as evidence, including after
+supersession; they never regain checkout authority. Current managed payment
+artifacts retain their existing payment-readiness restrictions.
+
+Receipt capture, verification and booking confirmation are separate commands.
+`confirm_booking` requires the exact current offer ID, full verified coverage,
+acknowledgment and the existing revision/window/exception conditions. Verification
+alone does not leave Enviada. There is no fleet or date/time gate. Missing
+schedule remains an indicator on Cerrada – Programada.
+Provider evidence and recovery use the same idempotent confirmation contract;
+recovery cannot promote manual or unproven historical collection statuses.
+No payment provider or automatic confirmation rollout is enabled by this change.
+
+Reminder previews do not send or renew an offer. Deliberate email dispatch
+rechecks the current valid offer/payment request under the quote lock. Existing
+duplicate, expiry, contact and ambiguous-delivery policies remain authoritative.
+The manual WhatsApp copy/open action is not evidence of automated delivery.
+
+An unpaid, unobligated quote may return to review with a required explanation.
+The existing guarded retirement of payment requests and sourcing runs atomically
+with reopening. Accepted partner obligations, uncertain delivery/deactivation or
+incoming funds require reconciliation instead. Editing and recalculation remain
+in En revisión. Replacement offers use the same quote number and a new revision;
+old sends, estimates and payment attribution remain intact.
+
+## Paid amendment authority and difference settlement
+
+Paid changes are linked, versioned proposals, not unpaid reopenings. The original
+confirmed quote, offer, receipt attribution and service ID remain unchanged.
+One open amendment is permitted at a time. Draft revisions retain audited terms;
+preparation freezes exact Spanish HTML/PDF and recipient. Recalculation evidence,
+an exact subtotal/tax/fee breakdown and an operations review reference are
+required. These are references to deliberate manual review, not an automatic
+pricing or resource/schedule application.
+
+Connected email sends the exact prepared proposal using a durable, version-bound
+claim. Unknown transport outcomes require accepted-message reconciliation, not
+resending or a manual override. External communication may be recorded only
+with explicit evidence; opening a preview or composer never records delivery.
+Customers see only sent amendments and their exact documents, not internal
+review/bank references. Pending adjustments and reconciliation remain visible.
+
+All amounts use exact minor-unit arithmetic in the original currency:
+previous agreed total = original total + settled signed differences.
+Verified original and linked supplemental funds minus executed adjustment
+refunds must reconcile to that agreement before another proposal can be prepared.
+10,000 → 12,000 collects 2,000; 10,000 → 8,000 proposes a 2,000 return.
+Pending/failed/duplicate/reversed or unowned funds cannot invent coverage.
+
+An increase atomically creates and binds one existing additional-charge request.
+The deliverable uses explicit manual external instructions, receipt evidence and
+authorized verification; it does not fabricate a hosted provider URL. Declining
+an unpaid amendment retires its payment instructions without rewriting charge
+terms. Late money remains an attributed receipt requiring finance reconciliation.
+
+A decrease uses a separate non-cancellation refund record. Super-admin approval
+is required before execution, current actual funds are rechecked, and processing,
+succeeded and failed statuses require execution reference/evidence. A proposal or
+approval is not an executed refund. A failed refund requires a new reviewed
+proposal/approval before retry; active/succeeded reservations prevent duplicate
+returns. Reversals or uncertain funds stop settlement. A failed/declined
+amendment never cancels the original booking.
+
+Settled financial amendments route subsequent cancellation entitlement to the
+existing individual-finance-review branch, not an invented revised cancellation
+formula. Supplemental funds retain their separate review rule. No new penalty,
+fee, commission or revenue formula is approved. Full refund plus replacement
+charge, automatic operations changes and live provider execution remain outside
+this contract.
+
+The additive `0080_quote_price_adjustments.sql` migration creates amendment and
+refund evidence/guards; it does not backfill historical finance. The managed
+development schema must be prepared through the established schema process
+before release. This work performs no production migration or publication.
+
 ## Current presentation and manual loss contract
 
 The current commercial tracker is **Nueva → En revisión → Enviada al cliente →

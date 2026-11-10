@@ -71,6 +71,8 @@ try {
   for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0021_toku_payments.sql", "0023_quote_additional_charges.sql", "0027_partner_document_library.sql", "0028_final_offer_payment_binding.sql", "0028_partner_participation.sql", "0029_sent_quote_followup.sql", "0060_operational_personnel.sql", "0061_partner_team_access.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0064_direct_sourcing.sql", "0065_sourcing_bidding.sql", "0066_quote_abuse_budgets.sql"]) {
     await verification.query(await readFile(resolve("migrations", file), "utf8"));
   }
+  // New amendment evidence only on this marker-verified loopback rehearsal.
+  await verification.query(await readFile("migrations/0080_quote_price_adjustments.sql", "utf8"));
   await verification.end();
   // This operation was separately approved only for a specific prepared preview.
   // Never inherit its approval from another target or authorize schema on startup.

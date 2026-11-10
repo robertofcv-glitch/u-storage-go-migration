@@ -1,7 +1,8 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { moneyMinor } from "@shared/quoteLifecycle";
 import { z } from "zod";
 import { db } from "../db";
-import { quoteReminderIntents, quoteFollowupAttempts, quoteFinalOfferStates, quoteCustomerDecisions,
+import { quotes, quoteOfferRevisions, quoteReminderIntents, quoteFollowupAttempts, quoteFinalOfferStates, quoteCustomerDecisions,
   quoteFinanceEvents, quoteCancellations, tokuLinks, tokuEvents, tokuTransactions } from "@shared/schema";
 import { financeQuoteLock, getQuoteFinance, paymentWindow, receiptTotals, requireFinanceAuthority } from "./quoteFinance";
 import { additionalChargeAuthority } from "./quoteAdditionalCharges";
@@ -19,6 +20,7 @@ const input = z.discriminatedUnion("action", [
   z.object({ action: z.literal("reminder"), key: z.string().min(8).max(150), offerRevisionId: identity,
     channel: z.enum(["email", "manual_whatsapp"]) }).strict(),
   z.object({ action: z.literal("dispatch"), reminderId: identity }).strict(),
+  z.object({ action: z.literal("preview"), offerRevisionId: identity, channel: z.enum(["email", "manual_whatsapp"]) }).strict(),
   z.object({ action: z.literal("recover"), eventId: identity, reason: z.string().trim().min(1).max(2000) }).strict(),
 ]);
 async function requireOperator(actorId: string) {
@@ -64,6 +66,29 @@ function message(f: any) {
 const escaped = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 type Transport = typeof sendAutomatedSupportEmail;
 
+/** Read-only exact preview. It never creates an intent, sends, or claims contact. */
+export async function previewSentReminder(quoteId: string, body: unknown, actorId: string) {
+  await requireOperator(actorId);
+  const b = input.parse(body);
+  if (b.action !== "preview") fail("Preview input required", 400);
+  return db.transaction(async tx => {
+    const q = await financeQuoteLock(tx, quoteId);
+    const f = await dispatchFacts(tx, q, b.offerRevisionId, b.channel);
+    if (f.blocked) return { blocked: f.blocked, channel: b.channel };
+    return { blocked: null, channel: b.channel, offerVersion: f.o.version, subject: `Seguimiento de oferta v${f.o.version}`,
+      body: message(f), recipient: b.channel === "email" ? f.o.snapshot?.quote?.contactEmail || null : null,
+      expiresAt: f.w.expiresAt, notice: "Vista previa: no se ha enviado ningún mensaje." };
+  });
+}
+export function paymentState(finance: any): "pending" | "receipt_to_verify" | "partial" | "confirmed" | "exception" {
+  if (finance.exceptions?.length || finance.providerReversals) return "exception";
+  if (finance.commercialStage === "confirmed" || finance.confirmation?.confirmed) return "confirmed";
+  const verified = moneyMinor(finance.verified) ?? 0n, total = moneyMinor(finance.offer?.amount) ?? 0n;
+  if (total > 0n && verified >= total) return "confirmed";
+  if (verified > 0n) return "partial";
+  if (finance.receipts?.some((r: any) => ["pending", "awaiting_validation"].includes(r.status))) return "receipt_to_verify";
+  return "pending";
+}
 export async function queueSentReminder(quoteId: string, body: unknown, actorId: string) {
   await requireOperator(actorId);
   const b = input.parse(body);
@@ -188,7 +213,16 @@ export async function getSentQuoteFollowup(quoteId: string, actorId: string) {
   const qEvidence = await db.transaction(async tx => commercialEvidence(tx, await financeQuoteLock(tx, quoteId)));
   let emailReady = false;
   try { const mailbox = await mailboxStatus(); emailReady = mailbox.sendReady && mailbox.transactionalPolicy === "allow"; } catch { /* unavailable, not verified */ }
-  return { finance: { ...finance, followups: contactHistory }, acknowledgment: acknowledgment ? { acceptedAt: acknowledgment.createdAt, offerRevisionId: o!.id } : null,
+  const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
+  const revisions = await db.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, quoteId)).orderBy(desc(quoteOfferRevisions.version));
+  const revisionStates = revisions.length ? await db.select().from(quoteFinalOfferStates).where(inArray(quoteFinalOfferStates.offerRevisionId, revisions.map(r => r.id))) : [];
+  return { quoteNumber: quote?.quoteNumber || null, paymentState: paymentState(finance),
+    customerDashboardPath: "/dashboard/quotes/" + quoteId,
+    artifactPath: o ? `/api/admin/quotes/${quoteId}/final-offers/${o.id}/pdf` : null,
+    revisions: revisions.map(r => { const st = revisionStates.find(x => x.offerRevisionId === r.id);
+      return { id: r.id, version: r.version, amount: r.amount, currency: r.currency, sentAt: st?.acceptedAt || null,
+        status: r.id === o?.id && !st?.supersededAt ? "current" : st?.supersededAt ? "superseded" : "not_current" }; }),
+    finance: { ...finance, followups: contactHistory }, acknowledgment: acknowledgment ? { acceptedAt: acknowledgment.createdAt, offerRevisionId: o!.id } : null,
     sendEvidence: { currentSend: qEvidence.currentSend, acceptedAt: state?.acceptedAt || null,
       providerEvidence: state?.providerEvidence ? { ...state.providerEvidence as object, amount: o?.amount, currency: o?.currency } : null },
     lastProviderEvidence: provider ? { type: provider.type, reason: provider.reason, evidenceReference: provider.evidenceReference, createdAt: provider.createdAt } : null,
@@ -200,6 +234,7 @@ export async function sentFollowupCommand(quoteId: string, body: unknown, actorI
   const b = input.parse(body);
   if (b.action === "reminder") return queueSentReminder(quoteId, b, actorId);
   if (b.action === "dispatch") return dispatchSentReminder(quoteId, b.reminderId, actorId);
+  if (b.action === "preview") return previewSentReminder(quoteId, b, actorId);
   return requestSentTokuRecovery(quoteId, b.eventId, b.reason, actorId);
 }
 export async function requestSentTokuRecovery(quoteId: string, eventId: string, reason: string, actorId: string, api = tokuAdapter) {

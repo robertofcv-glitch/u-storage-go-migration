@@ -190,7 +190,7 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
          {!actionSlot && transitionAction}
         {["sent", "lost"].includes(data.stage) && <Button variant="outline"
           disabled={!!data.reopenBlockedReason || !reason.trim() || command.isPending} onClick={() => submitCommand({ command: "reopen" })}>
-          {lang === "es" ? "Reabrir e invalidar oferta anterior" : "Reopen and invalidate old offer"}
+          {lang === "es" ? "Volver a revisión (invalida la oferta anterior)" : "Return to review (invalidates old offer)"}
         </Button>}
         {data.reopenBlockedReason && ["sent", "lost", "cancelled"].includes(data.stage) && <p className="text-xs text-muted-foreground">{blockedCopy(data.reopenBlockedReason)}</p>}
       </div>

@@ -1,3 +1,4 @@
+import { adjustmentCommand } from "./services/quoteAdjustments";
 import { Router } from "express";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -73,6 +74,9 @@ export function registerServiceOperationsRouter() {
   });
   r.post("/admin/quotes/:quoteId/additional-charges", ...admin, async (req, res) => {
     try { res.json(await additionalChargeCommand(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/price-adjustments", ...admin, async (req, res) => {
+    try { res.json(await adjustmentCommand(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
   });
   r.get("/additional-payment-requests/:token", async (req, res) => {
     res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",

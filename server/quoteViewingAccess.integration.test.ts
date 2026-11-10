@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
-import { adminPermissions, freshLaunchState, platformRoles, platformRoleModules, quotes, users, userRoles, quoteOfferRevisions, quoteFinalOfferStates, quoteDocuments, quoteActivityLog } from "@shared/schema";
+import { adminPermissions, freshLaunchState, platformRoles, platformRoleModules, quotes, users, userRoles, quoteOfferRevisions, quoteFinalOfferStates, quoteDocuments, quoteActivityLog, quotePriceAdjustments } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { storage } from "./storage";
@@ -111,6 +111,32 @@ test("restricted custom Operaciones reads Sales without acquiring action or cust
     try { assert.equal((await request(`${base}/summary.pdf`)).status, 503); }
     finally { await db.execute(sql`ALTER TABLE summary_unavailable_fixture RENAME TO quote_additional_charges`); }
     assert.equal((await request(`${base}/summary.pdf`)).status, 200, "retry recovers without mutation");
+    // Amendment documents are exact, owned, and undisclosed until actually sent.
+    const exactAmendmentPdf = Buffer.from("%PDF-1.4 synthetic frozen amendment");
+    const [amendment] = await db.insert(quotePriceAdjustments).values({
+      quoteId: submitted.id, baseOfferRevisionId: frozen.id, key: "owned-amendment-fixture", fingerprint: "synthetic",
+      status: "proposed", reviewVersion: 1, reason: "Synthetic customer change", changes: "Packing changed",
+      currency: "MXN", originalTotal: "4500", agreedTotal: "4500", revisedTotal: "5000", difference: "500",
+      kind: "increase", amountDue: "500", actorId: identities.root,
+      preparedDocument: { pdf: exactAmendmentPdf.toString("base64"), html: "Exact proposed terms", reference: "Synthetic v2" },
+    }).returning();
+    const amendmentPath = `/api/client/quotes/${submitted.id}/price-adjustments/${amendment.id}/pdf`;
+    assert.equal((await request(amendmentPath, "client")).status, 404);
+    assert.equal((await request(`${base}/price-adjustments/${amendment.id}/pdf`, "viewer")).status, 403);
+    await db.update(quotePriceAdjustments).set({ sentAt: new Date(), sentBy: identities.root, status: "awaiting_settlement" })
+      .where(eq(quotePriceAdjustments.id, amendment.id));
+    const amendmentPdf = await request(amendmentPath, "client");
+    assert.equal(amendmentPdf.status, 200); assert.equal(amendmentPdf.headers.get("cache-control"), "no-store");
+    assert.deepEqual(Buffer.from(await amendmentPdf.arrayBuffer()), exactAmendmentPdf);
+    assert.equal((await request(amendmentPath, "root")).status, 403, "admin workspace access does not grant the customer document role");
+    assert.equal((await request(`/api/client/quotes/${draft.id}/price-adjustments/${amendment.id}/pdf`, "client")).status, 404,
+      "an amendment cannot be read under a different quote, even when the same customer owns both");
+    await db.update(quoteFinalOfferStates).set({ acceptedAt: new Date(), supersededAt: new Date() })
+      .where(eq(quoteFinalOfferStates.offerRevisionId, frozen.id));
+    const retainedPdf = await request(`/api/client/quotes/${submitted.id}/final-offers/${frozen.id}/pdf`, "client");
+    assert.equal(retainedPdf.status, 200);
+    assert.deepEqual(Buffer.from(await retainedPdf.arrayBuffer()), Buffer.from("CONTRACT_ES_UNCHANGED", "base64"));
+    assert.equal((await request(`/api/client/quotes/${submitted.id}/final-offers/${frozen.id}/checkout`, "client")).status, 409);
     assert.deepEqual(await (await request("/api/admin/quotes/viewing-access")).json(), { canManage: false });
     const list = await (await request("/api/admin/quotes")).json();
     assert.ok(list.quotes.some((q: any) => q.id === submitted.id));
@@ -120,7 +146,7 @@ test("restricted custom Operaciones reads Sales without acquiring action or cust
     assert.equal((await request(`/api/quotes/${draft.id}`, "root")).status, 200, "superadmin wildcard");
     for (const [path, method] of [
       [base + "/workflow", "PATCH"], [base + "/reassign", "PATCH"], [base + "/review-workspace", "PATCH"],
-      [base + "/commercial", "POST"], [base + "/finance", "POST"], [base + "/final-review", "PATCH"],
+      [base + "/commercial", "POST"], [base + "/finance", "POST"], [base + "/price-adjustments", "POST"], [base + "/final-review", "PATCH"],
       [base + "/attachments", "POST"], ["/api/admin/quotes/eligible-owners", "GET"],
       [`/api/admin/dispatch/quotes/${submitted.id}/assignments`, "POST"],
       [base + "/sourcing/select", "POST"], ["/api/admin/services/nonexistent/transition", "POST"],

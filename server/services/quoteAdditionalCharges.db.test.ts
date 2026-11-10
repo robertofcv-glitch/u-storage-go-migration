@@ -14,7 +14,9 @@ import { commercialEvidence } from "./quoteLifecycle";
 import { finalReviewContext } from "./finalOffers";
 
 test.before(async () => {
-  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0023_quote_additional_charges.sql"])
+  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0023_quote_additional_charges.sql",
+    "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql",
+    "0072_review_entry_ownership.sql", "0075_assisted_initial_owner.sql", "0077_current_platform_role_guards.sql"])
     await db.execute(sql.raw(await readFile(`migrations/${f}`, "utf8")));
 });
 test.after(async () => { await pool.end(); });
@@ -25,8 +27,11 @@ async function fixture(prepared = false) {
     { email: randomUUID()+"@example.test", userType: "client" },
     { email: randomUUID()+"@example.test", userType: "admin" },
   ]).returning();
-  await db.insert(userRoles).values([{ userId: admin.id, role: "admin" }, { userId: customer.id, role: "client" }, { userId: operator.id, role: "admin" }]);
-  await db.insert(adminPermissions).values([{ userId: admin.id, isSuperAdmin: true }, { userId: operator.id, canManageQuotes: true }]);
+  await db.execute(sql`insert into platform_role_modules(role_id,module_key)
+    select id,'action:quotes:manage' from platform_roles where slug='ventas' on conflict do nothing`);
+  await db.insert(userRoles).values([{ userId: admin.id, role: "admin" }, { userId: admin.id, role: "super_admin" },
+    { userId: customer.id, role: "client" }, { userId: operator.id, role: "ventas" }]);
+  await db.insert(adminPermissions).values([{ userId: admin.id, isSuperAdmin: false, canManageQuotes: false }, { userId: operator.id, isSuperAdmin: false, canManageQuotes: false }]);
   let [q] = await db.insert(quotes).values({ userId: customer.id, fromAddress: "Synthetic", toAddress: "Synthetic",
     homeSize: "studio", workflowMode: "dispatch", isPartial: false, serviceMode: "general_point_to_point" }).returning();
   [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review",
@@ -188,6 +193,7 @@ test("late additional receipts block cancellation approval, refund authorization
       effectiveAt: new Date().toISOString(), transactionFee: "300.00", feeEvidence: "Synthetic bank fee" }, f.admin.id);
     await financeCommand(f.q.id, { action: "verify", receiptId: original.id, reason: "Synthetic original settlement verified",
       evidenceReference: "Synthetic statement" }, f.admin.id);
+    await financeCommand(f.q.id, { action: "confirm_booking", offerRevisionId: f.offer.id, reason: "Synthetic explicit confirmation" }, f.admin.id);
     const charge: any = await f.create(); await f.link(charge.id);
     const c: any = await financeCommand(f.q.id, { action: "cancel", reasonCode: "customer_requested", reason: "Synthetic cancellation",
       initiator: "customer", evidenceReference: "Synthetic request" }, f.admin.id);

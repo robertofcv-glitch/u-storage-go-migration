@@ -3,6 +3,18 @@ name: Bounded validation batches
 description: Completing large named validation sets without exhausting the completion polling window.
 ---
 
+Validate the task at hand and its directly affected regressions, not the entire
+platform for every task. Keep the wider test commands available without making
+every unrelated suite a completion requirement.
+
+**Why:** The user explicitly instructed us to stop full-platform checks, scope
+review to the task, and finish efficiently so completed work can be merged.
+
+**How to apply:** Select relevant named checks, retain valid passing results,
+stop superseded full-platform runs, and provide an audited task-scoped validation
+explanation when completion would otherwise restart every registered command.
+Do not skip the task's own checks or its relevant regression checks.
+
 The automatic completion validator has an approximately 30-minute polling
 window. A large set of groups sharing the browser lock can exceed it even
 when no individual test hangs.

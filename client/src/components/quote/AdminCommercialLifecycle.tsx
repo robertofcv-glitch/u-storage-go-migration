@@ -285,6 +285,15 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       return response.json();
     },
   });
+  const adjustmentSummary = useQuery<{ adjustments?: { pending?: { id: string } | null; reconciliationRequired?: boolean } }>({
+    queryKey: [`/api/admin/quotes/${quoteId}/finance`],
+    enabled: !!quoteId && commercial.data?.stage === "confirmed",
+    queryFn: async () => {
+      const response = await fetch(`/api/admin/quotes/${quoteId}/finance`, { credentials: "include" });
+      if (!response.ok) throw new Error("Adjustment summary unavailable");
+      return response.json();
+    },
+  });
   const retryPaidHandoff = useMutation({
     mutationFn: async () => {
       const response = await fetch(`/api/admin/quotes/${quoteId}/paid-handoff/communication/retry`, {
@@ -699,6 +708,11 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               <p className="mt-2 text-xs text-[#6d6075]">{t(lang, "Los cambios del intake se guardan juntos y pueden invalidar el cálculo. No se guarda nada hasta confirmar.", "Intake changes save together and may invalidate the calculation. Nothing is saved until you confirm.")}</p>
             </div>}
             {commercialStage === "confirmed" && <div className="rounded-xl border border-[#1e6b50]/25 bg-[#edf7f1] p-4">
+              {adjustmentSummary.data?.adjustments?.pending && <div className="mb-2 flex flex-wrap items-center gap-2">
+                <Badge variant="outline" className="bg-amber-50 text-amber-950">{t(lang, "Ajuste pendiente", "Adjustment pending")}</Badge>
+                <Button size="sm" variant="link" onClick={() => onNavigate?.("finance")}>{t(lang, "Revisar ajuste · el acuerdo original se conserva", "Review adjustment · original agreement retained")}</Button>
+              </div>}
+              {adjustmentSummary.data?.adjustments?.reconciliationRequired && <p role="status" className="mb-2 text-sm text-amber-950">{t(lang, "El ajuste requiere conciliación financiera.", "The adjustment requires finance reconciliation.")}</p>}
               <p className="flex items-center gap-2 font-semibold text-[#1e6b50]"><ClipboardCheck className="h-4 w-4" />{t(lang, "Evidencia confirmada", "Confirmed evidence")}</p>
               <p className="mt-1 text-sm text-[#355b43]">{t(lang, "La confirmación exige pago verificado del total cotizado en la moneda de la oferta. Revisa evidencia y saldos en Finanzas.", "Confirmation requires verified payment of the quoted total in the offer currency. Review evidence and balances in Finance.")}</p>
               {!paidHandoff.data?.confirmation?.payload?.serviceStart && <p className="mt-2 rounded-md border border-[#b6cbbd] bg-white/70 px-3 py-2 text-sm font-semibold text-[#355b43]">{t(lang, "Fecha/hora pendiente. La fecha solicitada no confirma un horario; la confirmación no reserva cuadrilla ni otros recursos.", "Date/time pending. A requested date does not confirm a time; confirmation does not reserve a crew or other resources.")}</p>}

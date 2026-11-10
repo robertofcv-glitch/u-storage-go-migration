@@ -582,6 +582,7 @@ test("direct-only internal and external review-to-paid journeys retain one sourc
     assert.equal(receipts[0].id, receipts[1].id);
     await Promise.all(receipts.map(r => financeCommand(q.id, { action: "verify", receiptId: r.id,
       reason: "Synthetic full payment verified", evidenceReference: "Synthetic bank statement" }, f.admin.id)));
+    await financeCommand(q.id, { action: "confirm_booking", offerRevisionId: offer.id, reason: "Synthetic explicit confirmation" }, f.admin.id);
     q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
     assert.equal(q.commercialStage, "confirmed");
     const services = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id));

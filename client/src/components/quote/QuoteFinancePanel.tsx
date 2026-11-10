@@ -9,11 +9,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { PaidAdjustmentPanel, type AdjustmentFinance } from "@/components/quote/PaidAdjustmentPanel";
 import { OfferFinanceWorkspace } from "@/components/quote/OfferFinanceWorkspace";
 
 type Lang = "es" | "en";
 type FinanceRow = { id: string; status?: string; exception?: string; amount?: string; currency?: string; reference?: string; evidenceReference?: string; providerManaged?: boolean };
-type FinanceData = {
+type FinanceData = AdjustmentFinance & {
   canCancel?: boolean;
   commercialStage?: string | null;
   offer?: { id: string; amount: string; currency: string; deadline: string; snapshot?: any; paymentRequest?: { hostedUrl?: string }; deliveryState?: string; sentAt?: string; verifiedAt?: string } | null;
@@ -141,6 +142,7 @@ export function QuoteFinancePanel({ quoteId, lang }: { quoteId: string; lang: La
     <CardContent className="space-y-5 p-4 sm:p-5">
       {error && <div role="alert" className="flex items-start gap-2 rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{error}</div>}
       <OfferFinanceWorkspace quoteId={quoteId} lang={lang} finance={data} onRefresh={refresh} />
+      {data && <PaidAdjustmentPanel key={quoteId} quoteId={quoteId} lang={lang} finance={data} onRefresh={refresh} />}
       {!!data?.receipts?.some(row => !["verified", "duplicate_replay"].includes(row.status || "")) && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
         <p>{tx(lang, "Hay comprobantes pendientes o con excepciones. El dinero registrado necesita revisión financiera; no confirma por sí solo la venta.", "There are pending or exceptional receipts. Recorded funds need finance review; they do not confirm the sale.")}</p>
         <Button variant="link" className="h-auto p-0" onClick={() => { if (advancedControls.current) { advancedControls.current.open = true; advancedControls.current.querySelector("summary")?.focus(); } }}>{tx(lang, "Revisar comprobantes y conciliar", "Review receipts and reconcile")}</Button>

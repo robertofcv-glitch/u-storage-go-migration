@@ -5,6 +5,12 @@ import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "../db";
+import { quotePriceAdjustments } from "@shared/schema";
+import { quoteAdjustmentRefunds, quoteAdditionalCharges } from "@shared/schema";
+import { sendAdjustment } from "./quoteAdjustmentDelivery";
+import { customerQuoteAdjustments } from "./customerQuoteAdjustments";
+import { adjustmentCommand, getQuoteAdjustments } from "./quoteAdjustments";
+import { additionalChargeCommand } from "./quoteAdditionalCharges";
 import { quotes, users, userRoles, adminPermissions, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
   quotePaymentReceipts, quoteOfferPaymentWindows, quoteFollowupAttempts, quoteFinanceEvents, quoteCancellations, quoteRefunds,
   operationalServices, dispatchAssignments, assignmentReservations, partnerVehicles, moverProfiles, partnerParticipation, serviceCollections, quoteStatusHistory,
@@ -24,7 +30,7 @@ import { queueServiceConfirmation, dispatchServiceConfirmation, retryServiceConf
 import { handoffAcceptedQuote, ensureAcceptedServiceTx, setChecklist } from "./serviceOperations";
 
 test.before(async () => {
-  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0029_sent_quote_followup.sql", "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql", "0075_assisted_initial_owner.sql", "0077_current_platform_role_guards.sql"])
+  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0023_quote_additional_charges.sql", "0029_sent_quote_followup.sql", "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql", "0075_assisted_initial_owner.sql", "0077_current_platform_role_guards.sql", "0080_quote_price_adjustments.sql"])
     await db.execute(sql.raw(await readFile(`migrations/${f}`, "utf8")));
 });
 test.after(async () => { await pool.end(); });
@@ -66,12 +72,19 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
     timezone: "America/Mexico_City", serviceStart: start, policy: COMMERCIAL_POLICY });
    [q] = await db.update(quotes).set({ commercialStage: "sent", workflowStatus: "sent",
      priceClientResponse: options.ack === false ? null : "accepted" }).where(eq(quotes.id, q.id)).returning();
-  const command = (body: unknown, actorId = admin.id) => financeCommand(q.id, body, actorId);
+  const command = (body: any, actorId = admin.id) => financeCommand(q.id,
+    body.action === "confirm_booking" ? { offerRevisionId: offer.id, ...body } : body, actorId);
   const receive = (overrides: Record<string, unknown> = {}) => command({ action: "receipt", key: `receipt-${suffix}-${Math.random()}`, offerRevisionId: offer.id,
     amount: "10000.00", currency: "MXN", reference: `bank-${suffix}-${Math.random()}`, evidenceReference: "synthetic-settlement", effectiveAt: new Date().toISOString(),
     transactionFee: "300.00", feeEvidence: "synthetic-fee-evidence", ...overrides });
-  const verify = (r: any, action = "verify") => command({ action, receiptId: r.id, reason: "Synthetic bank settlement verified", evidenceReference: "synthetic-bank-statement" });
-  return { q, offer, command, receive, verify, admin, customer, operator, deadline, start };
+  const verifyOnly = (r: any, action = "verify") => command({ action, receiptId: r.id, reason: "Synthetic bank settlement verified", evidenceReference: "synthetic-bank-statement" });
+  // Legacy journeys assume payment is followed by the explicit confirmation command.
+  const verify = async (r: any, action = "verify") => {
+    const out = await verifyOnly(r, action);
+    await command({ action: "confirm_booking", reason: "Synthetic explicit confirmation" }).catch(() => undefined);
+    return out;
+  };
+  return { q, offer, command, receive, verify, verifyOnly, admin, customer, operator, deadline, start };
 }
 const enqueue = (f: any, channel = "email", key = `reminder-${f.q.id}`) => queueSentReminder(f.q.id,
   { action: "reminder", key, offerRevisionId: f.offer.id, channel }, f.operator.id);
@@ -401,6 +414,9 @@ test("verified funds without customer acknowledgment stay Sent; actual acceptanc
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
   await assert.rejects(recordCustomerDecision({ quoteId: f.q.id, decision: "accepted", actorId: f.admin.id }), /verified customer/);
   await recordCustomerDecision({ quoteId: f.q.id, decision: "accepted", actorId: f.customer.id, offerRevisionId: f.offer.id });
+  // Manually verified funds do not advance on acknowledgment; the explicit command does.
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+  await f.command({ action: "confirm_booking", reason: "Acknowledged and paid" });
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "confirmed");
 });
 for (const mismatch of ["wrong_currency", "overpayment", "late_payment", "duplicate_reference"]) {
@@ -555,6 +571,7 @@ test("partner acceptance after quote-ledger confirmation cannot rewrite financia
   const f = await fixture({ ack: false });
   await f.verify(await f.receive());
   await recordCustomerDecision({ quoteId: f.q.id, decision: "accepted", actorId: f.customer.id, expectedProposalVersion: 1 });
+  await f.command({ action: "confirm_booking", reason: "Acknowledged and paid" });
   const before = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
   const [profile] = await db.insert(moverProfiles).values({ userId: f.operator.id, companyName: "Synthetic callback partner", partnerStatus: "active", onboardingComplete: true }).returning();
   await db.insert(companies).values({ id: profile.id, moverProfileId: profile.id, name: profile.companyName,
@@ -951,4 +968,247 @@ test("go-live retirement marks pre-switch queued outbound work retired; it never
   const after = await pendingConfirmationFixture();
   await retirePreSwitchOutbound({ switchAt: new Date(Date.now() - 24 * 60 * 60_000) });
   assert.equal((await confirmation(after.q.id)).status, "pending", "work created after the switch is untouched");
+});
+
+
+test("manual verification records funds only; explicit confirmation is guarded and idempotent", async () => {
+  const f = await fixture();
+  const r = await f.receive();
+  await f.verifyOnly(r);
+  let q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.equal(q.commercialStage, "sent", "verification must not advance the stage");
+  assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).confirmation.eligible, true);
+  await assert.rejects(f.command({ action: "confirm_booking", reason: "x" }, f.operator.id), /authority/);
+  const results = await Promise.all([1, 2, 3].map(() => f.command({ action: "confirm_booking", reason: "Explicit confirmation" })));
+  assert.ok(results.some((x: any) => x.confirmed));
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.equal(q.commercialStage, "confirmed");
+  const services = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id));
+  assert.equal(services.length, 1, "exactly one operational handoff");
+  assert.equal((await f.command({ action: "confirm_booking", reason: "Again" }) as any).alreadyConfirmed, true);
+});
+test("confirmation is refused for partial payment", async () => {
+  const f = await fixture();
+  await f.verifyOnly(await f.receive({ amount: "4000.00" }));
+  await assert.rejects(f.command({ action: "confirm_booking", reason: "Too early" }), /Verified payment|100%/);
+});
+
+async function paidFixture() {
+  const f = await fixture();
+  await f.verify(await f.receive());
+  const adj = async (body: any, actor = f.admin.id) => {
+    if (body.action === "prepare" && body.expectedAdjustmentVersion === undefined) {
+      const row = await db.query.quotePriceAdjustments.findFirst({ where: eq(quotePriceAdjustments.id, body.adjustmentId) });
+      body = { ...body, expectedAdjustmentVersion: row!.version };
+    }
+    return adjustmentCommand(f.q.id, body, actor);
+  };
+  const rv = async () => (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!.quoteReviewVersion;
+  const draft = async (revisedTotal: string, key = `adj-${Math.random()}-key`) =>
+    adj({ action: "draft", key, reason: "Customer asked for a change", changes: "Scope changed", revisedTotal,
+      terms: { scope: "Updated packing", inventory: "2 chairs", allocation: "Original; Operations review pending",
+        requestedDate: null, hours: "Pending independent confirmation", storage: "None",
+        subtotal: revisedTotal, taxes: "0.00", fees: "0.00", calculationEvidence: "Reviewed manual recalculation sheet", operationsEvidence: "Original retained; proposed changes not operationally promised" },
+      expectedReviewVersion: await rv() }) as any;
+  return { ...f, adj, rv, draft };
+}
+test("paid amendment previews: increase, decrease, none, with exact math and no original rewrite", async () => {
+  const f = await paidFixture();
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!.commercialStage, "confirmed");
+  const up = await f.draft("12000.00");
+  assert.equal(up.kind, "increase"); assert.equal(up.preview.amountToCollect, "2000.00"); assert.equal(up.preview.difference, "2000.00");
+  await assert.rejects(f.draft("9000.00"), /already pending/);
+  await f.adj({ action: "decline", adjustmentId: up.id, reason: "Customer changed mind" });
+  const down = await f.draft("8000.00");
+  assert.equal(down.kind, "decrease"); assert.equal(down.preview.amountToReturn, "2000.00"); assert.equal(down.preview.difference, "-2000.00");
+  await f.adj({ action: "decline", adjustmentId: down.id, reason: "No change" });
+  const none = await f.draft("10000.00");
+  assert.equal(none.kind, "none");
+  const offer = (await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, f.offer.id) }))!;
+  assert.equal(offer.amount, "10000.00", "original frozen price untouched");
+  await assert.rejects(f.adj({ action: "draft", key: "adj-stale-version", reason: "x", changes: "y", revisedTotal: "11000.00", expectedReviewVersion: 99 }), /already pending|review changed/);
+});
+test("increase settles through the additional-charge ledger once, then a second adjustment accounts for it", async () => {
+  const f = await paidFixture();
+  const a = await f.draft("12000.00");
+  await assert.rejects(f.adj({ action: "record_sent", adjustmentId: a.id, channel: "email", evidenceReference: "e" }), /Prepare/);
+  await f.adj({ action: "prepare", adjustmentId: a.id, expectedReviewVersion: await f.rv() });
+  await f.adj({ action: "record_sent", adjustmentId: a.id, channel: "email", evidenceReference: "outbox-1" });
+  await assert.rejects(f.adj({ action: "settle", adjustmentId: a.id }), /not fully verified|does not reconcile/);
+  const key = "charge-key-12345";
+  const body = { action: "request_charge", adjustmentId: a.id, key, paymentInstructions: "Transfer to account", expiresAt: new Date(Date.now() + 86400_000).toISOString() };
+  const charge: any = await f.adj(body);
+  const again: any = await f.adj(body);
+  assert.equal(charge.id, again.id);
+  assert.equal(charge.amount, "2000.00");
+  const receipt: any = await additionalChargeCommand(f.q.id, { action: "receipt", key: "extra-receipt-1", chargeId: charge.id, amount: "2000.00", currency: "MXN",
+    reference: `extra-${Math.random()}`, evidenceReference: "bank", effectiveAt: new Date().toISOString() }, f.admin.id);
+  await additionalChargeCommand(f.q.id, { action: "verify", chargeId: charge.id, receiptId: receipt.id, reason: "Bank checked", evidenceReference: "bank" }, f.admin.id);
+  await f.adj({ action: "settle", adjustmentId: a.id });
+  assert.equal(((await getQuoteAdjustments(f.q.id)).items[0] as any).status, "settled");
+  // Second adjustment: 12,000 now agreed and paid; 11,000 returns 1,000 and does not re-collect the first 2,000.
+  const second = await f.draft("11000.00");
+  assert.equal(second.preview.originalDifference, "1000.00");
+  assert.equal(second.preview.difference, "-1000.00"); assert.equal(second.preview.amountToReturn, "1000.00");
+  assert.equal(second.preview.netPaid, "12000.00");
+});
+test("decrease refund requires super-admin approval, evidence and honors failure/retry", async () => {
+  const f = await paidFixture();
+  const a = await f.draft("8000.00");
+  await f.adj({ action: "prepare", adjustmentId: a.id, expectedReviewVersion: await f.rv() });
+  await f.adj({ action: "record_sent", adjustmentId: a.id, channel: "phone", evidenceReference: "call-1" });
+  const r1: any = await f.adj({ action: "propose_refund", adjustmentId: a.id, key: "refund-prop-0001" });
+  assert.equal(r1.status, "pending_approval"); assert.equal(r1.amount, "2000.00");
+  await assert.rejects(f.adj({ action: "propose_refund", adjustmentId: a.id, key: "refund-prop-0002" }), /exceeds/);
+  await assert.rejects(f.adj({ action: "approve_refund", refundId: r1.id, reason: "ok" }, f.operator.id), /authority|approval/i);
+  await assert.rejects(f.adj({ action: "refund_status", refundId: r1.id, status: "processing", reference: "r", evidenceReference: "e", reason: "x" }), /cannot move/);
+  assert.equal(((await f.adj({ action: "approve_refund", refundId: r1.id, reason: "Verified difference" })) as any).status, "approved_pending_execution");
+  await f.adj({ action: "refund_status", refundId: r1.id, status: "processing", reference: "bank-ref-1", evidenceReference: "bank-1", reason: "Sent" });
+  await f.adj({ action: "refund_status", refundId: r1.id, status: "failed", reference: "bank-ref-1", evidenceReference: "bank-1", reason: "Bank rejected" });
+  await assert.rejects(f.adj({ action: "settle", adjustmentId: a.id }), /not succeeded|does not reconcile/);
+  const r2: any = await f.adj({ action: "propose_refund", adjustmentId: a.id, key: "refund-prop-0003" });
+  await f.adj({ action: "approve_refund", refundId: r2.id, reason: "Retry" });
+  await f.adj({ action: "refund_status", refundId: r2.id, status: "processing", reference: "bank-ref-2", evidenceReference: "bank-2", reason: "Sent" });
+  await f.adj({ action: "refund_status", refundId: r2.id, status: "succeeded", reference: "bank-ref-2", evidenceReference: "bank-2", reason: "Settled" });
+  await f.adj({ action: "settle", adjustmentId: a.id });
+  const view = await getQuoteFinance(f.q.id, f.admin.id);
+  assert.equal(view.adjustments.pending, null);
+  const next = await f.draft("7000.00");
+  assert.equal(next.preview.netPaid, "8000.00"); assert.equal(next.preview.executedRefunds, "2000.00"); assert.equal(next.preview.amountToReturn, "1000.00");
+});
+test("amendment is blocked for unpaid quotes and denied refunds leave the agreement intact", async () => {
+  const f = await fixture();
+  await assert.rejects(adjustmentCommand(f.q.id, { action: "draft", key: "adj-unpaid-key1", reason: "r", changes: "c", revisedTotal: "9000.00", expectedReviewVersion: 0 }, f.admin.id), /confirmed paid booking/);
+  const p = await paidFixture();
+  const a = await p.draft("9000.00");
+  await p.adj({ action: "prepare", adjustmentId: a.id, expectedReviewVersion: await p.rv() });
+  await p.adj({ action: "record_sent", adjustmentId: a.id, channel: "email", evidenceReference: "mail" });
+  const r: any = await p.adj({ action: "propose_refund", adjustmentId: a.id, key: "refund-deny-0001" });
+  await p.adj({ action: "deny_refund", refundId: r.id, reason: "Not approved" });
+  await p.adj({ action: "decline", adjustmentId: a.id, reason: "Declined" });
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, p.q.id) }))!;
+  assert.equal(q.commercialStage, "confirmed");
+});
+
+test("paid draft edits are revision-bound and preparation freezes exact terms with a reconciled breakdown", async () => {
+  const f = await paidFixture(), a = await f.draft("12000.00");
+  const terms = { ...a.terms, scope: "Revised packing and warehouse", subtotal: "13000.00" };
+  await assert.rejects(f.adj({ action: "revise", adjustmentId: a.id, reason: "New instructions", changes: "Warehouse changed",
+    revisedTotal: "13000.00", terms, expectedReviewVersion: await f.rv(), expectedAdjustmentVersion: 9 }), /amendment changed/);
+  const v2: any = await f.adj({ action: "revise", adjustmentId: a.id, reason: "New instructions", changes: "Warehouse changed",
+    revisedTotal: "13000.00", terms, expectedReviewVersion: await f.rv(), expectedAdjustmentVersion: 1 });
+  assert.equal(v2.version, 2);
+  await assert.rejects(f.adj({ action: "prepare", adjustmentId: a.id, expectedReviewVersion: await f.rv(), expectedAdjustmentVersion: 1 }), /amendment changed/);
+  const prepared: any = await f.adj({ action: "prepare", adjustmentId: a.id, expectedReviewVersion: await f.rv(), expectedAdjustmentVersion: 2 });
+  const preview: any = await f.adj({ action: "preview", adjustmentId: a.id });
+  assert.equal(preview.html, prepared.preparedDocument.html);
+  assert.match(preview.html, /Warehouse changed/); assert.match(preview.html, /13000.00/);
+  assert.equal((await customerQuoteAdjustments(f.q.id)).items.length, 0, "draft/prepared prices are not customer-visible");
+  await assert.rejects(f.adj({ action: "revise", adjustmentId: a.id, reason: "rewrite", changes: "rewrite",
+    revisedTotal: "14000", terms, expectedReviewVersion: await f.rv(), expectedAdjustmentVersion: 2 }), /Only a draft/);
+  await assert.rejects(db.update(quotePriceAdjustments).set({ revisedTotal: "999" }).where(eq(quotePriceAdjustments.id, a.id)), /Failed query/);
+  const original = (await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, f.offer.id) }))!;
+  assert.equal(original.amount, "10000.00");
+  const bad = await paidFixture(), b = await bad.draft("12000");
+  await bad.adj({ action: "revise", adjustmentId: b.id, reason: "bad sum", changes: "invalid breakdown",
+    revisedTotal: "12000", terms: { ...b.terms, taxes: "1.00" }, expectedReviewVersion: await bad.rv(), expectedAdjustmentVersion: 1 });
+  await assert.rejects(bad.adj({ action: "prepare", adjustmentId: b.id, expectedReviewVersion: await bad.rv() }), /Recalculate/);
+});
+
+test("exact connected-email amendment sends once, preserves booking, and zero difference settles without new money", async () => {
+  const f = await paidFixture(), a = await f.draft("10000.00");
+  const originalService = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, f.q.id) });
+  const prepared: any = await f.adj({ action: "prepare", adjustmentId: a.id, expectedReviewVersion: await f.rv() });
+  let calls = 0;
+  const transport: any = async (to: string, subject: string, html: string, attachment: any, key: string) => {
+    calls++;
+    assert.equal(to, f.customer.email); assert.equal(html, prepared.preparedDocument.html);
+    assert.equal(attachment.data, prepared.preparedDocument.pdf); assert.match(key, /:v1$/);
+    assert.ok(subject.includes(prepared.preparedDocument.reference));
+    return { state: "accepted", id: "synthetic-adjustment-provider-message" };
+  };
+  await Promise.allSettled([1, 2].map(() => sendAdjustment(f.q.id, a.id, 1, f.admin.id, transport)));
+  await sendAdjustment(f.q.id, a.id, 1, f.admin.id, transport);
+  assert.equal(calls, 1);
+  const saved = (await getQuoteAdjustments(f.q.id)).items[0];
+  assert.equal(saved.status, "settled"); assert.equal(saved.deliveryState, "accepted");
+  assert.equal((await customerQuoteAdjustments(f.q.id)).items[0].documentPath, `/api/client/quotes/${f.q.id}/price-adjustments/${a.id}/pdf`);
+  const services = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id));
+  assert.equal(services.length, 1); assert.equal(services[0].id, originalService!.id);
+  assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, f.q.id))).length, 1);
+});
+
+test("uncertain amendment email cannot be resent, manually asserted sent, or declined; definite rejection can retry exact payload", async () => {
+  const f = await paidFixture(), a = await f.draft("12000");
+  await f.adj({ action: "prepare", adjustmentId: a.id, expectedReviewVersion: await f.rv() });
+  let calls = 0;
+  const ambiguous: any = async () => { calls++; throw new Error("Synthetic connection lost after provider acceptance"); };
+  await assert.rejects(sendAdjustment(f.q.id, a.id, 1, f.admin.id, ambiguous));
+  assert.equal((await getQuoteAdjustments(f.q.id)).items[0].deliveryState, "review");
+  await assert.rejects(sendAdjustment(f.q.id, a.id, 1, f.admin.id, ambiguous), /Unresolved/);
+  await assert.rejects(f.adj({ action: "record_sent", adjustmentId: a.id, channel: "other", evidenceReference: "manual assertion" }), /Reconcile/);
+  await assert.rejects(f.adj({ action: "decline", adjustmentId: a.id, reason: "uncertain" }), /Unresolved|Reconcile/);
+  assert.equal(calls, 1); assert.equal((await customerQuoteAdjustments(f.q.id)).items.length, 0);
+  const g = await paidFixture(), b = await g.draft("9000");
+  await g.adj({ action: "prepare", adjustmentId: b.id, expectedReviewVersion: await g.rv() });
+  await assert.rejects(sendAdjustment(g.q.id, b.id, 1, g.admin.id, (async () => { throw new DefinitiveRejection(); }) as any));
+  assert.equal((await getQuoteAdjustments(g.q.id)).items[0].deliveryState, "failed");
+  await sendAdjustment(g.q.id, b.id, 1, g.admin.id, (async () => ({ state: "accepted", id: "synthetic-definite-retry" })) as any);
+  assert.equal((await getQuoteAdjustments(g.q.id)).items[0].status, "awaiting_settlement");
+});
+
+test("different concurrent charge keys create one request; declining retires manual instructions without rewriting charge terms", async () => {
+  const f = await paidFixture(), a = await f.draft("12000");
+  await f.adj({ action: "prepare", adjustmentId: a.id, expectedReviewVersion: await f.rv() });
+  await f.adj({ action: "record_sent", adjustmentId: a.id, channel: "whatsapp_manual", evidenceReference: "Customer message logged externally" });
+  const request = { action: "request_charge", adjustmentId: a.id, paymentInstructions: "Synthetic transfer instructions",
+    expiresAt: new Date(Date.now() + 86400_000).toISOString() };
+  const results: any[] = await Promise.all(["concurrent-charge-1", "concurrent-charge-2"].map(key => f.adj({ ...request, key })));
+  assert.equal(results[0].id, results[1].id);
+  assert.equal((await db.select().from(quoteAdditionalCharges).where(eq(quoteAdditionalCharges.quoteId, f.q.id))).length, 1);
+  const c = (await db.query.quoteAdditionalCharges.findFirst({ where: eq(quoteAdditionalCharges.id, results[0].id) }))!;
+  const { manualPaymentRequest } = await import("./quoteAdditionalCharges");
+  assert.equal((await manualPaymentRequest(c.token)).available, true);
+  await f.adj({ action: "decline", adjustmentId: a.id, reason: "Customer declined the change" });
+  assert.equal((await manualPaymentRequest(c.token)).available, false);
+  const r: any = await additionalChargeCommand(f.q.id, { action: "receipt", key: "late-amendment-receipt", chargeId: c.id,
+    amount: "2000", currency: "MXN", reference: `late-${a.id}`, evidenceReference: "Late external evidence", effectiveAt: new Date().toISOString() }, f.admin.id);
+  await assert.rejects(additionalChargeCommand(f.q.id, { action: "verify", chargeId: c.id, receiptId: r.id,
+    reason: "Cannot move funds", evidenceReference: "bank" }, f.admin.id), /no longer payable/);
+  await assert.rejects(f.draft("13000"), /Unverified supplemental|Ledger/);
+});
+
+test("provider reversals after refund approval block execution and surface reconciliation without unconfirming original service", async () => {
+  const f = await paidFixture(), a = await f.draft("8000");
+  await f.adj({ action: "prepare", adjustmentId: a.id, expectedReviewVersion: await f.rv() });
+  await f.adj({ action: "record_sent", adjustmentId: a.id, channel: "email", evidenceReference: "External exact proposal sent" });
+  const r: any = await f.adj({ action: "propose_refund", adjustmentId: a.id, key: "reversal-refund-test" });
+  await f.adj({ action: "approve_refund", refundId: r.id, reason: "Finance verified actual funds and determined price correction independently of fees" });
+  await db.insert(quoteFinanceEvents).values({ quoteId: f.q.id, type: "toku.chargeback", actorId: f.admin.id, reason: "Synthetic reversal" });
+  await assert.rejects(f.adj({ action: "refund_status", refundId: r.id, status: "processing", reference: `refund-${a.id}`,
+    evidenceReference: "bank order", reason: "Attempt" }), /reversals/);
+  const view = await getQuoteFinance(f.q.id, f.admin.id);
+  assert.equal(view.adjustments.reconciliationRequired, true);
+  assert.equal(view.adjustments.items[0].settlementStatus, "reconciliation_required");
+  assert.equal(view.commercialStage, "confirmed");
+  const refund = (await db.query.quoteAdjustmentRefunds.findFirst({ where: eq(quoteAdjustmentRefunds.id, r.id) }))!;
+  assert.equal(refund.status, "approved_pending_execution");
+});
+
+test("reopening racing incoming payment retains offer attribution and forces reconciliation, not reassignment", async () => {
+  const f = await fixture();
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const results = await Promise.allSettled([
+    quoteCommand({ quoteId: q.id, actorId: f.admin.id, command: "reopen", expectedVersion: q.commercialVersion,
+      key: "concurrent-requote-test", reason: "Customer changed inventory" }), f.receive(),
+  ]);
+  assert.equal(results[1].status, "fulfilled", "incoming evidence must not be discarded");
+  const receipt = (results[1] as PromiseFulfilledResult<any>).value;
+  assert.equal(receipt.offerRevisionId, f.offer.id);
+  const saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  if (results[0].status === "fulfilled") {
+    assert.equal(saved.commercialStage, "under_review");
+    await assert.rejects(f.verifyOnly(receipt), /current|revision|reconcil|Sent/i);
+  } else assert.equal(saved.commercialStage, "sent");
+  assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id))).length, 0);
 });

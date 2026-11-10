@@ -130,6 +130,10 @@ args = "closed-outcomes-contracts"
 task = "workflow.run"
 args = "closed-outcomes-ui"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "sent-payments-adjustments"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -403,6 +407,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "flock -x .local/state/browser-validation.lock bash -c 'QUOTE_CLOSED_MATRIX_ONLY=true node scripts/run-isolated-tests.mjs server/quoteWorkspaces.browser.test.ts && node scripts/run-isolated-tests.mjs client/src/components/quote/LossClosure.browser.test.ts server/quoteSalesWorkspace.browser.test.ts server/quoteFinance.browser.test.ts'"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "sent-payments-adjustments"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/services/quoteFinance.db.test.ts server/services/quoteAdditionalCharges.db.test.ts server/services/quoteLifecycle.db.test.ts client/src/components/quote/SentQuoteFollowup.browser.test.ts client/src/components/quote/PaidAdjustmentPanel.browser.test.ts server/quoteViewingAccess.integration.test.ts"
 
 [workflows.workflow.metadata]
 isValidation = true

@@ -6,7 +6,8 @@ import { promisify } from "node:util";
 import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { quotes, users, userRoles, adminPermissions, quoteCancellationAuthorizations, quoteOfferRevisions, quoteCustomerDecisions, operationalServices, serviceCollections, quoteAuditEvents, quoteBusinessActions, inventoryItems, quoteActivityLog } from "@shared/schema";
-import { quoteCommand, commercialEvidence } from "./quoteLifecycle";
+import { financeCommand } from "./quoteFinance";
+import { quoteCommand, commercialEvidence, setAuditActor } from "./quoteLifecycle";
 import { markQuoteOfferDelivered, recordCustomerDecision, updateCollection } from "./serviceOperations";
 after(async () => { await pool.end(); });
 const dbError = (message: RegExp) => (error: any) => message.test(error.cause?.message || error.message);
@@ -72,8 +73,20 @@ test("commercial foundation guards all writers and atomically appends audit", as
   assert.equal((await commercialEvidence(db, accepted)).fullyPaid, false);
   await db.update(serviceCollections).set({ currency: "MXN" }).where(eq(serviceCollections.serviceId, service.id));
   await updateCollection(service.id, { actorId: actor.id, status: "verified" });
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))?.commercialStage, "sent", "legacy collection status is not an alternate booking command");
+  await assert.rejects(financeCommand(q.id, { action: "confirm_booking", offerRevisionId: offer.id, reason: "Missing reviewed terms" }, actor.id), /reviewed|Send|confirmation/i);
+  // Historical confirmed rows still require immutable-evidence protection.
+  // Seed that OLD shape through its original SQL guard (positive full legacy
+  // collection/acknowledgment), not by rewriting its immutable offer or
+  // pretending the current application accepts legacy status as ledger funds.
+  // New manual-first booking and exactly-once handoff are tested against real
+  // reviewed ledger fixtures in quoteFinance.db.test.ts.
+  await db.transaction(async tx => {
+    await setAuditActor(tx, actor.id, "synthetic pre-existing historical confirmation");
+    await tx.update(quotes).set({ commercialStage: "confirmed", workflowStatus: "closed_won" }).where(eq(quotes.id, q.id));
+  });
   const confirmed = await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) });
-  assert.equal(confirmed?.commercialStage, "confirmed", "dispatch assignment is not required");
+  assert.equal(confirmed?.commercialStage, "confirmed", "retained historical confirmation does not invent an assignment");
   assert.equal(confirmed?.ownerAtSendId, actor.id);
   assert.equal(confirmed?.ownerAtConfirmationId, null);
   await updateCollection(service.id, { actorId: actor.id, status: "verified", notes: "synthetic verification note" });
