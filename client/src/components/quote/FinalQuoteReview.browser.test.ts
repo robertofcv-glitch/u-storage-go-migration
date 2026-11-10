@@ -164,6 +164,16 @@ test("final review saves and rehydrates the server preparation draft without loc
 
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => (document.querySelector("#final-offer-terms") as HTMLTextAreaElement | null)?.value === "Confirmed revised scope by phone");
+    await page.goto(`${base}?guidedContract=1&lang=en`, { waitUntil: "domcontentloaded" });
+    await page.getByTestId("guided-defaults-missing").waitFor();
+    await page.waitForFunction(() => (document.querySelector("#guided-service-amount") as HTMLInputElement | null)?.value === "1500.00");
+    assert.equal(await page.getByLabel("Taxes", { exact: true }).count(), 0, "guided price has no separate tax input");
+    assert.equal(await page.getByLabel("Fees", { exact: true }).count(), 0, "guided price has no separate fee input");
+    assert.match(await page.getByTestId("guided-tax-inclusive-total").innerText(), /1,500\.00 MXN/,
+      "the single guided amount is the tax-inclusive customer total");
+    await page.locator("#guided-service-amount").fill("1900.00");
+    await page.getByLabel("Explain the price outside the current range").waitFor();
+    assert.match(await page.getByTestId("guided-tax-inclusive-total").innerText(), /1,900\.00 MXN/);
     assert.deepEqual(runtimeErrors, []);
     for (const timezoneId of ["UTC", "Asia/Tokyo", "America/Los_Angeles"]) {
       for (const lang of ["es", "en"]) {

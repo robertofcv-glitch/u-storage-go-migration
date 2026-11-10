@@ -73,18 +73,18 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     line(es ? "Servicios" : "Services", s.services.map((x: any) => es ? requireSpanish(x.nameEs, "nombre del servicio") : x.name).join(", ") || "—");
     line(es ? "Adicionales" : "Add-ons", s.addOns.map((x: any) => es ? requireSpanish(x.nameEs, "nombre del adicional") : x.name).join(", ") || "—");
     if (s.ancillaryBreakdown) {
-      line(es ? "Subtotal base" : "Base subtotal", `${formatAmount(s.ancillaryBreakdown.baseSubtotal, language)} ${offer.currency}`);
+      line(s.taxInclusiveTotal ? (es ? "Servicio" : "Service") : (es ? "Subtotal base" : "Base subtotal"), `${formatAmount(s.ancillaryBreakdown.baseSubtotal, language)} ${offer.currency}`);
       for (const item of s.ancillaryBreakdown.lines) {
         line(es ? requireSpanish(item.nameEs, "nombre del adicional") : item.name, `${formatAmount(item.amount, language)} ${item.currency}`);
         if (item.pricingMode === "percentage")
-          line(`${formatQuantity(item.percentageRate, language)}%`, `${es ? "Base antes de impuestos y adicionales" : "Base before taxes and extras"}: ${formatAmount(item.percentageBase, language)} ${item.currency}`);
+          line(`${formatQuantity(item.percentageRate, language)}%`, `${s.taxInclusiveTotal ? (es ? "Base del servicio" : "Service base") : (es ? "Base antes de impuestos y adicionales" : "Base before taxes and extras")}: ${formatAmount(item.percentageBase, language)} ${item.currency}`);
         for (const entry of item.itemLines || [])
           line(`  ${es ? requireSpanish(entry.nameEs, "nombre del artículo") : entry.name} × ${formatQuantity(entry.quantity, language)}`,
             `${formatAmount(entry.unitPrice, language)} ${item.currency} → ${formatAmount(entry.amount, language)} ${item.currency}`);
       }
       line(es ? "Total de adicionales (incluido en subtotal)" : "Add-on total (included in subtotal)", `${formatAmount(s.ancillaryBreakdown.addOnTotal, language)} ${offer.currency}`);
     }
-    if (s.pricingAgreement) {
+    if (s.pricingAgreement && !s.taxInclusiveTotal) {
       line(es ? "Base comercial antes del ajuste" : "Commercial base before adjustment", `${formatAmount(s.pricingAgreement.baseAmount, language)} ${offer.currency}`);
       line(es ? "Ajuste acordado de maniobras" : "Agreed maneuver adjustment", `${formatAmount(s.pricingAgreement.maneuverAdjustment, language)} ${offer.currency}`);
       line(es ? "Justificación del ajuste" : "Adjustment reason", s.pricingAgreement.reason);
@@ -93,7 +93,11 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
       s.quote.needsInsurance && (es ? "Seguro" : "Insurance"), s.quote.needsPacking && (es ? "Empaque" : "Packing"),
       s.quote.needsUnpacking && (es ? "Desempaque" : "Unpacking"), s.quote.needsBox && (es ? "Cajas" : "Boxes"),
     ].filter(Boolean).join(", ") || "—");
-    for (const [label, value] of [
+    if (s.taxInclusiveTotal) {
+      if (!s.ancillaryBreakdown) line(es ? "Servicio" : "Service", `${formatAmount(offer.amount, language)} ${offer.currency}`);
+      if (s.pricingAgreement?.reason) line(es ? "Explicación del precio" : "Price explanation", s.pricingAgreement.reason);
+      line(es ? "Total final · impuestos incluidos" : "Final total · taxes included", `${formatAmount(offer.amount, language)} ${offer.currency}`);
+    } else for (const [label, value] of [
       [es ? "Subtotal" : "Subtotal", s.subtotal], [es ? "Impuestos" : "Taxes", s.taxes],
       [es ? "Cargos" : "Fees", s.fees], [es ? "Total final" : "Final total", offer.amount],
     ]) line(label, `${formatAmount(value, language)} ${offer.currency}`);

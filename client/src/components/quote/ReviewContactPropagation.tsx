@@ -17,8 +17,8 @@ type Preview = {
   after?: Contact;
 };
 
-export function ReviewContactPropagation({ quoteId, contact, lang, editable, onPendingChange }: {
-  quoteId: string; contact: Contact; lang: Lang; editable: boolean; onPendingChange?: (pending: boolean) => void;
+export function ReviewContactPropagation({ quoteId, contact, lang, editable, onPendingChange, compact = false }: {
+  quoteId: string; contact: Contact; lang: Lang; editable: boolean; onPendingChange?: (pending: boolean) => void; compact?: boolean;
 }) {
   const es = lang === "es";
   const tr = (spanish: string, english: string) => es ? spanish : english;
@@ -75,8 +75,8 @@ export function ReviewContactPropagation({ quoteId, contact, lang, editable, onP
   const busy = makePreview.isPending || save.isPending;
   const error = save.error || makePreview.error;
 
-  return <section className="min-w-0 rounded-xl border border-[#d9d0df] bg-[#fffdfa] p-4" aria-label={tr("Cliente", "Customer")} data-testid="review-contact-propagation">
-    <div className="flex flex-wrap items-start justify-between gap-3">
+  return <section className={`min-w-0 rounded-xl border border-[#d9d0df] bg-[#fffdfa] ${compact ? "p-3" : "p-4"}`} aria-label={tr("Cliente", "Customer")} data-testid="review-contact-propagation">
+    {!compact && <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="flex items-start gap-3"><span className="rounded-lg bg-[#f7f1f8] p-2 text-[#4e2069]"><UserRound className="h-4 w-4" /></span>
         <div><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#ff6c00]">{tr("01 · Cliente", "01 · Customer")}</p>
           <h3 className="mt-0.5 font-semibold text-[#24152e]">{tr("Contacto comercial", "Commercial contact")}</h3>
@@ -84,7 +84,7 @@ export function ReviewContactPropagation({ quoteId, contact, lang, editable, onP
         </div>
       </div>
       {!editable && <span className="rounded-full border px-2 py-1 text-xs text-[#6d6075]">{tr("Solo lectura", "Read only")}</span>}
-    </div>
+    </div>}
     <div className="mt-4 grid gap-3 sm:grid-cols-3">
       <div className="space-y-1.5"><Label htmlFor={`review-name-${quoteId}`}>{tr("Nombre", "Name")}</Label><Input id={`review-name-${quoteId}`} value={draft.name} disabled={!editable || busy} onChange={event => { setDraft(v => ({ ...v, name: event.target.value })); setPreview(null); setNotice(""); }} /></div>
       <div className="space-y-1.5"><Label htmlFor={`review-email-${quoteId}`}>{tr("Correo de contacto", "Contact email")}</Label><Input id={`review-email-${quoteId}`} type="email" value={draft.email} disabled={!editable || busy} onChange={event => { setDraft(v => ({ ...v, email: event.target.value })); setPreview(null); setNotice(""); }} /></div>

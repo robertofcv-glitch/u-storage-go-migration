@@ -50,6 +50,7 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     inventoryItems: [{ id: `${id}-chair`, itemName: id === "review-one" ? "Chair" : "Other quote chair", quantity: 2, room: "living", category: "chairs", notes: "Keep customer notes" }],
   }]));
   const contactSaves: any[] = [];
+  const reviewStates: Record<string, any> = {};
   let contactConflict = true;
   await context.route("**/api/**", async route => {
     const p = new URL(route.request().url()).pathname;
@@ -93,8 +94,27 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     }
     if (q && p === `/api/admin/quotes/${id}`) return route.fulfill({ json: q });
     if (p.endsWith("/commercial")) return route.fulfill({ json: { stage: "under_review", version: 0, safeguards: {}, transitions: [], audit: [] } });
-    if (p.endsWith("/final-review")) return route.fulfill({ json: { quoteReviewVersion: q?.quoteReviewVersion || 0, details: {}, checklist: {},
-      missing: ["pricing"], calculated: false, offers: [], calculationState: "unknown", preparationDraft: {} } });
+    if (p.endsWith("/final-review")) {
+      const state = reviewStates[id] ||= { details: {}, checklist: {}, checkEvidence: {} };
+      if (route.request().method() === "PATCH") {
+        const body = route.request().postDataJSON();
+        state.details = body.details || state.details;
+        if (body.guidedStep === "contact") {
+          state.checklist.contact = true;
+          state.checkEvidence.contact = { actorId: "review-admin", actorName: "Review admin", at: "2030-01-01T12:00:00Z" };
+        } else if (body.guidedStep === "route") {
+          state.checklist.route = true;
+          state.checkEvidence.route = { actorId: "review-admin", actorName: "Review admin", at: "2030-01-01T12:00:00Z" };
+        } else if (body.guidedStep === "inventory") {
+          state.checklist.inventory = true; state.checklist.scope = true;
+          state.checkEvidence.inventory = { actorId: "review-admin", actorName: "Review admin", at: "2030-01-01T12:00:00Z" };
+          state.checkEvidence.scope = { actorId: "review-admin", actorName: "Review admin", at: "2030-01-01T12:00:00Z" };
+        }
+        q.quoteReviewVersion++;
+      }
+      return route.fulfill({ json: { quoteReviewVersion: q?.quoteReviewVersion || 0, details: state.details, checklist: state.checklist,
+        checkEvidence: state.checkEvidence, missing: ["pricing"], calculated: false, offers: [], calculationState: "unknown", preparationDraft: {} } });
+    }
     if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { addOns: [], retainedSelections: [] } });
     if (p === "/api/ustorage/branches") return route.fulfill({ json: { branches: [] } });
     if (p.endsWith("/attachments")) return route.fulfill({ json: { attachments: [] } });
@@ -109,6 +129,15 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     // Keep the entire shared chat and review form consistently in English.
     await page.evaluate(() => localStorage.setItem("i18nextLng", "en"));
     await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
+     const guidedSteps = page.getByTestId("guided-review-steps");
+     await guidedSteps.waitFor();
+     assert.deepEqual(await guidedSteps.locator("ol > li > button").evaluateAll(buttons =>
+       buttons.map(button => button.getAttribute("data-testid"))), [
+       "guided-step-contact", "guided-step-route", "guided-step-inventory", "guided-step-estimate",
+       "guided-step-allocation", "guided-step-price", "guided-step-delivery",
+     ]);
+     await page.waitForFunction(() => document.querySelector('[data-testid="guided-step-contact"]')?.getAttribute("aria-expanded") === "true");
+     assert.match(await page.getByTestId("guided-review-progress").innerText(), /^0 of 7$/);
     await page.getByLabel("Contact email", { exact: true }).fill("corrected@example.test");
     await page.getByRole("button", { name: "Preview changes and scope", exact: true }).click();
     await page.getByText("Q-CLOSED", { exact: true }).waitFor();
@@ -124,6 +153,19 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "guided review fits mobile");
     await page.screenshot({ path: "generated-artifacts/guided-review-mobile.png", animations: "disabled" });
+     await page.getByLabel("Contact confirmed", { exact: true }).click();
+     await page.waitForFunction(() => document.querySelector('[data-testid="guided-review-progress"]')?.textContent?.includes("1 of 7"));
+     assert.equal(await page.getByLabel("Contact confirmed", { exact: true }).isChecked(), true,
+       "manual contact confirmation checks only after the server responds");
+     await page.getByTestId("guided-step-inventory").click();
+     assert.equal(await page.getByTestId("guided-step-inventory").getAttribute("aria-expanded"), "true",
+        "inventory must be opened explicitly after contact is confirmed");
+      assert.match(await page.getByTestId("guided-review-progress").innerText(), /^1 of 7$/,
+        "opening inventory does not complete its confirmation");
+      await page.getByLabel("Inventory confirmed", { exact: true }).click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="guided-review-progress"]')?.textContent?.includes("2 of 7"));
+      assert.equal(await page.getByLabel("Inventory confirmed", { exact: true }).isChecked(), true,
+        "inventory confirmation records its inventory and scope checks");
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole("button", { name: "Show details", exact: true }).click();
     await page.getByRole("button", { name: "Edit inventory", exact: true }).click({ timeout: 60000 });

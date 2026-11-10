@@ -17,6 +17,7 @@ export const reviewDetailsSchema = z.object({
 const text = z.string().trim().min(1).max(10000);
 const money = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/);
 export const finalOfferInput = z.object({
+  guided: z.boolean().optional(),
   expectedReviewVersion: z.number().int().nonnegative(),
   amount: money, currency: z.string().regex(/^[A-Z]{3}$/),
   subtotal: money, taxes: money, fees: money,
@@ -24,7 +25,7 @@ export const finalOfferInput = z.object({
   pricingAgreement: z.object({
     baseAmount: money,
     maneuverAdjustment: z.string().regex(/^-?\d{1,8}(\.\d{1,2})?$/),
-    reason: z.string().trim().min(10).max(4000),
+    reason: z.string().trim().max(4000),
   }).strict().optional(),
   addOnAmounts: z.record(z.string(), money).optional(),
   terms: text, exclusions: text, policyVersion: text,
@@ -45,6 +46,8 @@ export const finalOfferInput = z.object({
   deadlineOverrideReason: z.string().trim().min(10).max(2000).optional(),
   deadlineOverrideEvidence: z.string().trim().min(10).max(2000).optional(),
 }).strict().superRefine((v, ctx) => {
+  if (!v.guided && v.pricingAgreement && v.pricingAgreement.reason.length < 10)
+    ctx.addIssue({ code: "custom", message: "Pricing agreement requires at least 10 characters of evidence" });
   const total = moneyMinor(v.amount)!;
   if (total <= 0n || total !== moneyMinor(v.subtotal)! + moneyMinor(v.taxes)! + moneyMinor(v.fees)!)
     ctx.addIssue({ code: "custom", message: "Total must equal subtotal plus taxes plus fees and be positive" });

@@ -1,0 +1,96 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronDown, CircleCheck } from "lucide-react";
+
+type Lang = "es" | "en";
+export type GuidedStepId = "contact" | "route" | "inventory" | "estimate" | "allocation" | "price" | "delivery";
+export type GuidedEvidence = {
+  actorId?: string | null;
+  actorName?: string | null;
+  at?: string | null;
+  checkedAt?: string | null;
+  reviewedAt?: string | null;
+};
+export type GuidedStep = { id: GuidedStepId; complete: boolean; evidence?: GuidedEvidence | null; summary?: string };
+
+const definitions: Array<{ id: GuidedStepId; es: string; en: string; esSummary: string; enSummary: string }> = [
+  { id: "contact", es: "Cliente", en: "Customer", esSummary: "Confirma los datos y registra el resultado de la llamada.", enSummary: "Confirm contact details and record the call outcome." },
+  { id: "route", es: "Ruta y bodega", en: "Route & storage", esSummary: "Revisa direcciones, accesos y sucursales aplicables.", enSummary: "Review addresses, access, and relevant branches." },
+  { id: "inventory", es: "Inventario y adicionales", en: "Inventory & add-ons", esSummary: "Alinea la lista, la conversación y el alcance adicional.", enSummary: "Align the item list, conversation, and add-on scope." },
+  { id: "estimate", es: "Estimación", en: "Estimate", esSummary: "Calcula el rango vigente para el alcance guardado.", enSummary: "Calculate the current range for the saved scope." },
+  { id: "allocation", es: "Asignación", en: "Allocation", esSummary: "Obtén una selección vigente y aceptada.", enSummary: "Secure a current accepted mover selection." },
+  { id: "price", es: "Precio y fecha", en: "Price & date", esSummary: "Guarda el importe final con impuestos incluidos y el horario.", enSummary: "Save the tax-inclusive customer amount and schedule." },
+  { id: "delivery", es: "Vista previa y envío", en: "Preview & send", esSummary: "Verifica la revisión congelada antes de enviarla.", enSummary: "Verify the frozen revision before sending." },
+];
+
+export function GuidedReviewSteps({ lang, steps, children, resetKey }: {
+  lang: Lang; steps: GuidedStep[]; children: (id: GuidedStepId) => ReactNode; resetKey?: string;
+}) {
+  const es = lang === "es";
+  const firstPending = steps.findIndex(step => !step.complete);
+  const pendingIndex = firstPending < 0 ? steps.length : firstPending;
+  const initialId = steps[pendingIndex]?.id || "delivery";
+  const [openId, setOpenId] = useState<GuidedStepId | null>(initialId);
+  const [visited, setVisited] = useState<Set<GuidedStepId>>(() => new Set([initialId]));
+  const previousResetKey = useRef(resetKey);
+  useEffect(() => {
+    const nextId = steps[pendingIndex]?.id || "delivery";
+    setOpenId(nextId);
+    if (previousResetKey.current !== resetKey) {
+      previousResetKey.current = resetKey;
+      setVisited(new Set([nextId]));
+    } else {
+      setVisited(current => new Set([...current, nextId]));
+    }
+  }, [resetKey, pendingIndex]);
+  const done = steps.filter(step => step.complete).length;
+  const dateLabel = (value?: string | null) => value && Number.isFinite(Date.parse(value))
+    ? new Date(value).toLocaleString(es ? "es-MX" : "en-US", { dateStyle: "short", timeStyle: "short" })
+    : es ? "hora no disponible" : "time unavailable";
+
+  return <section id="guided-review-checks" data-testid="guided-review-steps" className="w-full min-w-0 space-y-4">
+    <header className="rounded-xl border border-[#4e2069]/20 bg-[#f7f1f8] p-4 sm:p-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div><p className="text-[10px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{es ? "En revisión" : "Under review"}</p>
+          <h2 className="mt-1 text-xl font-semibold text-[#24152e]">{es ? "Una ruta clara hasta la oferta final" : "A clear path to the final offer"}</h2>
+        </div>
+        <p data-testid="guided-review-progress" className="font-mono text-sm font-semibold tabular-nums text-[#4e2069]">{done} {es ? "de" : "of"} 7</p>
+      </div>
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/80"><div className="h-full rounded-full bg-[#ff6c00] transition-[width] duration-300" style={{ width: `${(done / 7) * 100}%` }} /></div>
+    </header>
+    <ol className="w-full min-w-0 space-y-2">
+      {definitions.map((definition, index) => {
+        const step = steps.find(item => item.id === definition.id) || { id: definition.id, complete: false };
+        const open = openId === definition.id;
+        const evidence = step.evidence;
+        const actor = evidence?.actorName || evidence?.actorId;
+        const at = evidence?.checkedAt || evidence?.reviewedAt || evidence?.at;
+        const status = step.complete
+          ? `${es ? "Listo" : "Done"}${actor ? ` · ${actor}` : ""}${at ? ` · ${dateLabel(at)}` : ""}`
+          : es ? "Pendiente" : "Pending";
+        return <li key={definition.id} className={`min-w-0 overflow-hidden rounded-xl border bg-[#fffdfa] ${open ? "border-[#4e2069]/35 shadow-sm" : "border-[#d9d0df]"}`}>
+          <button type="button" aria-expanded={open} data-testid={`guided-step-${definition.id}`} onClick={() => {
+            setVisited(current => new Set([...current, definition.id]));
+            setOpenId(open ? null : definition.id);
+          }}
+            className="flex w-full min-w-0 items-start gap-3 p-4 text-left sm:items-center sm:gap-4">
+            <span className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold ${step.complete ? "bg-[#e8f2eb] text-[#286044]" : "bg-[#f3eef3] text-[#4e2069]"}`}>
+              {String(index + 1).padStart(2, "0")}
+              {step.complete && <span aria-hidden="true" className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#286044] text-white"><Check className="h-2.5 w-2.5" /></span>}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <span className="font-semibold text-[#24152e]">{es ? definition.es : definition.en}</span>
+                <span className={`text-xs font-medium ${step.complete ? "text-[#286044]" : "text-[#765c34]"}`}>{status}</span>
+              </span>
+              <span className="mt-1 block text-xs text-[#6d6075]">{step.summary || (es ? definition.esSummary : definition.enSummary)}</span>
+            </span>
+            <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-[#6d6075] transition-transform ${open ? "rotate-180" : ""}`} />
+          </button>
+          {visited.has(definition.id) && <div hidden={!open} className="min-w-0 border-t border-[#eee7ef] px-4 pb-4 pt-4 sm:pl-16">{children(definition.id)}</div>}
+          {!open && step.complete && !actor && <span className="sr-only">{es ? "Completado" : "Completed"}</span>}
+        </li>;
+      })}
+    </ol>
+    <p className="flex items-center gap-2 text-xs text-[#6d6075]"><CircleCheck className="h-3.5 w-3.5 text-[#286044]" />{es ? "El estado se basa en evidencia del servidor; abrir un paso no lo completa." : "Status comes from server evidence; opening a step does not complete it."}</p>
+  </section>;
+}

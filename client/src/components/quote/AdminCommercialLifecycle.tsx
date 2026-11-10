@@ -22,6 +22,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { InventoryEditor } from "@/components/quote/InventoryEditor";
 import { ReviewInventoryConversation } from "@/components/quote/ReviewInventoryConversation";
 import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
+import { ReviewPendingChecklist } from "@/components/quote/ReviewPendingChecklist";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
@@ -34,7 +35,6 @@ import type { CoverageResult } from "@/components/coverage/coverage-api";
 import { ExistingStorageAssessment } from "@/components/quote/ExistingStorageAssessment";
 import { OptionalMoveOutStorageSize } from "@/components/quote/OptionalMoveOutStorageSize";
 import { ReviewContactPropagation } from "@/components/quote/ReviewContactPropagation";
-import { ReviewPendingChecklist } from "@/components/quote/ReviewPendingChecklist";
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { useReportedStorageSizes } from "@/hooks/useReportedStorageSizes";
 import { AddressAutocomplete, type UStorageBranch } from "@/components/ui/address-autocomplete";
@@ -42,6 +42,7 @@ import { COMMERCIAL_GROUP_LABELS, COMMERCIAL_LABELS, commercialGroup, hasCommerc
 import { LOSS_REASON_LABELS } from "@shared/quoteFinance";
 import { quoteDeadlineOverdue } from "@shared/quoteWorkspace";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, type QuoteStage } from "@shared/workflowStages";
+import { GuidedReviewSteps, type GuidedStep, type GuidedStepId } from "@/components/quote/GuidedReviewSteps";
 
 type Props = {
   quoteId: string;
@@ -177,6 +178,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const queryClient = useQueryClient();
   const stage = quoteStageForRecord(quote || {});
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [workspaceEditorMode, setWorkspaceEditorMode] = useState<"all" | "route" | "services">("all");
   const [moveOutDisclosureOpen, setMoveOutDisclosureOpen] = useState(false);
   const [coverageRecoveryOpen,setCoverageRecoveryOpen]=useState(false);
   const [coverageFailure,setCoverageFailure]=useState<CoverageResult|null>(null);
@@ -307,14 +309,34 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/paid-handoff`] }),
   });
-  const reviewDetails = useQuery<{ details?: { originAccess?: string; destinationAccess?: string; agreedHours?: string; specialRequirements?: string }; contactOutcome?: string }>({
+  const reviewDetails = useQuery<{
+    details?: { originAccess?: string; destinationAccess?: string; agreedHours?: string; specialRequirements?: string };
+    contactOutcome?: string; checklist?: Record<string, boolean>; checkEvidence?: Record<string, any>;
+    calculated?: boolean; calculationState?: string; guidedPriceEvidence?: { actorId?: string | null; actorName?: string | null; at?: string | null };
+    lastCalculation?: { actorId?: string | null; at?: string | null };
+    calculationHistory?: Array<{ actorId?: string | null; createdAt?: string | null }>;
+  }>({
     queryKey: [`/api/admin/quotes/${quoteId}/final-review`],
     queryFn: async () => {
       const response = await fetch(`/api/admin/quotes/${quoteId}/final-review`, { credentials: "include" });
       if (!response.ok) throw new Error("Review details unavailable");
       return response.json();
     },
-    enabled: !!quoteId && activeTab === "details" && (quote?.workflowMode === "dispatch" || stage === QUOTE_STAGE.SUBMITTED_NEW),
+    enabled: !!quoteId && (activeTab === "details" || stage === QUOTE_STAGE.UNDER_REVIEW) &&
+      (quote?.workflowMode === "dispatch" || stage === QUOTE_STAGE.SUBMITTED_NEW || stage === QUOTE_STAGE.UNDER_REVIEW),
+  });
+  const guidedSourcing = useQuery<{ required?: boolean; route?: string | null; issue?: string | null; current?: {
+    id: string; status: string; method?: string; issue?: string | null;
+    respondedBy?: string | { id?: string | null; name?: string | null } | null; respondedAt?: string | null;
+    confirmation?: { confirmedAt?: string; actorId?: string } | null;
+  } | null }>({
+    queryKey: [`/api/admin/quotes/${quoteId}/sourcing`],
+    queryFn: async () => {
+      const response = await fetch(`/api/admin/quotes/${quoteId}/sourcing`, { credentials: "include" });
+      if (!response.ok) throw new Error("Sourcing status unavailable");
+      return response.json();
+    },
+    enabled: !!quoteId && stage === QUOTE_STAGE.UNDER_REVIEW,
   });
   useEffect(() => {
     if (!quote) return;
@@ -574,6 +596,14 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     }
     previousWorkspacePermission.current = workspace.data?.editable;
   }, [workspace.data?.editable]);
+  const storageIsNone = [quote?.storageMoveType, quote?.storageOption].some(value =>
+    typeof value === "string" && ["none", "no_storage", "without_storage", "no storage"].includes(value.trim().toLowerCase()));
+  const storagePresent = !storageIsNone && [quote?.storageMoveType, quote?.storageOption, quote?.storageBranchId]
+    .some(value => typeof value === "string" && !!value.trim() && !["none", "no_storage", "without_storage", "no storage"].includes(value.trim().toLowerCase()));
+  const showWorkspaceRoute = workspaceEditorMode !== "services";
+  const showWorkspaceServices = workspaceEditorMode !== "route";
+  const showWorkspaceFullIntake = workspaceEditorMode === "all";
+  const showWorkspaceStorage = showWorkspaceFullIntake || (workspaceEditorMode === "route" && storagePresent);
   const commercialStage = !commercial.isError && commercial.data?.stage || "needs_review";
   // Keep the last successfully verified stage during a background refresh.
   // Gating mount on isFetching makes Nueva's shared observer refetch/unmount in a loop.
@@ -639,14 +669,36 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const recalculateAndSave = async () => {
     recalculateMutation.mutate();
   };
+  const guidedEvidence = reviewDetails.data?.checkEvidence || {};
+  const currentSourcing = guidedSourcing.data?.current;
+  const guidedReviewSteps: GuidedStep[] = [
+    { id: "contact", complete: !!reviewDetails.data?.checklist?.contact, evidence: guidedEvidence.contact },
+    { id: "route", complete: !!reviewDetails.data?.checklist?.route, evidence: guidedEvidence.route },
+    { id: "inventory", complete: !!reviewDetails.data?.checklist?.inventory && !!reviewDetails.data?.checklist?.scope,
+      evidence: guidedEvidence.inventory || guidedEvidence.scope },
+    { id: "estimate", complete: !!reviewDetails.data?.calculated && reviewDetails.data?.calculationState === "fresh",
+      evidence: { actorId: reviewDetails.data?.calculationHistory?.[0]?.actorId || reviewDetails.data?.lastCalculation?.actorId,
+        at: reviewDetails.data?.calculationHistory?.[0]?.createdAt || reviewDetails.data?.lastCalculation?.at } },
+    { id: "allocation", complete: currentSourcing?.status === "accepted" && !guidedSourcing.data?.issue && !currentSourcing.issue,
+      evidence: {
+        actorId: currentSourcing?.confirmation?.actorId ||
+          (typeof currentSourcing?.respondedBy === "string" ? currentSourcing.respondedBy : currentSourcing?.respondedBy?.id),
+        actorName: typeof currentSourcing?.respondedBy === "object" ? currentSourcing.respondedBy?.name : undefined,
+        at: currentSourcing?.confirmation?.confirmedAt || currentSourcing?.respondedAt,
+      } },
+    { id: "price", complete: !!reviewDetails.data?.guidedPriceEvidence,
+      evidence: reviewDetails.data?.guidedPriceEvidence },
+    { id: "delivery", complete: stage === QUOTE_STAGE.SENT || !!(quote?.offers || quote?.offerHistory || []).some((offer: any) =>
+      !offer.supersededAt && ["accepted", "accepted_by_provider", "sent"].includes(String(offer.deliveryState || "").toLowerCase())),
+      evidence: { at: (quote?.offers || quote?.offerHistory || []).find((offer: any) => !offer.supersededAt)?.sentAt } },
+  ];
 
   return (
     <>
       <CoverageRecoveryDialog open={coverageRecoveryOpen} onOpenChange={setCoverageRecoveryOpen} code={coverageFailure?.code} evidence={coverageFailure}
-        onChangeAddress={()=>{setCoverageRecoveryOpen(false);setWorkspaceOpen(true);requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-testid="review-from-address"]')?.focus());}} />
+        onChangeAddress={()=>{setCoverageRecoveryOpen(false);setWorkspaceEditorMode("all");setWorkspaceOpen(true);requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-testid="review-from-address"]')?.focus());}} />
         <section id="quote-workspace-stage" role="tabpanel" aria-label={t(lang, "Espacio de etapa", "Stage workspace")} hidden={activeTab !== "stage"} className="min-w-0 space-y-4 [&_div]:min-w-0 [&_button]:min-w-0 [&_button]:max-w-full [&_button]:whitespace-normal [&_input]:min-w-0 [&_textarea]:min-w-0">
-        {stage === QUOTE_STAGE.UNDER_REVIEW && <ReviewPendingChecklist quoteId={quoteId} lang={lang} />}
-        <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
+        {(commercialStage !== "under_review" || quote?.workflowMode !== "dispatch") && <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
           <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -699,7 +751,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                 </div>
               </section>
               <div className="mt-4 flex flex-wrap gap-2">
-                <Button onClick={() => setWorkspaceOpen(true)} disabled={!editable}><Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar solicitud y alcance", "Edit request and scope")}</Button>
+                <Button onClick={() => { setWorkspaceEditorMode("all"); setWorkspaceOpen(true); }} disabled={!editable}><Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar solicitud y alcance", "Edit request and scope")}</Button>
                 <Button variant="outline" onClick={openInventory} disabled={!editable && !canReopenInventory}><Package className="mr-2 h-4 w-4" />{t(lang, "Revisar inventario", "Review inventory")}</Button>
                 <Button variant="outline" onClick={recalculateAndSave} disabled={!editable || recalculateMutation.isPending || reviewMutation.isPending || workspaceConflict}>
                   <RefreshCw className={`mr-2 h-4 w-4 ${recalculateMutation.isPending ? "animate-spin" : ""}`} />
@@ -750,24 +802,92 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               {commercialStage === "confirmed" && <Button variant="outline" onClick={() => onNavigate?.("finance")}>{t(lang, "Abrir evidencia financiera", "Open finance evidence")}</Button>}
             </div>
           </CardContent>
-        </Card>
+        </Card>}
         {workspaceConflict && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Otra revisión cambió los datos. Tus cambios siguen aquí, pero no pueden sobrescribirla.", "Another revision changed the data. Your edits are retained but cannot overwrite it.")}<Button variant="outline" size="sm" className="ml-2" onClick={resetWorkspaceDraft}>{t(lang, "Descartar y cargar datos actuales", "Discard and load current data")}</Button></div>}
-        <CommercialGuardControls key={`guard:${quoteId}`} quoteId={quoteId} lang={lang} />
-        {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <>
-          <section className="space-y-3" aria-label={t(lang, "Método de asignación", "Allocation method")}>
-            <div className="border-l-4 border-[#ff6c00] pl-4"><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{t(lang, "06 · Método de asignación", "06 · Allocation method")}</p><h2 className="mt-1 text-lg font-semibold text-[#24152e]">{t(lang, "Elige y verifica una ruta", "Choose and verify a route")}</h2></div>
-            <QuoteSourcingPanel key={`stage:${quoteId}:${editable}`} quoteId={quoteId} lang={lang} editable={editable && !workspaceConflict} />
-          </section>
-          <section className="space-y-3" aria-label={t(lang, "Lista pendiente y propuesta final", "Pending checklist and final proposal")}>
-            <div className="border-l-4 border-[#4e2069] pl-4"><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{t(lang, "Revisión final", "Final review")}</p><h2 className="mt-1 text-lg font-semibold text-[#24152e]">{t(lang, "Pendientes antes de preparar", "Outstanding before preparation")}</h2><p className="mt-1 text-xs text-[#6d6075]">{t(lang, "Solo las comprobaciones guardadas por sección cuentan como revisadas; abrir una sección no marca la lista.", "Only checks explicitly saved per section count as reviewed; opening a section does not check it.")}</p><p className="mt-1 text-xs font-semibold text-[#1e6b50]">{t(lang, "No hace falta recibir el pago para salir de En revisión.", "Payment is not required to leave Under review.")}</p></div>
-            <FinalQuoteReview key={`${quoteId}:${workspace.data?.editable}`} quoteId={quoteId} lang={lang} canPrepare={offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending && !contactEditsPending} linkedService={!!service.data?.id} />
-          </section>
-        </>}
+        {(commercialStage !== "under_review" || quote?.workflowMode !== "dispatch") && <CommercialGuardControls key={`guard:${quoteId}`} quoteId={quoteId} lang={lang} />}
+        {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <GuidedReviewSteps lang={lang} steps={guidedReviewSteps} resetKey={quoteId}>
+          {(stepId: GuidedStepId) => {
+            const canReview = offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending && !contactEditsPending;
+            if (stepId === "contact") return <div className="space-y-4">
+              <ReviewContactPropagation key={quoteId} quoteId={quoteId}
+                contact={{ contactName: quote?.contactName || quote?.user?.fullName, contactEmail: quote?.contactEmail || quote?.user?.email, contactPhone: quote?.contactPhone || quote?.user?.phone }}
+                lang={lang} editable={editable && !workspaceConflict} onPendingChange={setContactEditsPending} compact />
+              <FinalQuoteReview key={`${quoteId}:contact`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="contact" />
+            </div>;
+            if (stepId === "route") return <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3"><p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Origen", "Origin")}</p><p className="mt-1 break-words font-medium">{quote?.fromAddress || "—"}</p><p className="mt-1 text-xs">{quote?.fromBranchId ? t(lang, "Sucursal U-Storage seleccionada", "U-Storage branch selected") : t(lang, "Sin sucursal vinculada", "No branch linked")}</p></div>
+                <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3"><p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Destino", "Destination")}</p><p className="mt-1 break-words font-medium">{quote?.toAddress || "—"}</p><p className="mt-1 text-xs">{quote?.toBranchId ? t(lang, "Sucursal U-Storage seleccionada", "U-Storage branch selected") : t(lang, "Sin sucursal vinculada", "No branch linked")}</p></div>
+              </div>
+              {storagePresent && <div className="rounded-lg border border-[#d9d0df] bg-[#f7f1f8] p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Bodega", "Storage")}</p>
+                <p className="mt-1 font-medium">{quote?.storageBranchName || quote?.storageOption || t(lang, "Sucursal no especificada", "Branch not specified")}</p>
+                <p className="text-xs">{quote?.storageBranchAddress || "—"} · {quote?.storageSizeLabel || (quote?.storageSizeM2 != null ? `${quote.storageSizeM2} m²` : t(lang, "Tamaño pendiente", "Size not specified"))}</p>
+              </div>}
+              <Button variant="outline" disabled={!editable || workspaceConflict} onClick={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("route"); setWorkspaceOpen(true); }}>
+                <Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar ruta, accesos y sucursales", "Edit route, access, and branches")}
+              </Button>
+              <FinalQuoteReview key={`${quoteId}:route`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="route"
+                routeContext={{ fromAddress: quote?.fromAddress, toAddress: quote?.toAddress, serviceMode: quote?.serviceMode,
+                  storageMoveType: quote?.storageMoveType, storageBranchId: quote?.storageBranchId,
+                  storageBranchBrand: quote?.storageBranchBrand, storageBranchName: quote?.storageBranchName,
+                  storageBranchAddress: quote?.storageBranchAddress, storageBranchGooglePlaceId: quote?.storageBranchGooglePlaceId,
+                  storageBranchSnapshot: quote?.storageBranchSnapshot }} />
+            </div>;
+            if (stepId === "inventory") return <div className="space-y-4">
+              <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3">
+                <p className="font-semibold">{t(lang, "Lista guardada", "Saved list")}</p>
+                <p className="mt-1 text-xs text-[#6d6075]">{quote?.inventoryItems?.length || 0} {t(lang, "registros", "records")} · {quote?.inventoryItems?.reduce((sum, item) => sum + (item.quantity || 0), 0) || 0} {t(lang, "unidades", "units")}</p>
+                <ul className="mt-2 divide-y divide-[#e8e1e9]">{(quote?.inventoryItems || []).slice(0, 12).map((item, index) => <li key={item.id || `${item.itemName}-${index}`} className="flex justify-between gap-3 py-1.5 text-sm"><span className="min-w-0 break-words">{item.itemName}</span><span className="shrink-0 text-[#6d6075]">×{item.quantity}</span></li>)}</ul>
+                {(quote?.inventoryItems?.length || 0) > 12 && <p className="mt-2 text-xs">{t(lang, `y ${quote!.inventoryItems!.length - 12} más`, `and ${quote!.inventoryItems!.length - 12} more`)}</p>}
+              </div>
+              <div className="rounded-lg border border-[#d9d0df] bg-white p-3">
+                <p className="text-sm font-semibold">{t(lang, "Adicionales del catálogo activo", "Active-catalog add-ons")}</p>
+                {selectedAddOnIds.length ? <ul className="mt-2 divide-y divide-[#eee8ef]">{selectedAddOnIds.map(id => {
+                  const item = reviewCatalogItems.find(row => row.id === id) || ancillarySummarySelections(quote || {}).find(row => row.id === id);
+                  const quantities = selectedAddOnQuantities[id] || {};
+                  return <li key={id} className="py-2 text-sm"><div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{lang === "es" ? item?.nameEs || item?.name : item?.name || id}</span><span className="text-xs text-[#6d6075]">{Object.values(quantities).length ? `${Object.values(quantities).reduce((sum, count) => sum + count, 0)} ${t(lang, "unidades", "units")}` : t(lang, "seleccionado", "selected")}</span></div>
+                    {!!Object.keys(quantities).length && <p className="mt-1 text-xs text-[#6d6075]">{Object.entries(quantities).map(([itemId, count]) => `${reviewCatalogItems.find(row => row.id === id)?.items?.find((row: any) => row.id === itemId)?.name || itemId} ×${count}`).join(" · ")}</p>}
+                  </li>;
+                })}</ul> : <p className="mt-1 text-sm text-[#6d6075]">{t(lang, "Sin adicionales seleccionados.", "No add-ons selected.")}</p>}
+                {addOnCatalog.isError && <p role="alert" className="mt-2 text-xs text-[#8e352c]">{t(lang, "No se pudo cargar el catálogo.", "Catalog could not be loaded.")} {String((addOnCatalog.error as Error).message)}</p>}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={openInventory} disabled={!editable && !canReopenInventory}><Package className="mr-2 h-4 w-4" />{t(lang, "Abrir Clara y lista", "Open Clara & item list")}</Button>
+                <Button variant="outline" onClick={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("services"); setWorkspaceOpen(true); }} disabled={!editable || workspaceConflict}><Pencil className="mr-2 h-4 w-4" />{t(lang, "Revisar servicios y adicionales", "Review services and add-ons")}</Button>
+              </div>
+              <FinalQuoteReview key={`${quoteId}:inventory`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="inventory" />
+            </div>;
+            if (stepId === "estimate") return <FinalQuoteReview key={`${quoteId}:estimate`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="estimate" />;
+            if (stepId === "allocation") return quote?.workflowMode === "dispatch"
+              ? <QuoteSourcingPanel key={`guided:${quoteId}:${editable}`} quoteId={quoteId} lang={lang} editable={editable && !workspaceConflict} />
+              : <p className="text-sm text-[#6d6075]">{t(lang, "Esta cotización no requiere asignación de mudancero en esta etapa.", "This quote does not require mover allocation at this stage.")}</p>;
+            if (stepId === "price") return <FinalQuoteReview key={`${quoteId}:price`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="price" onOpenFinance={() => onNavigate?.("finance")} />;
+            return <FinalQuoteReview key={`${quoteId}:delivery`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="delivery" />;
+          }}
+        </GuidedReviewSteps>}
         {commercialStage === "sent" && <SentQuoteFollowup key={quoteId} quoteId={quoteId} lang={lang} onOpenFinance={() => onNavigate?.("finance")} />}
         {["confirmed", "completed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
       </section>
 
-      {activeTab === "details" && <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm" data-testid="card-canonical-lifecycle">
+      {activeTab === "details" && <>
+      {commercialStage === "under_review" && <>
+        <ReviewPendingChecklist quoteId={quoteId} lang={lang} onNavigate={() => onNavigate?.("stage")} />
+        <Card className="border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#ff6c00]">{t(lang, "Siguiente acción", "Next action")}</p>
+              <h2 className="mt-1 font-semibold text-[#24152e]">{workspaceStageMessage.title}</h2>
+              <p className="mt-1 text-sm text-[#6d6075]">{workspaceStageMessage.summary}</p>
+            </div>
+            <Button variant="outline" onClick={() => onNavigate?.("stage")} disabled={!onNavigate}>
+              <ArrowRight className="mr-2 h-4 w-4" />{workspaceStageMessage.action}
+            </Button>
+          </CardContent>
+        </Card>
+      </>}
+      {commercialStage === "under_review" && <CommercialGuardControls key={`guard-details:${quoteId}`} quoteId={quoteId} lang={lang} />}
+      <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm" data-testid="card-canonical-lifecycle">
         <CardContent className="space-y-4 p-4 sm:p-5">
           {(quote?.workflowMode === "dispatch" || commercialStage === "submitted_new") && <section className="rounded-xl border bg-white p-4 text-sm" aria-label={t(lang, "Accesos y horario acordados", "Agreed access and timing")}>
             <h3 className="mb-2 font-semibold">{t(lang, "Accesos y horario acordados", "Agreed access and timing")}</h3>
@@ -790,7 +910,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                  {quote?.contactName || quote?.user?.fullName || t(lang, "Cliente sin nombre", "Unnamed customer")} · {quote?.contactEmail || quote?.user?.email || "—"} · {quote?.contactPhone || quote?.user?.phone || t(lang, "Sin teléfono", "No phone")}
                </p>
              </div>
-             <Button variant={editable ? "default" : "outline"} size="sm" onClick={() => { resetWorkspaceDraft(); setWorkspaceOpen(true); }} aria-label={t(lang, "Abrir datos de intake", "Open intake details")}>
+             <Button variant={editable ? "default" : "outline"} size="sm" onClick={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("all"); setWorkspaceOpen(true); }} aria-label={t(lang, "Abrir datos de intake", "Open intake details")}>
                <Pencil className="mr-2 h-4 w-4" />{editable ? t(lang, "Editar intake", "Edit intake") : t(lang, "Ver intake bloqueado", "View locked intake")}
              </Button>
            </div>
@@ -862,9 +982,15 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
           </div>}
           {service.isLoading && <p className="text-xs text-[#6d6075]"><Clock3 className="mr-1 inline h-3.5 w-3.5" />{t(lang, "Verificando servicio vinculado…", "Checking linked service…")}</p>}
         </CardContent>
-      </Card>}
+      </Card></>}
       {activeTab === "finance" && <section id="quote-workspace-finance" role="tabpanel" aria-label={t(lang, "Ofertas y pagos", "Offers and payments")} className="space-y-4">
-        {offerAllowed && quote?.workflowMode === "dispatch" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4 text-sm text-[#514657]">{t(lang, "La preparación de la oferta y el registro de la conversación se mantienen en la etapa En revisión.", "Offer preparation and call notes stay in the Under review stage.")}<Button variant="link" className="ml-1 h-auto p-1" onClick={() => onNavigate?.("stage")}>{t(lang, "Abrir revisión", "Open review")}</Button></div>}
+        {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <div className="space-y-3 rounded-xl border border-[#d9d0df] bg-white p-4">
+          <div><p className="font-semibold text-[#24152e]">{t(lang, "Configuración y controles avanzados de oferta", "Advanced offer preparation & controls")}</p>
+            <p className="mt-1 text-sm text-[#514657]">{t(lang, "Guarda aquí términos, exclusiones, política y método de pago aprobados. La oferta guiada toma los valores confirmados de esta revisión; no se inventa texto estándar.", "Save approved terms, exclusions, policy, and payment setup here. Guided preparation uses approved values from this review; no standard text is invented.")}</p></div>
+          <FinalQuoteReview key={`finance-preparation:${quoteId}`} quoteId={quoteId} lang={lang}
+            canPrepare={offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending && !contactEditsPending}
+            linkedService={!!service.data?.id} />
+        </div>}
         <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />
         {!offerAllowed && quote?.workflowMode === "dispatch" && <details className="rounded-xl border p-4">
           <summary className="cursor-pointer font-semibold">{t(lang, "Ofertas anteriores, documentos y envío", "Offer history, documents and sending")}</summary>
@@ -873,11 +999,19 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       </section>}
        <Dialog open={workspaceOpen} onOpenChange={open => { if (!open) resetWorkspaceDraft(); setWorkspaceOpen(open); }}>
          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
-           <DialogHeader><DialogTitle>{t(lang, "Editar intake de la cotización", "Edit quote intake")}</DialogTitle><DialogDescription>{t(lang, "Guarda explícitamente los cambios. Los cambios de ruta, inventario o servicios pueden afectar el precio y requieren una nueva revisión comercial.", "Save changes explicitly. Route, inventory, or service changes may affect pricing and require a new commercial revision.")}</DialogDescription></DialogHeader>
+           <DialogHeader><DialogTitle>{workspaceEditorMode === "route"
+             ? t(lang, "Editar ruta y bodega", "Edit route and storage")
+             : workspaceEditorMode === "services" ? t(lang, "Revisar servicios y adicionales", "Review services and add-ons")
+               : t(lang, "Editar intake de la cotización", "Edit quote intake")}</DialogTitle>
+             <DialogDescription>{workspaceEditorMode === "route"
+               ? t(lang, "Actualiza solo las direcciones e información de bodega aplicable. La fecha acordada se guarda en Precio y fecha.", "Update only addresses and applicable storage details. The agreed service time is saved in Price & date.")
+               : workspaceEditorMode === "services"
+                 ? t(lang, "Actualiza los servicios adicionales del catálogo; el alcance base permanece separado.", "Update catalog add-on services; the base scope remains separate.")
+                 : t(lang, "Guarda explícitamente los cambios. Los cambios de ruta, inventario o servicios pueden afectar el precio y requieren una nueva revisión comercial.", "Save changes explicitly. Route, inventory, or service changes may affect pricing and require a new commercial revision.")}</DialogDescription></DialogHeader>
            {!editable && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><LockKeyhole className="mr-1 inline h-3.5 w-3.5" />{workspace.data?.availability === "setup_required"
              ? t(lang, "La configuración comercial está incompleta. Se conservan los datos guardados; los compromisos existentes no se pudieron verificar y la edición permanece deshabilitada.", "Commercial setup is incomplete. Saved details are preserved; existing commitments could not be verified and editing remains disabled.")
              : workspace.data?.lockReason || t(lang, "Los datos están bloqueados por la etapa actual.", "Fields are locked at the current lifecycle stage.")}</div>}
-           <fieldset disabled={!editable} className="grid gap-3 sm:grid-cols-2">
+            {showWorkspaceRoute && <fieldset disabled={!editable} className="grid gap-3 sm:grid-cols-2">
              <div><Label>{t(lang, "Origen", "Origin")}</Label><AddressAutocomplete value={intake.fromAddress} allowBranchSelection
                selectedBranch={officialBranches.data?.branches?.find(branch => branch.id === intake.fromBranchId) || null}
                onChange={(value, placeId) => setIntake(v => ({ ...v, fromAddress: value, fromPlaceId: placeId || (value === v.fromAddress ? v.fromPlaceId : ""), fromBranchId: value === v.fromAddress ? v.fromBranchId : "", ...(value !== v.fromAddress ? emptyBranchDetails : {}) }))}
@@ -892,8 +1026,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                onBranchSelect={branch => setIntake(v => ({ ...v, ...(branch.id !== v.toBranchId ? emptyBranchDetails : {}), toAddress: branch.address, toPlaceId: branch.googlePlaceId, toBranchId: branch.id }))}
                placeholder={t(lang, "Buscar dirección o sucursal oficial", "Search address or official branch")} data-testid="review-destination" />
                {intake.toPlaceId && <p className="mt-1 break-all text-[10px] text-muted-foreground">{t(lang, "Identidad oficial", "Official identity")}: {intake.toPlaceId}</p>}</div>
-             <div><Label>{t(lang, "Fecha de mudanza", "Move date")}</Label><Input type="date" value={intake.moveDate} onChange={e => setIntake(v => ({ ...v, moveDate: e.target.value }))} /></div>
-             <div><Label>{t(lang, "Tamaño de vivienda", "Home size")}</Label><Input value={intake.homeSize} onChange={e => setIntake(v => ({ ...v, homeSize: e.target.value }))} /></div>
+              {showWorkspaceFullIntake && <>
+              <div><Label>{t(lang, "Fecha de mudanza", "Move date")}</Label><Input type="date" value={intake.moveDate} onChange={e => setIntake(v => ({ ...v, moveDate: e.target.value }))} /></div>
+              <div><Label>{t(lang, "Tamaño de vivienda", "Home size")}</Label><Input value={intake.homeSize} onChange={e => setIntake(v => ({ ...v, homeSize: e.target.value }))} /></div>
              <div className="sm:col-span-2 rounded-lg border border-[#d9d0df] bg-[#fbf9f6] p-3">
                <p className="mb-2 text-xs font-bold text-[#514657]">{t(lang, "Ventana, fechas preferidas y no disponibles", "Availability window, preferred and blocked dates")}</p>
                <MoveDatePreferences originAddress={intake.fromAddress} originPlaceId={intake.fromPlaceId} originBranchId={intake.fromBranchId || undefined}
@@ -903,6 +1038,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                  onPreferredDatesChange={value => setIntake(v => ({ ...v, preferredMoveDates: value.join(", ") }))} onBlockedDatesChange={value => setIntake(v => ({ ...v, blockedMoveDates: value.join(", ") }))}
                  isSpanish={lang === "es"} primaryColor="#4e2069" />
              </div>
+              </>}
+              {showWorkspaceStorage && <>
              <div><Label>{t(lang, "Almacenaje", "Storage")}</Label><Input value={intake.storageOption} onChange={e => setIntake(v => ({ ...v, storageOption: e.target.value }))} /></div>
               <div className="sm:col-span-2 grid gap-3 rounded-lg border border-[#d9d0df] bg-white p-3 sm:grid-cols-2">
                 <p className="sm:col-span-2 text-xs font-bold text-[#514657]">{t(lang, "Bodega solicitada · no es una reserva", "Requested storage · not a reservation")}</p>
@@ -936,9 +1073,10 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                  onRetry={branchSizes.retry} /></div>}
                <p className="sm:col-span-2 text-[11px] text-[#6d6075]">{t(lang, "Al cambiar domicilio se descarta la identidad anterior. Selecciona una identidad oficial desde el flujo de ubicación antes de guardar cambios de ruta.", "Changing an address clears its previous identity. Select a canonical location identity in the location workflow before saving route changes.")}</p>
              </div>
-             <div className="sm:col-span-2"><Label>{t(lang, "Notas del cliente", "Customer notes")}</Label><Textarea value={intake.clientNotes} onChange={e => setIntake(v => ({ ...v, clientNotes: e.target.value }))} /></div>
-           </fieldset>
-           <div className="space-y-3">
+              </>}
+              {showWorkspaceFullIntake && <div className="sm:col-span-2"><Label>{t(lang, "Notas del cliente", "Customer notes")}</Label><Textarea value={intake.clientNotes} onChange={e => setIntake(v => ({ ...v, clientNotes: e.target.value }))} /></div>}
+            </fieldset>}
+            {showWorkspaceServices && <div className="space-y-3">
              {!!quote?.quoteServices?.length && <section data-testid="review-legacy-scope" className="rounded-lg border bg-muted/30 p-3">
                <h3 className="text-xs font-bold">{t(lang, "Alcance guardado anteriormente · Solo lectura", "Previously saved scope · Read only")}</h3>
                <p className="mt-1 text-xs text-muted-foreground">{t(lang, "Servicios del catálogo anterior conservados en esta cotización, incluidos los inactivos. No son servicios adicionales nuevos ni se les asigna un precio nuevo aquí.", "Services from the previous catalog retained on this quote, including inactive entries. These are not new add-ons and are not newly priced here.")}</p>
@@ -1023,7 +1161,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                   {!!invalidCatalogQuantitySelections.length && <p role="alert" className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950">{t(lang, "Retira cada cantidad de artículo no disponible antes de guardar.", "Remove each unavailable item quantity before saving.")}</p>}
                 </>}
               </section>
-           </div>
+            </div>}
            {changedFields.length > 0 && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><p className="font-bold">{t(lang, "Cambios pendientes", "Pending changes")} ({changedFields.length})</p><p className="mt-1">{changedFields.join(", ")}. {t(lang, "La estimación debe recalcularse y una oferta enviada no se modifica.", "The estimate should be recalculated; a sent offer will not be modified.")}</p></div>}
             {unconfirmedUnavailableIds.length > 0 && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">{t(lang, "Reconfirma cada servicio inactivo retenido o retíralo. Si falta su configuración, retira la selección o solicita restaurarla.", "Reconfirm each retained inactive service or remove it. If its configuration is missing, remove the selection or ask for it to be restored.")}</p>}
            <div><Label>{t(lang, "Motivo o contexto (opcional)", "Reason or context (optional)")}</Label><Textarea value={workspaceReason} onChange={e => setWorkspaceReason(e.target.value)} placeholder={t(lang, "Corrección confirmada con el cliente…", "Correction confirmed with customer…")} /></div>

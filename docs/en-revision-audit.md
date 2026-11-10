@@ -1,5 +1,32 @@
 # En revisión — audit and acceptance
 
+## Guided stage workspace
+
+The dispatch En revisión workspace uses seven ordered, collapsible steps:
+Cliente, Ruta y bodega, Inventario y adicionales, Estimación, Asignación,
+Precio y fecha, Vista previa y envío. Opening a panel is a read operation.
+Contact, route and inventory/scope retain explicit saved confirmations.
+Successful current-scope recalculation records its pricing confirmation in the
+same transaction. Allocation uses the accepted current sourcing selection.
+Saving price/date validates the local appointment and records timing evidence;
+its evidence is bound to the exact preparation draft, scope fingerprints and
+sourcing version. A changed scope, calculation or price draft makes it pending.
+Preparing and sending still recheck the existing authoritative contracts.
+
+The guided customer amount is service plus configured add-ons exactly once.
+It is tax-inclusive, with zero separate tax/fee components; no tax rate or CFDI
+breakdown is inferred. Only service amounts outside the valid service range
+need an explanation. Existing advanced finance fields remain available outside
+the guided stage. Normal guided preparation defaults validity to 48 hours from
+preparation, capped at 24 hours before the agreed service. Urgent exceptions
+still require the existing finance authority and disclosed evidence.
+
+There is no global approved legal/payment-text configuration in this codebase.
+Guided defaults therefore reuse only the quote's explicitly approved saved
+terms, exclusions, policy and authorized payment instructions. Missing approval
+is a visible configuration requirement in Finanzas, not invented legal text or
+payment authority. Preparing a quote is not permission to send a real message.
+
 ## Evidence boundary
 
 This audit concerns the existing administrative quote workspace, not a replacement

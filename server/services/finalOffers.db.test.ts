@@ -14,7 +14,7 @@ import { approveOperation, publicLink, hashPayload } from "./toku/links";
 import { deliverOperation } from "./toku/worker";
 import { TokuError } from "./toku/adapter";
 import { fingerprint } from "./durableDelivery";
-import { saveFinalReview, prepareFinalOffer, finalReviewContext, sendFinalOffer, assertFinalOfferCurrent, finalOfferRows } from "./finalOffers";
+import { saveFinalReview, prepareFinalOffer, finalReviewContext, sendFinalOffer, assertFinalOfferCurrent, finalOfferRows, guidedStandardDefaults, currentGuidedPriceEvidence } from "./finalOffers";
 import { defaultEditorial, saveEditorial } from "./communicationEditorial";
 import { recalculateReviewedQuoteEstimate, reopenQuoteForInventoryRevision, recordCustomerDecision, markQuoteOfferDelivered, recordOfferRevision } from "./serviceOperations";
 import { commercialEvidence } from "./quoteLifecycle";
@@ -81,6 +81,73 @@ function input(q: any, extra: any = {}) {
 }
 const acceptedTransport = async () => ({ id: "synthetic-provider-accepted-message", state: "accepted" }) as any;
 const rejectDb = (pattern: RegExp) => (e: any) => pattern.test(`${e.message} ${e.cause?.message}`);
+
+test("guided review derives action evidence, tax-inclusive pricing and bounded 48-hour validity", async () => {
+  const f = await fixture();
+  assert.equal(guidedStandardDefaults(f.q), null);
+  await saveFinalReview(f.q.id, { expectedReviewVersion: 0, details,
+    preparationDraft: cityAppointmentFixture, contactOutcome: "Cliente confirmó por teléfono",
+    validate: [], guidedStep: "inventory" }, f.actor);
+  let q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  let c = await finalReviewContext(db, q);
+  assert.equal(c.checklist.inventory, true);
+  assert.equal(c.checklist.scope, true);
+  assert.equal(c.checklist.contact, false);
+  for (const guidedStep of ["contact", "route"] as const) {
+    await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+      contactOutcome: "Cliente confirmó por teléfono", validate: [], guidedStep }, f.actor);
+    q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  }
+  await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor });
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.equal((await finalReviewContext(db, q)).checklist.pricing, true);
+  const serviceAmount = q.estimatedCost!;
+  const approved = input(q);
+  const draft = { ...cityAppointmentFixture, amount: serviceAmount, subtotal: serviceAmount,
+    baseAmount: serviceAmount, baseSubtotal: serviceAmount, taxes: "0", fees: "0", maneuverAdjustment: "0",
+    currency: "MXN", pricingReason: "", terms: approved.terms, exclusions: approved.exclusions,
+    termsConfirmed: true, policyVersion: approved.policyVersion,
+    paymentInstructions: approved.paymentInstructions, paymentAuthorization: approved.paymentAuthorization,
+    paymentProvider: "existing", agreedServiceStart: localInput(q.moveDate!, "America/Mexico_City"),
+    serviceTimezone: "America/Mexico_City" };
+  const savePrice = (preparationDraft: any) => saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion,
+    details, contactOutcome: "Cliente confirmó por teléfono", validate: [], guidedStep: "price", preparationDraft }, f.actor);
+  await assert.rejects(savePrice({ ...draft, termsConfirmed: false }), /Configura/);
+  await assert.rejects(savePrice({ ...draft, taxes: "1" }), /impuestos incluidos/);
+  await assert.rejects(savePrice({ ...draft, amount: "99999999", subtotal: "99999999",
+    baseAmount: "99999999", baseSubtotal: "99999999" }), /fuera del rango/);
+  await savePrice(draft);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  c = await finalReviewContext(db, q);
+  assert.equal(c.checklist.timing, true);
+  assert.equal(currentGuidedPriceEvidence(q, c)?.actorId, f.actor);
+  const before = Date.now();
+  const guidedInput = () => input(q, { guided: true, amount: serviceAmount,
+    subtotal: serviceAmount, baseSubtotal: serviceAmount, taxes: "0", fees: "0",
+    pricingAgreement: { baseAmount: serviceAmount, maneuverAdjustment: "0", reason: "" },
+    agreedServiceStart: resolveLocalTime(draft.agreedServiceStart, draft.serviceTimezone).toISOString(),
+    agreedServiceLocal: draft.agreedServiceStart });
+  const offer = await prepareFinalOffer(q.id, guidedInput(), f.actor);
+  assert.equal(offer.amount, serviceAmount);
+  assert.equal(offer.snapshot.taxes, "0");
+  assert.equal(offer.snapshot.fees, "0");
+  assert.equal(offer.snapshot.taxInclusiveTotal, true);
+  assert.ok(offer.deadline!.getTime() >= before + 48 * 3600_000);
+  assert.ok(offer.deadline!.getTime() <= Date.now() + 48 * 3600_000);
+  const replay = await prepareFinalOffer(q.id, { ...guidedInput(), deadline: undefined }, f.actor);
+  assert.equal(replay.id, offer.id, "retry keeps the exact prepared revision and its original deadline");
+  draft.agreedServiceStart = localInput(new Date(Date.now() + 36 * 3600_000), draft.serviceTimezone);
+  await savePrice(draft);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  await assert.rejects(assertFinalOfferCurrent(db, q, offer.id), /cambiaron/);
+  const urgent = await prepareFinalOffer(q.id, guidedInput(), f.actor);
+  assert.equal(urgent.deadline!.getTime(),
+    resolveLocalTime(draft.agreedServiceStart, draft.serviceTimezone).getTime() - 24 * 3600_000);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  await db.update(inventoryItems).set({ quantity: 7 }).where(eq(inventoryItems.quoteId, q.id));
+  assert.equal(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)), null);
+  await assert.rejects(assertFinalOfferCurrent(db, q, urgent.id), /changed|Recheck|cambiaron/);
+});
 
 test("completeness is mandatory and only affected review groups become invalid", async () => {
   const f = await fixture();

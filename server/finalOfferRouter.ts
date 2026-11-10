@@ -5,7 +5,7 @@ import { db } from "./db";
 import { quotes, quoteFinalOfferStates, quoteOfferRevisions, quoteActivityLog, activityLogs } from "@shared/schema";
 import { customerEstimateFromCalculation } from "./services/customerEstimate";
 import { requireAdmin, requireAdminPermission, requirePlatformPermission, requireClient, getActiveUserId } from "./authMiddleware";
-import { FinalOfferError, lockFinalQuote, finalReviewContext, finalOfferRows, saveFinalReview, prepareFinalOffer, sendFinalOffer, reconcileFinalOffer, assertFinalOfferCurrent, finalOfferMessage, finalOfferSubject } from "./services/finalOffers";
+import { FinalOfferError, lockFinalQuote, finalReviewContext, finalOfferRows, saveFinalReview, prepareFinalOffer, sendFinalOffer, reconcileFinalOffer, assertFinalOfferCurrent, finalOfferMessage, finalOfferSubject, guidedStandardDefaults, currentGuidedPriceEvidence, guidedOfferCurrent } from "./services/finalOffers";
 import { setAuditActor } from "./services/quoteLifecycle";
 import { paymentWindow } from "./services/quoteFinance";
 import { quoteCancellations, quotePriceAdjustments } from "@shared/schema";
@@ -51,7 +51,9 @@ export function registerFinalOfferRouter() {
       if (!estimateHistory.original && historicalEstimate) estimateHistory.original = { low: historicalEstimate.estimatedCost,
         high: historicalEstimate.estimatedCostHigh, currency: historicalEstimate.currency,
         at: historicalEstimate.recordedAt, communicationVerified: false } as any;
-      const offers = await finalOfferRows(db, q.id);
+      const offers = (await finalOfferRows(db, q.id)).map(offer => ({
+        ...offer, ...(offer.snapshot?.taxInclusiveTotal ? { guidedCurrent: guidedOfferCurrent(q, c, offer) } : {}),
+      }));
       const sentOffer = offers.find(o => o.acceptedAt && !o.supersededAt);
       res.json({ quoteReviewVersion: q.quoteReviewVersion, sourcingRequired: q.sourcingRequired, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
         appointmentSetup: await (async () => {
@@ -63,6 +65,8 @@ export function registerFinalOfferRouter() {
         })(),
         ancillary: c.ancillary, checklist: c.checklist, checkEvidence: q.finalReview?.checks || {}, missing: c.missing, calculated: c.calculated,
         preparationDraft: q.finalReview?.preparationDraft || {},
+        guidedPriceEvidence: currentGuidedPriceEvidence(q, c),
+        standardDefaults: guidedStandardDefaults(q),
         calculationState: c.calculated ? "fresh" : q.finalReview?.calculation?.outcome === "succeeded" ? "stale" : "unknown",
         lastCalculation: q.finalReview?.calculation || null,
         // Legacy finalPrice is not evidence of an agreed exact offer.

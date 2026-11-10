@@ -23,3 +23,14 @@ suites wait on the lock; run them in bounded batches, keep every result, and
 give an audited task-scoped explanation when completion would otherwise restart
 every registered command. If stale suite runs are queued on the browser lock,
 stop them before running a focused check.
+
+Registering or updating a validation command can append it to the top-level Run
+workflow automatically. Preserve the owner-approved Run behavior (application
+and typecheck only) after changing a named suite.
+
+**Why:** The registration callback can change Run composition as a side effect,
+even when the intended change is only adding a focused browser test to a suite.
+
+**How to apply:** Check the configuration diff after registration. Remove only
+the unintended Run entry using the validated configuration replacement flow;
+keep the named suite and its command registered.

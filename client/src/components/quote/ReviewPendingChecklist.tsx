@@ -8,7 +8,7 @@ const sections = [
 ] as const;
 
 /** A read projection only: opening, expanding and scrolling never checks anything. */
-export function ReviewPendingChecklist({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }) {
+export function ReviewPendingChecklist({ quoteId, lang, onNavigate }: { quoteId: string; lang: "es" | "en"; onNavigate?: () => void }) {
   const review = useQuery<{ checklist?: Record<string, boolean>; checkEvidence?: Record<string, { actorId?: string; at?: string }> }>({
     queryKey: [`/api/admin/quotes/${quoteId}/final-review`],
     queryFn: async () => {
@@ -24,8 +24,13 @@ export function ReviewPendingChecklist({ quoteId, lang }: { quoteId: string; lan
       <span aria-live="polite">{review.isLoading ? (es ? "Cargando revisión…" : "Loading review…")
         : review.isError ? (es ? "Revisión no verificable" : "Review unavailable")
         : `${pending} ${es ? "secciones pendientes" : "pending sections"}`}</span>
-      <a className="text-[#4e2069] underline underline-offset-2 focus-visible:outline focus-visible:outline-2"
-        href="#guided-review-checks">{es ? "Marcar y guardar revisión" : "Check and save review"}</a>
+       <a className="text-[#4e2069] underline underline-offset-2 focus-visible:outline focus-visible:outline-2"
+         href="#guided-review-checks" onClick={event => {
+           if (!onNavigate) return;
+           event.preventDefault();
+           onNavigate();
+           requestAnimationFrame(() => document.getElementById("guided-review-checks")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+         }}>{es ? "Marcar y guardar revisión" : "Check and save review"}</a>
     </div>
     {review.isError ? <button className="mt-2 text-xs underline" onClick={() => review.refetch()}>{es ? "Reintentar" : "Retry"}</button>
       : <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">{sections.map(([key, spanish, english]) => {

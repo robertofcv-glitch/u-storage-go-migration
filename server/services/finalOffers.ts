@@ -2,7 +2,7 @@ import { loadEditorial, editorialText } from "./communicationEditorial";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import { db, inQuoteCommercialTransaction } from "../db";
-import { quotes, inventoryItems, quoteServices, services, quoteAddOns, addOns, quoteIntakeAttachments,
+import { quotes, users, inventoryItems, quoteServices, services, quoteAddOns, addOns, quoteIntakeAttachments,
   quoteOfferRevisions, quoteFinalOfferStates, quoteActivityLog, quoteCustomerDecisions, quoteCancellations, tokuLinks, tokuOperations } from "@shared/schema";
 import { canonical, REVIEW_KEYS, finalOfferInput, reviewDetailsSchema, accessIsDocumented } from "@shared/finalOffer";
 import { z } from "zod";
@@ -76,7 +76,9 @@ async function context(tx: any, q: any, frozen?: any) {
   const missing: string[] = [];
   if (!inventory.length || inventory.some((x: any) => !x.itemName || x.quantity <= 0)) missing.push("inventory");
   if (!q.fromAddress?.trim() || !q.toAddress?.trim() || !accessIsDocumented(details.originAccess || "") || !accessIsDocumented(details.destinationAccess || "")) missing.push("route: floor, elevator, parking and access required");
-  if (!q.moveDate || !details.agreedHours?.trim()) missing.push("timing: agreed date and hours required");
+  const guidedScheduleSaved = q.finalReview?.guidedPriceEvidence &&
+    q.finalReview?.preparationDraft?.agreedServiceStart && q.finalReview?.preparationDraft?.serviceTimezone;
+  if ((!q.moveDate || !details.agreedHours?.trim()) && !guidedScheduleSaved) missing.push("timing: agreed date and hours required");
   if (q.moveDate && q.blockedMoveDates?.includes(new Date(q.moveDate).toISOString().slice(0, 10))) missing.push("timing: agreed date is blocked");
   if (!q.contactName?.trim() || !z.string().email().safeParse(q.contactEmail).success || !q.contactPhone?.trim()) missing.push("contact");
   if (!details.specialRequirements?.trim()) missing.push("scope: special requirements or explicit none required");
@@ -93,10 +95,34 @@ async function context(tx: any, q: any, frozen?: any) {
   return { quote: q, inventory, services: sv, addOns: ao, ancillary, details, fingerprints, pricingScopeFingerprint: pricing, checklist, missing, calculated };
 }
 export async function finalReviewContext(tx: any, q: any) { return context(tx, q); }
+/** Only explicitly approved saved configuration can supply text or payment authority.
+ * There is no global legal/payment template in the current product. */
+export function guidedStandardDefaults(q: any) {
+  const d = q.finalReview?.preparationDraft;
+  if (!d?.termsConfirmed || !d.terms?.trim() || !d.exclusions?.trim() ||
+      !d.paymentInstructions?.trim() || d.policyVersion !== COMMERCIAL_POLICY.version ||
+      !(d.paymentProvider === "toku" || d.hostedUrl && d.linkVerification?.trim().length >= 10 ||
+        d.paymentAuthorization?.trim().length >= 10)) return null;
+  return Object.fromEntries(["terms", "exclusions", "paymentInstructions", "policyVersion", "paymentProvider",
+    "paymentAuthorization", "hostedUrl", "linkVerification"].map(key => [key, d[key] || ""]));
+}
+export function currentGuidedPriceEvidence(q: any, c: Awaited<ReturnType<typeof context>>) {
+  const evidence = q.finalReview?.guidedPriceEvidence;
+  return evidence && c.calculated && REVIEW_KEYS.every(key => c.checklist[key]) &&
+    evidence.sourcingVersion === q.sourcingVersion &&
+    evidence.calculationId === q.finalReview?.calculation?.id &&
+    canonical(evidence.fingerprints) === canonical(c.fingerprints) &&
+    evidence.preparationHash === hash(q.finalReview?.preparationDraft) ? evidence : null;
+}
+export function guidedOfferCurrent(q: any, c: Awaited<ReturnType<typeof context>>, offer: any) {
+  return !!currentGuidedPriceEvidence(q, c) &&
+    offer.snapshot?.guidedPreparationHash === hash(q.finalReview?.preparationDraft) &&
+    offer.snapshot?.guidedSourcingVersion === q.sourcingVersion;
+}
 /** A prepared revision must use the independently saved commercial price.
  * Do not derive it from a bid, compensation, legacy finalPrice or an estimate. */
 function requireSavedCustomerPrice(q: any, price: any) {
-  if (!q.sourcingRequired) return;
+  if (!q.sourcingRequired && !price.guided) return;
   const draft = q.finalReview?.preparationDraft;
   if (!draft || (moneyMinor(draft.amount) ?? 0n) <= 0n ||
     draft.currency !== price.currency || ["amount", "subtotal", "taxes", "fees"].some(key =>
@@ -133,6 +159,7 @@ export async function finalOfferRows(tx: any, quoteId: string) {
   }));
 }
 export const reviewEvidenceInput = z.object({
+  guidedStep: z.enum(["contact", "route", "inventory", "price"]).optional(),
   expectedReviewVersion: z.number().int().nonnegative(), details: reviewDetailsSchema,
   contactOutcome: z.string().trim().max(4000), validate: z.array(z.enum(REVIEW_KEYS)),
   preparationDraft: preparationDraftSchema.optional(),
@@ -165,12 +192,55 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       c.calculated = false;
     }
     const checks = { ...finalReview.checks };
-    for (const key of body.validate) {
-      if (key === "contact" && !body.contactOutcome.trim()) fail("Document customer contact before validating");
-      if (c.missing.some(m => m.startsWith(key))) fail(`Complete missing ${key} details before validating`);
-      if (key === "pricing" && !c.calculated) fail("Recalculate current scope before approving pricing");
-      checks[key] = { fingerprint: c.fingerprints[key], actorId, at: new Date().toISOString(), reviewVersion: q.quoteReviewVersion + 1 };
+    const reviewer = await tx.query.users.findFirst({ where: eq(users.id, actorId) });
+    const actorName = reviewer?.fullName || reviewer?.email || null;
+    const validation = body.guidedStep === "contact" ? ["contact"] :
+      body.guidedStep === "route" ? ["route"] :
+      body.guidedStep === "inventory" ? ["inventory", "scope"] :
+      body.guidedStep === "price" ? ["timing"] : body.validate;
+    if (body.guidedStep === "price") {
+      const draft = finalReview.preparationDraft;
+      if (!guidedStandardDefaults({ finalReview })) fail("Configura los términos e instrucciones de pago aprobados en Finanzas antes de guardar precio y fecha.");
+      if (!c.calculated || !c.checklist.pricing) fail("Recalcula el alcance guardado antes de guardar precio y fecha.");
+      if (!draft?.agreedServiceStart) fail("Guarda la fecha y hora local del servicio.");
+      try {
+        const pickup = await configuredAppointmentCity(tx, draft.originCityId);
+        await configuredAppointmentCity(tx, draft.destinationCityId);
+        if (draft.serviceTimezone !== pickup.timezone) fail("La zona horaria debe corresponder a la ciudad de origen.");
+        const start = resolveAppointmentInput({ local: draft.agreedServiceStart, timezone: pickup.timezone,
+          disambiguation: draft.serviceDisambiguation || undefined });
+        if (start <= new Date()) fail("La fecha del servicio debe ser futura.");
+        const problem = serviceDayProblem(q, start, pickup.timezone);
+        if (problem) fail(problem);
+      } catch (error) { fail((error as Error).message); }
+      const service = moneyMinor(draft.baseAmount || draft.baseSubtotal);
+      const total = moneyMinor(draft.amount);
+      if (service === null || total === null || total <= 0n || draft.currency !== q.estimatedCurrency ||
+          moneyMinor(draft.subtotal) !== total || moneyMinor(draft.taxes) !== 0n || moneyMinor(draft.fees) !== 0n ||
+          moneyMinor(draft.maneuverAdjustment || "0") !== 0n ||
+          moneyMinor(draft.baseSubtotal) !== service)
+        fail("El total con impuestos incluidos debe ser servicio más adicionales, sin cargos ni impuestos separados.");
+      let expected = service;
+      if (c.ancillary.selected.length) {
+        const breakdown = ancillaryBreakdown(c.ancillary.selected, draft.currency, draft.baseSubtotal, {});
+        expected = moneyMinor(breakdown.subtotal)!;
+      }
+      if (expected !== total) fail("El total debe incluir los adicionales exactamente una vez.");
+      const low = moneyMinor(q.estimatedCost), high = moneyMinor(q.estimatedCostHigh);
+      if (low === null || high === null) fail("Falta un rango calculado vigente.");
+      if ((service! < low! || service! > high!) && (draft.pricingReason?.trim().length || 0) < 10)
+        fail("Explica el importe del servicio fuera del rango calculado.");
     }
+    for (const key of validation) {
+      if (key === "contact" && !body.contactOutcome.trim()) fail("Document customer contact before validating");
+      if (!(body.guidedStep === "price" && key === "timing") && c.missing.some(m => m.startsWith(key))) fail(`Complete missing ${key} details before validating`);
+      if (key === "pricing" && !c.calculated) fail("Recalculate current scope before approving pricing");
+      checks[key] = { fingerprint: c.fingerprints[key], actorId, actorName, at: new Date().toISOString(), reviewVersion: q.quoteReviewVersion + 1 };
+    }
+    if (body.guidedStep === "price") finalReview.guidedPriceEvidence = { actorId, actorName, at: new Date().toISOString(),
+      sourcingVersion: q.sourcingVersion,
+      calculationId: q.finalReview?.calculation?.id,
+      fingerprints: c.fingerprints, preparationHash: hash(finalReview.preparationDraft) };
     await audit(tx, q, actorId, "quote.review_validated", { groups: body.validate });
     const [updated] = await tx.update(quotes).set({ finalReview: { ...finalReview, checks },
       quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date() }).where(eq(quotes.id, quoteId)).returning();
@@ -205,7 +275,10 @@ export async function supersedeFinalOffers(tx: any, q: any) {
   }
 }
 export async function prepareFinalOffer(quoteId: string, input: unknown, actorId: string) {
-  const b = finalOfferInput.parse(input);
+  // Guided preparation owns its bounded validity; legacy callers still provide a deadline.
+  const candidate = input as Record<string, unknown> | null;
+  const b = finalOfferInput.parse(candidate?.guided === true && candidate.deadline === undefined
+    ? { ...candidate, deadline: new Date() } : input);
   return inQuoteCommercialTransaction(async tx => {
     const q = await lockFinalQuote(tx, quoteId);
     editable(q, b.expectedReviewVersion);
@@ -217,7 +290,8 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     try { sourcing = await requireSourcingForOffer(tx, q); }
     catch (e) { if (e instanceof SourcingError) fail(e.message); throw e; }
     requireSavedCustomerPrice(q, b);
-    const preparationHash = hash(b);
+    const preparationHash = hash(b.guided && !b.deadlineOverrideReason && !b.deadlineOverrideEvidence
+      ? { ...b, deadline: null, deadlineLocal: null } : b);
     const prior = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.quoteId, quoteId),
       eq(quoteOfferRevisions.version, q.priceProposalVersion)) });
     if (prior?.paymentRequest?.preparationHash === preparationHash) {
@@ -225,6 +299,20 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       return prior;
     }
     const c = await context(tx, q);
+    if (b.guided && !currentGuidedPriceEvidence(q, c)) fail("Guarda el precio y la fecha del alcance vigente antes de preparar.");
+    if (b.guided) {
+      const draft = q.finalReview.preparationDraft;
+      const defaults = guidedStandardDefaults(q);
+      if (!defaults || Object.keys(defaults).some(key => (b as any)[key] !== defaults[key] &&
+          !((b as any)[key] === undefined && defaults[key] === "")))
+        fail("La revisión debe conservar los términos e instrucciones de pago aprobados.");
+      if (moneyMinor(b.taxes) !== 0n || moneyMinor(b.fees) !== 0n ||
+          moneyMinor(b.pricingAgreement?.maneuverAdjustment || "0") !== 0n ||
+          moneyMinor(b.baseSubtotal ?? b.subtotal) !== moneyMinor(draft.baseSubtotal) ||
+          b.agreedServiceLocal !== draft.agreedServiceStart || b.serviceTimezone !== draft.serviceTimezone ||
+          b.pricingAgreement?.reason !== (draft.pricingReason || ""))
+        fail("La preparación debe usar el precio y horario guardados sin impuestos ni cargos separados.");
+    }
     if (c.missing.length || !c.calculated || REVIEW_KEYS.some(k => !c.checklist[k]))
       fail(`Complete customer validation and current calculation/approval before finalizing: ${c.missing.join(", ")}`);
     const low = moneyMinor(q.estimatedCost), high = moneyMinor(q.estimatedCostHigh), total = moneyMinor(b.amount);
@@ -232,7 +320,9 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       fail("Final customer price must use the latest valid calculated currency and range");
     if ((q.finalReview?.fingerprintVersion ?? 1) >= 2 && !b.pricingAgreement)
       fail("Document the exact pricing agreement and its customer-contact evidence before preparing");
-    if ((total! < low! || total! > high!) && (b.pricingAgreement?.reason?.trim().length || 0) < 10)
+    const comparedPrice = b.guided ? moneyMinor(b.pricingAgreement?.baseAmount) : total;
+    if (comparedPrice === null || comparedPrice === undefined) fail("Falta el importe del servicio.");
+    if ((comparedPrice! < low! || comparedPrice! > high!) && (b.pricingAgreement?.reason?.trim().length || 0) < 10)
       fail("Explain the discount/incentive or additional complexity when the customer total is outside the calculated range");
     if (b.pricingAgreement) {
       const { baseAmount, maneuverAdjustment, reason } = b.pricingAgreement;
@@ -241,7 +331,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       const exactBase = moneyMinor(baseAmount)! + (negative ? -magnitude : magnitude);
       if (exactBase < 0n || exactBase !== moneyMinor(b.baseSubtotal ?? b.subtotal))
         fail("Base amount plus maneuver adjustment must equal the exact base subtotal, excluding add-ons");
-      if (!reason.trim() || !q.finalReview?.contactOutcome?.trim())
+      if ((!b.guided && reason.trim().length < 10) || !q.finalReview?.contactOutcome?.trim())
         fail("Pricing agreement requires justification and documented customer contact");
     }
     let breakdown;
@@ -271,7 +361,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       if (b.serviceTimezone !== pickup.timezone) fail("Pickup timezone must match the configured origin city; reload city settings");
       serviceStart = resolveAppointmentInput({ local: b.agreedServiceLocal, instant: b.agreedServiceStart,
         timezone: pickup.timezone, disambiguation: b.serviceDisambiguation });
-      if (b.deadlineLocal) {
+      if (b.deadlineLocal && !b.guided) {
         const deadline = resolveAppointmentInput({ local: b.deadlineLocal, timezone: pickup.timezone,
           disambiguation: b.deadlineDisambiguation });
         if (deadline.getTime() !== b.deadline.getTime()) fail("Deadline and origin-local deadline disagree");
@@ -283,6 +373,10 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     if (dayProblem) fail(dayProblem);
     if (serviceStart <= new Date()) fail("Agreed service start must be in the future");
     const expires = Math.min(Date.now() + 48 * 3600_000, serviceStart.getTime() - 24 * 3600_000);
+    if (b.guided && !b.deadlineOverrideReason && !b.deadlineOverrideEvidence) {
+      if (expires <= Date.now()) fail("Servicio urgente: revisa la excepción de vigencia autorizada en Finanzas.");
+      b.deadline = new Date(expires);
+    }
     if (b.deadline.getTime() <= Date.now() || b.deadline >= serviceStart) fail("Deadline must be after sending and before explicitly agreed service start");
     if (b.deadline.getTime() > expires) {
       if (!b.deadlineOverrideReason || !b.deadlineOverrideEvidence) fail("Urgent/extended validity requires explicit supervisor authority, reason and renewed disclosed terms");
@@ -313,6 +407,8 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       ...(sourcing ? { sourcingCommitmentId: sourcing.id } : {}),
       ...(breakdown ? { ancillaryBreakdown: breakdown, ancillaryReview: c.ancillary.selected } : {}),
       details: c.details, terms: b.terms, exclusions: b.exclusions, subtotal: b.subtotal, taxes: b.taxes, fees: b.fees,
+      ...(b.guided ? { taxInclusiveTotal: true, guidedPreparationHash: hash(q.finalReview.preparationDraft),
+        guidedSourcingVersion: q.sourcingVersion } : {}),
       ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
       editorial: await loadEditorial("reviewed_final_quote", tx),
       communicationVersion: 3, customerDashboardUrl: dashboardUrl, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
@@ -363,6 +459,8 @@ export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) 
   // Once sent, catalog edits cannot change the financial/scope commitment.
   // Old snapshots never acquire a newly inferred ancillary charge or fingerprint.
   const c = await context(tx, q, s.acceptedAt || !o.snapshot.ancillaryReview ? o.snapshot : undefined);
+  if (!s.acceptedAt && o.snapshot.taxInclusiveTotal && !guidedOfferCurrent(q, c, o))
+    fail("El precio, la fecha o la asignación cambiaron; prepara una nueva revisión antes de enviar.");
   if (s.acceptedAt) {
     // The sent recipient is contractual evidence, not today's mutable contact.
     // All other scope comparisons and payment-window protections remain active.
@@ -408,7 +506,9 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
     <p style="margin:0 0 22px;color:#62576A">${es ? "Revisa los datos acordados antes de responder." : "Review the agreed details before replying."}</p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:0 0 22px;background:#F4EFF7;border-left:4px solid #FF6C00">
       <tr><td style="padding:18px 20px">
-        <div style="color:#62576A;font-size:13px;letter-spacing:.04em;text-transform:uppercase">${es ? "Importe exacto · referencia · revisión" : "Exact amount · reference · revision"}</div>
+        <div style="color:#62576A;font-size:13px;letter-spacing:.04em;text-transform:uppercase">${o.snapshot.taxInclusiveTotal
+          ? (es ? "Total final · impuestos incluidos" : "Final total · taxes included")
+          : (es ? "Importe exacto · referencia · revisión" : "Exact amount · reference · revision")}</div>
         <div style="margin-top:5px;color:#4E2069;font-size:25px;font-weight:700">${escape(o.amount)} ${escape(o.currency)}</div>
         <div style="margin-top:4px;color:#24152E">${es ? "Referencia" : "Reference"}: <strong>${escape(reference)}</strong> &nbsp;·&nbsp; ${es ? "Revisión" : "Revision"}: <strong>v${escape(o.version)}</strong></div>
       </td></tr>

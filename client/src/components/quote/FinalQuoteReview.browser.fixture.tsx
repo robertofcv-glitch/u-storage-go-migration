@@ -7,12 +7,19 @@ import { intervalLabel } from "@shared/quoteDateDisplay";
 import { resolveLocalTime, localInput } from "@shared/cityTime";
 import { useState } from "react";
 import { MoveDatePreferences } from "./MoveDatePreferences";
+import type { GuidedStepId } from "./GuidedReviewSteps";
 import "@/index.css";
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 export function FinalQuoteReviewBrowserFixture() {
   const lang = new URLSearchParams(window.location.search).get("lang") === "es" ? "es" : "en";
+  const params = new URLSearchParams(window.location.search);
+  const requestedStep = params.get("guidedStep");
+  const guidedSteps: GuidedStepId[] = ["contact", "route", "inventory", "estimate", "allocation", "price", "delivery"];
+  const guidedStep = guidedSteps.includes(requestedStep as GuidedStepId)
+    ? requestedStep as GuidedStepId
+    : params.has("guidedContract") ? "price" : undefined;
   const snapshot = { agreedServiceStart: "2030-07-16T06:30:00.000Z", serviceTimezone: "America/Tijuana",
     appointmentContext: { pickup: { city: "Tijuana", timezone: "America/Tijuana" },
       destination: { city: "Cancún", timezone: "America/Cancun" }, deliveryAppointment: null } };
@@ -24,7 +31,14 @@ export function FinalQuoteReviewBrowserFixture() {
   const [calendarPlaceId, setCalendarPlaceId] = useState("");
   return <QueryClientProvider client={client}>
     <main className="mx-auto max-w-5xl p-4">
-      <FinalQuoteReview quoteId="review-draft-fixture" lang={lang} canPrepare />
+      <FinalQuoteReview quoteId="review-draft-fixture" lang={lang} canPrepare
+        {...(guidedStep ? {
+          guidedStep,
+          routeContext: {
+            fromAddress: params.get("fromAddress"),
+            toAddress: params.get("toAddress"),
+          },
+        } : {})} />
       {new URLSearchParams(window.location.search).has("sourcingContract") && <QuoteSourcingPanel quoteId="review-draft-fixture" lang={lang} />}
       {new URLSearchParams(window.location.search).has("timezoneContract") && <section>
         {["customer", "admin"].map(role => <div data-testid={`${role}-appointment`} key={role}><AppointmentSummary snapshot={snapshot} lang={lang} /></div>)}
