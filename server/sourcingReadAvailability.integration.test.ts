@@ -10,7 +10,12 @@ import { assertIsolatedTestTarget } from "./testSupport/databaseTarget";
 test("optional sourcing reads expose setup honestly without writes, fake history or masked outages", { timeout: 90_000 }, async () => {
   assertIsolatedTestTarget(process.env);
   const [admin] = await db.insert(users).values({ isActive: true }).returning();
-  await db.insert(userRoles).values({ userId: admin.id, role: "admin", isActive: true });
+  // Explicit current role authority is required; legacy permission flags alone
+  // do not establish the synthetic super administrator used by this test.
+  await db.insert(userRoles).values([
+    { userId: admin.id, role: "admin", isActive: true },
+    { userId: admin.id, role: "super_admin", isActive: true },
+  ]);
   await db.insert(adminPermissions).values({ userId: admin.id, isSuperAdmin: true, canManageQuotes: true });
   const [quote] = await db.insert(quotes).values({ fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
     homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch",
