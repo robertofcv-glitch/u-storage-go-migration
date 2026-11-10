@@ -17,6 +17,7 @@ test("real document API: authentication, company roles, private compatibility de
   process.env.SESSION_SECRET = "synthetic_documents_session";
   await pool.query(await readFile("migrations/0027_partner_document_library.sql", "utf8"));
   await pool.query(await readFile("migrations/0060_operational_personnel.sql", "utf8"));
+  await pool.query(await readFile("migrations/0061_partner_team_access.sql", "utf8"));
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
   const emails: Record<string, string> = { root: INITIAL_ADMIN_EMAIL };
   mock.method(clerkClient.sessions, "getSession", async (id: string) => ({ status: "active", userId: id }));

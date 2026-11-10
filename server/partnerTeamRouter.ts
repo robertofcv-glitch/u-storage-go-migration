@@ -343,7 +343,7 @@ async function assignedJobs(req: any, assignmentId?: string) {
   // One live query repeats membership, company, personnel, service and reservation
   // checks. Vehicle allocations or historical snapshots are never authority.
   const rows = await db.select({
-    id: dispatchAssignments.id, serviceId: operationalServices.id, startsAt: dispatchAssignments.startsAt,
+    id: dispatchAssignments.id, serviceId: operationalServices.id, serviceNumber: operationalServices.serviceNumber, startsAt: dispatchAssignments.startsAt,
     endsAt: dispatchAssignments.endsAt,
     originAddress: sql<string>`coalesce(${operationalServices.snapshot}->'addresses'->>'from', ${operationalServices.snapshot}->>'fromAddress')`,
     destinationAddress: sql<string>`coalesce(${operationalServices.snapshot}->'addresses'->>'to', ${operationalServices.snapshot}->>'toAddress')`,

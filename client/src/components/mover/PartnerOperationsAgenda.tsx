@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { serviceReference } from "@shared/serviceIdentity";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -26,7 +27,7 @@ type CalendarPayload = {
   personnelAvailability?: Array<{ crew: { id: string; name: string }; intervals: Array<{ startsAt: string; endsAt: string }> }>;
   schedules?: Array<{ id: string; dayOfWeek: number; startsAt: string; endsAt: string }>;
   exceptions?: Array<{ id: string; startsAt: string; endsAt: string; kind: string; label?: string | null; timezone?: string }>;
-  assignments?: Array<{ id: string; startsAt: string; endsAt: string; status: string; staffingStatus?: "pending" | "staffed"; personnel?: Array<{ crewId: string; vehicleId: string | null; source: string }>; vehicleIds?: string[]; crewIds?: string[]; serviceId?: string | null; vehicleId?: string | null; vehicle?: { id: string; name: string } | null; crew?: { id: string; name: string } | null; service?: { id: string; name?: string } | null }>;
+  assignments?: Array<{ id: string; startsAt: string; endsAt: string; status: string; staffingStatus?: "pending" | "staffed"; personnel?: Array<{ crewId: string; vehicleId: string | null; source: string }>; vehicleIds?: string[]; crewIds?: string[]; serviceId?: string | null; serviceNumber?: string | null; vehicleId?: string | null; vehicle?: { id: string; name: string } | null; crew?: { id: string; name: string } | null; service?: { id: string; name?: string } | null }>;
 };
 type Availability = { timezone: string; vehicles: Array<{ vehicle: { id: string; name: string; isActive: boolean }; intervals: Array<{ startsAt: string; endsAt: string }>; reservations: Array<{ id: string; startsAt: string; endsAt: string; status: "tentative" | "confirmed" }>; windows: Array<{ id: string; startsAt: string; endsAt: string; isAvailable: boolean; label?: string | null }> }> };
 type AgendaRow = { id: string; kind: string; name: string; start: string; end: string; status: string; vehicleId: string; resourceIds?: string[]; personId?: string; personIds?: string[]; personNames?: string[]; missingPersonnel?: boolean; serviceId?: string; unitName?: string; allocationKind?: "regular" | "temporary"; replacesName?: string; day?: string; segmentKey?: string };
@@ -114,7 +115,7 @@ export function PartnerOperationsAgenda({ operationsView }: { operationsView?: i
   const serviceRows = (calendar.data?.assignments || []).map(row => {
     const personIds = (row.personnel || []).map(person => person.crewId);
     const personNames = personIds.map(id => calendar.data?.personnel?.find(person => person.id === id)?.name).filter((name): name is string => Boolean(name));
-    return { id: row.id, kind: "service", name: row.service?.name || row.vehicle?.name || `${es ? "Servicio asignado" : "Assigned service"} · ${row.id.slice(0, 8)}`, start: row.startsAt, end: row.endsAt, status: row.status, vehicleId: row.vehicleId || row.vehicle?.id || row.crew?.id || "", resourceIds: [...(row.vehicleIds || []), ...(row.crewIds || []), ...personIds], serviceId: row.id, personIds, personNames, missingPersonnel: row.staffingStatus === "pending" || !personIds.length };
+    return { id: row.id, kind: "service", name: row.serviceId ? serviceReference(row.serviceNumber, es ? "es" : "en") : row.service?.name || row.vehicle?.name || `${es ? "Asignación" : "Assignment"} · ${row.id.slice(0, 8)}`, start: row.startsAt, end: row.endsAt, status: row.status, vehicleId: row.vehicleId || row.vehicle?.id || row.crew?.id || "", resourceIds: [...(row.vehicleIds || []), ...(row.crewIds || []), ...personIds], serviceId: row.id, personIds, personNames, missingPersonnel: row.staffingStatus === "pending" || !personIds.length };
   });
   const closureRows = (calendar.data?.exceptions || []).map(row => ({ id: row.id, kind: "closure", name: row.label || (row.kind === "available" ? (es ? "Disponibilidad heredada · metadato" : "Legacy availability · metadata") : (es ? "Cierre de empresa" : "Company closure")), start: row.startsAt, end: row.endsAt, status: row.kind === "available" ? "metadata" : "blackout", vehicleId: "" }));
   const personnel = calendar.data?.personnel || [];

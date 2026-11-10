@@ -8,7 +8,7 @@ import { getActiveUserId } from "./authMiddleware";
 import { allocationChange, replacePersonnel, safePerson, savePerson, validateRoster, changePersonnelWindow, PersonnelError } from "./services/personnel";
 import { requirePartnerPersonnelSchema } from "./partnerTeamReadiness";
 import { weeklyHoursSchema } from "@shared/personnel";
-import { requireFleetReadSchema } from "./fleetReadiness";
+import { requireFleetReadSchema, requirePersonnelCommandSchema } from "./fleetReadiness";
 
 const date = z.coerce.date();
 const allocation = z.object({ crewId: z.string().min(1), vehicleId: z.string().min(1), kind: z.enum(["regular", "temporary"]),
@@ -21,7 +21,7 @@ export function registerPersonnelRoutes(r: Router, admin: any[], errors: (res: a
     res.json(await db.select().from(partnerCrews).where(eq(partnerCrews.moverProfileId, req.company.id)))));
   r.get("/partner/dispatch/personnel-schedules", requireCompanyPermission("availability:manage"), requireFleetReadSchema("personnel"), handle(async (req, res) =>
     res.json(await db.select({ id: partnerCrews.id, weeklyHours: partnerCrews.weeklyHours }).from(partnerCrews).where(eq(partnerCrews.moverProfileId, req.company.id)))));
-  r.patch("/partner/dispatch/personnel/:id/schedule", requireCompanyPermission("availability:manage"), handle(async (req, res) => {
+  r.patch("/partner/dispatch/personnel/:id/schedule", requireCompanyPermission("availability:manage"), requirePersonnelCommandSchema("personnel-command"), handle(async (req, res) => {
     const { weeklyHours } = z.object({ weeklyHours: weeklyHoursSchema.nullable() }).parse(req.body);
     const row = await savePerson(req.company.id, getActiveUserId(req)!, req.params.id, { weeklyHours }, "Weekly hours edit");
     res.json({ id: row.id, weeklyHours: row.weeklyHours });
@@ -33,13 +33,13 @@ export function registerPersonnelRoutes(r: Router, admin: any[], errors: (res: a
     res.json(rows.map(row => manage ? row : { ...row, reason: undefined, actorId: undefined }));
   }));
   for (const preview of [true, false])
-    r.post(`/partner/dispatch/personnel-allocations${preview ? "/preview" : ""}`, requireCompanyPermission("fleet:manage"), handle(async (req, res) =>
+    r.post(`/partner/dispatch/personnel-allocations${preview ? "/preview" : ""}`, requireCompanyPermission("fleet:manage"), requirePersonnelCommandSchema("personnel-allocation-command"), handle(async (req, res) =>
       res.json(await allocationChange(req.company.id, getActiveUserId(req)!, allocation.parse(req.body), preview))));
-  for (const preview of [true, false]) r.patch(`/partner/dispatch/personnel-allocations/:id${preview ? "/preview" : ""}`, requireCompanyPermission("fleet:manage"), handle(async (req, res) => {
+  for (const preview of [true, false]) r.patch(`/partner/dispatch/personnel-allocations/:id${preview ? "/preview" : ""}`, requireCompanyPermission("fleet:manage"), requirePersonnelCommandSchema("personnel-allocation-command"), handle(async (req, res) => {
     const body = z.object({ removed: z.boolean(), reason: z.string().trim().min(1).max(1000) }).parse(req.body);
     res.json(await allocationChange(req.company.id, getActiveUserId(req)!, { id: req.params.id, ...body }, preview));
   }));
-  r.patch("/partner/dispatch/crew-availability/:id", requireCompanyPermission("availability:manage"), handle(async (req, res) => {
+  r.patch("/partner/dispatch/crew-availability/:id", requireCompanyPermission("availability:manage"), requirePersonnelCommandSchema("personnel-window-command"), handle(async (req, res) => {
     const body = z.object({ startsAt: date.optional(), endsAt: date.optional(), label: z.string().max(200).nullable().optional(),
       isAvailable: z.boolean().optional(), removed: z.boolean().optional() }).parse(req.body);
     res.json(await changePersonnelWindow(req.company.id, getActiveUserId(req)!, req.params.id, body));

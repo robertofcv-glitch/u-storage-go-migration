@@ -36,6 +36,7 @@ import { commercialEvidence } from "./services/quoteLifecycle";
 import { financeCommand } from "./services/quoteFinance";
 import { recordCustomerDecision } from "./services/serviceOperations";
 import { moverWork } from "./services/moverWork";
+import { partnerResourceCalendar } from "./services/partnerResourceCalendar";
 import { proposeAssignment, respondToAssignment } from "./services/dispatchService";
 import { operationalServices, quotePaymentReceipts, partnerVehicles, partnerCrews,
   vehicleAvailabilityWindows, crewAvailabilityWindows, crewAssignmentReservations } from "@shared/schema";
@@ -637,6 +638,13 @@ test("activated unfinished internal and external review-to-paid journeys retain 
       companyId: partner.id, membershipId: f.members[0].id, response: "accepted" });
     const linked = (await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }))!;
     assert.equal(linked.id, services[0].id); assert.equal(linked.assignmentId, assignment.id);
+    assert.match(linked.serviceNumber!, /^USG-\d{6,}$/);
+    const calendar = await partnerResourceCalendar(partner, new Date(f.start), new Date(f.end));
+    const calendarJob = calendar.assignments.find(item => item.id === assignment.id);
+    assert.equal(calendarJob?.serviceId, linked.id);
+    assert.equal(calendarJob?.serviceNumber, linked.serviceNumber);
+    assert.equal(calendarJob?.startsAt.toISOString(), assignment.startsAt.toISOString());
+    assert.equal(calendarJob?.endsAt.toISOString(), assignment.endsAt.toISOString());
     for (const table of [assignmentReservations, crewAssignmentReservations]) {
       const rows = await db.select().from(table).where(eq(table.assignmentId, assignment.id));
       assert.equal(rows.length, 1); assert.equal(rows[0].status, "confirmed");

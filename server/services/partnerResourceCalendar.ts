@@ -24,7 +24,7 @@ export async function partnerResourceCalendar(p: { id: string; operatingTimezone
   const [vehicleLinks, crewLinks, services] = ids.length ? await Promise.all([
     db.select().from(assignmentVehicles).where(inArray(assignmentVehicles.assignmentId, ids)),
     db.select().from(assignmentCrews).where(inArray(assignmentCrews.assignmentId, ids)),
-    db.select({ id: operationalServices.id, assignmentId: operationalServices.assignmentId }).from(operationalServices).where(inArray(operationalServices.assignmentId, ids)),
+    db.select({ id: operationalServices.id, assignmentId: operationalServices.assignmentId, serviceNumber: operationalServices.serviceNumber }).from(operationalServices).where(inArray(operationalServices.assignmentId, ids)),
   ]) : [[], [], []];
   return { timezone: p.operatingTimezone || "America/Mexico_City", from, to,
     vehicles: effective.vehicles.flatMap(row => row.intervals.map((interval, index) => ({ vehicle: row.vehicle, window: { ...interval, id: `effective-${row.vehicle.id}-${index}`, vehicleId: row.vehicle.id, isAvailable: true } }))),
@@ -37,5 +37,6 @@ export async function partnerResourceCalendar(p: { id: string; operatingTimezone
       personnel: crewLinks.filter(link => link.assignmentId === row.id),
       staffingStatus: reservations.filter(r => r.assignmentId === row.id &&
         personnelAvailability.some((p: any) => p.crew.id === r.crewId && p.crew.identityKind === "individual" && p.crew.isActive)).length >= Math.max(1, row.crewCountRequired || 0) ? "staffed" : "pending",
-      serviceId: services.find(service => service.assignmentId === row.id)?.id || null })) };
+      serviceId: services.find(service => service.assignmentId === row.id)?.id || null,
+      serviceNumber: services.find(service => service.assignmentId === row.id)?.serviceNumber || null })) };
 }

@@ -14,11 +14,14 @@ import { db, pool } from "./db";
 import { registerCompanyRouter } from "./companyRouter";
 import { registerDispatchRouter } from "./dispatchRouter";
 import { registerOperationsPartnersRouter } from "./operationsPartnersRouter";
+import { registerPartnerJobsRouter } from "./partnerJobsRouter";
 import { companies, companyMemberships, moverProfiles, partnerCompanyMemberships, truckTypes, users, userRoles, documentTypes } from "@shared/schema";
 import { selectPlatformOption } from "./testSupport/platformSelect";
 
 test("activated unfinished Mover saves real fleet, personnel and explicit availability through ES/EN portal", { timeout: 480_000 }, async t => {
   process.env.FRESH_LAUNCH_MODE = "false";
+  for (const file of ["migrations/0060_operational_personnel.sql", "migrations/0061_partner_team_access.sql"])
+    await pool.query(await readFile(file, "utf8"));
   await db.execute(sql.raw(await readFile("migrations/0069_mover_lifecycle.sql", "utf8")));
   const [owner, staff, administrator] = await db.insert(users).values([
     { email: `${randomUUID()}@example.test`, isActive: true },
@@ -61,6 +64,7 @@ test("activated unfinished Mover saves real fleet, personnel and explicit availa
   app.use("/api", registerCompanyRouter());
   app.use("/api", registerDispatchRouter());
   app.use("/api", registerOperationsPartnersRouter());
+  app.use("/api", registerPartnerJobsRouter());
   const { createServer: createVite } = await import("vite");
   const fixture = path.resolve("client/src/pages/mover/MoverSetup.browser.fixture.tsx");
   const context = path.resolve("client/src/pages/mover/MoverSetup.browser.context.tsx");
@@ -119,6 +123,31 @@ test("activated unfinished Mover saves real fleet, personnel and explicit availa
         assert.equal(await page.getByText(/Operational tool access|Acceso a herramientas operativas/).count(), 0);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
       };
+      let workUnavailable = false;
+      await page.route("**/api/partner/work", route => workUnavailable
+        ? route.fulfill({ status: 503, json: { message: "Synthetic work outage" } }) : route.continue());
+      const panel = `${base}/mover/dashboard?language=${language}&partnerCompany=${company.id}`;
+      await page.goto(panel);
+      await page.getByTestId("mover-work-board").waitFor();
+      const actualWork = await (await page.request.get(`${base}/api/partner/work`)).json();
+      for (const [fact, value] of Object.entries(actualWork.facts))
+        assert.equal(await page.getByTestId(`mover-work-fact-${fact}`).innerText(), String(value));
+      await page.getByTestId("mover-earnings-unknown").waitFor();
+      assert.equal(await page.getByText("$12,500", { exact: true }).count(), 0);
+      workUnavailable = true;
+      await page.reload();
+      await page.getByRole("button", { name: es ? "Reintentar" : "Retry", exact: true }).waitFor();
+      assert.equal(await page.getByTestId("mover-work-board").count(), 0, "outage is not a fabricated empty summary");
+      workUnavailable = false;
+      await page.getByRole("button", { name: es ? "Reintentar" : "Retry", exact: true }).click();
+      await page.getByTestId("mover-work-board").waitFor();
+      const otherWork = page.waitForResponse(response => new URL(response.url()).pathname === "/api/partner/work" &&
+        response.request().headers()["x-partner-company"] === other.id);
+      await page.goto(`${base}/mover/dashboard?language=${language}&partnerCompany=${other.id}`);
+      await page.getByTestId("mover-work-board").waitFor();
+      assert.equal((await (await otherWork).json()).companyId, other.id);
+      await page.goto(panel);
+      await page.getByTestId("mover-work-board").waitFor();
       await page.goto(url("fleet"));
       const add = page.getByRole("button", { name: es ? "Agregar vehículo" : "Add vehicle", exact: true }).first();
       await add.waitFor();
@@ -177,6 +206,47 @@ test("activated unfinished Mover saves real fleet, personnel and explicit availa
       await page.reload();
       await page.getByText(`Saved person ${suffix}`, { exact: true }).waitFor();
       await noSetupWarning();
+      const personnel = await (await page.request.get(`${base}/api/partner/dispatch/personnel`,
+        { headers: { "X-Partner-Company": company.id } })).json();
+      const person = personnel.find((p: any) => p.name === `Saved person ${suffix}`);
+      await page.goto(url("drivers", `&tab=availability&crewId=${person.id}`));
+      await page.getByRole("button", { name: es ? "Agregar bloque semanal" : "Add weekly block", exact: true }).click();
+      await Promise.all([
+        page.waitForResponse(r => r.url().endsWith(`/personnel/${person.id}/schedule`) && r.ok()),
+        page.getByRole("button", { name: es ? "Guardar horario semanal" : "Save weekly hours", exact: true }).click(),
+      ]);
+      await page.reload();
+      await page.getByLabel(es ? "Fin semanal 1" : "Weekly end 1", { exact: true }).waitFor();
+      for (const kind of ["regular", "temporary"]) {
+        await page.goto(url("drivers", `&tab=allocations&crewId=${person.id}`));
+        await selectPlatformOption(page.getByLabel(es ? "Unidad" : "Vehicle", { exact: true }), truck.id);
+        await selectPlatformOption(page.getByLabel(es ? "Tipo" : "Type", { exact: true }), kind);
+        await page.getByLabel(es ? "Inicio efectivo" : "Effective start", { exact: true }).fill("2040-06-05");
+        if (kind === "temporary") await page.getByLabel(es ? "Fin opcional · inclusivo" : "Optional end · inclusive", { exact: true }).fill("2040-06-06");
+        await page.getByLabel(es ? "Motivo" : "Reason", { exact: true }).fill(`Synthetic ${kind} allocation`);
+        await page.getByRole("button", { name: es ? "Previsualizar alcance" : "Preview impact", exact: true }).click();
+        await Promise.all([
+          page.waitForResponse(r => r.url().endsWith("/personnel-allocations") && r.request().method() === "POST" && r.ok()),
+          page.getByRole("button", { name: es ? "Confirmar" : "Confirm", exact: true }).click(),
+        ]);
+      }
+      await page.reload();
+      const allocationRows = await (await page.request.get(`${base}/api/partner/dispatch/personnel-allocations`,
+        { headers: { "X-Partner-Company": company.id } })).json();
+      assert.equal(allocationRows.filter((row: any) => row.crewId === person.id && row.vehicleId === truck.id).length, 2);
+      assert.equal((await (await page.request.get(`${base}/api/partner/dispatch/personnel-schedules`,
+        { headers: { "X-Partner-Company": company.id } })).json()).find((row: any) => row.id === person.id).weeklyHours.length, 1);
+      await page.goto(`${base}/mover/dashboard/drivers?language=${language}&partnerCompany=${other.id}&tab=allocations`);
+      assert.equal(await page.getByText(`Saved person ${suffix}`, { exact: true }).count(), 0);
+      await page.goto(url("drivers", `&tab=allocations&crewId=${person.id}`));
+      await page.getByRole("button", { name: es ? "Finalizar" : "End", exact: true }).first().waitFor();
+      page.once("dialog", dialog => dialog.accept());
+      await Promise.all([
+        page.waitForResponse(r => r.url().includes("/personnel-allocations/") && !r.url().endsWith("/preview") && r.request().method() === "PATCH" && r.ok()),
+        page.getByRole("button", { name: es ? "Finalizar" : "End", exact: true }).first().click(),
+      ]);
+      await page.reload();
+      await page.getByRole("button", { name: es ? "Restaurar" : "Restore", exact: true }).first().waitFor();
       // Same company, separate account and existing admin membership after reload.
       await page.setExtraHTTPHeaders({ "x-test-user": administrator.id });
       for (const route of ["fleet", "drivers", "calendar", "company"]) {

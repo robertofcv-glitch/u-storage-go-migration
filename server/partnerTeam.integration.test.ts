@@ -179,7 +179,11 @@ test("verified personnel invitation, lifecycle and assigned-job isolation", asyn
       assert.equal(result.status, 200);
       assert.equal(result.data.jobs.length, 1);
       assert.equal(result.data.jobs[0].originAddress, "Origin");
-      assert.deepEqual(Object.keys(result.data.jobs[0]).sort(), ["agreedServiceStart", "destinationAddress", "destinationCity", "destinationTimezone", "endsAt", "id", "originAddress", "originCity", "serviceId", "serviceTimezone", "startsAt"]);
+      assert.deepEqual(Object.keys(result.data.jobs[0]).sort(), ["agreedServiceStart", "destinationAddress", "destinationCity", "destinationTimezone", "endsAt", "id", "originAddress", "originCity", "serviceId", "serviceNumber", "serviceTimezone", "startsAt"]);
+      const serviceRecord = await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, result.data.jobs[0].serviceId) });
+      assert.match(result.data.jobs[0].serviceNumber, /^USG-\d{6,}$/);
+      assert.equal(result.data.jobs[0].serviceNumber, serviceRecord?.serviceNumber);
+      assert.equal((await request(`/partner/operational/jobs/${assignment}`, operative)).data.job.serviceNumber, serviceRecord?.serviceNumber);
       assert.equal(JSON.stringify(result.data).includes("PRIVATE"), false);
       assert.equal((await request(`/partner/operational/jobs/${unassigned}`, operative)).status, 404);
       assert.equal((await request(`/partner/operational/jobs/${assignment}`, helper)).status, 403);

@@ -17,6 +17,7 @@ import { resourceRead, type OperationsResourceView } from "@/components/mover/op
 import { PersonnelWeeklyHours } from "@/components/mover/PersonnelWeeklyHours";
 import { useOperationalSetup } from "@/hooks/useOperationalSetup";
 import { OperationalSetupNotice, OperationalResourceError } from "@/components/mover/OperationalSetupNotice";
+import { sameResourceFailure } from "@/lib/resourceErrors";
 
 type Person = { id: string; name: string; role: "driver" | "helper" | "other"; identityKind?: "individual" | "team" | string; phone?: string | null; email?: string | null; licenseClass?: string | null; licenseExpiresOn?: string | null; operationalNotes?: string | null; weeklyHours?: Array<{ day: number; start: string; end: string }> | null; isActive: boolean; updatedAt?: string };
 type WindowRow = { window: { id: string; crewId: string; startsAt: string; endsAt: string; isAvailable: boolean; label?: string | null; removedAt?: string | null }; crew: Pick<Person, "id" | "name" | "role"> };
@@ -77,8 +78,15 @@ export default function MoverDrivers({ operationsView }: { operationsView?: Oper
   allocationSignatureRef.current = allocationSignature;
   useEffect(() => { setAllocationPreview(current => current?.signature === allocationSignature ? current : null); setAllocationError(""); }, [allocationSignature]);
   const updateUrl = (nextTab: string, crew = selectedId) => setLocation(`/mover/dashboard/drivers?tab=${nextTab}${crew ? `&crewId=${encodeURIComponent(crew)}` : ""}`);
-  useEffect(() => { setWindowForm(current => ({ ...current, crewId: selectedId || current.crewId })); setAllocationForm(current => ({ ...current, crewId: selectedId || current.crewId })); }, [selectedId]);
   useEffect(() => { setForm(blankForm); setEditingId(""); setFormError(""); setAllocationPreview(null); setAllocationError(""); setEditingWindow(""); setWindowForm({ crewId: "", date: today, endDate: today, startsAt: "08:00", endsAt: "17:00", isAvailable: true, allDay: false, label: "" }); setAllocationForm({ crewId: "", vehicleId: "", kind: "regular", date: today, endDate: "", replacesCrewId: "", reason: "" }); }, [accessKey]);
+   // Restore a deep-linked selection only after this company's directory has
+   // resolved it. The scope reset runs before the async list arrives; using the
+   // raw URL here lost legitimate selections and accepted foreign IDs as drafts.
+   useEffect(() => {
+     if (!selectedPerson) return;
+     setWindowForm(current => ({ ...current, crewId: selectedPerson.id }));
+     setAllocationForm(current => ({ ...current, crewId: selectedPerson.id }));
+   }, [selectedPerson?.id, accessKey]);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["partner-crews", companyId, accessKey] });
     void qc.invalidateQueries({ queryKey: ["partner-personnel", companyId, accessKey] });
@@ -171,7 +179,7 @@ export default function MoverDrivers({ operationsView }: { operationsView?: Oper
     <header className="rounded-2xl bg-[#382443] px-5 py-6 text-white sm:px-7"><p className="text-[11px] font-bold uppercase tracking-[.22em] text-[#ffb26e]">{es ? "Operación · equipo humano" : "Operations · people"}</p><div className="mt-2 flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-3xl font-semibold">{title}</h1><p className="mt-1 max-w-2xl text-sm text-white/70">{es ? "Personas, horarios y unidad habitual. Una asignación de unidad no reserva un servicio." : "People, working hours and usual unit. A unit allocation is not a booked job."}</p>{!operationsView && <Link href="/mover/dashboard/company" className="mt-3 inline-flex h-9 items-center rounded-md border border-white/20 px-3 text-sm font-medium text-white hover:bg-white/10">{es ? "Volver a Empresa y equipo" : "Back to Company & team"}</Link>}</div><Badge className="border-white/20 bg-white/10 text-white">{timezone}</Badge></div></header>
     <nav aria-label={es ? "Secciones de personal operativo" : "Personnel sections"} className="flex flex-wrap gap-2 border-b pb-3">{([["personal", es ? "Personal" : "People", UserRound], ["availability", es ? "Disponibilidad" : "Availability", Clock], ["allocations", es ? "Asignación a unidades" : "Unit allocations", Truck]] as const).map(([key, label, Icon]) => <Button key={key} variant={tab === key ? "default" : "outline"} aria-current={tab === key ? "page" : undefined} onClick={() => updateUrl(key)}><Icon className="mr-2 h-4 w-4" />{label}</Button>)}</nav>
     <OperationalSetupNotice access={access} destination="drivers" />
-    {managementError && <OperationalResourceError error={managementError} retry={retryVisible} />}
+    {managementError && !sameResourceFailure(managementError, error) && <OperationalResourceError error={managementError} retry={retryVisible} />}
     {!operationsView && tab === "personal" && !canManage && <Button disabled>{es ? "Agregar persona" : "Add a person"}</Button>}
     {!access.canRead ? null : loading ? <div role="status" className="space-y-3">{[0, 1, 2].map(n => <div key={n} className="h-20 animate-pulse rounded-xl bg-[#f2edf3]" />)}</div> : error ? <OperationalResourceError error={error} retry={retryVisible} /> :
       tab === "personal" ? <div className="grid gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(300px,.85fr)]">

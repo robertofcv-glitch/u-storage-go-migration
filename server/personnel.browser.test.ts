@@ -43,8 +43,19 @@ test("rendered personnel tabs, profiles, availability, allocations, company reti
       const now = new Date().toISOString().slice(0, 10);
       const start = `${now}T16:00:00.000Z`, end = `${now}T18:00:00.000Z`;
       let switched = false;
+      let schemaFailure: "same" | "different" | "" = "";
       await page.route("**/api/**", async route => {
         const req = route.request(), url = new URL(req.url()), p = url.pathname;
+        const job = { id: "synthetic-assignment", serviceId: "private-service-uuid", serviceNumber: "USG-000987",
+          startsAt: start, endsAt: end, originAddress: "Synthetic origin", destinationAddress: "Synthetic destination",
+          serviceTimezone: "America/Mexico_City", agreedServiceStart: start };
+        if (p === "/api/partner/operational/profile") return route.fulfill({ json: { personnel: people[0], membership: { id: "member", role: "operative", status: "active" } } });
+        if (p === "/api/partner/operational/jobs") return route.fulfill({ json: { jobs: [job] } });
+        if (p === "/api/partner/operational/jobs/synthetic-assignment") return route.fulfill({ json: { job } });
+        if (schemaFailure && req.method() === "GET" && ["/api/partner/dispatch/crews", "/api/partner/dispatch/personnel"].includes(p))
+          return route.fulfill({ status: 503, json: { code: "DISPATCH_SCHEMA_UNAVAILABLE",
+            problemKey: (schemaFailure === "different" && p.endsWith("/personnel") ? "b" : "a").repeat(24),
+            supportReference: p.endsWith("/personnel") ? "11111111-1111-1111-1111-111111111111" : "22222222-2222-2222-2222-222222222222" } });
         if (p === "/api/partner/company") {
           const role = await page.evaluate(() => (window as any).__personnelRole || "owner");
           return route.fulfill({ json: { company: { id: req.headers()["x-partner-company"], companyName: "", partnerStatus: "active", onboardingComplete: false, operatingToolsOverride: true }, membership: { id: "synthetic", role, status: "active" }, permissions: role === "owner" ? ["*"] : ["company:read"] } });
@@ -177,6 +188,23 @@ test("rendered personnel tabs, profiles, availability, allocations, company reti
       assert.ok(writes.some(w => w.path.endsWith("/quotes/quote/assignments") && w.body.expectedRoster[0].crewId === "person" && !("crewIds" in w.body)));
       assert.deepEqual(errors, []);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "no horizontal overflow");
+      schemaFailure = "same";
+      await page.goto(`${base}/mover/dashboard/drivers?lang=${lang}&tab=personal`);
+      const technicalAlerts = page.getByRole("alert").filter({ hasText: es ? "problema técnico" : "technical or database" });
+      await technicalAlerts.first().waitFor();
+      await page.waitForFunction(() => !document.querySelector('[role="status"]'));
+      assert.equal(await technicalAlerts.count(), 1, "one cause is shown once");
+      schemaFailure = "different";
+      await page.reload();
+      await page.waitForFunction(() => document.querySelectorAll('[role="alert"]').length === 2);
+      assert.equal(await technicalAlerts.count(), 2, "independent failures remain visible");
+      schemaFailure = "";
+      await page.goto(`${base}/mover/dashboard/my-jobs?mode=operative&lang=${lang}`);
+      await page.getByRole("link").filter({ hasText: "USG-000987" }).waitFor();
+      assert.equal(await page.getByText("private-service-uuid", { exact: false }).count(), 0);
+      await page.getByRole("link").filter({ hasText: "USG-000987" }).click();
+      await page.getByRole("heading").filter({ hasText: "USG-000987" }).waitFor();
+      assert.equal(await page.getByText("private-service-uuid", { exact: false }).count(), 0);
       await page.close();
     }
   } finally {

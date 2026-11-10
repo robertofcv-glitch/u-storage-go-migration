@@ -9,7 +9,7 @@ import { partnerVehicles, partnerCrews, truckTypes, users, personnelAllocations,
 import { personnelProfileSchema } from "@shared/personnel";
 import { savePerson } from "./services/personnel";
 import { updateVehicle } from "./services/vehicleAvailability";
-import { assertFleetReadReady } from "./fleetReadiness";
+import { assertFleetReadReady, assertPersonnelCommandReady } from "./fleetReadiness";
 import { requirePartnerPersonnelSchema } from "./partnerTeamReadiness";
 import { dispatchErrors } from "./dispatchRouter";
 
@@ -101,12 +101,7 @@ export function operationsResourcesRouter() {
         if (!await readable(kind === "fleet" ? [vehicleScheduleEvents] : [personnelEvents]))
           return res.status(503).json({ code: "RESOURCE_WRITE_SETUP_UNAVAILABLE", message: "Resource history setup requires technical verification / El historial requiere verificación técnica" });
         if (kind === "personnel") {
-          const guards = await db.execute(sql`select t.tgname from pg_trigger t join pg_class c on c.oid=t.tgrelid
-            join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and not t.tgisinternal and t.tgenabled='O'
-            and ((c.relname='partner_crews' and t.tgname in ('personnel_owner_guard','trg_partner_personnel_identity'))
-            or (c.relname='personnel_events' and t.tgname='personnel_history_guard'))`);
-          if (guards.rows.length !== 3) return res.status(503).json({ code: "RESOURCE_WRITE_SETUP_UNAVAILABLE",
-            message: "Protected personnel setup requires technical verification / La protección del personal requiere verificación técnica" });
+          await assertPersonnelCommandReady("personnel-command");
           const data = (editing ? personFields.partial() : personFields).strict().parse(fields);
           if (editing && !Object.keys(data).length) return res.status(400).json({ message: "No changes" });
           const row = await savePerson(req.params.id, getCallerUserId(req)!, editing ? req.params.resourceId : undefined,

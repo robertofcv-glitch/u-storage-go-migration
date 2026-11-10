@@ -310,7 +310,8 @@ export default function MoverProfile() {
                   <Input value={editForm.serviceAreas} onChange={(e) => updateEditField('serviceAreas', e.target.value)} placeholder="CDMX, Guadalajara, Monterrey" />
                 </div>
                  <div className="grid gap-4 sm:grid-cols-3"><div className="space-y-2 sm:col-span-2"><Label>{isSpanish ? "Sitio web" : "Website"}</Label><Input type="url" value={editForm.website} onChange={(e) => updateEditField('website', e.target.value)} placeholder="https://..." /></div><div className="space-y-2"><Label>{isSpanish ? "Buffer de viaje (min)" : "Travel buffer (min)"}</Label><Input type="number" value={editForm.travelBufferMinutes} onChange={(e) => updateEditField('travelBufferMinutes', e.target.value)} /></div></div>
-                {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
+                 <div className="space-y-2"><Label htmlFor="turnaround-buffer">{isSpanish ? "Buffer entre servicios (min)" : "Turnaround buffer (min)"}</Label><Input id="turnaround-buffer" type="number" min={0} max={1440} value={editForm.turnaroundBufferMinutes} onChange={e => updateEditField("turnaroundBufferMinutes", e.target.value)} /></div>
+                 {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
                 <Button onClick={() => updateMutation.mutate(editForm)} className="w-full bg-[var(--usg-orange)] text-[var(--usg-ink)] hover:bg-orange-600" disabled={updateMutation.isPending || !companyProfileSetup(editForm).requirementsMet}>
                   {updateMutation.isPending ? t('common.loading') : t('common.save')}
                 </Button>

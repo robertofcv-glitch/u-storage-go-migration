@@ -1,5 +1,6 @@
 -- Additive, reviewed prerequisite. Never run automatically over restored/live
 -- data: conflicting legacy individual mappings require explicit owner review.
+BEGIN;
 ALTER TABLE partner_company_memberships ADD COLUMN IF NOT EXISTS personnel_id varchar;
 ALTER TABLE partner_company_memberships ADD COLUMN IF NOT EXISTS invitation_expires_at timestamp;
 ALTER TABLE partner_crews ADD COLUMN IF NOT EXISTS account_binding_id varchar;
@@ -85,3 +86,4 @@ END $$;
 DROP TRIGGER IF EXISTS trg_partner_membership_identity ON partner_company_memberships;
 CREATE TRIGGER trg_partner_membership_identity BEFORE INSERT OR UPDATE ON partner_company_memberships
   FOR EACH ROW EXECUTE FUNCTION guard_partner_membership_identity();
+COMMIT;

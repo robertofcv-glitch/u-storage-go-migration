@@ -133,11 +133,13 @@ test("owner completes missing and stale profiles, explicitly retries admin invit
       await page.getByRole("link", { name: es ? "Completar perfil de empresa" : "Complete company profile" }).click();
       const dialog = page.getByRole("dialog");
       await dialog.waitFor();
+      await dialog.getByLabel(es ? "Buffer entre servicios (min)" : "Turnaround buffer (min)").fill("45");
       await dialog.locator("input").first().fill(es ? "Mover válido" : "Valid Mover");
       await dialog.getByRole("button", { name: es ? "Guardar" : "Save", exact: true }).click();
       await page.getByText("Synthetic visible truck", { exact: true }).waitFor();
       assert.equal(new URL(page.url()).pathname, "/mover/dashboard/fleet");
       assert.equal(new URL(page.url()).searchParams.get("partnerCompany"), id);
+      assert.equal((await db.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, id) }))?.turnaroundBufferMinutes, 45);
       await page.getByRole("button", { name: es ? "Agregar vehículo" : "Add vehicle", exact: true }).waitFor();
       assert.equal(await page.getByRole("button", { name: es ? "Agregar vehículo" : "Add vehicle", exact: true }).isEnabled(), true);
       // Management-only failure must not suppress the safe directory.

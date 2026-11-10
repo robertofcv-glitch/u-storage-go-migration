@@ -9,12 +9,14 @@ import MoverTeam from "./MoverTeam";
 import MoverFleet from "./MoverFleet";
 import MoverDrivers from "./MoverDrivers";
 import MoverCalendar from "./MoverCalendar";
+import MoverOverview from "./MoverOverview";
 import "@/index.css";
 
 void i18n.changeLanguage(new URLSearchParams(window.location.search).get("language") || "en");
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 createRoot(document.getElementById("root")!).render(<StrictMode><QueryClientProvider client={client}>
   <I18nextProvider i18n={i18n}><Router><Switch>
+    <Route path="/mover/dashboard" component={MoverOverview} />
     <Route path="/mover/dashboard/profile" component={MoverProfile} />
     <Route path="/mover/dashboard/fleet" component={MoverFleet} />
     <Route path="/mover/dashboard/drivers"><MoverDrivers /></Route>
