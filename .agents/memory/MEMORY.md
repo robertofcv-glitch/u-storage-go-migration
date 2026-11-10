@@ -98,3 +98,4 @@
 - [Outbound go-live](outbound-go-live.md) — production outbound is live; global pause is preview/test-only; pre-switch work is retired fail-closed and terminal.
 - [SQL helper production parity](sql-helper-production-parity.md) — fixtures install SQL functions the live DB lacks; Publish never installs functions; guard with to_regprocedure.
 - [Streaming latency alerts](streaming-latency-alerts.md) — open SSE responses count as request latency; keep streams a few seconds and reconnect.
+- [Commercial button wording](commercial-button-wording.md) — explicit actions, maximum three words; keep explanations outside buttons.

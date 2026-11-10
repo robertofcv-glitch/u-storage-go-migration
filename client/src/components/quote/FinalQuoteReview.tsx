@@ -550,7 +550,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     return <div data-testid={`guided-review-content-${guidedStep}`} className="min-w-0 w-full space-y-4">
       {versionConflict && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
         <span>{tx(lang, "La revisión cambió en el servidor. Tus cambios locales se conservaron; recarga explícitamente para descartarlos y continuar con la versión vigente.", "The server review changed. Local edits are preserved; explicitly reload to discard them and continue with the current version.")}</span>
-        <Button variant="outline" size="sm" onClick={() => window.location.reload()}>{tx(lang, "Recargar y descartar cambios", "Reload and discard edits")}</Button>
+        <Button variant="outline" size="sm" onClick={() => window.location.reload()}>{tx(lang, "Descartar cambios", "Discard changes")}</Button>
       </div>}
       {guidanceError}
       {guidedStep === "contact" && <section className="space-y-3">
@@ -651,7 +651,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         {saveReview.error && <p role="alert" className="text-sm text-[#8e352c]">{(saveReview.error as Error).message}</p>}
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={!canPrepare || versionConflict || saveReview.isPending || !defaultsReady || !agreedServiceStart || !validDecimal(amount)}
-            onClick={() => { setActionError(""); saveReview.mutate(); }}>{saveReview.isPending ? tx(lang, "Guardando…", "Saving…") : tx(lang, "Guardar precio y fecha", "Save price and date")}</Button>
+            onClick={() => { setActionError(""); saveReview.mutate(); }}>{saveReview.isPending ? tx(lang, "Guardando…", "Saving…") : tx(lang, "Guardar acuerdo", "Save agreement")}</Button>
         </div>
         {data.guidedPriceEvidence?.at && <p role="status" className="text-xs text-[#286044]">{tx(lang, "Precio y fecha guardados", "Price and date saved")} · {data.guidedPriceEvidence.actorName || data.guidedPriceEvidence.actorId || tx(lang, "Actor registrado", "Recorded actor")} · {new Date(data.guidedPriceEvidence.at).toLocaleString(lang)}</p>}
       </section>}
@@ -673,8 +673,8 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
             onClick={() => { setActionError(""); createOffer.mutate(); }}>
             {createOffer.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileCheck2 className="mr-2 h-4 w-4" />}
             {createOffer.isPending ? tx(lang, "Preparando…", "Preparing…") : currentOffer
-              ? tx(lang, "Preparar una revisión vigente", "Prepare a current revision")
-              : tx(lang, "Preparar revisión congelada", "Prepare frozen revision")}
+              ? tx(lang, "Actualizar cotización", "Update quote")
+              : tx(lang, "Preparar cotización", "Prepare quote")}
           </Button>
         </div> : <>
           <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg bg-[#f7f1f8] p-4">
@@ -691,7 +691,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
             <div className="sm:col-span-2"><AppointmentSummary snapshot={currentOffer.snapshot} lang={lang} /></div>
           </div>}
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => previewPdf(currentOffer)}><Download className="mr-2 h-4 w-4" />{tx(lang, "Vista previa PDF exacto", "Preview exact PDF")}</Button>
+            <Button variant="outline" onClick={() => previewPdf(currentOffer)}><Download className="mr-2 h-4 w-4" />{tx(lang, "Ver PDF", "View PDF")}</Button>
           </div>
           <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare}
             delivery={data.delivery} refresh={refresh} onError={setActionError} />
@@ -825,7 +825,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       {actionError && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{actionError}<button className="ml-2 underline" onClick={() => setActionError("")}>{tx(lang, "Cerrar", "Dismiss")}</button></div>}
       {versionConflict && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
         <span>{tx(lang, "La revisión cambió en el servidor. Tus cambios locales se conservaron; recarga explícitamente para descartar y continuar con la versión vigente.", "The server review changed. Local edits are preserved; explicitly reload to discard them and continue with the current version.")}</span>
-        <Button variant="outline" size="sm" onClick={() => window.location.reload()}>{tx(lang, "Recargar y descartar cambios", "Reload and discard edits")}</Button>
+        <Button variant="outline" size="sm" onClick={() => window.location.reload()}>{tx(lang, "Descartar cambios", "Discard changes")}</Button>
       </div>}
       <section className="space-y-3">
         <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Confirmaciones operativas", "Operational confirmations")}</h3><p className="text-xs text-[#6d6075]">{accessTermsHint}</p></div>
@@ -974,7 +974,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && !activeOfferStale}
           delivery={data?.delivery} refresh={refresh} onError={setActionError} />
         {unresolved && <p className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><ShieldAlert className="h-4 w-4 shrink-0" />{tx(lang, "El estado del envío es incierto. No vuelvas a enviar; reconcilia el estado antes de continuar.", "Delivery is uncertain. Do not resend; reconcile the state before continuing.")}</p>}
-        {unresolved && <Button variant="outline" size="sm" disabled={reconcile.isPending} onClick={() => reconcile.mutate(currentOffer.id)}>{tx(lang, "Consultar evidencia de aceptación (sin reenviar)", "Check acceptance evidence (no resend)")}</Button>}
+        {unresolved && <><p className="text-xs text-[#6d6075]">{tx(lang, "Consulta si el proveedor aceptó el envío. Esta acción no reenvía la cotización.", "Check whether the provider accepted the send. This action does not resend the quote.")}</p><Button variant="outline" size="sm" disabled={reconcile.isPending} onClick={() => reconcile.mutate(currentOffer.id)}>{tx(lang, "Consultar aceptación", "Check acceptance")}</Button></>}
         {currentOffer.paymentRequest?.method === "toku_bound" && <p className="text-xs text-amber-900">{tx(lang, "La expiración o conciliación del enlace Toku se solicita a Finanzas; no se sustituye con una declaración manual.", "Finance controls Toku link expiry or reconciliation; a manual assertion cannot replace it.")}</p>}
         {!!currentOffer.paymentRequest?.hostedUrl && currentOffer.paymentRequest.method !== "toku_bound" && !linkDeactivated && <div className="space-y-2 border-t border-[#eee8ef] pt-3"><Label>{tx(lang, "Evidencia de desactivación manual", "Manual deactivation evidence")}</Label><Textarea value={deactivateEvidence} onChange={event => setDeactivateEvidence(event.target.value)} placeholder={tx(lang, "Registra confirmación o conciliación realizada fuera de la plataforma.", "Record confirmation or reconciliation completed outside the platform.")} rows={2} /><p className="text-xs text-amber-800">{tx(lang, "La desactivación es manual; la plataforma no la aplica al proveedor.", "Deactivation is manual; the platform does not enforce it with the provider.")}</p><Button variant="outline" size="sm" disabled={!deactivateEvidence.trim() || deactivate.isPending} onClick={() => deactivate.mutate(currentOffer.id)}>{deactivate.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{tx(lang, "Registrar desactivación manual", "Record manual deactivation")}</Button></div>}
       </section>}

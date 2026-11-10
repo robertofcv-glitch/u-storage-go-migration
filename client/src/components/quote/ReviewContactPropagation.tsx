@@ -93,11 +93,12 @@ export function ReviewContactPropagation({ quoteId, contact, lang, editable, onP
     <div className="mt-3 flex flex-wrap items-center gap-2">
       <Button size="sm" variant="outline" disabled={!editable || !changed || busy} onClick={() => makePreview.mutate()}>
         {makePreview.isPending ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
-        {tr("Revisar cambios y alcance", "Preview changes and scope")}
+        {tr("Previsualizar cambios", "Preview changes")}
       </Button>
-      {preview && <Button size="sm" disabled={!editable || busy} onClick={() => save.mutate()}>{save.isPending ? tr("Guardando…", "Saving…") : tr("Confirmar y guardar contacto", "Confirm and save contact")}</Button>}
+      {preview && <Button size="sm" disabled={!editable || busy} onClick={() => save.mutate()}>{save.isPending ? tr("Guardando…", "Saving…") : tr("Guardar contacto", "Save contact")}</Button>}
       {notice && <p role="status" className="text-xs text-[#1e6b50]"><Check className="mr-1 inline h-3.5 w-3.5" />{notice}</p>}
     </div>
+    <p className="mt-2 text-xs text-[#6d6075]">{tr("Antes de guardar, revisa el contacto y las cotizaciones vinculadas que se actualizarán. La vista previa no guarda cambios.", "Before saving, review the contact and linked quotes that will be updated. Previewing does not save changes.")}</p>
     {preview && <div className="mt-4 grid gap-3 lg:grid-cols-2">
       <div className="rounded-lg border border-[#c8dfd1] bg-[#f3f8f4] p-3">
         <p className="text-xs font-bold uppercase tracking-wide text-[#355b43]">{tr("Se actualizarán", "Will be updated")} · {preview.affected.length}</p>

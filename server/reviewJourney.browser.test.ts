@@ -139,14 +139,14 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
      await page.waitForFunction(() => document.querySelector('[data-testid="guided-step-contact"]')?.getAttribute("aria-expanded") === "true");
      assert.match(await page.getByTestId("guided-review-progress").innerText(), /^0 of 7$/);
     await page.getByLabel("Contact email", { exact: true }).fill("corrected@example.test");
-    await page.getByRole("button", { name: "Preview changes and scope", exact: true }).click();
+    await page.getByRole("button", { name: "Preview changes", exact: true }).click();
     await page.getByText("Q-CLOSED", { exact: true }).waitFor();
     assert.equal(contactSaves.length, 0, "preview never writes contacts");
-    await page.getByRole("button", { name: "Confirm and save contact", exact: true }).click();
+    await page.getByRole("button", { name: "Save contact", exact: true }).click();
     await page.getByText("Contact changed; preview again", { exact: false }).waitFor();
-    await page.getByRole("button", { name: "Confirm and save contact", exact: true }).click();
+    await page.getByRole("button", { name: "Save contact", exact: true }).click();
     await page.waitForFunction(() => (document.querySelector('[id="review-email-review-one"]') as HTMLInputElement)?.value === "corrected@example.test");
-    await page.getByRole("button", { name: "Preview changes and scope", exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Preview changes", exact: true }).waitFor({ state: "visible" });
     assert.equal(contactSaves.length, 2);
     await mkdir("generated-artifacts", { recursive: true });
     await page.screenshot({ path: "generated-artifacts/guided-review-desktop.png", animations: "disabled" });

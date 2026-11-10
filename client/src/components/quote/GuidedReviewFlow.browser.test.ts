@@ -146,7 +146,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.locator("#guided-service-amount").fill("1600.00");
     await page.getByLabel("Explain the price outside the current range").waitFor();
     await page.locator("#guided-service-amount").fill("1100.00");
-    await page.getByRole("button", { name: "Save price and date", exact: true }).click();
+    await page.getByRole("button", { name: "Save agreement", exact: true }).click();
     await page.getByText("Price and date saved", { exact: false }).waitFor();
     const saved = patches.at(-1);
     assert.equal(saved.guidedStep, "price");

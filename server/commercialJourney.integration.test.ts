@@ -158,7 +158,7 @@ test("customer and assisted intake connect to reviewed Toku settlement and one p
        await claimDialog.getByRole("button", { name: "Confirm change", exact: true }).click();
       await page.getByTestId("review-call-sections").waitFor();
       assert.equal((await load(id)).followUpOwnerId, root.id);
-      await page.getByRole("button", { name: "Edit request and scope", exact: true }).click();
+      await page.getByRole("button", { name: "Edit request", exact: true }).click();
       const editor = page.getByRole("dialog");
       await editor.getByLabel("Customer name", { exact: true }).fill("Reviewed journey customer");
       await editor.getByRole("button", { name: "Save changes", exact: true }).click();

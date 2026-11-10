@@ -751,11 +751,11 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                 </div>
               </section>
               <div className="mt-4 flex flex-wrap gap-2">
-                <Button onClick={() => { setWorkspaceEditorMode("all"); setWorkspaceOpen(true); }} disabled={!editable}><Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar solicitud y alcance", "Edit request and scope")}</Button>
+                <Button onClick={() => { setWorkspaceEditorMode("all"); setWorkspaceOpen(true); }} disabled={!editable}><Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar solicitud", "Edit request")}</Button>
                 <Button variant="outline" onClick={openInventory} disabled={!editable && !canReopenInventory}><Package className="mr-2 h-4 w-4" />{t(lang, "Revisar inventario", "Review inventory")}</Button>
                 <Button variant="outline" onClick={recalculateAndSave} disabled={!editable || recalculateMutation.isPending || reviewMutation.isPending || workspaceConflict}>
                   <RefreshCw className={`mr-2 h-4 w-4 ${recalculateMutation.isPending ? "animate-spin" : ""}`} />
-                  {recalculateMutation.isPending ? t(lang, "Recalculando…", "Recalculating…") : t(lang, "Guardar cambios y recalcular", "Save changes & recalculate")}
+                  {recalculateMutation.isPending ? t(lang, "Recalculando…", "Recalculating…") : t(lang, "Guardar y recalcular", "Save and recalculate")}
                 </Button>
               </div>
               {(reviewMutation.isError || recalculateMutation.isError) && <p role="alert" className="mt-3 text-sm text-[#8e352c]">{((reviewMutation.error || recalculateMutation.error) as Error).message}</p>}
@@ -765,7 +765,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             {commercialStage === "confirmed" && <div className="rounded-xl border border-[#1e6b50]/25 bg-[#edf7f1] p-4">
               {adjustmentSummary.data?.adjustments?.pending && <div className="mb-2 flex flex-wrap items-center gap-2">
                 <Badge variant="outline" className="bg-amber-50 text-amber-950">{t(lang, "Ajuste pendiente", "Adjustment pending")}</Badge>
-                <Button size="sm" variant="link" onClick={() => onNavigate?.("finance")}>{t(lang, "Revisar ajuste · el acuerdo original se conserva", "Review adjustment · original agreement retained")}</Button>
+                <Button size="sm" variant="link" onClick={() => onNavigate?.("finance")}>{t(lang, "Revisar ajuste", "Review adjustment")}</Button>
               </div>}
               {adjustmentSummary.data?.adjustments?.reconciliationRequired && <p role="status" className="mb-2 text-sm text-amber-950">{t(lang, "El ajuste requiere conciliación financiera.", "The adjustment requires finance reconciliation.")}</p>}
               <p className="flex items-center gap-2 font-semibold text-[#1e6b50]"><ClipboardCheck className="h-4 w-4" />{t(lang, "Evidencia confirmada", "Confirmed evidence")}</p>
@@ -798,12 +798,12 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                 {commercialStage === "sent" || commercialStage === "cancelled" || commercialStage === "lost" ? <CircleDollarSign className="mr-2 h-4 w-4" /> : <ArrowRight className="mr-2 h-4 w-4" />}
                 {workspaceStageMessage.action}
               </Button>)}
-              {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <Button variant="outline" onClick={() => onNavigate?.("finance")}>{t(lang, "Ver ofertas y pagos", "View offers and payments")}</Button>}
+              {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <Button variant="outline" onClick={() => onNavigate?.("finance")}>{t(lang, "Abrir finanzas", "Open finance")}</Button>}
               {commercialStage === "confirmed" && <Button variant="outline" onClick={() => onNavigate?.("finance")}>{t(lang, "Abrir evidencia financiera", "Open finance evidence")}</Button>}
             </div>
           </CardContent>
         </Card>}
-        {workspaceConflict && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Otra revisión cambió los datos. Tus cambios siguen aquí, pero no pueden sobrescribirla.", "Another revision changed the data. Your edits are retained but cannot overwrite it.")}<Button variant="outline" size="sm" className="ml-2" onClick={resetWorkspaceDraft}>{t(lang, "Descartar y cargar datos actuales", "Discard and load current data")}</Button></div>}
+        {workspaceConflict && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Otra revisión cambió los datos. Tus cambios siguen aquí, pero no pueden sobrescribirla. Descarta tus cambios para cargar los datos actuales.", "Another revision changed the data. Your edits are retained but cannot overwrite it. Discard your changes to load the current data.")}<Button variant="outline" size="sm" className="ml-2" onClick={resetWorkspaceDraft}>{t(lang, "Descartar cambios", "Discard changes")}</Button></div>}
         {(commercialStage !== "under_review" || quote?.workflowMode !== "dispatch") && <CommercialGuardControls key={`guard:${quoteId}`} quoteId={quoteId} lang={lang} />}
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <GuidedReviewSteps lang={lang} steps={guidedReviewSteps} resetKey={quoteId}>
           {(stepId: GuidedStepId) => {
@@ -825,7 +825,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                 <p className="text-xs">{quote?.storageBranchAddress || "—"} · {quote?.storageSizeLabel || (quote?.storageSizeM2 != null ? `${quote.storageSizeM2} m²` : t(lang, "Tamaño pendiente", "Size not specified"))}</p>
               </div>}
               <Button variant="outline" disabled={!editable || workspaceConflict} onClick={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("route"); setWorkspaceOpen(true); }}>
-                <Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar ruta, accesos y sucursales", "Edit route, access, and branches")}
+                <Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar ruta", "Edit route")}
               </Button>
               <FinalQuoteReview key={`${quoteId}:route`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="route"
                 routeContext={{ fromAddress: quote?.fromAddress, toAddress: quote?.toAddress, serviceMode: quote?.serviceMode,
@@ -853,8 +853,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                 {addOnCatalog.isError && <p role="alert" className="mt-2 text-xs text-[#8e352c]">{t(lang, "No se pudo cargar el catálogo.", "Catalog could not be loaded.")} {String((addOnCatalog.error as Error).message)}</p>}
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button variant="outline" onClick={openInventory} disabled={!editable && !canReopenInventory}><Package className="mr-2 h-4 w-4" />{t(lang, "Abrir Clara y lista", "Open Clara & item list")}</Button>
-                <Button variant="outline" onClick={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("services"); setWorkspaceOpen(true); }} disabled={!editable || workspaceConflict}><Pencil className="mr-2 h-4 w-4" />{t(lang, "Revisar servicios y adicionales", "Review services and add-ons")}</Button>
+                <Button variant="outline" onClick={openInventory} disabled={!editable && !canReopenInventory}><Package className="mr-2 h-4 w-4" />{t(lang, "Editar inventario", "Edit inventory")}</Button>
+                <Button variant="outline" onClick={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("services"); setWorkspaceOpen(true); }} disabled={!editable || workspaceConflict}><Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar adicionales", "Edit add-ons")}</Button>
               </div>
               <FinalQuoteReview key={`${quoteId}:inventory`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="inventory" />
             </div>;
@@ -1168,7 +1168,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
            {reviewMutation.error && <div className="text-sm text-[#a52b3b]"><p>{coverageFailure
              ? t(lang,"No pudimos verificar la cobertura. Tus cambios se conservan.","Coverage could not be verified. Your changes are preserved.")
              :(reviewMutation.error as Error).message}</p>
-             {coverageFailure && <Button type="button" variant="outline" className="mt-2" onClick={()=>setCoverageRecoveryOpen(true)}>{t(lang,"Ver área de servicio","View service area")}</Button>}
+             {coverageFailure && <Button type="button" variant="outline" className="mt-2" onClick={()=>setCoverageRecoveryOpen(true)}>{t(lang,"Ver cobertura","View coverage")}</Button>}
            </div>}
             <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => { resetWorkspaceDraft(); setWorkspaceOpen(false); }}><X className="mr-2 h-4 w-4" />{t(lang, "Cancelar", "Cancel")}</Button><Button onClick={() => reviewMutation.mutate()} disabled={!editable || reviewMutation.isPending || addOnCatalog.isLoading || addOnCatalog.isError || unconfirmedUnavailableIds.length > 0 || invalidCatalogQuantitySelections.length > 0 || !intake.fromAddress.trim() || !intake.toAddress.trim()}>{reviewMutation.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Guardar cambios", "Save changes")}</Button></div>
          </DialogContent>

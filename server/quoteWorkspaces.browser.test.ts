@@ -376,7 +376,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
      await page.setViewportSize({ width: 1440, height: 900 });
      await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=en`);
      await page.getByTestId("review-call-sections").waitFor();
-     await page.getByRole("button", { name: "Edit request and scope", exact: true }).click();
+     await page.getByRole("button", { name: "Edit request", exact: true }).click();
      const callDialog = page.getByRole("dialog");
      await callDialog.getByLabel("Customer name", { exact: true }).fill("Reviewed Customer Fixture");
      await callDialog.getByRole("button", { name: "Save changes", exact: true }).click();
@@ -390,7 +390,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
      await callTabs.getByRole("tab").nth(1).click();
      await callTabs.getByRole("tab").nth(0).click();
      assert.equal(await outcome.inputValue(), "No answer; follow up tomorrow", "tab changes retain unsaved call evidence");
-     await page.getByRole("button", { name: "Edit request and scope", exact: true }).click();
+     await page.getByRole("button", { name: "Edit request", exact: true }).click();
      assert.equal(await callDialog.getByLabel("Customer name", { exact: true }).inputValue(), "Reviewed Customer Fixture");
      await callDialog.getByLabel("Customer name", { exact: true }).fill("Never silently overwrite");
      workspacePatchConflict = true;
@@ -400,7 +400,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
      await callDialog.getByRole("button", { name: "Cancel", exact: true }).click();
      workspacePatchConflict = false;
      await page.reload();
-     await page.getByRole("button", { name: "Edit request and scope", exact: true }).click();
+     await page.getByRole("button", { name: "Edit request", exact: true }).click();
      assert.equal(await callDialog.getByLabel("Customer name", { exact: true }).inputValue(), "Reviewed Customer Fixture", "saved intake survives reload");
      await callDialog.getByRole("button", { name: "Cancel", exact: true }).click();
      origin = {};
