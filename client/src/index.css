@@ -496,7 +496,7 @@
     border-radius: 3px;
   }
   .sales-kanban-column {
-    min-height: 100%;
+    height: clamp(320px, 65dvh, 800px);
   }
   .sales-quote-card {
     box-shadow: 0 3px 12px color-mix(in srgb, var(--usg-purple) 5%, transparent);

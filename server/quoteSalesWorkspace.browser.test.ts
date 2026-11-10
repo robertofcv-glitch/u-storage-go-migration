@@ -286,6 +286,36 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
         return region instanceof HTMLElement && region.scrollLeft < previous - 10;
       }, advancedOffset);
       assert.equal(await scroller.getAttribute("tabindex"), "0", "Board remains keyboard scrollable");
+      const columnScroll = await page.locator(".sales-kanban-column").evaluateAll(columns => {
+        const first = columns[0], second = columns[1];
+        const cards = first.querySelector<HTMLElement>(".sales-kanban-cards")!;
+        const other = second.querySelector<HTMLElement>(".sales-kanban-cards")!;
+        const header = first.querySelector("header")!;
+        const headerTop = header.getBoundingClientRect().top;
+        const documentTop = window.scrollY;
+        const copies: Element[] = [];
+        // Guarantee overflow even when the stage only has a few fixture quotes.
+        for (let index = 0; index < 12; index++) {
+          const copy = cards.firstElementChild!.cloneNode(true) as Element;
+          cards.appendChild(copy);
+          copies.push(copy);
+        }
+        const overflows = cards.scrollHeight > cards.clientHeight;
+        cards.scrollTop = 180;
+        const result = {
+          overflows, scrolled: cards.scrollTop > 0, otherTop: other.scrollTop,
+          headerFixed: header.getBoundingClientRect().top === headerTop,
+          pageFixed: window.scrollY === documentTop,
+          keyboardAccessible: cards.tabIndex === 0,
+        };
+        copies.forEach(copy => copy.remove());
+        cards.scrollTop = 0;
+        return result;
+      });
+      assert.deepEqual(columnScroll, {
+        overflows: true, scrolled: true, otherTop: 0,
+        headerFixed: true, pageFixed: true, keyboardAccessible: true,
+      }, `${width}/${lang} columns scroll independently with fixed headings`);
       await page.getByTestId("input-search-quotes").fill("Synthetic team");
       assert.deepEqual(await ids(), ["team"]);
       await page.getByRole("button", { name: es ? "Lista" : "List", exact: true }).click();

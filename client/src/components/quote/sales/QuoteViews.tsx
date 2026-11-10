@@ -263,7 +263,7 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
               aria-labelledby={`sales-column-${stage}`}
               className="sales-kanban-column flex w-[min(84vw,312px)] shrink-0 snap-start flex-col overflow-hidden rounded-xl border border-[#4e2069]/15 bg-[#f7f4f8] shadow-[0_2px_10px_rgba(36,21,46,0.035)] sm:w-[304px]"
             >
-              <header className="flex min-h-[62px] items-center justify-between gap-3 border-b border-[#4e2069]/10 border-t-[3px] bg-card px-3.5 py-2.5" style={{ borderTopColor: color }}>
+              <header className="flex min-h-[62px] shrink-0 items-center justify-between gap-3 border-b border-[#4e2069]/10 border-t-[3px] bg-card px-3.5 py-2.5" style={{ borderTopColor: color }}>
                 <h3 id={`sales-column-${stage}`} className="min-w-0 break-words text-sm font-bold leading-snug text-[#24152e]">
                   {stage === "closed" ? COMMERCIAL_GROUP_LABELS.closed[spanish ? "es" : "en"] : stageLabel(stage as SalesStage, spanish)}
                 </h3>
@@ -275,7 +275,12 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
                   {rows.length}
                 </span>
               </header>
-              <div className="flex min-h-[190px] flex-1 flex-col gap-2.5 p-2.5">
+              <div
+                className="sales-kanban-cards flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-y-contain p-2.5 [&>*]:shrink-0"
+                tabIndex={0}
+                role="region"
+                aria-labelledby={`sales-column-${stage}`}
+              >
                 {rows.length
                   ? rows.map(quote => <QuoteCard key={quote.id} quote={quote} spanish={spanish} onOpen={onOpen} onDelete={onDelete} onLossClose={onLossClose} />)
                   : <div className="flex min-h-[164px] flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-[#4e2069]/20 bg-card/60 px-4 py-5 text-center">
