@@ -8,6 +8,7 @@ import { resolveLocalTime, localInput } from "@shared/cityTime";
 import { useState } from "react";
 import { MoveDatePreferences } from "./MoveDatePreferences";
 import type { GuidedStepId } from "./GuidedReviewSteps";
+import { ReviewCallSummary } from "./ReviewCallSummary";
 import "@/index.css";
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -31,7 +32,8 @@ export function FinalQuoteReviewBrowserFixture() {
   const [calendarPlaceId, setCalendarPlaceId] = useState("");
   return <QueryClientProvider client={client}>
     <main className="mx-auto max-w-5xl p-4">
-      <FinalQuoteReview quoteId="review-draft-fixture" lang={lang} canPrepare
+      {guidedStep && <ReviewCallSummary quoteId="review-draft-fixture" lang={lang} editable={!params.has("readOnly")} />}
+      <FinalQuoteReview quoteId="review-draft-fixture" lang={lang} canPrepare={!params.has("readOnly")}
         {...(guidedStep ? {
           guidedStep,
           routeContext: {

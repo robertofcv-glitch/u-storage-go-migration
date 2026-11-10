@@ -64,7 +64,8 @@ async function context(tx: any, q: any, frozen?: any) {
         endpointIdentities: q.finalReview?.endpointIdentities } : {}),
       originAccess: details.originAccess, destinationAccess: details.destinationAccess },
     timing: { ...pick("moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates"), agreedHours: details.agreedHours, ...(cityScoped ? { appointmentCities: reviewedCities } : {}) },
-    contact: { ...pick("contactName", "contactEmail", "contactPhone"), ...(modern ? { contactOutcome: q.finalReview?.contactOutcome } : {}) },
+    contact: { ...pick("contactName", "contactEmail", "contactPhone"),
+      ...(modern && !(frozen ? frozen.contactDataOnly : q.finalReview?.contactDataOnly) ? { contactOutcome: q.finalReview?.contactOutcome } : {}) },
     scope: { ...pick("needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes"), specialRequirements: details.specialRequirements, services: sv, addOns: ao,
       ...(ancillary.selected.length ? { ancillary: ancillary.selected } : {}) },
   };
@@ -82,7 +83,8 @@ async function context(tx: any, q: any, frozen?: any) {
   if (q.moveDate && q.blockedMoveDates?.includes(new Date(q.moveDate).toISOString().slice(0, 10))) missing.push("timing: agreed date is blocked");
   if (!q.contactName?.trim() || !z.string().email().safeParse(q.contactEmail).success || !q.contactPhone?.trim()) missing.push("contact");
   if (!details.specialRequirements?.trim()) missing.push("scope: special requirements or explicit none required");
-  if (!q.finalReview?.contactOutcome?.trim()) missing.push("documented customer contact outcome");
+   if (!(q.finalReview?.callSummary ? q.finalReview.callSummary.text : q.finalReview?.contactOutcome)?.trim())
+     missing.push("general_call_summary");
   if (!frozen && ancillary.selected.some((s: any) => s.unavailable)) missing.push("scope: unavailable add-on cannot be included in a new offer");
   const calculation = q.finalReview?.calculation;
   const verifiedCalculation = !!frozen || (calculation?.outcome === "succeeded" &&
@@ -161,7 +163,7 @@ export async function finalOfferRows(tx: any, quoteId: string) {
 export const reviewEvidenceInput = z.object({
   guidedStep: z.enum(["contact", "route", "inventory", "price"]).optional(),
   expectedReviewVersion: z.number().int().nonnegative(), details: reviewDetailsSchema,
-  contactOutcome: z.string().trim().max(4000), validate: z.array(z.enum(REVIEW_KEYS)),
+  contactOutcome: z.string().trim().max(4000).optional(), validate: z.array(z.enum(REVIEW_KEYS)),
   preparationDraft: preparationDraftSchema.optional(),
 }).strict();
 export async function saveFinalReview(quoteId: string, input: unknown, actorId: string) {
@@ -178,7 +180,10 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     // Do not turn an absent/empty review shape into job drift merely by saving price.
     // Keep existing frozen job hashes compatible; real changed details still invalidate scope.
     const details = materialDetails.length ? body.details : q.finalReview?.details;
-    const finalReview = { ...q.finalReview, fingerprintVersion: Math.max(selectedCities?.originCityId && selectedCities?.destinationCityId ? 3 : 2, q.finalReview?.fingerprintVersion || 1), details, contactOutcome: body.contactOutcome,
+    const finalReview = { ...q.finalReview, fingerprintVersion: Math.max(selectedCities?.originCityId && selectedCities?.destinationCityId ? 3 : 2, q.finalReview?.fingerprintVersion || 1), details,
+      // Legacy clients cannot overwrite independently recorded call evidence.
+      ...(!q.finalReview?.callSummary && body.contactOutcome !== undefined ? { contactOutcome: body.contactOutcome } : {}),
+      ...(body.guidedStep === "contact" || body.validate.includes("contact") ? { contactDataOnly: true } : {}),
       ...(body.preparationDraft ? { preparationDraft: body.preparationDraft } : {}) };
     if (materialDetails.length) {
       const history = reviewEstimateHistory(q);
@@ -232,7 +237,6 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
         fail("Explica el importe del servicio fuera del rango calculado.");
     }
     for (const key of validation) {
-      if (key === "contact" && !body.contactOutcome.trim()) fail("Document customer contact before validating");
       if (!(body.guidedStep === "price" && key === "timing") && c.missing.some(m => m.startsWith(key))) fail(`Complete missing ${key} details before validating`);
       if (key === "pricing" && !c.calculated) fail("Recalculate current scope before approving pricing");
       checks[key] = { fingerprint: c.fingerprints[key], actorId, actorName, at: new Date().toISOString(), reviewVersion: q.quoteReviewVersion + 1 };
@@ -245,6 +249,47 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     const [updated] = await tx.update(quotes).set({ finalReview: { ...finalReview, checks },
       quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date() }).where(eq(quotes.id, quoteId)).returning();
     return { quoteReviewVersion: updated.quoteReviewVersion };
+  });
+}
+export const reviewCallInput = z.object({
+  key: z.string().min(8).max(150),
+  expectedReviewVersion: z.number().int().nonnegative(),
+  expectedCallId: z.string().uuid().nullable(),
+  text: z.string().max(4000).refine(value => value.trim().length >= 10, "Write at least 10 characters"),
+}).strict();
+
+/** Informational evidence has its own concurrency token; it never changes job fingerprints. */
+export async function saveReviewCall(quoteId: string, input: unknown, actorId: string) {
+  const body = reviewCallInput.parse(input);
+  return inQuoteCommercialTransaction(async tx => {
+    const q = await lockFinalQuote(tx, quoteId);
+    const rows = await tx.select().from(quoteActivityLog).where(and(
+      eq(quoteActivityLog.quoteId, quoteId), eq(quoteActivityLog.actionType, "quote.manual_activity")));
+    const prior = rows.find(row => (row.metadata as any)?.source === "guided_review_call" && (row.metadata as any)?.key === body.key);
+    if (prior) {
+      if (prior.actorId !== actorId || (prior.metadata as any)?.requestHash !== hash(body)) fail("Call key already used with different content or author");
+      return { callSummary: q.finalReview?.callSummary, quoteReviewVersion: q.quoteReviewVersion };
+    }
+    editable(q, body.expectedReviewVersion);
+    if ((q.finalReview?.callSummary?.activityId || null) !== body.expectedCallId) fail("CALL_SUMMARY_CHANGED");
+    const e = await commercialEvidence(tx, q);
+    if (e.service || e.hasFundsOrUncertainty || e.hasSentCommitment || e.hasOutcomeEvidence || await retainedReviewOfferLocked(tx, q))
+      fail("Existing commitments remain protected; review ownership does not authorize editing them");
+    await setAuditActor(tx, actorId, "Recorded general review call");
+    const actor = await tx.query.users.findFirst({ where: eq(users.id, actorId) });
+    const at = new Date();
+    const actorName = actor?.fullName || actor?.email || null;
+    const [activity] = await tx.insert(quoteActivityLog).values({
+      quoteId, actorId, actorName, actorType: "admin", actionType: "quote.manual_activity",
+      description: "Recorded general review call", createdAt: at,
+      metadata: { source: "guided_review_call", key: body.key, requestHash: hash(body), operation: "record",
+        type: "call", classification: "commercial", channel: "phone", outcome: "recorded",
+        notes: body.text, occurredAt: at.toISOString(), customerId: q.userId || q.leadCustomerId || null,
+        policyEvidence: false },
+    }).returning();
+    const callSummary = { activityId: activity.id, text: body.text, actorId, actorName, recordedAt: at.toISOString() };
+    await tx.update(quotes).set({ finalReview: { ...q.finalReview, callSummary }, updatedAt: at }).where(eq(quotes.id, quoteId));
+    return { callSummary, quoteReviewVersion: q.quoteReviewVersion };
   });
 }
 /** Shared by every controlled reopening path. Never move received money to another revision. */
@@ -313,6 +358,8 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
           b.pricingAgreement?.reason !== (draft.pricingReason || ""))
         fail("La preparación debe usar el precio y horario guardados sin impuestos ni cargos separados.");
     }
+    if (c.missing.includes("general_call_summary"))
+      fail("GENERAL_CALL_REQUIRED: Save the general call comment above the review steps before preparing the offer.");
     if (c.missing.length || !c.calculated || REVIEW_KEYS.some(k => !c.checklist[k]))
       fail(`Complete customer validation and current calculation/approval before finalizing: ${c.missing.join(", ")}`);
     const low = moneyMinor(q.estimatedCost), high = moneyMinor(q.estimatedCostHigh), total = moneyMinor(b.amount);
@@ -331,7 +378,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       const exactBase = moneyMinor(baseAmount)! + (negative ? -magnitude : magnitude);
       if (exactBase < 0n || exactBase !== moneyMinor(b.baseSubtotal ?? b.subtotal))
         fail("Base amount plus maneuver adjustment must equal the exact base subtotal, excluding add-ons");
-      if ((!b.guided && reason.trim().length < 10) || !q.finalReview?.contactOutcome?.trim())
+      if ((!b.guided && reason.trim().length < 10) || !(q.finalReview?.callSummary ? q.finalReview.callSummary.text : q.finalReview?.contactOutcome)?.trim())
         fail("Pricing agreement requires justification and documented customer contact");
     }
     let breakdown;
@@ -420,6 +467,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       ...(previousSend?.acceptedAt && latest?.deadline && b.deadline > latest.deadline
         ? { renewalAuthorization: { actorId, reason: b.deadlineOverrideReason, evidence: b.deadlineOverrideEvidence } } : {}),
       paymentRequirement: "full_payment", reviewVersion: q.quoteReviewVersion,
+      contactDataOnly: q.finalReview?.contactDataOnly === true,
       fingerprintVersion: q.finalReview?.fingerprintVersion || 1, fingerprints: c.fingerprints }));
     const paymentRequest = { id: randomUUID(), quoteId, amount: b.amount, currency: b.currency,
       method: b.paymentProvider === "toku" ? "toku_pending" : b.hostedUrl ? "hosted_link" : "authorized_existing",

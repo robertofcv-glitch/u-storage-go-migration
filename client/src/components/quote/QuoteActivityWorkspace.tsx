@@ -298,6 +298,7 @@ function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage }: Props) 
       setFormError("");
       void queryClient.invalidateQueries({ queryKey });
       void queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/timeline`] });
+       void queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] });
     },
     onError: (error: Error) => setFormError(error.message),
   });

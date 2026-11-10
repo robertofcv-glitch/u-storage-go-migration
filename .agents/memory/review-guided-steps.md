@@ -13,6 +13,18 @@ per step; leave unnecessary content in full details).
 
 **How to apply:** Do not reintroduce duplicate summaries or checklists in the stage workspace.
 
+The call summary covers the whole opportunity and belongs outside the seven
+steps. Customer, route and inventory checks validate saved data, not whether a
+call note was written. General call evidence is still required before preparing
+the final offer, but informational notes alone must not invalidate commercial
+data evidence or count as policy follow-up attempts.
+
+**Why:** The owner explicitly separated documenting a customer conversation from
+confirming the saved information.
+
+**How to apply:** Keep these responsibilities independent when extending review
+or activity history; preserve earlier notes and their actual authors/timestamps.
+
 The final total in this workspace is the amount the customer pays, taxes included (service + add-ons),
 with no tax or fee fields here. Default sent-quote validity is 48 hours, adjustable by the administrator.
 

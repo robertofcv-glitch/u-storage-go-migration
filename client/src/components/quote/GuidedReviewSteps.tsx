@@ -13,7 +13,7 @@ export type GuidedEvidence = {
 export type GuidedStep = { id: GuidedStepId; complete: boolean; evidence?: GuidedEvidence | null; summary?: string };
 
 const definitions: Array<{ id: GuidedStepId; es: string; en: string; esSummary: string; enSummary: string }> = [
-  { id: "contact", es: "Cliente", en: "Customer", esSummary: "Confirma los datos y registra el resultado de la llamada.", enSummary: "Confirm contact details and record the call outcome." },
+  { id: "contact", es: "Cliente", en: "Customer", esSummary: "Revisa y confirma los datos guardados del cliente.", enSummary: "Review and confirm the saved customer details." },
   { id: "route", es: "Ruta y bodega", en: "Route & storage", esSummary: "Revisa direcciones, accesos y sucursales aplicables.", enSummary: "Review addresses, access, and relevant branches." },
   { id: "inventory", es: "Inventario y adicionales", en: "Inventory & add-ons", esSummary: "Alinea la lista, la conversación y el alcance adicional.", enSummary: "Align the item list, conversation, and add-on scope." },
   { id: "estimate", es: "Estimación", en: "Estimate", esSummary: "Calcula el rango vigente para el alcance guardado.", enSummary: "Calculate the current range for the saved scope." },

@@ -35,6 +35,7 @@ import type { CoverageResult } from "@/components/coverage/coverage-api";
 import { ExistingStorageAssessment } from "@/components/quote/ExistingStorageAssessment";
 import { OptionalMoveOutStorageSize } from "@/components/quote/OptionalMoveOutStorageSize";
 import { ReviewContactPropagation } from "@/components/quote/ReviewContactPropagation";
+import { ReviewCallSummary } from "@/components/quote/ReviewCallSummary";
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { useReportedStorageSizes } from "@/hooks/useReportedStorageSizes";
 import { AddressAutocomplete, type UStorageBranch } from "@/components/ui/address-autocomplete";
@@ -311,7 +312,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   });
   const reviewDetails = useQuery<{
     details?: { originAccess?: string; destinationAccess?: string; agreedHours?: string; specialRequirements?: string };
-    contactOutcome?: string; checklist?: Record<string, boolean>; checkEvidence?: Record<string, any>;
+    contactOutcome?: string; callSummary?: { text?: string }; checklist?: Record<string, boolean>; checkEvidence?: Record<string, any>;
     calculated?: boolean; calculationState?: string; guidedPriceEvidence?: { actorId?: string | null; actorName?: string | null; at?: string | null };
     lastCalculation?: { actorId?: string | null; at?: string | null };
     calculationHistory?: Array<{ actorId?: string | null; createdAt?: string | null }>;
@@ -805,6 +806,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         </Card>}
         {workspaceConflict && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Otra revisión cambió los datos. Tus cambios siguen aquí, pero no pueden sobrescribirla. Descarta tus cambios para cargar los datos actuales.", "Another revision changed the data. Your edits are retained but cannot overwrite it. Discard your changes to load the current data.")}<Button variant="outline" size="sm" className="ml-2" onClick={resetWorkspaceDraft}>{t(lang, "Descartar cambios", "Discard changes")}</Button></div>}
         {(commercialStage !== "under_review" || quote?.workflowMode !== "dispatch") && <CommercialGuardControls key={`guard:${quoteId}`} quoteId={quoteId} lang={lang} />}
+        {commercialStage === "under_review" && quote?.workflowMode === "dispatch" &&
+          <ReviewCallSummary quoteId={quoteId} lang={lang} editable={offerAllowed && !service.data?.id} />}
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <GuidedReviewSteps lang={lang} steps={guidedReviewSteps} resetKey={quoteId}>
           {(stepId: GuidedStepId) => {
             const canReview = offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending && !contactEditsPending;
@@ -897,7 +900,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                 [t(lang, "Acceso en destino", "Destination access"), reviewDetails.data?.details?.destinationAccess],
                 [t(lang, "Horario acordado", "Agreed hours"), reviewDetails.data?.details?.agreedHours],
                 [t(lang, "Requisitos especiales", "Special requirements"), reviewDetails.data?.details?.specialRequirements],
-                [t(lang, "Resultado del contacto", "Contact outcome"), reviewDetails.data?.contactOutcome],
+                [t(lang, "Comentario general de llamada", "General call comment"), reviewDetails.data?.callSummary ? reviewDetails.data.callSummary.text : reviewDetails.data?.contactOutcome],
               ]).map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap">{value || t(lang, "No documentado", "Not documented")}</dd></div>)}
             </dl>}
           </section>}

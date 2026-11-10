@@ -115,7 +115,7 @@ test("final review saves and rehydrates the server preparation draft without loc
     await page.getByText("Changes saved", { exact: true }).waitFor();
     assert.equal(patchBodies.length, 1);
     assert.equal(patchBodies[0].expectedReviewVersion, 4);
-    assert.equal(patchBodies[0].contactOutcome, "");
+    assert.equal("contactOutcome" in patchBodies[0], false, "unrelated preparation does not overwrite call evidence");
     assert.deepEqual(patchBodies[0].validate, []);
     assert.equal((patchBodies[0].preparationDraft as Record<string, unknown>).terms, "Confirmed revised scope by phone");
 

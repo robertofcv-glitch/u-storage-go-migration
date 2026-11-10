@@ -5,7 +5,7 @@ import { eq, and, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { users, userRoles, quotes, adminPermissions, inventoryItems, quoteFinalOfferStates,
   quoteOfferRevisions, quoteCustomerDecisions, operationalServices, serviceCollections, tokuLinks, tokuOperations,
-  platformRoles, platformRoleModules } from "@shared/schema";
+  platformRoles, platformRoleModules, quoteActivityLog, quoteFollowupAttempts } from "@shared/schema";
 import { sharedMailboxKey } from "./supportInboxStore";
 import { inboxEnvironment } from "./supportInboxRepository";
 import { registerTokuRouter } from "../tokuRouter";
@@ -14,7 +14,9 @@ import { approveOperation, publicLink, hashPayload } from "./toku/links";
 import { deliverOperation } from "./toku/worker";
 import { TokuError } from "./toku/adapter";
 import { fingerprint } from "./durableDelivery";
-import { saveFinalReview, prepareFinalOffer, finalReviewContext, sendFinalOffer, assertFinalOfferCurrent, finalOfferRows, guidedStandardDefaults, currentGuidedPriceEvidence } from "./finalOffers";
+import { saveReviewCall, saveFinalReview, prepareFinalOffer, finalReviewContext, sendFinalOffer, assertFinalOfferCurrent, finalOfferRows, guidedStandardDefaults, currentGuidedPriceEvidence } from "./finalOffers";
+import { recordManualActivity } from "../quoteManualActivityRouter";
+import { normalizeTimeline } from "./opportunityTimeline";
 import { defaultEditorial, saveEditorial } from "./communicationEditorial";
 import { recalculateReviewedQuoteEstimate, reopenQuoteForInventoryRevision, recordCustomerDecision, markQuoteOfferDelivered, recordOfferRevision } from "./serviceOperations";
 import { commercialEvidence } from "./quoteLifecycle";
@@ -82,6 +84,135 @@ function input(q: any, extra: any = {}) {
 const acceptedTransport = async () => ({ id: "synthetic-provider-accepted-message", state: "accepted" }) as any;
 const rejectDb = (pattern: RegExp) => (e: any) => pattern.test(`${e.message} ${e.cause?.message}`);
 
+test("general call evidence is exact, atomic, retry-safe and independent of saved-data validation", async () => {
+  const f = await fixture();
+  const reload = async () => (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  await saveFinalReview(f.q.id, { expectedReviewVersion: 0, details, validate: [], guidedStep: "contact" }, f.actor);
+  let q = await reload();
+  assert.equal((await finalReviewContext(db, q)).checklist.contact, true, "no call required to validate customer data");
+  assert.ok((await finalReviewContext(db, q)).missing.includes("general_call_summary"));
+  const text = "  Revisamos cliente, ruta e inventario.\nAcordamos llamar mañana; enlace https://example.test/a.  ";
+  const body = { key: crypto.randomUUID(), text, expectedReviewVersion: q.quoteReviewVersion, expectedCallId: null };
+  const results = await Promise.all([saveReviewCall(q.id, body, f.actor), saveReviewCall(q.id, body, f.actor)]);
+  assert.equal(results[0].callSummary.activityId, results[1].callSummary.activityId);
+  q = await reload();
+  assert.equal(q.finalReview!.callSummary.text, text);
+  assert.equal(q.quoteReviewVersion, body.expectedReviewVersion, "informational notes do not version data checks");
+  const rows = await db.select().from(quoteActivityLog).where(and(eq(quoteActivityLog.quoteId, q.id), eq(quoteActivityLog.actionType, "quote.manual_activity")));
+  assert.equal(rows.length, 1);
+  assert.equal((rows[0].metadata as any).notes, text);
+  assert.equal((rows[0].metadata as any).customerId, f.customer);
+  assert.equal(rows[0].actorId, f.actor);
+  assert.equal(rows[0].createdAt!.toISOString(), q.finalReview!.callSummary.recordedAt);
+  const timeline = normalizeTimeline(q, { activity: rows, history: [], audit: [], platform: [] }, [{ id: f.actor, fullName: "Synthetic reviewer" }]);
+  assert.ok(timeline[0].details.some(value => value.en === text));
+  assert.equal(timeline[0].actor.name, "Synthetic reviewer");
+  await assert.rejects(saveReviewCall(q.id, { ...body, text: "Different text for same request" }, f.actor), /key already used/);
+  await assert.rejects(saveReviewCall(q.id, { ...body, key: crypto.randomUUID(), expectedCallId: null }, f.actor), /CALL_SUMMARY_CHANGED/);
+  await assert.rejects(saveReviewCall(q.id, { ...body, key: crypto.randomUUID(),
+    expectedCallId: rows[0].id, expectedReviewVersion: 0 }, f.actor), /changed/);
+  q = await ready({ ...f, q });
+  const before = await finalReviewContext(db, q);
+  const preserved = { calculation: q.finalReview!.calculation, sourcingVersion: q.sourcingVersion, checks: q.finalReview!.checks };
+  const correction = await saveReviewCall(q.id, { key: crypto.randomUUID(), text: "Correction: agreed follow-up is next Monday.",
+    expectedReviewVersion: q.quoteReviewVersion, expectedCallId: rows[0].id }, f.actor);
+  q = await reload();
+  const after = await finalReviewContext(db, q);
+  assert.deepEqual(after.fingerprints, before.fingerprints);
+  assert.deepEqual(after.checklist, before.checklist);
+  assert.equal(after.calculated, true);
+  assert.deepEqual({ calculation: q.finalReview!.calculation, sourcingVersion: q.sourcingVersion, checks: q.finalReview!.checks }, preserved);
+  // A concurrent/stale section form must not restore its copy of a call note.
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+    contactOutcome: "Old text from a stale section form", validate: [], guidedStep: "contact" }, f.actor);
+  q = await reload();
+  assert.equal(q.finalReview!.callSummary.activityId, correction.callSummary.activityId);
+  assert.equal(q.finalReview!.callSummary.text, "Correction: agreed follow-up is next Monday.");
+  const corrected = await recordManualActivity(q.id, f.actor, { key: crypto.randomUUID(), operation: "correct",
+    targetId: correction.callSummary.activityId, reason: "Correct the agreed follow-up date",
+    activity: { type: "call", classification: "commercial", channel: "phone", outcome: "recorded",
+      notes: "Corrected again: follow-up is Tuesday.", occurredAt: new Date().toISOString() } });
+  q = await reload();
+  assert.equal(q.finalReview!.callSummary.text, "Corrected again: follow-up is Tuesday.");
+  assert.equal(q.finalReview!.callSummary.activityId, corrected.id);
+  assert.equal((await db.query.quoteActivityLog.findFirst({ where: eq(quoteActivityLog.id, rows[0].id) }))!.metadata &&
+    ((await db.query.quoteActivityLog.findFirst({ where: eq(quoteActivityLog.id, rows[0].id) }))!.metadata as any).notes, text);
+  assert.equal((await db.select().from(quoteFollowupAttempts).where(eq(quoteFollowupAttempts.quoteId, q.id))).length, 0);
+  await recordManualActivity(q.id, f.actor, { key: crypto.randomUUID(), operation: "void",
+    targetId: corrected.id, reason: "The recorded call belonged to a different opportunity" });
+  q = await reload();
+  assert.ok((await finalReviewContext(db, q)).missing.includes("general_call_summary"), "voided evidence cannot fulfill readiness");
+});
+
+test("general call writes enforce authority and serialize concurrent section changes without losing evidence", async () => {
+  const f = await fixture();
+  const [viewer] = await db.insert(users).values({ fullName: "Read-only reviewer", userType: "admin" }).returning();
+  const [role] = await db.insert(platformRoles).values({ slug: `call_reader_${crypto.randomUUID().slice(0, 8)}`,
+    name: "Read-only quote reviewer", active: true }).returning();
+  await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: "module:quotes" });
+  await db.insert(userRoles).values({ userId: viewer.id, role: role.slug });
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => { (req as any).clerkLocalUserId = req.get("x-fixture-user"); next(); });
+  app.use("/api", registerFinalOfferRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as any).port}`;
+  const body = { key: crypto.randomUUID(), text: "Reviewed the whole opportunity; agreed to call again.",
+    expectedReviewVersion: f.q.quoteReviewVersion, expectedCallId: null };
+  const post = (user: string, payload: object = body, source = origin) =>
+    fetch(`${origin}/api/admin/quotes/${f.q.id}/final-review/call`, { method: "POST",
+      headers: { "Content-Type": "application/json", Origin: source, ...(user ? { "x-fixture-user": user } : {}) },
+      body: JSON.stringify(payload) });
+  try {
+    assert.equal((await post("")).status, 401);
+    assert.equal((await post(f.customer)).status, 403);
+    assert.equal((await post(viewer.id)).status, 403);
+    assert.equal((await post(f.actor, body, "https://untrusted.example.test")).status, 403);
+    assert.equal((await post(f.actor, { ...body, actorId: f.customer })).status, 400);
+    const race = await Promise.allSettled([
+      saveReviewCall(f.q.id, body, f.actor),
+      saveFinalReview(f.q.id, { expectedReviewVersion: f.q.quoteReviewVersion, details, validate: [], guidedStep: "contact" }, f.actor),
+    ]);
+    assert.equal(race[1].status, "fulfilled");
+    let q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+    if (race[0].status === "rejected") {
+      assert.match(race[0].reason.message, /changed/);
+      await saveReviewCall(q.id, { ...body, expectedReviewVersion: q.quoteReviewVersion }, f.actor);
+      q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+    }
+    assert.equal(q.finalReview!.callSummary.text, body.text);
+    assert.equal((await finalReviewContext(db, q)).checklist.contact, true);
+    const before = q.finalReview;
+    // Force the quote update to fail *after* the activity insert, on synthetic data only.
+    await pool.query(`ALTER TABLE quotes ADD CONSTRAINT synthetic_call_rollback
+      CHECK (final_review->'callSummary'->>'text' IS DISTINCT FROM 'synthetic-forced-note-rollback') NOT VALID`);
+    const failedKey = crypto.randomUUID();
+    try {
+      await assert.rejects(saveReviewCall(q.id, { ...body, key: failedKey, text: "synthetic-forced-note-rollback",
+        expectedReviewVersion: q.quoteReviewVersion, expectedCallId: q.finalReview!.callSummary.activityId }, f.actor));
+    } finally { await pool.query("ALTER TABLE quotes DROP CONSTRAINT synthetic_call_rollback"); }
+    assert.deepEqual((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.finalReview, before,
+      "a quote write failure rolls back both the note and activity");
+    const activity = await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id));
+    assert.equal(activity.some(row => (row.metadata as any)?.key === failedKey), false);
+  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test("general notes preserve historical fingerprints and never invent a historical reviewer", async () => {
+  const f = await fixture();
+  let q = await ready(f);
+  const legacy = { ...q.finalReview }; delete legacy.contactDataOnly;
+  const c = await finalReviewContext(db, { ...q, finalReview: legacy });
+  legacy.checks = { ...legacy.checks, contact: { fingerprint: c.fingerprints.contact } };
+  await db.update(quotes).set({ finalReview: legacy }).where(eq(quotes.id, q.id));
+  await saveReviewCall(q.id, { key: crypto.randomUUID(), text: "New general note, without rewriting historical evidence.",
+    expectedReviewVersion: q.quoteReviewVersion, expectedCallId: null }, f.actor);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.deepEqual((await finalReviewContext(db, q)).fingerprints, c.fingerprints);
+  assert.equal((await finalReviewContext(db, q)).checklist.contact, true);
+  assert.deepEqual(q.finalReview!.checks.contact, { fingerprint: c.fingerprints.contact });
+});
+
 test("guided review derives action evidence, tax-inclusive pricing and bounded 48-hour validity", async () => {
   const f = await fixture();
   assert.equal(guidedStandardDefaults(f.q), null);
@@ -121,6 +252,11 @@ test("guided review derives action evidence, tax-inclusive pricing and bounded 4
   c = await finalReviewContext(db, q);
   assert.equal(c.checklist.timing, true);
   assert.equal(currentGuidedPriceEvidence(q, c)?.actorId, f.actor);
+  const priceEvidence = q.finalReview!.guidedPriceEvidence;
+  await saveReviewCall(q.id, { key: crypto.randomUUID(), expectedCallId: null, expectedReviewVersion: q.quoteReviewVersion,
+    text: "Confirmed the whole opportunity and agreed next steps." }, f.actor);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.deepEqual(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)), priceEvidence);
   const before = Date.now();
   const guidedInput = () => input(q, { guided: true, amount: serviceAmount,
     subtotal: serviceAmount, baseSubtotal: serviceAmount, taxes: "0", fees: "0",
@@ -151,7 +287,7 @@ test("guided review derives action evidence, tax-inclusive pricing and bounded 4
 
 test("completeness is mandatory and only affected review groups become invalid", async () => {
   const f = await fixture();
-  await assert.rejects(prepareFinalOffer(f.q.id, input(f.q), f.actor), /Complete customer validation/);
+  await assert.rejects(prepareFinalOffer(f.q.id, input(f.q), f.actor), /GENERAL_CALL_REQUIRED/);
   const q = await ready(f);
   const c = await finalReviewContext(db, q);
   assert.deepEqual(c.missing, []);
@@ -311,6 +447,8 @@ test("concurrent sends use one transport, immutable PDF and recipient; provider 
   const sent = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   assert.equal(sent.commercialStage, "sent");
   assert.equal((await commercialEvidence(db, sent)).currentSend, true);
+  await assert.rejects(saveReviewCall(sent.id, { key: crypto.randomUUID(), expectedCallId: null,
+    expectedReviewVersion: sent.quoteReviewVersion, text: "Cannot modify protected sent evidence" }, f.actor), /review|protected/i);
   await sendFinalOffer(q.id, o.id, f.actor, "en", transport);
   assert.equal(calls, 1);
   assert.equal((await db.select().from(quoteCustomerDecisions).where(eq(quoteCustomerDecisions.offerRevisionId, o.id))).length, 1);

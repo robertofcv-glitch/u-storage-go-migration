@@ -58,6 +58,8 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     delivery: { email: { ready: true, reason: "synthetic" }, whatsapp: { ready: false, reason: "unapproved" } },
   };
   const patches: any[] = [], preparations: any[] = [];
+  const calls: any[] = [], callRecords = new Map<string, any>();
+  let loseCallResponse = true;
   let calculations = 0;
   await context.route("**/api/**", async route => {
     const request = route.request(), pathname = new URL(request.url()).pathname;
@@ -66,14 +68,26 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
       { id: "destination", name: "Destino", timezone: "America/Mexico_City", isActive: true },
     ] });
     if (pathname.endsWith("/sourcing")) return route.fulfill({ json: { required: false, readiness: [], current: null } });
+    if (pathname.endsWith("/final-review/call")) {
+      const body = request.postDataJSON(); calls.push(body);
+      if (callRecords.has(body.key)) return route.fulfill({ json: { callSummary: state.callSummary } });
+      if (body.expectedReviewVersion !== state.quoteReviewVersion || body.expectedCallId !== (state.callSummary?.activityId || null))
+        return route.fulfill({ status: 409, json: { message: "CALL_SUMMARY_CHANGED" } });
+      state.callSummary = { activityId: crypto.randomUUID(), text: body.text, actorName: "Synthetic reviewer", recordedAt: "2030-01-01T12:00:00Z" };
+      callRecords.set(body.key, state.callSummary);
+      if (loseCallResponse) { loseCallResponse = false; return route.fulfill({ status: 503, json: { message: "Lost response" } }); }
+      return route.fulfill({ json: { callSummary: state.callSummary } });
+    }
     if (pathname.endsWith("/final-review")) {
       if (request.method() === "PATCH") {
         const body = request.postDataJSON(); patches.push(body);
         state.quoteReviewVersion++;
-        state.details = body.details; state.contactOutcome = body.contactOutcome;
+        if (body.details.originAccess !== state.details.originAccess || body.details.destinationAccess !== state.details.destinationAccess)
+          state.checklist.route = false;
+        state.details = body.details;
         if (body.preparationDraft) state.preparationDraft = body.preparationDraft;
         const keys = body.guidedStep === "inventory" ? ["inventory", "scope"] :
-          body.guidedStep === "price" ? ["timing"] : [body.guidedStep];
+          body.guidedStep === "price" ? ["timing"] : body.guidedStep ? [body.guidedStep] : body.validate;
         for (const key of keys) {
           state.checklist[key] = true;
           state.checkEvidence[key] = { actorId: "synthetic-admin", at: "2030-01-01T12:00:00Z" };
@@ -109,13 +123,37 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
   try {
     await open("contact");
     assert.equal(patches.length, 0, "opening is not confirmation");
-    await page.getByLabel("Call outcome note").fill("Customer confirmed by phone.");
+    assert.equal(await page.getByLabel("Call outcome note").count(), 0);
     await Promise.all([
       page.waitForResponse(response => response.url().endsWith("/final-review") && response.request().method() === "GET"),
       page.getByRole("checkbox", { name: "Contact confirmed", exact: true }).click(),
     ]);
     await page.waitForFunction(() => (document.querySelector('[aria-label="Contact confirmed"]') as HTMLInputElement)?.checked);
     assert.equal(patches.at(-1).guidedStep, "contact");
+    assert.equal("contactOutcome" in patches.at(-1), false, "contact validates before any call is recorded");
+    const summary = page.getByTestId("review-call-summary");
+    const exactNote = "  Customer confirmed all reviewed information.\nAgreed follow-up: Monday.  ";
+    await summary.getByLabel("General call comment").fill(exactNote);
+    await summary.getByRole("button", { name: "Save comment", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await summary.getByRole("alert").waitFor();
+    assert.equal(await summary.getByLabel("General call comment").inputValue(), exactNote);
+    await summary.getByRole("button", { name: "Save comment", exact: true }).click();
+    await summary.getByText("Comment saved", { exact: false }).waitFor();
+    assert.deepEqual(calls[0], calls[1], "lost responses reuse the entire request identity");
+    assert.equal(callRecords.size, 1);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await summary.getByText("Synthetic reviewer", { exact: false }).waitFor();
+    assert.equal(await summary.getByLabel("General call comment").inputValue(), exactNote);
+    await summary.getByLabel("General call comment").fill("Corrected follow-up: Tuesday.");
+    state.quoteReviewVersion++;
+    await summary.getByRole("button", { name: "Save comment", exact: true }).click();
+    await summary.getByRole("button", { name: "Use current version", exact: true }).waitFor();
+    assert.equal(await summary.getByLabel("General call comment").inputValue(), "Corrected follow-up: Tuesday.");
+    await summary.getByRole("button", { name: "Use current version", exact: true }).click();
+    await summary.getByRole("button", { name: "Save comment", exact: true }).click();
+    await summary.getByText("Comment saved", { exact: false }).waitFor();
+    assert.equal(callRecords.size, 2, "later notes append history rather than replacing it");
     await open("route");
     assert.equal(patches.length, 1);
     await Promise.all([
@@ -124,6 +162,14 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     ]);
     await page.waitForFunction(() => (document.querySelector('[aria-label="Route confirmed"]') as HTMLInputElement)?.checked);
     assert.equal(patches.at(-1).guidedStep, "route");
+    await page.getByTestId("guided-review-content-route").locator("textarea").first().fill("Floor 1, elevator yes, parking available, entry clear");
+    assert.equal(await page.getByRole("checkbox", { name: "Route confirmed", exact: true }).isDisabled(), true);
+    await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    await page.getByRole("button", { name: "Save changes", exact: true }).waitFor({ state: "hidden" });
+    assert.equal(patches.at(-1).guidedStep, undefined, "saving details is not confirmation");
+    assert.equal(await page.getByRole("checkbox", { name: "Route confirmed", exact: true }).isChecked(), false);
+    await page.getByRole("checkbox", { name: "Route confirmed", exact: true }).click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Route confirmed"]') as HTMLInputElement)?.checked);
     await open("inventory");
     await Promise.all([
       page.waitForResponse(response => response.url().endsWith("/final-review") && response.request().method() === "GET"),
@@ -166,6 +212,17 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     state.guidedPriceEvidence = null; state.offers[0].guidedCurrent = false;
     await open("delivery");
     assert.ok(await page.getByTestId("guided-prepare-offer").isDisabled(), "invalidated price must be saved again");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`http://127.0.0.1:${address.port}/?guidedStep=contact&lang=es&readOnly=1`);
+    await page.getByRole("textbox", { name: "Comentario general de llamada", exact: true }).waitFor();
+    assert.equal(await page.getByRole("textbox", { name: "Comentario general de llamada", exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Guardar comentario", exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("checkbox", { name: "Contacto confirmado", exact: true }).isDisabled(), true);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+    await page.goto(`http://127.0.0.1:${address.port}/?guidedStep=contact&lang=es`);
+    await page.getByRole("textbox", { name: "Comentario general de llamada", exact: true }).fill("Se revisó toda la oportunidad; próximo contacto el miércoles.");
+    await page.getByRole("button", { name: "Guardar comentario", exact: true }).click();
+    await page.getByText("Comentario guardado", { exact: false }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await context.close(); await browser.close(); await vite.close(); server.closeAllConnections();

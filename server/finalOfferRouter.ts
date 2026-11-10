@@ -21,6 +21,7 @@ import { commercialReadSchemaReady } from "./services/quoteReadSchema";
 import { reviewInventoryConversation } from "./services/reviewInventoryConversation";
 import { meteredQuoteBudget, sendQuoteBudgetError } from "./services/quoteAbuseBudgets";
 import { customerQuoteAdjustments } from "./services/customerQuoteAdjustments";
+import { saveReviewCall } from "./services/finalOffers";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
@@ -56,6 +57,7 @@ export function registerFinalOfferRouter() {
       }));
       const sentOffer = offers.find(o => o.acceptedAt && !o.supersededAt);
       res.json({ quoteReviewVersion: q.quoteReviewVersion, sourcingRequired: q.sourcingRequired, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
+        callSummary: q.finalReview?.callSummary || null,
         appointmentSetup: await (async () => {
           try {
             const draft = q.finalReview?.preparationDraft;
@@ -91,6 +93,9 @@ export function registerFinalOfferRouter() {
   });
   r.patch("/admin/quotes/:quoteId/final-review", ...admin, async (req, res) => {
     try { res.json(await saveFinalReview(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/final-review/call", privateHeaders, tokuCsrf, ...admin, async (req, res) => {
+    try { res.json(await saveReviewCall(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/final-offers", ...admin, async (req, res) => {
     try {

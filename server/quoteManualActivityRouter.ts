@@ -17,6 +17,7 @@ export async function recordManualActivity(quoteId: string, actorId: string, raw
   const command = manualActivityCommand.parse(raw);
   await assertDraftOpen(quoteId);
   return inQuoteCommercialTransaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + quoteId}, 0))`);
     await setAuditActor(tx, actorId, command.reason || "Manual quote activity");
     const [quote] = await tx.select().from(quotes).where(eq(quotes.id, quoteId)).for("update");
     if (!quote) fail("Quote not found", 404);
@@ -59,6 +60,12 @@ export async function recordManualActivity(quoteId: string, actorId: string, raw
         // revision-bound and must use the existing follow-up command.
         policyEvidence: false },
     }).returning();
+    if (command.targetId && quote.finalReview?.callSummary?.activityId === command.targetId) {
+      // Correction/void is append-only in history, while readiness uses the active evidence.
+      const callSummary = { activityId: row.id, text: command.operation === "void" ? "" : command.activity!.notes,
+        actorId, actorName: actor?.name || actor?.email || null, recordedAt: row.createdAt!.toISOString() };
+      await tx.update(quotes).set({ finalReview: { ...quote.finalReview, callSummary }, updatedAt: new Date() }).where(eq(quotes.id, quoteId));
+    }
     return row;
   });
 }

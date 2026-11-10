@@ -18,6 +18,7 @@ import { isValidTimezone } from "@shared/timezone";
 import type { GuidedStepId } from "./GuidedReviewSteps";
 import { inferOriginCity } from "@shared/inferOriginCity";
 import { getStorageMoveContext } from "@shared/storageMoveContext";
+import { ReviewCallSummary } from "./ReviewCallSummary";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
@@ -339,11 +340,12 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     queryClient.invalidateQueries({ queryKey: [`/api/admin/dispatch/quotes/${quoteId}/detail`] }),
   ]);
   const saveReview = useMutation({
-    mutationFn: () => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
-      expectedReviewVersion: review.data?.quoteReviewVersion ?? 0, details, contactOutcome, validate,
+    mutationFn: (mode: "save" | undefined) => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
+      expectedReviewVersion: savedVersion.current ?? review.data?.quoteReviewVersion ?? 0, details, validate,
+      ...(!guidedStep && contactOutcome !== savedContactOutcome.current ? { contactOutcome } : {}),
       ...(guidedStep === "route" && routeCityDraft ? { preparationDraft: routeCityDraft } :
         !guidedStep || guidedStep === "price" ? { preparationDraft } : {}),
-      ...(guidedStep && ["contact", "route", "inventory", "price"].includes(guidedStep) ? { guidedStep } : {}),
+      ...(mode !== "save" && guidedStep && ["contact", "route", "inventory", "price"].includes(guidedStep) ? { guidedStep } : {}),
     }),
     onSuccess: async () => {
       if (!guidedStep || guidedStep === "price") savedPreparationDraft.current = { ...preparationDraft };
@@ -357,7 +359,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
       setVersionEpoch(epoch => epoch + 1);
     },
-    onError: error => setActionError((error as Error).message),
+    onError: error => { setActionError((error as Error).message); void review.refetch(); },
   });
   const recalculate = useMutation({
     mutationFn: () => request(`/api/admin/quotes/${quoteId}/review-workspace/recalculate`, "POST", {
@@ -487,7 +489,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     sourcingRequired && (!sourcing.isSuccess || !sourcingAccepted || !!sourcing.data?.issue);
   const guidedTotalValid = Number.isFinite(guidedTotal) && guidedTotal > 0 && validDecimal(amount) &&
     ancillaryCurrenciesMatch && !ancillaryUnavailableNeedsReconfirmation && (!hasAncillaryItems || !!guidedAncillaryBreakdown);
-  const canCreate = canPrepare && !linkedService && !sourcingBlocksOffer && data?.calculated && allValidated &&
+  const canCreate = canPrepare && !linkedService && !sourcingBlocksOffer && !data?.missing?.includes("general_call_summary") && data?.calculated && allValidated &&
     (guidedPreparationMode ? guidedTotalValid && !!data?.guidedPriceEvidence : totalMatches) && !preparationDirty && !reviewChangesDirty && !versionConflict &&
     adjustmentValid && agreementEvidenceValid && agreementBaseValid && Number(exactBaseSubtotal) >= 0 &&
     terms.trim().length > 0 && termsConfirmed && policyVersion.trim().length > 0 && paymentInstructions.trim().length > 0 &&
@@ -534,17 +536,20 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       && !!data.standardDefaults?.policyVersion?.trim() && termsConfirmed && paymentSetupReady;
     const checkButton = (step: "contact" | "route" | "inventory", label: string, checked: boolean) => {
       const dirty = reviewChangesDirty || (step === "route" && routeCityChanged);
-      return <label data-testid={`guided-confirmation-${step}`} className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ${checked ? "border-[#b6cbbd] bg-[#edf7f1] text-[#28513b]" : "border-[#d9d0df] bg-white text-[#4e2069]"}`}>
+      return <div className="space-y-2">
+        {dirty && <Button size="sm" variant="outline" disabled={!canPrepare || versionConflict || saveReview.isPending}
+          onClick={() => { setActionError(""); saveReview.mutate("save"); }}>{tx(lang, "Guardar cambios", "Save changes")}</Button>}
+        <p className="text-xs text-[#6d6075]">{tx(lang, "Edita y guarda primero; después confirma los datos guardados.", "Edit and save first; then confirm the saved details.")}</p>
+        <label data-testid={`guided-confirmation-${step}`} className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ${checked ? "border-[#b6cbbd] bg-[#edf7f1] text-[#28513b]" : "border-[#d9d0df] bg-white text-[#4e2069]"}`}>
         <input type="checkbox" aria-label={label} checked={checked}
-          disabled={!canPrepare || versionConflict || saveReview.isPending || (step === "route" && !routeCitiesReady) || (checked && !dirty)}
+          disabled={!canPrepare || versionConflict || dirty || saveReview.isPending || (step === "route" && !routeCitiesReady) || checked}
           onChange={() => {
             if (saveReview.isPending) return;
             setActionError(""); setValidate([]);
-            saveReview.mutate();
+            saveReview.mutate(undefined);
           }} />
-        {checked ? <CheckCircle2 className="h-4 w-4" /> : <span className="h-4 w-4 rounded-full border border-[#c8bdce]" />}
         {saveReview.isPending ? tx(lang, "Guardando confirmación…", "Saving confirmation…") : label}
-      </label>;
+      </label></div>;
     };
     const guidanceError = actionError && <p role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{actionError}</p>;
     return <div data-testid={`guided-review-content-${guidedStep}`} className="min-w-0 w-full space-y-4">
@@ -553,12 +558,13 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         <Button variant="outline" size="sm" onClick={() => window.location.reload()}>{tx(lang, "Descartar cambios", "Discard changes")}</Button>
       </div>}
       {guidanceError}
+      {["price", "delivery"].includes(guidedStep) && data.missing?.includes("general_call_summary") && <p role="status" className="text-sm text-amber-900">
+        <a href="#review-call-summary" className="underline" onClick={() => document.querySelector<HTMLTextAreaElement>("#review-call-summary textarea")?.focus()}>
+          {tx(lang, "Guarda el comentario general de llamada antes de preparar la oferta.", "Save the general call comment before preparing the offer.")}
+        </a>
+      </p>}
       {guidedStep === "contact" && <section className="space-y-3">
-        <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Resultado de la llamada", "Call outcome")}</h3>
-          <p className="text-xs text-[#6d6075]">{tx(lang, "Registra brevemente qué confirmó el cliente; la confirmación se guarda como evidencia del servidor.", "Briefly record what the customer confirmed; the check is saved as server evidence.")}</p></div>
-        <Textarea aria-label={tx(lang, "Nota del resultado de llamada", "Call outcome note")} disabled={!canPrepare || versionConflict}
-          value={contactOutcome} onChange={event => setContactOutcome(event.target.value)} rows={3}
-          placeholder={tx(lang, "Puntos confirmados y cualquier seguimiento acordado.", "What was confirmed and any agreed follow-up.")} />
+        <p className="text-xs text-[#6d6075]">{tx(lang, "Confirma los datos guardados. El comentario general de llamada se registra fuera de estos pasos.", "Confirm the saved details. Record the general call comment outside these steps.")}</p>
         {checkButton("contact", tx(lang, "Contacto confirmado", "Contact confirmed"), !!data.checklist?.contact)}
       </section>}
       {guidedStep === "route" && <section className="space-y-3">
@@ -651,7 +657,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         {saveReview.error && <p role="alert" className="text-sm text-[#8e352c]">{(saveReview.error as Error).message}</p>}
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={!canPrepare || versionConflict || saveReview.isPending || !defaultsReady || !agreedServiceStart || !validDecimal(amount)}
-            onClick={() => { setActionError(""); saveReview.mutate(); }}>{saveReview.isPending ? tx(lang, "Guardando…", "Saving…") : tx(lang, "Guardar acuerdo", "Save agreement")}</Button>
+            onClick={() => { setActionError(""); saveReview.mutate(undefined); }}>{saveReview.isPending ? tx(lang, "Guardando…", "Saving…") : tx(lang, "Guardar acuerdo", "Save agreement")}</Button>
         </div>
         {data.guidedPriceEvidence?.at && <p role="status" className="text-xs text-[#286044]">{tx(lang, "Precio y fecha guardados", "Price and date saved")} · {data.guidedPriceEvidence.actorName || data.guidedPriceEvidence.actorId || tx(lang, "Actor registrado", "Recorded actor")} · {new Date(data.guidedPriceEvidence.at).toLocaleString(lang)}</p>}
       </section>}
@@ -834,12 +840,12 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
           <div><Label>{tx(lang, "Acceso en destino", "Destination access")}</Label><Textarea disabled={!canPrepare || versionConflict} value={details.destinationAccess} onChange={event => updateDetails("destinationAccess", event.target.value)} rows={3} placeholder={accessTermsHint} /></div>
           <div><Label>{tx(lang, "Horas acordadas", "Agreed hours")}</Label><Input disabled={!canPrepare || versionConflict} value={details.agreedHours} onChange={event => updateDetails("agreedHours", event.target.value)} placeholder={tx(lang, "Ej. 6 horas de servicio", "e.g. 6 service hours")} /></div>
           <div><Label>{tx(lang, "Requisitos especiales", "Special requirements")}</Label><Textarea disabled={!canPrepare || versionConflict} value={details.specialRequirements} onChange={event => updateDetails("specialRequirements", event.target.value)} rows={2} /></div>
-          <div className="md:col-span-2"><Label htmlFor={`review-contact-outcome-${quoteId}`}>{tx(lang, "Resultado de contacto con cliente", "Customer contact outcome")}</Label><Textarea id={`review-contact-outcome-${quoteId}`} disabled={!canPrepare || versionConflict} value={contactOutcome} onChange={event => setContactOutcome(event.target.value)} rows={2} placeholder={tx(lang, "Confirma quién validó los detalles y cuándo.", "Record who confirmed the details and when.")} /></div>
+          <div className="md:col-span-2"><ReviewCallSummary quoteId={quoteId} lang={lang} editable={canPrepare} /></div>
         </div>
         {!accessValid && <p className="flex items-center gap-2 text-xs text-amber-800"><AlertTriangle className="h-4 w-4" />{accessTermsHint}</p>}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-[#6d6075]">{tx(lang, "Marca solo los grupos revisados; el servidor validará cada grupo solicitado.", "Select only groups you reviewed; the server validates each requested group.")}</p>
-          <Button variant="outline" size="sm" disabled={!canPrepare || versionConflict || saveReview.isPending || (!preparationDirty && !reviewChangesDirty)} onClick={() => saveReview.mutate()}>{saveReview.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}{tx(lang, preparationDirty || reviewChangesDirty ? "Guardar revisión y preparación" : "Cambios guardados", preparationDirty || reviewChangesDirty ? "Save review and preparation" : "Changes saved")}</Button>
+          <Button variant="outline" size="sm" disabled={!canPrepare || versionConflict || saveReview.isPending || (!preparationDirty && !reviewChangesDirty)} onClick={() => saveReview.mutate(undefined)}>{saveReview.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}{tx(lang, preparationDirty || reviewChangesDirty ? "Guardar revisión y preparación" : "Cambios guardados", preparationDirty || reviewChangesDirty ? "Save review and preparation" : "Changes saved")}</Button>
         </div>
         <p role="status" className="text-xs text-[#6d6075]">{preparationDirty ? tx(lang, "Hay preparación sin guardar. La oferta no se habilita hasta guardar y confirmar que la revisión siga vigente.", "Preparation has unsaved changes. Offer creation stays locked until saved and the review remains current.") : tx(lang, "Revisión y preparación guardadas en el servidor.", "Review and preparation are saved on the server.")}</p>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
