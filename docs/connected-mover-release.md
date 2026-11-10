@@ -1,5 +1,20 @@
 # Connected Mover: bounded release and acceptance packet
 
+## Approved production structural rollout verified — 2026-11-10
+
+The owner approved the bounded coordinated production repair and performed the
+Publish operation. A fresh read-only inspection of production `neondb` confirms
+all 14 repair columns, both allocation/history tables, the numbering sequence
+and all four selected indexes. Inspected supporting constraints are validated.
+Counts and canonical row digests for all 15 retained relations match the
+pre-publication baseline, excluding only each relation's newly added columns.
+
+The seven custom protection functions remain absent, as expected from Publish.
+The repair is **partially installed, not accepted**. The owner is acting as the
+authorized console operator and requested step-by-step guidance. Keep affected
+business actions inactive until manual installation and verification pass.
+No production DDL was executed through the Agent's read-only database tool.
+
 ## Main-workspace development repair verified — 2026-11-10
 
 A fresh main-workspace inspection after merge contradicted the earlier
