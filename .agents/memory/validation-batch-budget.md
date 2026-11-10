@@ -1,38 +1,25 @@
 ---
-name: Bounded validation batches
-description: Completing large named validation sets without exhausting the completion polling window.
+name: Scoped validation suites
+description: Which named test suites a task should run, and how to handle the browser lock and completion polling window.
 ---
 
-Validate the task at hand and its directly affected regressions, not the entire
-platform for every task. Keep the wider test commands available without making
-every unrelated suite a completion requirement.
+Run only the named suites for the area a task changed (the task's own checks
+and its directly affected regressions), plus the type check. Do not run every
+named check for every task. A full run of all suites happens only when the
+owner asks (for example, before a big publish). The Run button starts only the
+app and the type check; never add suites back to it.
 
-**Why:** The user explicitly instructed us to stop full-platform checks, scope
-review to the task, and finish efficiently so completed work can be merged.
+**Why:** Owner decision (2026-11-10). Booting and running all ~22 suites took
+about 27 minutes per environment, serialized behind one browser lock, and
+pushed tasks to multi-hour durations and high token cost while agents chased
+failures unrelated to their change. The user also explicitly asked to stop
+full-platform checks and scope review to the task so work can be merged.
 
-**How to apply:** Select relevant named checks, retain valid passing results,
-stop superseded full-platform runs, and provide an audited task-scoped validation
-explanation when completion would otherwise restart every registered command.
-Do not skip the task's own checks or its relevant regression checks.
-
-The automatic completion validator has an approximately 30-minute polling
-window. A large set of groups sharing the browser lock can exceed it even
-when no individual test hangs.
-
-**Why:** A full run exhausted that window while successful groups finished and
-others were still serialized behind the lock. The unfinished named groups
-subsequently passed in smaller batches.
-
-**How to apply:** Inspect command outcomes and running processes first. Run
-unfinished named checks in bounded validation batches and retain every result.
-Do not remove tests, relax authorization, or remove concurrency protections to
-fit the timer. If avoiding a duplicate aggregate run at completion, give an
-audited explanation that identifies the successful bounded validation runs.
-
-Restored validation workflows can start again when a task resumes and queue
-behind the same browser lock, even after the earlier bounded runs finished.
-Stop duplicate workflow executions before running a focused repair check;
-leave the registered validation commands and their locking intact.
-
-**Why:** A focused check exhausted its timeout waiting behind automatically
-restored, already-verified suites rather than executing a test.
+**How to apply:** Pick suites whose file lists cover the changed area. Do not
+skip the task's own or relevant regression checks, remove tests, relax
+authorization, or remove the lock to save time. If a selected batch is large,
+the completion validator's ~30-minute polling window can still run out while
+suites wait on the lock; run them in bounded batches, keep every result, and
+give an audited task-scoped explanation when completion would otherwise restart
+every registered command. If stale suite runs are queued on the browser lock,
+stop them before running a focused check.

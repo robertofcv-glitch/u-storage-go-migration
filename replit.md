@@ -11,6 +11,12 @@ or production activation is authorized by this implementation.
 
 # Ruku Move - Moving Services Marketplace
 
+## Test suites and the Run button
+
+- The Run button (and every task environment boot) starts only **Start application** and **typecheck**. Owner decision, 2026-11-10: the full set of browser suites took about 27 minutes per boot.
+- Each task runs only the named test suites for the area it changed, plus the type check. A full run of every suite happens only when the owner asks (for example, before a big publish).
+- Never add test suites to the Run button's group. New suites go in as their own named workflows.
+
 ## Email operations inventory
 
 - Current runtime-path contract, read-only readiness semantics, V1 coverage and production verification handoff: `docs/email-delivery-inventory.md`.

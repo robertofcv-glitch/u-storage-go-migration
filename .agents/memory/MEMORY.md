@@ -1,4 +1,4 @@
-- [Bounded validation batches](validation-batch-budget.md) — serialized browser checks can exceed completion's polling window; finish named batches without dropping checks.
+- [Scoped validation suites](validation-batch-budget.md) — owner rule: run only suites for the changed area plus typecheck; full runs only on owner request.
 - [Anthropic key scope](anthropic-key-scope.md) — use workspace-scoped keys for direct Claude; organization scope requires an additional workspace header.
 - [Clerk proxy latency evidence](clerk-proxy-latency-evidence.md) — distinguish route localization from upstream causation; transport tests do not prove an aggregate latency reduction.
 - [Provider transport evidence](provider-transport-evidence.md) — unknown failures are not expiry; reused sockets require request-bound diagnostic attribution.
