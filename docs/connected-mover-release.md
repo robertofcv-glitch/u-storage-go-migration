@@ -1,5 +1,240 @@
 # Connected Mover: bounded release and acceptance packet
 
+## Owner-requested merge handoff
+
+After the development preparation, the owner requested merging what is ready
+and a walkthrough of the remaining published-site steps. The merge deliverable
+is therefore the verified development preparation, bounded rehearsal and
+handoff, **not completed production recovery**. Remaining production guard
+installation and real-session acceptance must stay explicitly tracked.
+See [merge and live-site steps](connected-mover-publish-steps.md).
+The earlier instruction below not to close the original end-to-end recovery on
+development evidence alone remains the acceptance rule for that remaining work;
+it does not prohibit the owner's later request to merge this bounded portion.
+
+## Approved development preparation applied — 2026-11-10 21:02 UTC
+
+**Managed development `heliumdb` was repaired; production and the separate
+loopback preview were not changed. The overall recovery remains incomplete.**
+The owner selected “Prepare development” for the exact bounded scope below.
+This did not authorize publication, production installation or real business
+commands.
+
+### Target, recovery point and transaction
+
+- Independently matched the supported development query channel and the
+  configured development connection to `heliumdb`, schema fingerprint
+  `7808672d4e5f958548e7612f82c662cb`, before backup/preparation.
+- Created an encrypted, private pre-change PostgreSQL custom archive under
+  ignored `.migration-private/review-mover-recovery/`. Decryption and archive
+  catalogue inspection succeeded; required quote/resource/membership/service/
+  offer data sections were present. No backup contents were printed or exposed
+  as an asset. **A full restore was not rehearsed.** The first streaming archive
+  inspection encountered an early-consumer pipe closure; inspecting the fully
+  decrypted private archive succeeded, and the temporary plaintext was deleted.
+- Re-inspected the target: all 14 approved columns, two tables, seven functions,
+  four named indexes and number sequence were still absent. No unexpected
+  existing repair object was overwritten.
+- Applied the exact selected statement digest
+  `5b307a0136e08d171f6867bed7aa2364203f6111cd3d0049d09636c9daf8715b`
+  through the supported **development** SQL operation in one transaction with
+  five-second lock and 30-second per-statement timeouts.
+- Locked retained relations, checked target/schema and the ten retained-data
+  stop conditions, and compared counts and sorted canonical row digests
+  before/after **inside the same transaction**. Only newly added columns were
+  excluded from each relation's comparison. All **15 relations matched** before
+  COMMIT: quotes, services, personnel, vehicles, both membership relations,
+  crew/vehicle rosters, assignments, crew/vehicle reservations, crew/vehicle
+  windows, offer revisions and final-offer states.
+- The first transaction stopped before permanent DDL because a generic
+  preservation query assumed every relation had an `id` column. Rollback and
+  the unchanged schema/missing repair objects were independently verified.
+  Retrying with canonical row-digest ordering committed successfully. No
+  business records were selected as winners or repaired.
+
+### Post-change evidence on the actual development database
+
+- Fresh catalog confirms all 14 columns, both empty tables, four indexes,
+  number sequence and seven enabled, correctly attached row triggers.
+- All seven installed function bodies were compared to the exact reviewed
+  migration bodies and matched. New PK/FK/CHECK constraints are validated;
+  allocation has its five FKs/five CHECKs, events has four FKs, and the membership
+  personnel FK uses the reviewed `ON DELETE RESTRICT`.
+- A separate read-only application-process inspection confirmed target
+  `heliumdb` and `transaction_read_only=on`, then successfully ran the actual
+  personnel, personnel-availability, allocation and calendar read checks and
+  all three personnel command-catalog checks. Complete row reads of personnel,
+  windows, allocations, history and services succeeded with zero rows.
+- The actual commercial read-schema check now passes; the missing
+  `operational_services.service_number` warning prerequisite is resolved in
+  development. Number compatibility reports allocator and sequence installed,
+  zero services, and `automaticHistoricalAssignment=false`.
+- Existing development role-helper gaps remain separately reported. Personnel
+  command-catalog success is not blanket approval/readiness for commercial,
+  provider, team, payment or service commands. No real command was run.
+
+Evidence is stored locally under ignored
+`generated-artifacts/review-mover-recovery/`, including the before/after catalogs
+and successful transaction result. The application source/schema declaration,
+startup, launch-preview script, post-merge script, roles, outbound settings and
+production database were not modified by this preparation.
+
+### Remaining acceptance and release blockers
+
+The current preview URL still serves the separate loopback rehearsal, **not**
+`heliumdb`; it was not switched to make development acceptance appear complete.
+Real authenticated En revisión, Mover personnel/availability/allocation and
+Services journeys are unverified. Read-only service checks are not screenshots
+or full route acceptance.
+
+Production `neondb` still needs its own approved rollout. Managed Publish can
+transfer approved structural changes, but not the seven custom guard functions/
+triggers. The agent has only a read-only production query channel. A separately
+authorized supported database-owner installation channel remains required; no
+production DDL workaround or user-run query instruction was created. This task
+must not be marked complete or the published tools reported fixed on the
+strength of development preparation alone.
+
+## Production access restored and bounded rehearsal — 2026-11-10 20:43 UTC
+
+This section supersedes the access blocker in the 20:37 refresh below.
+**No environment repair has been applied.** The owner asked to continue, which
+authorized continuing investigation, not the target-specific mutations below.
+
+- Authenticated managed production catalog access now succeeds: database
+  `neondb`, catalog role `neondb_owner`, inspection at 20:39:52 UTC. This is
+  distinct from managed development `heliumdb` and the loopback preview.
+  A deployed authenticated session/runtime target association is still pending.
+- Production confirms the eight missing personnel fields, allocation/history
+  tables and personnel/identity guards, plus the missing service-number
+  column, sequence, allocator and guard. The same supporting column gaps listed
+  in the 20:37 development report are retained in the catalog.
+- Current commercial read inspection reports **one missing column**:
+  `operational_services.service_number`. Unlike development, all inspected
+  current-role SQL helpers are installed in production. Do not install the old
+  commercial compatibility manifest or copy development's helper state.
+- Aggregate preflight on each managed target finds zero legacy crew/account
+  links, orphan crew companies/accounts, orphan membership companies, orphan
+  personnel windows, invalid personnel intervals, invalid roster relationships,
+  duplicate service/quote groups, orphan services and unvalidated constraints
+  on the five affected existing relations checked. These checks do not certify
+  every retained relationship or override definition comparison.
+- Production counts: 46 quotes, zero services, zero personnel, one vehicle,
+  zero offer revisions, two partner memberships. Identity and complete-row
+  digests for the nonempty quote/vehicle/membership relations were captured
+  without returning row payloads. Empty service/offer tables make this a
+  stronger synthetic preservation rehearsal than the current production data.
+  Catalog/safety/digest evidence is local and ignored under
+  `generated-artifacts/review-mover-recovery/`.
+
+### Proposed exact scope — approval pending
+
+The disposable-only selector `server/testSupport/reviewMoverPreparation.ts`
+reuses reviewed statements; it cannot select or install into a live target.
+The selected statement SHA-256 is:
+
+`5b307a0136e08d171f6867bed7aa2364203f6111cd3d0049d09636c9daf8715b`
+
+| Group | Selected objects |
+| --- | --- |
+| Personnel columns | `partner_crews.identity_kind` (non-null `legacy_team` default), nullable `phone`, `email`, `license_class`, `license_expires_on`, `operational_notes`, `weekly_hours`, `account_binding_id`; `crew_availability_windows.removed_at`; `assignment_crews.vehicle_id`, `source` (non-null `manual` default). |
+| Supporting reads and identity | Nullable `dispatch_assignments.sourcing_commitment_id`, `partner_company_memberships.personnel_id`; existing invitation expiry is left unchanged. |
+| New empty history/allocation tables | Exact `personnel_allocations` and `personnel_events` definitions from `0060`, including PKs/FKs/CHECKs and `personnel_allocations_person_time`. |
+| Team identity protections | `fk_partner_membership_personnel`, `uq_partner_individual_account`, `uq_partner_pending_personnel`, `guard_partner_personnel_identity()`, `guard_partner_membership_identity()` and their two reviewed triggers from `0061`. Preserve existing generalized membership synchronization. |
+| Personnel protections | Four reviewed functions/triggers: `personnel_owner_guard`, `personnel_history_guard`, `personnel_window_guard`, `personnel_allocation_guard`. |
+| Service reference | Nullable `operational_services.service_number`, unique index `operational_services_service_number_unique`, bigint sequence `operational_service_number_seq`, `allocate_operational_service_number()` and `operational_service_number_guard`, from `0081`. Existing historical rows remain unnumbered. |
+
+No vehicle-history repair, document changes, participation/sourcing tables,
+commercial historical initialization, role changes, historical number assignment
+or business record reconciliation is selected.
+
+### Preparation, lock and recovery conditions
+
+Approval must name **managed development `heliumdb` only** for the first
+operation. Production `neondb` and loopback preview are excluded. Before that
+operation, verify a supported recoverable development backup/checkpoint and
+capture fresh per-relation counts and digests. A catalog/retained-data change,
+unexpected existing definition, duplicate/orphan/identity ambiguity, missing
+recovery point or unavailable supported preparation channel stops preparation.
+
+Use one bounded development transaction with a five-second lock timeout and
+30-second per-statement timeout. Additive ALTERs take exclusive relation locks;
+FK/index creation can also wait on referenced relations, and `0081` explicitly
+serializes service inserts. No promise of zero blocking is made. Roll back on
+failure; re-inspect before retry. Do not apply the entire ORM schema or replay
+full `0060` (it changes documents). Rollback of the transaction is the first
+recovery method; after commit, stop affected operations and use the verified
+recovery point only through a separately approved restore, never DROP new
+columns/history or reassign historical numbers to undo the repair.
+
+Managed production table/index/constraint/sequence differences remain owned by
+the supported Publish flow, not this fork. Custom SQL functions/triggers are
+not copied by Publish. The available agent production query channel is
+read-only, so a separately authorized supported installation channel is still
+required for the seven guards/functions. Do not ask the owner to run SQL,
+publish this fork, add startup/deploy DDL or weaken readiness to proceed.
+Development preparation alone cannot be reported as production recovery.
+
+### Current verification
+
+- `npm run check` passed (TypeScript and dropdown audit).
+- New `server/reviewMoverRecovery.integration.test.ts` passed: exact current
+  column gaps, whole-install failure rollback, repeated application, unchanged
+  retained IDs/terms/rosters/reservations, no historical numbering, personnel
+  create/edit, availability exception, allocation overlap/company rejection,
+  commercial read recovery, shared quote/service reference and immutable terms.
+- Focused existing personnel readiness, service-number persistence, fleet
+  compatibility and personnel persistence files all passed. The first new-test
+  run used an incorrect test-only feature key; it was corrected to `allocations`
+  and the new file passed on rerun. No application checks were relaxed.
+- These are isolated synthetic tests, not affected real journeys. No real
+  En revisión, Mover personnel/availability/allocation or Services signed-in
+  acceptance, environment DDL or business command has been performed.
+
+## Recovery refresh — 2026-11-10 20:37 UTC
+
+**Recovery remains incomplete.** This refresh made SELECT-only inspections, not
+database changes. No real quote, personnel, allocation, booking or outbound
+command was executed. Earlier test results below remain historical; no new
+rehearsal or signed-in acceptance is claimed.
+
+| Target | Fresh evidence | Recovery status |
+| --- | --- | --- |
+| Managed development | Authorized catalog identifies `heliumdb`, catalog role `postgres`, at 20:36:55 UTC. Eight `partner_crews` fields, `personnel_allocations`, `personnel_events`, the six personnel/identity guards and service-number sequence remain absent. Current commercial contract inspection reports only `operational_services.service_number` as a missing read column, not the historical 88-column gap. | Inspected, unchanged; affected reads and commands are not repaired. |
+| Running launch preview | Existing launcher/process and marker-verified target `launch_4cd868e2692dd9c2` on loopback port 55439 were inspected with transaction read-only enabled at 20:37:05 UTC. All eight crew fields, allocation/history tables, six enabled personnel/identity guards, service-number column/sequence and enabled number guard are present. | Does **not** need the development delta. Catalog presence is not full definition parity or authenticated journey acceptance. |
+| Published application | Deployment metadata identifies `https://u-storage-go.com.mx`, additional URL `https://u-storage-go-V2.replit.app`, public autoscale, successful current build. Production catalog request was rejected: “Production database access requires an authenticated user.” | Actual serving database identity, current gaps, retained relationships and guards remain **unverified**. Deployment metadata does not identify the database. |
+
+The managed development catalog still shows missing
+`crew_availability_windows.removed_at`,
+`partner_company_memberships.personnel_id`, `assignment_crews.vehicle_id/source`
+and `dispatch_assignments.sourcing_commitment_id`. Other absent tables in the
+broad inventory are **not** automatically included in this repair.
+Vehicle-history prerequisites are now present; do not replay the older
+vehicle-only preparation.
+
+The current commercial inspection also reports missing role-authority helpers
+in both inspected targets, and missing unresolved-initialization helper in the
+preview. These are independent command dependencies, not permission to install
+the older commercial migration manifest. No helper was installed or bypassed.
+Preview and development commercial function digests differ; neither target's
+catalog can certify the other.
+
+Metadata-only evidence is retained locally under ignored
+`generated-artifacts/review-mover-recovery/`: `development-catalog.json`,
+`preview-catalog.json`, and `preview-commercial.json`. The reviewed migration
+source hashes printed below remain unchanged. No record payloads or connection
+credentials were exported.
+
+**Next required step:** restore authenticated production catalog access and
+repeat the read-only inspection. Then select and rehearse an exact target-bound
+delta, verify retained-data stop conditions, and present its digest, locks,
+backup/recovery and installation channel for approval. No mutation approval
+has been requested or granted by this refresh. Publish handles managed
+structural differences but not custom SQL functions/triggers; the current
+production query channel is read-only. A supported authorized installation
+channel for those protections remains a separate blocker. Do not ask the owner
+to run SQL, add startup/deploy repair, or report a republish as sufficient.
+
 ## Current target evidence — 2026-11-10 UTC
 
 | Target | Observation | Authority/status |
