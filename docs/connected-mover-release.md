@@ -1,5 +1,43 @@
 # Connected Mover: bounded release and acceptance packet
 
+## Main-workspace development repair verified — 2026-11-10
+
+A fresh main-workspace inspection after merge contradicted the earlier
+development-preparation handoff: both managed development and production still
+lacked the reviewed repair, and the Publish diff was empty. The reason for that
+earlier preparation not being present was not established. The owner then
+explicitly approved **Prepare development only** again.
+
+- Matched the supported development query channel and the workspace connection
+  to `heliumdb` and the same pre-change catalog fingerprint.
+- Created a new encrypted private development archive, decrypted it in memory,
+  verified byte equality and checked all 15 retained relations in its catalogue.
+  No backup or customer payload was exposed. A full restore was not rehearsed.
+- Applied the previously reviewed statement digest
+  `5b307a0136e08d171f6867bed7aa2364203f6111cd3d0049d09636c9daf8715b`
+  using the supported development SQL operation, in a single transaction with
+  five-second lock and 30-second statement timeouts. Fresh catalog/identity and
+  retained-relationship stop conditions preceded DDL.
+- Canonical complete-row digests and counts for all 15 retained relations
+  matched before and after inside that transaction, excluding only each
+  relation's newly added columns. The transaction committed successfully.
+- A separate read-only process verified the actual commercial read prerequisite,
+  four resource read checks, all three personnel command-catalog checks, seven
+  exact reviewed function bodies and seven enabled triggers. No inspected
+  constraints were unvalidated, and no real business command was executed.
+- The three focused recovery/readiness test files passed on disposable
+  databases. These are not real signed-in route acceptance.
+- A new read-only Publish comparison now reports the expected additive repair:
+  14 columns, two tables, the numbering sequence and supporting constraints and
+  indexes, with no dropped/truncated structures or unrelated changes. It does
+  not include the seven custom functions/triggers.
+
+Production was not changed or published. The separate running preview was not
+switched to managed development. Production guard installation and authenticated
+acceptance remain separate prerequisites; the console being visible is not
+installation approval. Private backup and one-off development preparation
+material remain under ignored `.migration-private/review-mover-recovery/`.
+
 ## Owner-requested merge handoff
 
 After the development preparation, the owner requested merging what is ready
