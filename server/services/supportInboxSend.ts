@@ -53,6 +53,7 @@ type SendPayload = {
   attachments: StoredAttachment[]; parentRfcId?: string; references: string[];
   ticketId?: string; actorId: string; origin: "human" | "system"; context?: AutomationContext;
   environment?: string;
+  customerId?: string;
 };
 async function insertIntent(client: PoolClient, mailbox: Mailbox, intent: string, hash: string, payload: SendPayload) {
   await ensureSharedMailbox(client, mailbox);
@@ -78,9 +79,10 @@ async function insertIntent(client: PoolClient, mailbox: Mailbox, intent: string
   let ticket;
   if (payload.ticketId) ticket = await ticketForMailbox(client, mailbox, payload.ticketId);
   else {
-    const { rows: [created] } = await client.query(`INSERT INTO support_tickets(mailbox_id,subject,participants,human_takeover,quote_id,link_environment)
-      VALUES($1,$2,$3,$4,$5,$6) RETURNING *`, [sharedMailboxKey, payload.subject, JSON.stringify([...new Set([...payload.to, ...payload.cc])]),
-      payload.origin === "human", payload.context?.quoteId ?? null, payload.context?.quoteId ? inboxEnvironment() : null]);
+     const { rows: [created] } = await client.query(`INSERT INTO support_tickets(mailbox_id,subject,participants,human_takeover,quote_id,link_environment,contact_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`, [sharedMailboxKey, payload.subject, JSON.stringify([...new Set([...payload.to, ...payload.cc])]),
+       payload.origin === "human", payload.context?.quoteId ?? null, payload.context?.quoteId || payload.customerId ? inboxEnvironment() : null,
+       payload.customerId ?? null]);
     ticket = created;
   }
   if (payload.context?.quoteId) {
@@ -99,7 +101,8 @@ async function insertIntent(client: PoolClient, mailbox: Mailbox, intent: string
   await auditInbox(client, payload.actorId, "email.intent_created", row.id, { origin: payload.origin });
   return row;
 }
-async function dispatchIntent(id: string, payload: SendPayload, provider: GmailProvider, authorize?: (ticket: any) => void) {
+async function dispatchIntent(id: string, payload: SendPayload, provider: GmailProvider, authorize?: (ticket: any) => void,
+  authorizeRecipients?: (to: string[], cc: string[]) => Promise<void>) {
   try {
     return await mailboxTransaction(async (client, mailbox) => {
       requireMailbox(mailbox);
@@ -111,6 +114,7 @@ async function dispatchIntent(id: string, payload: SendPayload, provider: GmailP
       // Already accepted identities return evidence even if a staff member took
       // over afterward; no new dispatch occurs on this path.
       if (message.state === "accepted") return messageDto(message);
+       await authorizeRecipients?.(message.to_addresses, message.cc_addresses);
       if (message.generation !== mailbox.generation || new Date(message.created_at) < mailbox.cutoff ||
           ["cancelled", "review", "sending"].includes(message.state))
         throw new InboxError("SEND_REVIEW_REQUIRED", "Intent is stale or outcome uncertain. Do not resend.");
@@ -163,17 +167,20 @@ async function dispatchIntent(id: string, payload: SendPayload, provider: GmailP
     throw error;
   }
 }
-export async function sendStaffEmail(input: unknown, intent: string, actorId: string, ticketId?: string, provider: GmailProvider = gmailProvider(),
-  authorize?: (ticket: any) => void) {
+export async function sendStaffEmail(input: unknown, intent: string, actorId: string, ticketId?: string, provider: GmailProvider | (() => GmailProvider) = gmailProvider,
+  authorize?: (ticket: any) => void,
+  scope?: { customerId?: string; authorizeRecipients: (to: string[], cc: string[]) => Promise<void> }) {
   intentIdentity(intent);
   let payload!: SendPayload;
-  const hash = fingerprint([input, ticketId ?? null]);
+  const hash = fingerprint(scope?.customerId ? [input, ticketId ?? null, scope.customerId] : [input, ticketId ?? null]);
   const message = await mailboxTransaction(async (client, mailbox) => {
     requireMailbox(mailbox);
     if (ticketId) authorize?.(await ticketForMailbox(client, mailbox, ticketId));
     const key = `support-gmail:${sharedMailboxKey}:${inboxEnvironment()}:${mailbox.generation}:${fingerprint(intent)}`;
     const { rows: [prior] } = await client.query("SELECT * FROM support_email_messages WHERE mailbox_id=$1 AND intent_key=$2", [sharedMailboxKey, key]);
     if (prior) {
+       authorize?.(await ticketForMailbox(client, mailbox, prior.ticket_id));
+       if (prior.state !== "accepted") await scope?.authorizeRecipients(prior.to_addresses, prior.cc_addresses);
       if (prior.payload_hash !== hash) throw new InboxError("INTENT_CONFLICT", "Send intent was already used with different content.");
       payload = { to: prior.to_addresses, cc: prior.cc_addresses, subject: prior.subject, body: prior.body,
         references: prior.references, attachments: prior.attachments, actorId, origin: "human" };
@@ -197,10 +204,12 @@ export async function sendStaffEmail(input: unknown, intent: string, actorId: st
       const p = newConversationInput.parse(input);
       payload = { ...p, cc: [], attachments: validateAttachments(p.attachments), references: [], actorId, origin: "human" };
     }
+     await scope?.authorizeRecipients(payload.to, payload.cc);
     controlledRecipients(mailbox, payload.to, payload.cc);
+     payload.customerId = scope?.customerId;
     return insertIntent(client, mailbox, intent, hash, payload);
   });
-  return dispatchIntent(message.id, payload, provider, authorize);
+  return dispatchIntent(message.id, payload, typeof provider === "function" ? provider() : provider, authorize, scope?.authorizeRecipients);
 }
 export async function sendAutomatedSupportEmail(
   to: string, subject: string, html: string, attachment?: { filename: string; mimeType: string; data: string },

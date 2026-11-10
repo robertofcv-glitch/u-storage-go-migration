@@ -144,7 +144,7 @@ export function OpportunityTimeline({ quoteId, lang, active }: OpportunityTimeli
       const path = queryKey[0];
       if (typeof path !== "string" || path === queryKeyRef.current[0]) return false;
       if (path === base || path === `${base}/commercial`) return true;
-      return new RegExp(`^${base}/(final-offer|final-offers|review|history|activity-log)(/|$|\\?)`).test(path);
+      return new RegExp(`^${base}/(final-offer|final-offers|review|history|activity-log|manual-activities)(/|$|\\?)`).test(path);
     };
 
     const unsubscribe = queryClient.getQueryCache().subscribe((event) => {

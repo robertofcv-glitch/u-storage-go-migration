@@ -4,11 +4,13 @@ import { canReadServices, hasPlatformPermission } from "@shared/platformAdmin";
 import { InboxError } from "./supportGmailProvider";
 import { inboxEnvironment, ticketDto } from "./supportInboxRepository";
 import { assertDraftOpen } from "./assistedDraftClosure";
+import { emailAddress } from "@shared/emailInbox";
 
 export const inboxScopeInput = z.object({
   customerId: z.string().uuid().optional(),
   quoteId: z.string().uuid().optional(),
   serviceId: z.string().uuid().optional(),
+  customerContextQuoteId: z.string().uuid().optional(),
 });
 export type InboxScope = z.infer<typeof inboxScopeInput> & {
   quoteIds: string[] | null;
@@ -36,6 +38,19 @@ function belongsToCustomer(quote: any, customerId: string) {
  * an explicit quote_id. Both supported identities are resolved, not guessed. */
 export async function resolveInboxScope(query: unknown, permissions: string[]): Promise<InboxScope> {
   const input = inboxScopeInput.parse(query);
+  if (input.customerContextQuoteId) {
+    if (input.quoteId || input.serviceId)
+      throw new InboxError("INVALID_SCOPE", "Customer quote context cannot be combined with another scope.", 400);
+    const quote = await inboxQuote(input.customerContextQuoteId, permissions);
+    if (quote.is_partial) deny();
+    const customerId = quote.user_id || quote.lead_customer_id;
+    if (input.customerId && input.customerId !== customerId) deny();
+    if (!customerId || !(await pool.query("SELECT 1 FROM users WHERE id=$1", [customerId])).rowCount)
+      throw new InboxError("CUSTOMER_UNRESOLVED", "This quote has no linked customer profile. Use the authorized inbox linking workflow; no mailbox-wide fallback is available.", 409);
+    const customerQuoteIds = (await pool.query(`SELECT id FROM quotes
+      WHERE COALESCE(user_id,lead_customer_id)=$1 AND is_partial=false`, [customerId])).rows.map(q => q.id);
+    return { ...input, customerId, customerQuoteIds, quoteIds: null };
+  }
   if (input.quoteId && input.serviceId)
     throw new InboxError("INVALID_SCOPE", "Choose a quote or a service subset, not both.", 400);
   let customerQuoteIds: string[] = [];
@@ -72,7 +87,28 @@ export async function resolveInboxScope(query: unknown, permissions: string[]): 
   return { ...input, quoteIds, customerQuoteIds };
 }
 export function scopedInbox(scope: InboxScope) {
-  return !!(scope.customerId || scope.quoteId || scope.serviceId);
+  return !!(scope.customerId || scope.quoteId || scope.serviceId || scope.customerContextQuoteId);
+}
+/** Current authoritative contact only; not ticket participants, fuzzy matches or
+ * stale email snapshots from other quotes. Explicit links retain old history. */
+export async function inboxCustomerRecipients(scope: InboxScope): Promise<string[]> {
+  if (!scope.customerId || scope.quoteIds !== null)
+    throw new InboxError("SCOPED_CREATE_DENIED", "New email requires a resolved customer-wide context.", 403);
+  const { rows: [customer] } = await pool.query("SELECT email FROM users WHERE id=$1", [scope.customerId]);
+  const parsed = emailAddress.safeParse(customer?.email?.trim().toLowerCase());
+  return parsed.success ? [parsed.data] : [];
+}
+export async function assertInboxCustomerRecipients(scope: InboxScope, to: string[], cc: string[]) {
+  if (!scopedInbox(scope)) return;
+  // Quote/service subsets also need a single resolved customer before sending.
+  let customerScope = scope;
+  if (!scope.customerId && scope.quoteIds?.length === 1) {
+    const { rows: [quote] } = await pool.query("SELECT COALESCE(user_id,lead_customer_id) AS customer_id FROM quotes WHERE id=$1", [scope.quoteIds[0]]);
+    customerScope = { ...scope, customerId: quote?.customer_id, quoteIds: null };
+  }
+  const allowed = await inboxCustomerRecipients({ ...customerScope, quoteIds: null });
+  if (!to.length || [...to, ...cc].some(address => !allowed.includes(address.toLowerCase())))
+    throw new InboxError("CUSTOMER_RECIPIENT_DENIED", "Recipients include addresses outside this customer's current authorized contact. Review in the general inbox.", 403);
 }
 export function ticketInInboxScope(ticket: any, scope: InboxScope): boolean {
   if (ticket.channel !== "email") return false;

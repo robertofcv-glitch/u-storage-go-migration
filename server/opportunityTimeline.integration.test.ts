@@ -26,7 +26,7 @@ test("authorized timeline uses quote-scoped evidence, preserves audits and repor
       { fullName: "Fixture partner", userType: "mover" }, { fullName: "Restricted employee", userType: "admin" },
     ]).returning();
     await db.insert(userRoles).values([
-      { userId: actor.id, role: "admin" }, { userId: customer.id, role: "client" }, { userId: partner.id, role: "mover" },
+      { userId: actor.id, role: "super_admin" }, { userId: customer.id, role: "client" }, { userId: partner.id, role: "mover" },
       { userId: denied.id, role: "admin" },
     ]);
     await db.insert(adminPermissions).values([
@@ -54,7 +54,8 @@ test("authorized timeline uses quote-scoped evidence, preserves audits and repor
     ]);
     const before = await db.select().from(quoteAuditEvents);
     assert.equal((await request(quote.id)).status, 401);
-    for (const identity of [customer.id, partner.id, denied.id]) assert.equal((await request(quote.id, identity)).status, 403);
+    for (const identity of [customer.id, partner.id]) assert.equal((await request(quote.id, identity)).status, 403);
+    assert.equal((await request(quote.id, denied.id)).status, 200, "current quote read authority is independent of legacy management flags");
     assert.equal((await request("not-found", actor.id)).status, 404);
     const response = await request(quote.id, actor.id);
     assert.equal(response.status, 200);

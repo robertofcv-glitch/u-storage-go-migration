@@ -57,6 +57,7 @@ import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { deletionReturnPath } from "@/lib/adminDeletion";
 import { AdminLeadOrigin } from "@/components/quote/AdminLeadOrigin";
 import { OpportunityTimeline } from "@/components/quote/OpportunityTimeline";
+import { QuoteActivityWorkspace } from "@/components/quote/QuoteActivityWorkspace";
 import { AncillarySelectionSummary } from "@/components/quote/AncillarySelectionSummary";
 import { QuoteViewingBoundary } from "@/components/quote/QuoteViewingBoundary";
 import { ReservationSummaryDownload } from "@/components/quote/ReservationSummaryDownload";
@@ -1903,6 +1904,7 @@ function ManagedQuoteDetails() {
           className={`${quoteWorkspaceTab === "activity" ? "grid" : "hidden"} gap-4 lg:grid-cols-2`}
         >
           {quoteId && <OpportunityTimeline quoteId={quoteId} lang={lang} active={quoteWorkspaceTab === "activity"} />}
+          {quoteId && <QuoteActivityWorkspace quoteId={quoteId} lang={lang} active={quoteWorkspaceTab === "activity"} onNavigateToStage={() => setQuoteWorkspaceTab("stage")} />}
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">

@@ -9,7 +9,7 @@ export type ReplyRecipients = { parentId: string; to: string[]; cc: string[]; su
 export type InboxStaff = { id: string; name: string };
 export type InboxConnection = { id: string; name: string };
 export type InboxTicketPage = { tickets: InboxTicket[]; hasMore: boolean };
-export type InboxScope = { customerId?: string; quoteId?: string; serviceId?: string };
+export type InboxScope = { customerId?: string; quoteId?: string; serviceId?: string; customerContextQuoteId?: string };
 
 export type {
   InboxAttachment,
@@ -36,7 +36,7 @@ export function inboxScopedUrl(url: string, scope?: InboxScope): string {
   if (!scope) return url;
   const [path, query = ""] = url.split("?");
   const params = new URLSearchParams(query);
-  for (const key of ["customerId", "quoteId", "serviceId"] as const) {
+  for (const key of ["customerId", "quoteId", "serviceId", "customerContextQuoteId"] as const) {
     const value = scope[key]?.trim();
     if (value) params.set(key, value);
   }
@@ -44,7 +44,7 @@ export function inboxScopedUrl(url: string, scope?: InboxScope): string {
 }
 
 export function inboxScopeKey(scope?: InboxScope): string {
-  return ["customerId", "quoteId", "serviceId"]
+  return ["customerId", "quoteId", "serviceId", "customerContextQuoteId"]
     .map((key) => `${key}=${encodeURIComponent(scope?.[key as keyof InboxScope]?.trim() || "")}`)
     .join("&");
 }

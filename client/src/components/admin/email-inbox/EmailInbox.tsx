@@ -17,12 +17,16 @@ import { EMAIL_INBOX_API, InboxDetail, InboxMessage, InboxScope, InboxStaff, Inb
 
 type EnvironmentFilter = "all" | "production" | "development" | "unclassified";
 
-export function EmailInbox({ scope }: { scope?: InboxScope }) {
-  const scopeKey = inboxScopeKey(scope);
-  return <InboxWorkspace key={scopeKey} scope={scope} scopeKey={scopeKey} />;
+export function EmailInbox({ scope, embedded = false, active = true }: { scope?: InboxScope; embedded?: boolean; active?: boolean }) {
+  const identity = useCurrentIdentity();
+  const identityKey = JSON.stringify([identity.data?.user?.id, identity.data?.isImpersonated,
+    identity.data?.operatorAccess?.activePlatformRole, identity.data?.operatorAccess?.effectivePermissions,
+    identity.data?.user?.activePlatformRole, identity.data?.user?.effectivePermissions]);
+  const scopeKey = `${inboxScopeKey(scope)}:${identityKey}`;
+  return active ? <InboxWorkspace key={`${identityKey}:${scopeKey}`} scope={scope} scopeKey={scopeKey} embedded={embedded} /> : null;
 }
 
-function InboxWorkspace({ scope, scopeKey }: { scope?: InboxScope; scopeKey: string }) {
+function InboxWorkspace({ scope, scopeKey, embedded }: { scope?: InboxScope; scopeKey: string; embedded: boolean }) {
   const { i18n } = useTranslation();
   const es = i18n.language.startsWith("es");
   const locale = es ? "es-MX" : "en-US";
@@ -35,18 +39,22 @@ function InboxWorkspace({ scope, scopeKey }: { scope?: InboxScope; scopeKey: str
   const [offset, setOffset] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(false);
+  const [composeGeneration, setComposeGeneration] = useState(0);
   const [successMessage, setSuccessMessage] = useState("");
   const [actionError, setActionError] = useState("");
-  const scoped = !!(scope?.customerId?.trim() || scope?.quoteId?.trim() || scope?.serviceId?.trim());
+  const scoped = !!(scope?.customerId?.trim() || scope?.quoteId?.trim() || scope?.serviceId?.trim() || scope?.customerContextQuoteId?.trim());
+  const customerScoped = !!(scope?.customerId || scope?.customerContextQuoteId) && !scope?.quoteId && !scope?.serviceId;
   const scopeLabel = scope?.quoteId?.trim() || scope?.serviceId?.trim()
     ? (es ? "Vista filtrada a esta cotización o servicio" : "Filtered to this quote or service")
-    : scope?.customerId?.trim()
+    : scope?.customerId?.trim() || scope?.customerContextQuoteId?.trim()
       ? (es ? "Todas las conversaciones de este cliente" : "All conversations for this customer")
       : (es ? "Todos los clientes" : "All customers");
 
   const statusQuery = useQuery<MailboxStatus>({
     queryKey: [EMAIL_INBOX_API, scopeKey, "status"],
     queryFn: () => jsonRequest(inboxScopedUrl(`${EMAIL_INBOX_API}/status`, scope)),
+    refetchInterval: 45_000,
+    refetchIntervalInBackground: false,
   });
   const status = statusQuery.data;
   const generalReleaseConfirmed = !!status?.generalReleaseApproved;
@@ -57,11 +65,15 @@ function InboxWorkspace({ scope, scopeKey }: { scope?: InboxScope; scopeKey: str
        return jsonRequest(inboxScopedUrl(`${EMAIL_INBOX_API}/tickets?${params}`, scope));
     },
     enabled: !!status?.storeReady,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
   });
   const detailQuery = useQuery<InboxDetail>({
     queryKey: [EMAIL_INBOX_API, scopeKey, "tickets", selectedId],
     queryFn: () => jsonRequest(inboxScopedUrl(`${EMAIL_INBOX_API}/tickets/${selectedId}`, scope)),
     enabled: !!selectedId && !!status?.storeReady,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
   });
   const staffQuery = useQuery<{ staff: InboxStaff[] }>({
     queryKey: [EMAIL_INBOX_API, scopeKey, "staff"],
@@ -73,13 +85,21 @@ function InboxWorkspace({ scope, scopeKey }: { scope?: InboxScope; scopeKey: str
       sendWithIntent(inboxScopedUrl(`${EMAIL_INBOX_API}/tickets`, scope), payload),
     onSuccess: (message: InboxMessage) => {
       setNewOpen(false);
+       setComposeGeneration(value => value + 1);
       if (message.ticketId) setSelectedId(message.ticketId);
       setOffset(0);
-       queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API, scopeKey, "tickets"] });
+       queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API] });
       setSuccessMessage(es ? "Conversación creada" : "Conversation created");
       setActionError("");
     },
     onError: (error: Error) => setActionError(`${error.message} ${es ? "El borrador permanece disponible y el reintento usa la misma intención." : "Your draft remains available and retry uses the same intent."}`),
+  });
+  const recipientsQuery = useQuery<{ to: string[]; customerId: string }>({
+    queryKey: [EMAIL_INBOX_API, scopeKey, "customer-recipients"],
+    queryFn: () => jsonRequest(inboxScopedUrl(`${EMAIL_INBOX_API}/customer-recipients`, scope)),
+    enabled: customerScoped && !!status?.storeReady,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
   });
 
   const refreshAll = () => {
@@ -111,11 +131,13 @@ function InboxWorkspace({ scope, scopeKey }: { scope?: InboxScope; scopeKey: str
           <p className="mt-1 max-w-xl text-sm text-white/75">{es ? "Respuestas, asignaciones y notas privadas en un mismo hilo." : "Replies, assignments, and private notes in one thread."}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {canManageCommunicationSettings(effectivePermissions) && <Link href="/admin/dashboard/communication-settings" className="inline-flex min-h-10 items-center rounded-md border border-white/25 px-3 text-sm text-white">{es ? "Sistema · Comunicaciones" : "System · Communications"}</Link>}
-          <Button platformAction="action:communications_inbox:manage" disabled={scoped || !status?.sendReady} title={scoped ? (es ? "Inicia un correo nuevo desde la bandeja general." : "Start a new email from the full inbox.") : undefined} className="bg-[hsl(var(--action))] text-[hsl(var(--action-foreground))] hover:bg-[hsl(var(--action)/.86)]" onClick={() => setNewOpen(true)}><Plus className="mr-2 h-4 w-4" />{es ? "Nuevo correo" : "New email"}</Button>
+          {!embedded && canManageCommunicationSettings(effectivePermissions) && <Link href="/admin/dashboard/communication-settings" className="inline-flex min-h-10 items-center rounded-md border border-white/25 px-3 text-sm text-white">{es ? "Sistema · Comunicaciones" : "System · Communications"}</Link>}
+          <Button platformAction="action:communications_inbox:manage" disabled={(scoped && !customerScoped) || (customerScoped && !recipientsQuery.data?.to.length) || !status?.sendReady} className="bg-[hsl(var(--action))] text-[hsl(var(--action-foreground))] hover:bg-[hsl(var(--action)/.86)]" onClick={() => setNewOpen(true)}><Plus className="mr-2 h-4 w-4" />{es ? "Nuevo correo" : "New email"}</Button>
         </div>
       </div>
     </div>
+    {customerScoped && <p className="text-sm text-muted-foreground">{es ? "Incluye otras cotizaciones del cliente. Los mensajes nuevos se vinculan al cliente, no a esta cotización. Los vínculos se administran explícitamente en la bandeja general." : "Includes the customer's other quotes. New messages link to the customer, not this quote. Manage explicit links in the general inbox."}</p>}
+    {customerScoped && status?.storeReady && (recipientsQuery.isError || (recipientsQuery.isSuccess && !recipientsQuery.data.to.length)) && <p role="status" className="text-sm text-amber-900">{es ? "No se pudo verificar un correo autorizado del cliente. Revisa el perfil y los vínculos en la bandeja general." : "No authorized customer email could be verified. Review the profile and links in the general inbox."}</p>}
 
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
       <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{es ? "Alcance de esta vista" : "Current view"}</span>
@@ -130,7 +152,7 @@ function InboxWorkspace({ scope, scopeKey }: { scope?: InboxScope; scopeKey: str
     {successMessage && <div role="status" className="flex items-center gap-2 rounded-lg border border-emerald-700/20 bg-emerald-700/[.06] p-3 text-sm text-emerald-900"><CheckCircle2 className="h-4 w-4" />{successMessage}<button className="ml-auto" onClick={() => setSuccessMessage("")} aria-label="Dismiss"><X className="h-4 w-4" /></button></div>}
     {actionError && <div role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4 shrink-0" /><span>{actionError}</span><button className="ml-auto" onClick={() => setActionError("")} aria-label="Dismiss"><X className="h-4 w-4" /></button></div>}
 
-    <Card className="overflow-hidden">
+    {status?.storeReady && <Card className="overflow-hidden">
       <CardContent className="grid min-h-[620px] min-w-0 grid-cols-1 p-0 lg:grid-cols-[320px_minmax(0,1fr)]">
         <InboxTicketList
           tickets={tickets}
@@ -159,6 +181,7 @@ function InboxWorkspace({ scope, scopeKey }: { scope?: InboxScope; scopeKey: str
           key={`${scopeKey}:${selectedId}`}
           ticketId={selectedId}
           scope={scope}
+          cacheScopeKey={scopeKey}
           detail={detailQuery.data}
           isLoading={detailQuery.isLoading}
           isError={detailQuery.isError}
@@ -166,8 +189,8 @@ function InboxWorkspace({ scope, scopeKey }: { scope?: InboxScope; scopeKey: str
           status={status}
           staff={staffQuery.data?.staff ?? []}
           releaseConfirmed={generalReleaseConfirmed}
-          canLinkQuote={canLinkQuote}
-          canLinkContact={canLinkContact}
+           canLinkQuote={canLinkQuote}
+           canLinkContact={canLinkContact}
           onBack={() => setSelectedId(null)}
           onSuccess={reportSuccess}
           onError={reportError}
@@ -179,10 +202,12 @@ function InboxWorkspace({ scope, scopeKey }: { scope?: InboxScope; scopeKey: str
           <p className="mt-1 max-w-sm text-sm text-muted-foreground">{es ? "Elige una conversación para revisar o responder." : "Select a conversation to review or reply."}</p>
         </main>}
       </CardContent>
-    </Card>
+    </Card>}
 
     <NewConversationDialog
-      open={newOpen && !scoped}
+      key={composeGeneration}
+      open={newOpen && (!scoped || customerScoped)}
+      allowedRecipients={customerScoped ? recipientsQuery.data?.to ?? [] : undefined}
       pending={createMessage.isPending}
       status={status}
       releaseConfirmed={generalReleaseConfirmed}

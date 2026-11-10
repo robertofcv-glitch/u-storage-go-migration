@@ -45,6 +45,7 @@ test("scoped email inbox carries context through reads and retires thread drafts
   const requests: URL[] = [];
   const sent: Record<string, unknown>[] = [];
   const notes: { id: string; body: string; actorId: string; createdAt: string }[] = [];
+  const newEmails: Array<{ payload: any; intent: string | undefined }> = [];
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const errors: string[] = [];
@@ -53,6 +54,12 @@ test("scoped email inbox carries context through reads and retires thread drafts
       const url = new URL(route.request().url());
       requests.push(url);
       const pathName = url.pathname;
+      if (pathName.endsWith("/tickets") && route.request().method() === "POST") {
+        newEmails.push({ payload: route.request().postDataJSON(), intent: route.request().headers()["idempotency-key"] });
+        return newEmails.length === 1
+          ? route.fulfill({ status: 503, json: { message: "Synthetic provider interruption" } })
+          : route.fulfill({ status: 201, json: { id: "human-new", state: "accepted", ticketId: "thread-a" } });
+      }
       if (pathName.endsWith("/notes") && route.request().method() === "POST") {
         const payload = route.request().postDataJSON();
         const note = { id: "note-a", body: payload.body, actorId: "staff-a", createdAt: "2025-02-01T12:30:00.000Z" };
@@ -73,6 +80,7 @@ test("scoped email inbox carries context through reads and retires thread drafts
         generalReleaseApproved: false, reason: "ready", ownerCanConfigure: false,
       } });
       if (pathName.endsWith("/staff")) return route.fulfill({ json: { staff: [] } });
+      if (pathName.endsWith("/customer-recipients")) return route.fulfill({ json: { to: ["qa@example.test"], customerId: "customer-a" } });
       if (pathName.endsWith("/recipients")) return route.fulfill({ json: {
         parentId: "11111111-1111-4111-8111-111111111111", to: ["qa@example.test"], cc: [],
         subject: "Seguimiento de mudanza", from: "staff@example.test", replyTo: "staff@example.test",
@@ -141,6 +149,29 @@ test("scoped email inbox carries context through reads and retires thread drafts
     await page.getByRole("textbox", { name: "Vincular cliente", exact: true }).fill("María");
     await page.getByRole("button", { name: /María López.*cliente@example.test.*ID:/ }).waitFor();
     assert.ok(requests.some(url => url.pathname.endsWith("/link-candidates") && url.searchParams.get("customerId") === "customer-a"));
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Nuevo correo", exact: true }).click();
+    const compose = page.getByRole("dialog");
+    await compose.getByText("Destinatarios exactos", { exact: false }).waitFor();
+    assert.equal(await compose.locator("#new-mail-to").textContent(), "qa@example.test");
+    await compose.locator("#new-mail-subject").fill("Consulta del cliente");
+    await compose.getByPlaceholder("Escribe el mensaje", { exact: true }).fill("Revisamos las dos cotizaciones del cliente.");
+    await compose.locator("input[type=file]").setInputFiles({ name: "fixture.txt", mimeType: "text/plain", buffer: Buffer.from("Synthetic attachment") });
+    await compose.getByText("fixture.txt", { exact: true }).waitFor();
+    await compose.getByRole("button", { name: "Crear y enviar" }).click();
+    await page.getByText(/Synthetic provider interruption/).waitFor();
+    assert.equal(await compose.getByPlaceholder("Escribe el mensaje", { exact: true }).inputValue(), "Revisamos las dos cotizaciones del cliente.");
+    await compose.getByRole("button", { name: "Crear y enviar" }).click();
+    await compose.waitFor({ state: "hidden" });
+    assert.equal(newEmails.length, 2);
+    assert.ok(newEmails[0].intent);
+    assert.equal(newEmails[0].intent, newEmails[1].intent, "retry reuses exact send intent");
+    assert.deepEqual(newEmails[1].payload.to, ["qa@example.test"]);
+    assert.equal(newEmails[1].payload.quoteId, undefined, "new messages are customer-wide, never implicitly quote-linked");
+    assert.equal(newEmails[1].payload.attachments[0].filename, "fixture.txt");
+    await page.getByRole("button", { name: "Nuevo correo", exact: true }).click();
+    assert.equal(await page.getByRole("dialog").locator("#new-mail-subject").inputValue(), "", "accepted send clears composition for a deliberate new email");
+    await page.getByRole("dialog").getByRole("button", { name: "Cancelar", exact: true }).click();
     await draft.fill("Borrador privado del contexto anterior");
     await page.locator("textarea[placeholder='Añade contexto solo para el equipo']").fill("Nota sin guardar del contexto anterior");
     await page.getByRole("button", { name: "Cambiar alcance de prueba" }).click();

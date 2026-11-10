@@ -50,6 +50,7 @@ type InboxContextDetail = InboxDetail & {
 type Props = {
   ticketId: string;
   scope?: InboxScope;
+  cacheScopeKey?: string;
   detail: InboxDetail | undefined;
   isLoading: boolean;
   isError: boolean;
@@ -68,7 +69,7 @@ type Props = {
 
 export function ConversationThread(props: Props) {
   const { ticketId, scope, detail, isLoading, isError, refetchDetail, status, staff, releaseConfirmed, canLinkQuote, canLinkContact, onBack, onSuccess, onError, es, locale } = props;
-  const scopeKey = inboxScopeKey(scope);
+  const scopeKey = props.cacheScopeKey || inboxScopeKey(scope);
   const contextDetail = detail as InboxContextDetail | undefined;
   const capabilities = contextDetail?.capabilities || contextDetail?.ticket.capabilities;
   const customerAssociation = contextDetail?.customer ?? contextDetail?.ticket.customer;
@@ -90,6 +91,8 @@ export function ConversationThread(props: Props) {
     queryFn: () => jsonRequest(inboxScopedUrl(`${EMAIL_INBOX_API}/tickets/${ticketId}/recipients?mode=${mode}`, scope)),
     enabled: !!status?.sendReady && status.sendEnabled,
     retry: false,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
   });
   useEffect(() => {
     if (lastAttemptedParentId.current && recipientQuery.data?.parentId &&
@@ -127,7 +130,7 @@ export function ConversationThread(props: Props) {
       method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
     }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API, scopeKey, "tickets"] });
+      queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API] });
       onSuccess(es ? "Conversación actualizada" : "Conversation updated");
     },
     onError: (error: Error) => onError(error.message),
@@ -138,7 +141,7 @@ export function ConversationThread(props: Props) {
     }),
     onSuccess: () => {
       setNoteBody("");
-      queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API, scopeKey, "tickets", ticketId] });
+      queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API] });
       onSuccess(es ? "Nota privada guardada" : "Private note saved");
     },
     onError: (error: Error) => onError(error.message),
@@ -159,7 +162,7 @@ export function ConversationThread(props: Props) {
       setReplyBody(""); setReplyFiles([]); setRetryReviewRequired(false); setRetryReviewed(false);
       setParentChangedSinceAttempt(false);
       onSuccess(es ? "Mensaje aceptado para procesamiento" : "Message accepted for processing");
-       queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API, scopeKey, "tickets"] });
+       queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API] });
        queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API, scopeKey, "tickets", ticketId, "recipients"] });
        queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API, scopeKey, "status"] });
     },
@@ -179,7 +182,7 @@ export function ConversationThread(props: Props) {
       });
     },
     onSuccess: (_data, variables) => {
-       queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API, scopeKey, "tickets"] });
+       queryClient.invalidateQueries({ queryKey: [EMAIL_INBOX_API] });
       if (variables.key === "quoteId") setQuoteLinkError("");
       else setContactLinkError("");
       onSuccess(es ? "Vínculo actualizado" : "Link updated");

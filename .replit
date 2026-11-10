@@ -330,6 +330,17 @@ args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-
 [workflows.workflow.metadata]
 isValidation = true
 
+[[workflows.workflow]]
+name = "quote-customer-activity"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/quoteManualActivity.test.ts server/quoteManualActivity.integration.test.ts server/services/supportInbox.db.test.ts server/opportunityTimeline.integration.test.ts server/services/opportunityTimeline.test.ts client/src/components/quote/QuoteActivityWorkspace.browser.test.ts client/src/components/admin/email-inbox/EmailInbox.browser.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
 [agent]
 mockupState = "FULLSTACK"
 integrations = ["javascript_database:1.0.0", "google-mail:1.0.0", "javascript_openai_ai_integrations:1.0.0"]

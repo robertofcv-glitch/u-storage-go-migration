@@ -12,7 +12,7 @@ import { reconcileTicketEnvironments } from "./services/supportInboxEnvironments
 import { syncSupportInbox, invokeSupportSync } from "./services/supportInboxSync";
 import { sendStaffEmail, replyRecipients, intentIdentity } from "./services/supportInboxSend";
 import { migrationModeEnabled } from "./migrationSafety";
-import { resolveInboxScope, inboxScopeSql, assertTicketInboxScope, scopedInbox, validateInboxLinks, scopedTicketDto, canReadInboxQuote, canReadInboxCustomer } from "./services/supportInboxScope";
+import { resolveInboxScope, inboxScopeSql, assertTicketInboxScope, scopedInbox, validateInboxLinks, scopedTicketDto, canReadInboxQuote, canReadInboxCustomer, inboxCustomerRecipients, assertInboxCustomerRecipients } from "./services/supportInboxScope";
 
 function errors(res: Response, error: unknown) {
   if (error instanceof InboxError) return res.status(error.status).json({ code: error.code, message: error.message });
@@ -85,11 +85,15 @@ export function registerSupportInboxRouter(connectionProvider = gmailProvider) {
     try { res.json({ staff: await staffList() }); } catch (error) { errors(res, error); }
   });
   r.use("/admin/email-inbox", async (req, res, next) => {
-    if (!/^\/(?:tickets|messages)(?:\/|$)/.test(req.path)) return next();
+    if (!/^\/(?:tickets|messages|customer-recipients)(?:\/|$)/.test(req.path)) return next();
     try {
       res.locals.inboxScope = await resolveInboxScope(req.query, (req as any).platformAdminAccess.effectivePermissions);
       next();
     } catch (error) { errors(res, error); }
+  });
+  r.get("/admin/email-inbox/customer-recipients", async (_req, res) => {
+    try { res.json({ to: await inboxCustomerRecipients(res.locals.inboxScope), customerId: res.locals.inboxScope.customerId,
+      association: "customer" }); } catch (error) { errors(res, error); }
   });
   r.get("/admin/email-inbox/tickets", async (req, res) => {
     try {
@@ -231,19 +235,27 @@ export function registerSupportInboxRouter(connectionProvider = gmailProvider) {
         assertTicketInboxScope(await ticketForMailbox(client, mailbox, id.parse(req.params.id), false), res.locals.inboxScope);
         const { parent: _parent, ...preview } = await replyRecipients(client, mailbox, id.parse(req.params.id),
           z.enum(["reply", "replyAll"]).parse(req.query.mode ?? "reply"), false);
+        await assertInboxCustomerRecipients(res.locals.inboxScope, preview.to, preview.cc);
         return preview;
       }));
     } catch (error) { errors(res, error); }
   });
   r.post("/admin/email-inbox/tickets/:id/reply", async (req, res) => {
     try { res.json(await sendStaffEmail(req.body, intentIdentity(req.get("Idempotency-Key")), actor(req), id.parse(req.params.id),
-      undefined, ticket => assertTicketInboxScope(ticket, res.locals.inboxScope))); }
+      connectionProvider, ticket => assertTicketInboxScope(ticket, res.locals.inboxScope),
+      { authorizeRecipients: (to, cc) => assertInboxCustomerRecipients(res.locals.inboxScope, to, cc) })); }
     catch (error) { errors(res, error); }
   });
   r.post("/admin/email-inbox/tickets", async (req, res) => {
     try {
-      if (scopedInbox(res.locals.inboxScope)) throw new InboxError("SCOPED_CREATE_DENIED", "Start new email only from the unscoped inbox, then explicitly link it.", 403);
-      res.status(201).json(await sendStaffEmail(req.body, intentIdentity(req.get("Idempotency-Key")), actor(req)));
+      const scope = res.locals.inboxScope;
+      if (scopedInbox(scope) && (!scope.customerId || scope.quoteIds !== null))
+        throw new InboxError("SCOPED_CREATE_DENIED", "New email requires a resolved customer-wide context.", 403);
+      res.status(201).json(await sendStaffEmail(req.body, intentIdentity(req.get("Idempotency-Key")), actor(req), undefined, connectionProvider,
+        ticket => assertTicketInboxScope(ticket, scope), {
+          customerId: scope.customerId,
+          authorizeRecipients: (to, cc) => assertInboxCustomerRecipients(scope, to, cc),
+        }));
     }
     catch (error) { errors(res, error); }
   });

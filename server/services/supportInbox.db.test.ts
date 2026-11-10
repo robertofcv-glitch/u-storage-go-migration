@@ -649,6 +649,82 @@ test("customer and many-quote service scopes fence search, paging, reads, attach
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
+test("quote customer context includes other quotes and lead profiles, constrains recipients and links new intents customer-wide", async () => {
+  const { resolveInboxScope, ticketInInboxScope, inboxCustomerRecipients, assertInboxCustomerRecipients } = await import("./supportInboxScope");
+  const a = randomUUID(), b = randomUUID(), q1 = randomUUID(), q2 = randomUUID(), missing = randomUUID();
+  await pool.query("INSERT INTO users(id,email,full_name,is_active) VALUES($1,$2,'Unclaimed lead',true),($3,'foreign@example.test','Other customer',true)", [a, customer, b]);
+  for (const qid of [q1, q2, missing]) await pool.query(`INSERT INTO quotes(id,lead_customer_id,from_address,to_address,home_size,is_partial,service_mode)
+    VALUES($1,$2,'From','To','studio',false,'general_move')`, [qid, qid === missing ? null : a]);
+  const permissions = ["module:quotes", "module:communications_inbox", "action:communications_inbox:manage"];
+  const scope = await resolveInboxScope({ customerContextQuoteId: q1, customerId: a }, permissions);
+  assert.equal(scope.customerId, a);
+  assert.equal(scope.quoteIds, null, "quote is context, not a current-quote message filter");
+  assert.deepEqual(scope.customerQuoteIds.sort(), [q1, q2].sort());
+  await assert.rejects(resolveInboxScope({ customerContextQuoteId: q1, customerId: b }, permissions), { code: "INBOX_SCOPE_DENIED" });
+  await assert.rejects(resolveInboxScope({ customerContextQuoteId: missing }, permissions), { code: "CUSTOMER_UNRESOLVED" });
+  await assert.rejects(resolveInboxScope({ customerContextQuoteId: q1 }, ["module:communications_inbox"]), { code: "INBOX_SCOPE_DENIED" });
+  assert.deepEqual(await inboxCustomerRecipients(scope), [customer]);
+  await assert.rejects(assertInboxCustomerRecipients(scope, [customer], ["foreign@example.test"]), { code: "CUSTOMER_RECIPIENT_DENIED" });
+  await assert.rejects(assertInboxCustomerRecipients(scope, ["foreign@example.test"], []), { code: "CUSTOMER_RECIPIENT_DENIED" });
+  const p = new FakeGmail();
+  const payload = { to: [customer], subject: "Customer-wide care", body: "Reviewed customer context.", attachments: [] };
+  const intent = "fixture-customer-new-email";
+  const authorize = (ticket: any) => {
+    if (!ticketInInboxScope(ticket, scope)) throw new InboxError("NOT_FOUND", "Out of scope", 404);
+  };
+  const sendScope = { customerId: a, authorizeRecipients: (to: string[], cc: string[]) => assertInboxCustomerRecipients(scope, to, cc) };
+  const first = await sendStaffEmail(payload, intent, staffIdentity(staffId), undefined, p, authorize, sendScope);
+  assert.equal(first.state, "accepted");
+  const ticket = (await pool.query("SELECT * FROM support_tickets WHERE id=$1", [first.ticketId])).rows[0];
+  assert.equal(ticket.contact_id, a);
+  assert.equal(ticket.quote_id, null, "context quote never automatically attributes a customer-wide send");
+  assert.equal(ticketInInboxScope(ticket, scope), true);
+  assert.equal((await sendStaffEmail(payload, intent, staffIdentity(staffId), undefined, p, authorize, sendScope)).id, first.id);
+  assert.equal(p.sends.length, 1);
+  await assert.rejects(sendStaffEmail({ ...payload, to: ["foreign@example.test"] }, "fixture-foreign-customer-email",
+    staffIdentity(staffId), undefined, p, authorize, sendScope), { code: "CUSTOMER_RECIPIENT_DENIED" });
+  const owner = randomUUID();
+  await pool.query("INSERT INTO users(id,email,is_active) VALUES($1,$2,true)", [owner, `${owner}@example.test`]);
+  await pool.query("INSERT INTO user_roles(user_id,role,is_active) VALUES($1,'super_admin',true)", [owner]);
+  const app = express(); app.use(express.json());
+  app.use((req: any, _res, next) => { req.clerkLocalUserId = owner; next(); });
+  app.use("/api", registerSupportInboxRouter(() => p));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const root = `http://127.0.0.1:${(server.address() as any).port}/api/admin/email-inbox`;
+  const query = new URLSearchParams({ customerContextQuoteId: q1, customerId: a });
+  const call = (path: string, body?: any) => fetch(`${root}${path}${path.includes("?") ? "&" : "?"}${query}`, {
+    method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", "Idempotency-Key": "fixture-customer-route-new" },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  try {
+    const preview = await call("/customer-recipients");
+    assert.equal(preview.status, 200);
+    assert.deepEqual((await preview.json()).to, [customer]);
+    const sent = await call("/tickets", payload);
+    assert.equal(sent.status, 201, await sent.clone().text());
+    const message = await sent.json();
+    assert.equal((await (await call("/tickets", payload)).json()).id, message.id);
+    assert.equal(p.sends.length, 2, "HTTP retries preserve the same provider intent");
+    const linked = (await pool.query("SELECT contact_id,quote_id FROM support_tickets WHERE id=$1", [message.ticketId])).rows[0];
+    assert.equal(linked.contact_id, a); assert.equal(linked.quote_id, null);
+    p.add("fixture-customer-cc", { thread: ticket.provider_thread_id });
+    await syncSupportInbox(p);
+    assert.equal((await call(`/tickets/${ticket.id}/recipients?mode=replyAll`)).status, 403, "other recipients never escape via scoped reply-all previews");
+    const replyPreview = await call(`/tickets/${ticket.id}/recipients`);
+    assert.equal(replyPreview.status, 200);
+    assert.deepEqual((await replyPreview.json()).to, [customer]);
+  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+  await pool.query("UPDATE users SET email='changed@example.test' WHERE id=$1", [a]);
+  assert.equal(ticketInInboxScope(ticket, scope), true, "contact changes retain explicitly linked history");
+  assert.deepEqual(await inboxCustomerRecipients(scope), ["changed@example.test"]);
+  await assert.rejects(assertInboxCustomerRecipients(scope, [customer], []), { code: "CUSTOMER_RECIPIENT_DENIED" });
+  assert.equal((await sendStaffEmail(payload, intent, staffIdentity(staffId), undefined, p, authorize, sendScope)).id, first.id,
+    "accepted send remains original evidence after contact changes, never a new dispatch");
+  assert.equal(p.sends.length, 2);
+  await pool.query("UPDATE quotes SET user_id=$2 WHERE id=$1", [q1, b]);
+  await assert.rejects(resolveInboxScope({ customerContextQuoteId: q1, customerId: a }, permissions), { code: "INBOX_SCOPE_DENIED" });
+});
 test("migration is idempotent and support approvals/content are excluded from restored fresh-launch data", async () => {
   await pool.query(await readFile("migrations/0015_shared_email_inbox.sql", "utf8"));
   await pool.query(await readFile("migrations/0015_shared_email_inbox.sql", "utf8"));

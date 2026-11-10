@@ -161,6 +161,7 @@ import { getQuoteFunnel } from "./services/quoteFunnel";
 import { getSalesAttribution } from "./services/quoteSalesAttribution";
 import { registerQuoteFunnelRouter } from "./quoteFunnelRouter";
 import { opportunityTimelineRouter } from "./opportunityTimelineRouter";
+import { quoteManualActivityRouter } from "./quoteManualActivityRouter";
 import { registerSupportInboxRouter } from "./supportInboxRouter";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
 import { getClaraAvailability, claraUnavailableResponse, claraFailureResponse } from "../shared/claraAvailability";
@@ -456,6 +457,7 @@ export async function registerRoutes(
   guardAdminModule("module:quotes", ["quotes", "bids", "invitations"]);
   app.use("/api/admin/quotes", requireQuoteViewing);
   app.use("/api", opportunityTimelineRouter());
+  app.use("/api", quoteManualActivityRouter());
   guardAdminModule("module:analytics", ["analytics"]);
   guardAdminModule("module:ratings", ["ratings", "rating-requests"]);
   guardAdminModule("module:activity", ["activity-logs"]);

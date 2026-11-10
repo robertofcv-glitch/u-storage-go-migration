@@ -9,6 +9,23 @@ const people = [{ id: "creator", fullName: "Original operator" }, { id: "actor",
 const input = (partial: Partial<TimelineSources> = {}): TimelineSources => ({ activity: [], audit: [], history: [], platform: [], ...partial });
 const row = (id: string) => ({ id, quoteId: "q", createdAt: at, actorId: "actor", actorType: "admin" });
 
+test("manual entries sort by occurrence, preserve audit time and author snapshots, and never invent stage or sends", () => {
+  const recorded = { ...row("manual"), actorId: "retired-actor", actorName: "Original recorder", actionType: "quote.manual_activity",
+    metadata: { type: "change_request", operation: "record", classification: "commercial", notes: "Customer requested a new scope.", occurredAt: "2026-10-01T09:00:00Z" } };
+  const correction = { ...row("correction"), actionType: "quote.manual_activity", metadata: { ...recorded.metadata,
+    operation: "correct", targetId: "manual", reason: "The original scope description was incomplete." } };
+  const result = normalizeTimeline(quote, input({ activity: [recorded, correction] }), people);
+  const original = result.find(event => event.id === "activity:manual")!;
+  assert.equal(original.occurredAt, "2026-10-01T09:00:00.000Z");
+  assert.equal(original.actor.name, "Original recorder");
+  assert.equal(original.actor.availability, "recorded");
+  assert.ok(original.details.some(detail => detail.en.includes(`Recorded: ${at}`)));
+  assert.ok(original.details.some(detail => detail.en.includes("SUPERSEDED")));
+  assert.ok(original.details.some(detail => detail.en.includes("does not change stage")));
+  assert.ok(original.details.some(detail => detail.en.includes("does not prove platform sending")));
+  assert.equal(result.filter(event => event.category === "commercial").length, 0);
+});
+
 test("actors, immutable creation and owners are separate; no present-day role guessing", () => {
   const events = normalizeTimeline(quote, input({
     activity: [

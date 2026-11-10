@@ -1,5 +1,6 @@
 import type { OpportunityTimeline, TimelineActor, TimelineEvent, TimelineText } from "@shared/opportunityTimeline";
 import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
+import { manualActivityStates } from "@shared/quoteManualActivity";
 
 type Row = {
   id: string; quoteId?: string; createdAt: Date | string; actorId?: string | null; actorType?: string | null;
@@ -202,11 +203,42 @@ export function normalizeTimeline(quote: QuoteEvidence, input: TimelineSources, 
       } else event.details.push(text(`${label.es}: actualizado`, `${label.en}: updated`));
     }
   };
+  const manualStates = new Map(manualActivityStates(input.activity.filter(row => row.actionType === "quote.manual_activity")).map(row => [row.id, row.state]));
   for (const row of input.activity) {
     const key = row.actionType || "";
     const m = object(row.metadata);
     const event = add("activity", row, labels[key] || text("Se registró otra actividad en la oportunidad", "Another opportunity activity was recorded"),
       key.startsWith("dispatch.") ? "operational" : "activity");
+    if (key === "quote.manual_activity") {
+      if (event.actor.availability === "unavailable" && safeTimelineText(row.actorName))
+        event.actor = { ...event.actor, name: safeTimelineText(row.actorName), availability: "recorded" };
+      const types: Record<string, TimelineText> = {
+        outbound_contact: text("Contacto saliente", "Outbound contact"), inbound_contact: text("Contacto entrante", "Inbound contact"),
+        call: text("Llamada", "Call"), unanswered_call: text("Llamada sin respuesta", "Unanswered call"),
+        external_message: text("Mensaje externo registrado (no enviado por la plataforma)", "External message logged (not sent by this platform)"),
+        follow_up: text("Seguimiento registrado", "Follow-up logged"), change_request: text("Solicitud de cambio / nueva cotización", "Change request / requote"),
+        service_update: text("Actualización de servicio", "Service update"), other: text("Otra actividad", "Other activity"),
+      };
+      const outcomes: Record<string, TimelineText> = {
+        contacted: text("Contacto establecido", "Contacted"), no_answer: text("Sin respuesta", "No answer"),
+        callback_requested: text("Devolución de llamada solicitada", "Callback requested"),
+        changes_requested: text("Cambios solicitados", "Changes requested"), resolved: text("Resuelto", "Resolved"), recorded: text("Solo registrado", "Recorded only"),
+      };
+      const state = manualStates.get(row.id);
+      event.title = m.operation === "void" ? text("Anuló una actividad manual", "Voided a manual activity") : types[m.type] || text("Actividad manual", "Manual activity");
+      if (state === "voided") event.details.push(text("ANULADA · original conservado", "VOIDED · original retained"));
+      if (state === "superseded") event.details.push(text("CORREGIDA · original conservado", "SUPERSEDED · original retained"));
+      if (m.operation === "correct") event.details.push(text("Corrección de una actividad anterior; el original se conserva.", "Correction of an earlier activity; the original is retained."));
+      if (typeof m.occurredAt === "string" && Number.isFinite(+new Date(m.occurredAt))) event.occurredAt = new Date(m.occurredAt).toISOString();
+      event.details.push(text(`Registrada: ${when(row)}`, `Recorded: ${when(row)}`));
+      event.details.push(m.classification === "customer_service" ? text("Atención al cliente", "Customer service") : text("Comercial", "Commercial"));
+      if (typeof m.notes === "string") event.details.push(text(m.notes.slice(0, 4000), m.notes.slice(0, 4000)));
+      if (typeof m.reason === "string") event.details.push(text(`Motivo de corrección / anulación: ${m.reason.slice(0, 2000)}`, `Correction / void reason: ${m.reason.slice(0, 2000)}`));
+      if (outcomes[m.outcome]) event.details.push(outcomes[m.outcome]);
+      if (m.followupAttemptId) event.details.push(text("Vínculo a evidencia existente de seguimiento; no crea un nuevo intento.", "Linked to existing follow-up evidence; does not create another attempt."));
+      else event.details.push(text("Registro manual; no acredita envío por la plataforma ni satisface listas de seguimiento.", "Manual log; does not prove platform sending or satisfy follow-up checklists."));
+      if (m.type === "change_request") event.details.push(text("Solicitud únicamente: no cambia la etapa ni revisa la oferta.", "Request only: does not change stage or revise the offer."));
+    }
     if (["status_change", "quote.stage_changed"].includes(key)) {
       const from = m.fromStatus ?? m.fromStage ?? m.from;
       const to = m.toStatus ?? m.toStage ?? m.to;

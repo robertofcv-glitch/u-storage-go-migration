@@ -89,6 +89,7 @@ export function InboxTicketList(props: Props) {
                };
                return ticketOrigins.length > 0 && <div className="mt-2 flex flex-wrap gap-1">{ticketOrigins.map((origin) => <Badge key={origin} variant="outline" className={cn("h-5 px-1.5 text-[9px]", colors[origin] || "")}>{label[origin] || origin}</Badge>)}</div>;
              })()}
+            {ticket.quoteId && <p className="mt-2 text-xs font-medium">{es ? "Cotización vinculada" : "Linked quote"}: {(ticket as InboxTicket & { quote?: { number: string | null } }).quote?.number || ticket.quoteId}</p>}
           </button>)}
     </div>
     <div className="flex items-center justify-between border-t p-2">

@@ -38,6 +38,17 @@ is uncertain. Shared inbox improvements must appear in the embedded view too.
 scope, preserve existing read/send authority and production-only operation, and
 keep manual quote activity distinct from provider-confirmed digital messages.
 
+Scoped composition uses the customer's current canonical contact address, not
+a union of old quote snapshots, thread participants or historical recipients.
+An explicit thread link retains readable history after a contact change; it
+does not authorize a new send to an obsolete address.
+
+**Why:** Customer-wide conversations may involve other quotes, and historical
+addresses are not proof of current recipient authority.
+
+**How to apply:** Additional recipient addresses need an explicit customer
+authorization source. Do not broaden scoped composition by mining old messages.
+
 The user wants a pre-quote confirmation email and a corresponding WhatsApp
 message housed under Communications Hub → Automated Communications. WhatsApp
 is not set up yet.
