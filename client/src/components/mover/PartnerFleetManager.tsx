@@ -128,7 +128,13 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
   }, [editorScope]);
   useEffect(() => {
     if (!fleet.data?.length) return;
-    if (!selectedId || !fleet.data.some(v => v.id === selectedId)) setSelectedId(fleet.data[0].id);
+    if (!selectedId || !fleet.data.some(v => v.id === selectedId)) {
+      // Readiness/context refresh retires editor state before the scoped fleet
+      // arrives. Restore a deep-linked vehicle only from that company's list,
+      // rather than silently editing the first vehicle in a multi-truck fleet.
+      const requestedId = new URLSearchParams(window.location.search).get("vehicleId");
+      setSelectedId(fleet.data.find(v => v.id === requestedId)?.id || fleet.data[0].id);
+    }
   }, [fleet.data, selectedId, companyId]);
   useEffect(() => {
     if (!selected) return;

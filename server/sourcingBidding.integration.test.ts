@@ -28,7 +28,10 @@ import { openRound, closeRound, selectBid, respondBid, fallbackToDirect, bidding
   partnerBidInvitations, sendBidInvitation, biddingLaunchEnabled, parkBidInvitation } from "./services/sourcingBidding";
 import { DefinitiveRejection } from "./services/durableDelivery";
 import { storage } from "./storage";
-import { lockPartnerParticipation } from "./services/partnerParticipation";
+import { lockPartnerParticipation, listOperationsPartners } from "./services/partnerParticipation";
+import { setMoverOperatingAccess } from "./services/moverOperatingAccess";
+import { readMoverFinance } from "./services/moverFinance";
+import { documentTypes } from "@shared/schema";
 import { commercialEvidence } from "./services/quoteLifecycle";
 import { financeCommand } from "./services/quoteFinance";
 import { recordCustomerDecision } from "./services/serviceOperations";
@@ -43,7 +46,8 @@ before(async () => {
     "0064_direct_sourcing.sql", "0065_sourcing_bidding.sql", "0029_sent_quote_followup.sql",
     "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql",
     "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql", "0075_assisted_initial_owner.sql",
-    "0076_current_platform_role_authority.sql", "0077_current_platform_role_guards.sql"])
+    "0076_current_platform_role_authority.sql", "0077_current_platform_role_guards.sql",
+    "0069_mover_lifecycle.sql"])
     await pool.query(await readFile(`migrations/${file}`, "utf8"));
 });
 after(() => pool.end());
@@ -118,13 +122,14 @@ test("direct service commands and replay cannot use historical root flags after 
   await assert.rejects(openRound(f.q.id, { ...versions, key: randomUUID(), expectedJobHash: "synthetic",
     partnerIds: [f.partners[0].id], deadline: f.valid, timezone: "America/Mexico_City" }, f.admin.id), /authority/);
 });
-async function fixture(count = 2) {
+async function fixture(count = 2, unfinished = false) {
   const [admin, owner, other, viewer] = await db.insert(users).values(["admin", "owner", "other", "viewer"].map(name =>
     ({ email: `${name}-${randomUUID()}@example.test`, fullName: name }))).returning();
   await db.insert(userRoles).values({ userId: admin.id, role: "super_admin" });
   await db.insert(adminPermissions).values({ userId: admin.id, isSuperAdmin: true, canManageQuotes: true });
   const partners = await db.insert(moverProfiles).values([owner, other].map((u, n) => ({
-    userId: u.id, companyName: `Mover ${n}`, businessEmail: u.email, onboardingComplete: true, partnerStatus: "active",
+    userId: u.id, companyName: `Mover ${n}`, businessEmail: u.email,
+    onboardingComplete: !(unfinished && n === 0), partnerStatus: unfinished && n === 0 ? "pending" : "active",
   }))).returning();
   await db.insert(companies).values(partners.map(p => ({ id: p.id, name: p.companyName, ownerUserId: p.userId,
     moverProfileId: p.id, classification: "partner" })));
@@ -133,7 +138,7 @@ async function fixture(count = 2) {
     { companyId: partners[0].id, userId: viewer.id, status: "active", role: "viewer" },
   ]).returning();
   // Bidding-only eligibility must work all the way into shared acceptance.
-  await db.insert(partnerParticipation).values(partners.map(p => ({
+  await db.insert(partnerParticipation).values(partners.filter((_, n) => !unfinished || n !== 0).map(p => ({
     moverProfileId: p.id, enabled: true, bidding: true, directAllocation: false, reviewedBy: admin.id,
   })));
   const start = new Date(Date.now() + 10 * 86400_000); start.setUTCHours(16, 0, 0, 0);
@@ -514,10 +519,38 @@ test("historical send decisions without modern delivery state prohibit fallback,
   }
 });
 
-test("direct-only internal and external review-to-paid journeys retain one source, service and staffed assignment", async () => {
+async function activateUnfinishedFixture(f: Awaited<ReturnType<typeof fixture>>) {
+  const target = f.partners[0];
+  // Existing identity, not self-service provisioning or a pre-set capability.
+  const [pending] = await db.select().from(moverProfiles).where(eq(moverProfiles.id, target.id));
+  assert.equal(pending.partnerStatus, "pending");
+  assert.equal(pending.onboardingComplete, false);
+  await setMoverOperatingAccess(target.id, { userId: f.admin.id, role: "super_admin" }, {
+    action: "activate", bypassRequirements: true, expectedVersion: 0,
+    expectedUpdatedAt: pending.updatedAt.toISOString(), reason: "Synthetic connected journey activation",
+  });
+  const [stored] = await db.select().from(moverProfiles).where(eq(moverProfiles.id, target.id));
+  assert.equal(stored.onboardingComplete, false);
+  assert.equal(stored.userId, f.owner.id);
+  assert.equal(stored.operatingToolsOverride, true);
+  const directory = (await listOperationsPartners()).find(row => row.id === target.id)!;
+  const partner = await moverWork(target.id);
+  assert.equal(directory.lifecycle, "active");
+  assert.equal(directory.eligibleDirectAllocation, true);
+  assert.equal(directory.eligibleBidding, true);
+  assert.equal(partner.eligibility.directAllocation, directory.eligibleDirectAllocation);
+  assert.equal(partner.eligibility.bidding, directory.eligibleBidding);
+  return stored;
+}
+
+test("activated unfinished internal and external review-to-paid journeys retain one source, service and staffed assignment", async () => {
+  const [missing] = await db.insert(documentTypes).values({ key: `paid-activation-${randomUUID()}`,
+    nameEs: "Documento de empresa faltante", nameEn: "Missing company document", scope: "company", isRequired: true }).returning();
+  try {
   for (const internal of [true, false]) {
-    const f = await fixture();
+    const f = await fixture(1, true);
     const partner = f.partners[0];
+    await activateUnfinishedFixture(f);
     await db.update(moverProfiles).set({ isInternal: internal }).where(eq(moverProfiles.id, partner.id));
     await db.update(partnerParticipation).set({ directAllocation: true }).where(eq(partnerParticipation.moverProfileId, partner.id));
     await db.update(sourcingLaunch).set({ biddingEnabled: false }).where(eq(sourcingLaunch.id, "bidding"));
@@ -613,12 +646,25 @@ test("direct-only internal and external review-to-paid journeys retain one sourc
       /sent|Sent|paid/);
     assert.equal((await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }))!.id, linked.id);
     assert.equal((await db.query.sourcingCommitments.findFirst({ where: eq(sourcingCommitments.id, c.id) }))!.compensation, "700");
+    const selfWork = await moverWork(partner.id), adminWork = await moverWork(partner.id, true);
+    assert.deepEqual(selfWork.facts, adminWork.facts);
+    assert.ok(selfWork.items.some(item => item.id === linked.id && item.assignmentStatus === "accepted"));
+    assert.equal(selfWork.facts.paidBookings, 1);
+    const finance = await readMoverFinance(partner.id, {});
+    assert.equal(finance.totals, null);
+    for (const row of finance.rows) for (const field of ["earned", "due", "settled", "commission", "net"] as const)
+      assert.equal(row[field], null, "activation/payment is not Mover earnings or payout evidence");
+    assert.equal((await db.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, partner.id) }))!.onboardingComplete, false);
   }
+  } finally { await db.delete(documentTypes).where(eq(documentTypes.id, missing.id)); }
 });
 
 test("one dual-eligible company and membership respond to distinct direct and bidding work without identity copying", async () => {
-  const f = await fixture();
-  await db.update(partnerParticipation).set({ directAllocation: true }).where(eq(partnerParticipation.moverProfileId, f.partners[0].id));
+  const f = await fixture(1, true);
+  const [missing] = await db.insert(documentTypes).values({ key: `dual-activation-${randomUUID()}`,
+    nameEs: "Documento pendiente", nameEn: "Missing company document", scope: "company", isRequired: true }).returning();
+  try {
+  await activateUnfinishedFixture(f);
   // A second quote, not a second account or company, represents separate direct work.
   const [inserted] = await db.insert(quotes).values({ userId: f.viewer.id, fromAddress: "Direct origin", toAddress: "Direct destination",
     homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch", estimatedCost: "900", estimatedCostHigh: "1400",
@@ -633,12 +679,30 @@ test("one dual-eligible company and membership respond to distinct direct and bi
   const response = await respondDirect(directQuote.id, { key: randomUUID(), expectedVersion: current.sourcingVersion,
     expectedReviewVersion: current.quoteReviewVersion, expectedCommercialVersion: current.commercialVersion,
     commitmentId: c.id, response: "accepted", expectedCompanyId: f.partners[0].id }, f.owner.id, f.partners[0].id, f.members[0].id);
-  const round = await f.open(), bid = await f.bid(round);
+  const round = await f.open(2000), bid = await f.bid(round);
   assert.equal(response.moverProfileId, bid.moverProfileId);
   assert.equal(response.respondedBy, f.owner.id); assert.equal(response.membershipId, f.members[0].id);
   assert.equal((await db.select().from(moverProfiles).where(eq(moverProfiles.userId, f.owner.id))).length, 1);
   const invitations = await partnerBidInvitations(f.partners[0].id);
   assert.ok(invitations.invitations.some(i => i.roundId === round.id));
   await assert.rejects(respondBid(f.q.id, f.bidBody(round), f.other.id, f.partners[1].id, f.members[1].id), /Company changed/);
+  assert.equal((await moverWork(f.partners[0].id)).facts.acceptedCommitments, 1, "a bid is not an accepted selection");
+  await f.expire(round);
+  const selected = await selectBid(f.q.id, await f.selectBody(round, bid), f.admin.id);
+  assert.equal(selected.status, "pending", "Commercial selection still needs explicit partner acceptance");
+  await respondDirect(f.q.id, { ...await f.versions(), commitmentId: selected.id,
+    response: "accepted", expectedCompanyId: f.partners[0].id }, f.owner.id, f.partners[0].id, f.members[0].id);
+  const work = await moverWork(f.partners[0].id);
+  assert.equal(work.facts.acceptedCommitments, 2);
+  assert.equal(work.facts.acceptedAssignments, 0);
+  assert.equal(work.facts.paidBookings, 0);
+  assert.deepEqual(work.facts, (await moverWork(f.partners[0].id, true)).facts);
+  for (const q of [f.q, directQuote]) {
+    assert.equal((await db.select().from(assignmentReservations)
+      .innerJoin(dispatchAssignments, eq(assignmentReservations.assignmentId, dispatchAssignments.id))
+      .where(eq(dispatchAssignments.quoteId, q.id))).length, 0);
+    assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id))).length, 0);
+  }
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!.commercialStage, "under_review");
+  } finally { await db.delete(documentTypes).where(eq(documentTypes.id, missing.id)); }
 });

@@ -11,12 +11,13 @@ import { financeCommand } from "./quoteFinance";
 import { finalReviewContext } from "./finalOffers";
 import { proposeAssignment, respondToAssignment } from "./dispatchService";
 import { serviceCommand, readinessReport } from "./serviceExecution";
+import { setMoverOperatingAccess } from "./moverOperatingAccess";
 import { getServiceDetail, transitionService, setChecklist, listOperationalServices } from "./serviceOperations";
 import { migrationFilesInOrder } from "../../scripts/migration-order";
 
 test.before(async () => {
   const selected = new Set(["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
-    "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql"]);
+    "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0069_mover_lifecycle.sql"]);
   // Exercise the same filename-order manifest consumed by npm run db:migrate.
   for (const file of (await migrationFilesInOrder("migrations")).filter(file => selected.has(file)))
     await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
@@ -141,7 +142,12 @@ test("dual explicit team approvals gate execution; immutable performance and com
 
 test("service readiness accepts company activation bypass but retains live resources and separate Operations/CX approvals", async () => {
   const f = await fixture();
-  await db.update(s.moverProfiles).set({ onboardingComplete: false, operatingToolsOverride: true }).where(eq(s.moverProfiles.id, f.partner.id));
+  const [unfinished] = await db.update(s.moverProfiles).set({ onboardingComplete: false })
+    .where(eq(s.moverProfiles.id, f.partner.id)).returning();
+  await setMoverOperatingAccess(f.partner.id, { userId: f.admin.id, role: "super_admin" }, {
+    action: "activate", bypassRequirements: true, expectedVersion: 0,
+    expectedUpdatedAt: unfinished.updatedAt.toISOString(), reason: "Synthetic service-readiness activation",
+  });
   const report = await f.report();
   assert.equal(report.teams.operations.blockers.includes("partner_ineligible"), false);
   assert.equal(report.ready, false, "activation is not either team's preparation approval");
@@ -154,7 +160,11 @@ test("service readiness accepts company activation bypass but retains live resou
     "A stale persisted ready label must not match the current ready filter");
   assert.equal((await listOperationalServices({ quoteId: f.q.id, view: "preparing" })).some(row => row.id === f.service.id), true);
   await db.update(s.partnerVehicles).set({ isActive: true }).where(eq(s.partnerVehicles.id, f.vehicle.id));
-  await db.update(s.moverProfiles).set({ partnerStatus: "inactive" }).where(eq(s.moverProfiles.id, f.partner.id));
+  const [active] = await db.select().from(s.moverProfiles).where(eq(s.moverProfiles.id, f.partner.id));
+  await setMoverOperatingAccess(f.partner.id, { userId: f.admin.id, role: "super_admin" }, {
+    action: "deactivate", bypassRequirements: true, expectedVersion: 1,
+    expectedUpdatedAt: active.updatedAt.toISOString(), reason: "Synthetic readiness revocation",
+  });
   assert.equal((await f.report()).teams.operations.blockers.includes("partner_ineligible"), true);
 });
 

@@ -349,3 +349,14 @@ does not establish which cases the isolated child actually executed.
 **How to apply:** Allowlist non-secret fixture modes narrowly, log selected cases,
 and retain full-suite assertions. Never inherit arbitrary workspace environment
 to pass through a test selector.
+
+Verify calendar publication against the intended resource ID in a multi-resource
+company, not just a rendered available/blocked label.
+
+**Why:** A vehicle-specific portal link could fall back to the first truck after
+readiness refreshed. Reloaded labels still looked correct while the intended
+new truck had no persisted pattern; the older single-resource check missed it.
+
+**How to apply:** Create distinct resources, assert the saved pattern and
+exceptions belong to the targeted ID, then reload and switch companies and back.
+Keep scoped membership checks in place; URL identity is not resource authority.
