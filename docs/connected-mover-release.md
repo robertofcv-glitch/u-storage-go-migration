@@ -1,5 +1,26 @@
 # Connected Mover: bounded release and acceptance packet
 
+## Approved production protections verified — 2026-11-10
+
+The authorized owner executed the reviewed protection block in the production
+SQL console. The console had rejected the explicit outer transaction commands;
+after the owner was instructed to remove only the outer `BEGIN` and `COMMIT`
+and run the remaining selected batch, the Database panel displayed a generic
+“Something went wrong” error. That panel failure was not a database rollback.
+Its underlying cause was not established.
+
+Independent read-only production inspection confirms all seven reviewed
+function bodies match the source exactly. All seven triggers are enabled,
+attached to the intended tables/functions, have the expected event types,
+and have no unexpected arguments or conditional predicates. The service-number
+allocator is owned by the schema owner, uses SECURITY DEFINER with the reviewed
+fixed search path, and does not grant PUBLIC execution.
+
+Counts and canonical row digests for all 15 retained relations still match the
+pre-publication baseline. No real business command was used for verification.
+Do not rerun the installation. The bounded database installation is verified;
+signed-in quote-review and Mover-screen acceptance remains unverified.
+
 ## Approved production structural rollout verified — 2026-11-10
 
 The owner approved the bounded coordinated production repair and performed the
@@ -9,8 +30,9 @@ and all four selected indexes. Inspected supporting constraints are validated.
 Counts and canonical row digests for all 15 retained relations match the
 pre-publication baseline, excluding only each relation's newly added columns.
 
-The seven custom protection functions remain absent, as expected from Publish.
-The repair is **partially installed, not accepted**. The owner is acting as the
+At this structural-only checkpoint, the seven custom protection functions
+were absent, as expected from Publish. The repair was partially installed.
+The owner is acting as the
 authorized console operator and requested step-by-step guidance. Keep affected
 business actions inactive until manual installation and verification pass.
 No production DDL was executed through the Agent's read-only database tool.
