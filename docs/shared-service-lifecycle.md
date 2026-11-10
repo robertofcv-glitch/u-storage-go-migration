@@ -1,3 +1,10 @@
+# Independent move references
+
+Quote-linked moves use persisted USG service numbers, not quote folios. Historical
+unnumbered records stay explicitly historical. See
+[numbered moves](numbered-quote-linked-moves.md) for accepted-source mapping,
+schema prerequisites and the owner's no-SQL verification checklist.
+
 # Shared Servicios contract
 
 This is the authoritative implementation contract for the later service

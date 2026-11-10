@@ -1,3 +1,10 @@
+# Move identity and original agreement
+
+The paid handoff keeps one service UUID and one immutable USG service number.
+Current assignment/readiness and financially settled amendments remain separate
+from original accepted scope. See [numbered moves](numbered-quote-linked-moves.md)
+for the complete source mapping and release checklist.
+
 # Protected operational completion integration
 
 The protected operational completion path is available for commercial integration.

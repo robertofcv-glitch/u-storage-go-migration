@@ -47,7 +47,8 @@ test("partner-to-Operations reports are scoped, nonblocking, versioned, private 
     commercialStage: "confirmed", workflowStatus: "closed_won", contactPhone: "PRIVATE_MARKER" }).returning().catch((e: any) => { throw e.cause || e; });
   const [a] = await db.insert(dispatchAssignments).values({ quoteId: q.id, moverProfileId: p.id, status: "accepted",
     startsAt: new Date("2026-11-01T14:00:00Z"), endsAt: new Date("2026-11-01T20:00:00Z"), responseNote: "PRIVATE_MARKER" }).returning();
-  const [s] = await db.insert(operationalServices).values({ quoteId: q.id, assignmentId: a.id, stage: "confirmed", snapshot }).returning();
+  const [s] = await db.insert(operationalServices).values({ quoteId: q.id, assignmentId: a.id, stage: "confirmed",
+    exceptionReason: "PRIVATE_MARKER", snapshot }).returning();
   const [v] = await db.insert(partnerVehicles).values({ moverProfileId: p.id, name: "Assigned truck" }).returning();
   await db.insert(assignmentVehicles).values({ assignmentId: a.id, vehicleId: v.id });
   const [unpaid] = await db.insert(quotes).values({ homeSize: "small", serviceMode: "general_point_to_point", fromAddress: "Pre-sale", toAddress: "To", commercialStage: "sent" }).returning();
@@ -103,6 +104,9 @@ test("partner-to-Operations reports are scoped, nonblocking, versioned, private 
     assert.equal((await api(`/partner/services/${nas.id}`)).status, 404);
     assert.equal((await api(path, "outsider")).status, 404);
     let job = await detail();
+    assert.equal(job.folio, s.serviceNumber);
+    assert.match(job.folio, /^USG-\d{6,}$/);
+    assert.notEqual(job.folio, snapshot.quoteNumber, "A quote is not a move folio");
     assert.equal(job.stage, "confirmed");
     assert.equal(job.timezone, "America/Mexico_City");
     assert.equal(job.scope.access.originAccess, snapshot.details.originAccess);

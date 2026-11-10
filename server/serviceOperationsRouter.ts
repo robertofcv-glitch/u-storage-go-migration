@@ -8,7 +8,7 @@ import { getActiveUserId, getCallerUserId, getPlatformAdminAccess, requireAdmin,
 import { canAccessServiceRequest } from "@shared/serviceLifecycle";
 import { operationalServices, quoteOfferRevisions, serviceCollections, SERVICE_STAGE, users } from "@shared/schema";
 import {
-  ServiceOperationError, expireCollections, getServiceDetail, listOperationalServices, handoffAcceptedQuote,
+  ServiceOperationError, expireCollections, getServiceDetail, listOperationalServices, handoffAcceptedQuote, serviceNumberCompatibility,
   recordCustomerDecision, recordOfferRevision, setChecklist, transitionQuoteStage, transitionService, updateCollection,
   reopenQuoteForInventoryRevision,
 } from "./services/serviceOperations";
@@ -226,10 +226,17 @@ export function registerServiceOperationsRouter() {
     } catch (e) { errors(res, e); }
   });
   r.get("/admin/services", ...admin, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
     const stage = typeof req.query.stage === "string" ? req.query.stage : undefined;
     const search = typeof req.query.search === "string" ? req.query.search : undefined;
     const rows = await listOperationalServices({ quoteId: typeof req.query.quoteId === "string" ? req.query.quoteId : undefined, view: typeof req.query.view === "string" ? req.query.view : stage, search });
     res.json({ services: rows });
+    } catch (e) { errors(res, e); }
+  });
+  r.get("/admin/services/numbering-compatibility", ...admin, async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try { res.json(await serviceNumberCompatibility()); } catch (e) { errors(res, e); }
   });
   r.get("/admin/services/:serviceId", ...admin, async (req, res) => {
     res.set("Cache-Control", "no-store");

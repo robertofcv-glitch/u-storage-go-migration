@@ -7,6 +7,7 @@ import { useLocation } from "wouter";
 import i18n from "../../client/src/lib/i18n";
 import { AdminCommercialLifecycle } from "../../client/src/components/quote/AdminCommercialLifecycle";
 import AdminServiceDetails from "../../client/src/pages/admin/AdminServiceDetails";
+import AdminServices from "../../client/src/pages/admin/AdminServices";
 import { PartnerCompanyProvider } from "../../client/src/contexts/PartnerCompanyContext";
 import "../../client/src/index.css";
 
@@ -16,6 +17,7 @@ const qc = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn:
 } } } });
 function App() {
   const [path] = useLocation();
+  if (path === "/admin/dashboard/services") return <AdminServices />;
   return path.includes("/services/")
     ? <AdminServiceDetails />
     : <main className="p-4"><AdminCommercialLifecycle quoteId="handoff-quote" lang={i18n.language === "es" ? "es" : "en"}

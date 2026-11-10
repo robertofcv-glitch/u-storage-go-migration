@@ -5,6 +5,7 @@ import { db, pool } from "../db";
 import { cityAppointmentFixture, seedCityTimeFixture } from "../testSupport/cityTimeFixture";
 import { seedReviewPricingFixture } from "../testSupport/reviewPricingFixture";
 import { partnerParticipation } from "@shared/schema";
+import { companies } from "@shared/schema";
 import {
   assignmentReservations,
   assignmentVehicles,
@@ -72,7 +73,7 @@ async function createQuote(overrides: Record<string, unknown> = {}) {
     { email: `service-customer-${suffix}@example.test`, userType: "client", fullName: "Service Test Customer" },
     { email: `service-mover-${suffix}@example.test`, userType: "mover" },
   ]).returning();
-  await db.insert(userRoles).values({ userId: admin.id, role: "admin" });
+  await db.insert(userRoles).values([{ userId: admin.id, role: "admin" }, { userId: admin.id, role: "super_admin" }]);
   await db.insert(adminPermissions).values({ userId: admin.id, isSuperAdmin: true });
   const [quote] = await db.insert(quotes).values({
     userId: customer.id,
@@ -112,6 +113,8 @@ async function addDispatchResources(fixture: Fixture) {
     onboardingComplete: true,
   }).returning();
   await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, bidding: false, reviewedBy: fixture.admin });
+  await db.insert(companies).values({ id: partner.id, moverProfileId: partner.id, name: partner.companyName,
+    ownerUserId: fixture.mover, classification: "partner" });
   const [vehicle] = await db.insert(partnerVehicles).values({
     moverProfileId: partner.id,
     name: `Service test van ${fixture.quote}`,
@@ -131,7 +134,32 @@ async function addDispatchResources(fixture: Fixture) {
   return { startsAt, endsAt };
 }
 
+// These cases exercise retained legacy collection/recovery behavior, not the
+// current confirmation writer. Model an already-existing pre-numbering service.
+async function retainedService(fixture: Fixture, amount = "2500.00") {
+  return db.transaction(async tx => {
+    const old = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, fixture.quote) });
+    if (old) return old;
+    const q = (await tx.query.quotes.findFirst({ where: eq(quotes.id, fixture.quote) }))!;
+    const assignment = await tx.query.dispatchAssignments.findFirst({ where: and(eq(dispatchAssignments.quoteId, q.id),
+      inArray(dispatchAssignments.status, ["accepted", "proposed"])) });
+    await tx.execute(sql`ALTER TABLE operational_services DISABLE TRIGGER operational_service_number_guard`);
+    const [service] = await tx.insert(operationalServices).values({ quoteId: q.id, customerId: q.userId, assignmentId: assignment?.id,
+      snapshot: { quoteId: q.id, customerId: q.userId, quoteNumber: q.quoteNumber,
+        contact: { name: "Service Test Customer" }, addresses: { from: q.fromAddress, to: q.toAddress },
+        moveDate: q.moveDate, price: { amount, currency: "MXN" },
+        capacity: { weightKg: q.requiredVehicleWeightKg, volumeM3: q.requiredVehicleVolumeM3, crewCount: q.requiredCrewCount } } }).returning();
+    await tx.execute(sql`ALTER TABLE operational_services ENABLE TRIGGER operational_service_number_guard`);
+    await tx.insert(serviceCollections).values({ serviceId: service.id, method: "manual",
+      status: Number(amount) > 0 ? COLLECTION_STATUS.PENDING : COLLECTION_STATUS.WAIVED, amount, currency: "MXN" });
+    await tx.insert(serviceChecklistItems).values(SERVICE_CHECKLIST_KEYS.map(key => ({ serviceId: service.id, key, required: true })));
+    fixture.service = service.id;
+    return service;
+  });
+}
+
 async function createService(fixture: Fixture, amount = "2500.00") {
+  await retainedService(fixture, amount);
   await db.update(quotes).set({
     priceProposalAmount: amount,
     priceClientResponse: "accepted",
@@ -224,7 +252,10 @@ async function cleanup() {
   await db.delete(inventoryItems).where(inArray(inventoryItems.quoteId, quoteIds));
   await db.delete(quotes).where(inArray(quotes.id, quoteIds));
   const partners = await db.select({ id: moverProfiles.id }).from(moverProfiles).where(inArray(moverProfiles.userId, userIds));
-  if (partners.length) await db.delete(moverProfiles).where(inArray(moverProfiles.id, partners.map(partner => partner.id)));
+  if (partners.length) {
+    await db.delete(companies).where(inArray(companies.id, partners.map(partner => partner.id)));
+    await db.delete(moverProfiles).where(inArray(moverProfiles.id, partners.map(partner => partner.id)));
+  }
   await db.delete(users).where(inArray(users.id, userIds));
 }
 
@@ -232,10 +263,11 @@ test.afterEach(cleanup);
 
 for (const collectionStatus of [COLLECTION_STATUS.VERIFIED, COLLECTION_STATUS.WAIVED, COLLECTION_STATUS.DEFERRED]) {
   for (const order of ["partner_first", "payment_first", "concurrent"] as const) {
-    test(`two-van booking confirms only for verified full payment, not ${collectionStatus} substitutes (${order})`, async () => {
-      // Exercise real customer acceptance rather than forcing closed_won as a fixture shortcut.
+    test(`legacy two-van collection ${collectionStatus} cannot replace shared confirmation (${order})`, async () => {
+      // Current booking authority is tested through the acknowledged-offer ledger suite.
       const fixture = await createQuote({ workflowStatus: "awaiting_decision", priceClientResponse: null });
       await recordCustomerDecision({ quoteId: fixture.quote, decision: "accepted", actorId: fixture.customer });
+      await retainedService(fixture);
       const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, fixture.quote) });
       assert.ok(service);
       fixture.service = service.id;
@@ -261,7 +293,7 @@ for (const collectionStatus of [COLLECTION_STATUS.VERIFIED, COLLECTION_STATUS.WA
       } else {
         await (order === "partner_first" ? accept() : pay());
         const pendingQuote = await db.query.quotes.findFirst({ where: eq(quotes.id, fixture.quote) });
-        assert.equal(pendingQuote?.workflowStatus, order === "payment_first" && collectionStatus === "verified" ? "closed_won" : "sent");
+        assert.equal(pendingQuote?.workflowStatus, "sent");
         const pendingHolds = await holds();
         assert.equal(pendingHolds.length, 2);
         assert.ok(pendingHolds.every(row => row.status === "tentative"));
@@ -272,28 +304,29 @@ for (const collectionStatus of [COLLECTION_STATUS.VERIFIED, COLLECTION_STATUS.WA
         await (order === "partner_first" ? pay() : accept());
       }
       const won = await db.query.quotes.findFirst({ where: eq(quotes.id, fixture.quote) });
-      assert.equal(won?.workflowStatus, collectionStatus === "verified" ? "closed_won" : "sent");
-      assert.equal(won?.commercialStage, collectionStatus === "verified" ? "confirmed" : "sent");
+      assert.equal(won?.workflowStatus, "sent");
+      assert.equal(won?.commercialStage, "sent");
       assert.equal(won?.assignedMoverProfileId, fixture.partner);
       const confirmedHolds = await holds();
       assert.equal(confirmedHolds.length, 2);
-      assert.ok(confirmedHolds.every(row => row.status === (collectionStatus === "verified" ? "confirmed" : "tentative")));
+      assert.ok(confirmedHolds.every(row => row.status === "tentative"));
       const crewHolds = await db.select().from(crewAssignmentReservations)
         .where(eq(crewAssignmentReservations.assignmentId, assignment.id));
       assert.equal(crewHolds.length, 1);
-      assert.equal(crewHolds[0].status, collectionStatus === "verified" ? "confirmed" : "tentative");
+      assert.equal(crewHolds[0].status, "tentative");
       await pay();
       const history = await db.select().from(quoteStatusHistory)
         .where(and(eq(quoteStatusHistory.quoteId, fixture.quote), eq(quoteStatusHistory.toStatus, "confirmed")));
-      assert.equal(history.length, collectionStatus === "verified" ? 1 : 0);
+      assert.equal(history.length, 0, "Legacy collection verification is not a commercial confirmation command");
       await assert.rejects(() => releaseAssignment(assignment.id), /Only a pending assignment/);
       await assert.rejects(accept, /no longer awaiting/);
     });
   }
 }
 
-test("accepted quote handoff is idempotent and preserves customer ownership", async () => {
+test("retained legacy handoff is read-only, idempotent and preserves customer ownership without numbering history", async () => {
   const fixture = await createQuote();
+  await retainedService(fixture);
   await db.update(quotes).set({ workflowStatus: "closed_won" }).where(eq(quotes.id, fixture.quote));
   const results = await Promise.all([
     handoffAcceptedQuote(fixture.quote, fixture.customer),
@@ -318,6 +351,7 @@ for (const failure of [
   test(`collection ${failure} releases the booking and supports a replacement retry`, async () => {
     const fixture = await createQuote({ workflowStatus: "awaiting_decision", priceClientResponse: null });
     await recordCustomerDecision({ quoteId: fixture.quote, decision: "accepted", actorId: fixture.customer });
+    await retainedService(fixture);
     const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, fixture.quote) });
     assert.ok(service);
     fixture.service = service.id;
@@ -355,15 +389,15 @@ for (const failure of [
     });
     await updateCollection(service.id, { status: COLLECTION_STATUS.VERIFIED, actorId: fixture.admin, evidenceReference: "synthetic-bank-statement" });
     const won = await db.query.quotes.findFirst({ where: eq(quotes.id, fixture.quote) });
-    assert.equal(won?.workflowStatus, "closed_won");
-    assert.equal(won?.status, "confirmed");
+    assert.equal(won?.workflowStatus, "sent");
+    assert.notEqual(won?.status, "confirmed");
     const retried = await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, service.id) });
     assert.equal(retried?.assignmentId, replacement.id);
     assert.equal(retried?.exceptionReason, null);
     const newHolds = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, replacement.id));
     const newCrew = await db.select().from(crewAssignmentReservations).where(eq(crewAssignmentReservations.assignmentId, replacement.id));
-    assert.equal(newHolds[0].status, "confirmed");
-    assert.equal(newCrew[0].status, "confirmed");
+    assert.equal(newHolds[0].status, "tentative");
+    assert.equal(newCrew[0].status, "tentative");
     const services = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, fixture.quote));
     assert.equal(services.length, 1);
   });
@@ -541,7 +575,7 @@ test("inventory saves cannot leave a stale in-flight recalculation on the quote"
   assert.equal(quote.estimatedCostHigh, null);
 });
 
-test("collection verification confirms tentative vehicle holds and is idempotent", async () => {
+test("legacy collection verification is idempotent evidence, not reservation authority", async () => {
   const fixture = await createQuote();
   await createAssignedService(fixture);
   const [before] = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, fixture.assignment!));
@@ -560,7 +594,7 @@ test("collection verification confirms tentative vehicle holds and is idempotent
   const [reservation] = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, fixture.assignment!));
   const [service] = await db.select().from(operationalServices).where(eq(operationalServices.id, fixture.service!));
   const events = await db.select().from(serviceCollectionEvents).where(eq(serviceCollectionEvents.collectionId, (await db.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, fixture.service!) }))!.id));
-  assert.equal(reservation.status, "confirmed");
+  assert.equal(reservation.status, "tentative");
   assert.equal(service.stage, SERVICE_STAGE_V2.CONFIRMED);
   assert.equal(events.filter(event => event.toStatus === COLLECTION_STATUS.VERIFIED).length, 1);
 });
@@ -768,8 +802,8 @@ test("partner decline detaches the service and keeps replacement holds tentative
   replacementVehicleHolds = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, replacement.id));
   replacementCrewHolds = await db.select().from(crewAssignmentReservations).where(eq(crewAssignmentReservations.assignmentId, replacement.id));
   assert.equal(quote.workflowStatus, "closed_won");
-  assert.ok(replacementVehicleHolds.every(row => row.status === "confirmed"));
-  assert.ok(replacementCrewHolds.every(row => row.status === "confirmed"));
+  assert.ok(replacementVehicleHolds.every(row => row.status === "tentative"));
+  assert.ok(replacementCrewHolds.every(row => row.status === "tentative"));
   const oldVehicleAfter = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, fixture.assignment!));
   assert.ok(oldVehicleAfter.every(row => row.status === "released"));
 });
@@ -791,17 +825,18 @@ test("payment verification preserves the canonical won quote stage", async () =>
   const vehicleHolds = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, assignment.id));
   const crewHolds = await db.select().from(crewAssignmentReservations).where(eq(crewAssignmentReservations.assignmentId, assignment.id));
   assert.equal(quote.workflowStatus, "closed_won");
-  assert.ok(vehicleHolds.every(row => row.status === "confirmed"));
-  assert.ok(crewHolds.every(row => row.status === "confirmed"));
+  assert.ok(vehicleHolds.every(row => row.status === "tentative"));
+  assert.ok(crewHolds.every(row => row.status === "tentative"));
 });
 
-test("accepted quotes become won only after booking acceptance and payment verification", async () => {
+test("legacy collection verification cannot replace the shared acknowledged-offer payment ledger", async () => {
   const fixture = await createQuote({
     workflowStatus: "awaiting_decision",
     priceClientResponse: null,
     priceProposalVersion: 1,
   });
   const window = await addDispatchResources(fixture);
+  await retainedService(fixture);
   await recordCustomerDecision({
     quoteId: fixture.quote,
     decision: "accepted",
@@ -833,21 +868,19 @@ test("accepted quotes become won only after booking acceptance and payment verif
 
   await updateCollection(service!.id, { status: COLLECTION_STATUS.VERIFIED, actorId: fixture.admin, evidenceReference: "synthetic-bank-statement" });
   [quote] = await db.select().from(quotes).where(eq(quotes.id, fixture.quote));
-  assert.equal(quote.workflowStatus, "closed_won");
+  assert.equal(quote.workflowStatus, "sent");
   const history = await db.select().from(quoteStatusHistory).where(eq(quoteStatusHistory.quoteId, fixture.quote));
-  assert.equal(history.at(-1)?.toStatus, "confirmed");
+  assert.equal(history.at(-1)?.toStatus, "sent");
 });
 
-test("customer acceptance creates booking and payment records without exposing a won quote", async () => {
+test("historical customer acceptance cannot manufacture a service or payment record", async () => {
   const fixture = await createQuote({ workflowStatus: "awaiting_decision", priceClientResponse: null });
   await recordCustomerDecision({ quoteId: fixture.quote, decision: "accepted", actorId: fixture.customer });
   const [quote] = await db.select().from(quotes).where(eq(quotes.id, fixture.quote));
   const services = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, fixture.quote));
   const history = await db.select().from(quoteStatusHistory).where(eq(quoteStatusHistory.quoteId, fixture.quote));
   assert.equal(quote.workflowStatus, "sent");
-  assert.equal(services.length, 1);
-  const collection = await db.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, services[0].id) });
-  assert.equal(collection?.status, COLLECTION_STATUS.PENDING);
+  assert.equal(services.length, 0);
   assert.equal(history.at(-1)?.toStatus, "sent");
 });
 

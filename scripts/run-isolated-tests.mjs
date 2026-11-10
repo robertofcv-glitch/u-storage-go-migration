@@ -108,6 +108,9 @@ try {
       await client.connect();
       try {
         await client.query(schema);
+        await client.query("BEGIN");
+        await client.query(await readFile("migrations/0081_operational_service_numbers.sql", "utf8"));
+        await client.query("COMMIT");
         await client.query("CREATE TABLE isolated_test_marker (run_id text NOT NULL)");
         await client.query("INSERT INTO isolated_test_marker VALUES ($1)", [runId]);
       } finally { await client.end(); }

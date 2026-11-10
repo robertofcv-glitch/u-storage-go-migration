@@ -4,8 +4,8 @@ import { pickupLabel, requestedDayLabel } from "@shared/quoteDateDisplay";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useRoute, useSearch } from "wouter";
-import { serviceWorkspaceHref } from "@shared/adminWorkspaces";
-import { canEditServiceChecklist, serviceTransitionBlock } from "@shared/serviceLifecycle";
+import { serviceWorkspaceHref, originatingQuoteHref } from "@shared/adminWorkspaces";
+import { canEditServiceChecklist, serviceTransitionBlock, SERVICE_LIFECYCLE, serviceLifecycleForRecord } from "@shared/serviceLifecycle";
 import { PLATFORM_CAPABILITIES, hasPlatformPermission } from "@shared/platformAdmin";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { ArrowLeft, CalendarDays, CheckCircle2, Clock3, CreditCard, Flag, Loader2, MapPin, PackageCheck, Route, Truck, Upload, Users, XCircle } from "lucide-react";
@@ -25,7 +25,7 @@ import { PartnerServiceReports } from "@/components/admin/PartnerServiceReports"
 import { ServicePreparationControls } from "@/components/admin/ServicePreparationControls";
 
 type Checklist = { key: string; label?: string; labelEs?: string; completed: boolean; notes?: string | null; required?: boolean };
-type Service = { id: string; quote?: any; snapshot?: any; collection?: any; collections?: any[]; checklist?: Checklist[]; assignment?: any; resources?: any; stage?: string; readinessStatus?: string; timeline?: any[]; feedback?: any; paymentDeadline?: string | null; alerts?: string[]; [key: string]: any };
+type Service = { id: string; serviceNumber?: string | null; quote?: any; snapshot?: any; collection?: any; collections?: any[]; checklist?: Checklist[]; assignment?: any; resources?: any; stage?: string; readinessStatus?: string; timeline?: any[]; feedback?: any; paymentDeadline?: string | null; alerts?: string[]; [key: string]: any };
 const SERVICE_FLOW = ["confirmed", "scheduled", "team_assigned", "en_route", "in_progress", "finished"] as const;
 const STAGE_GUIDANCE: Record<string, { es: string; en: string; detailEs: string; detailEn: string }> = {
   confirmed: { es: "Reserva confirmada", en: "Booking confirmed", detailEs: "Verifica fecha, alcance, pago y datos del cliente antes de programar la operación.", detailEn: "Verify the date, scope, payment, and customer details before scheduling operations." },
@@ -112,6 +112,7 @@ function ServiceStageActions({
 export default function AdminServiceDetails() {
   const { i18n } = useTranslation(); const lang = i18n.language === "es" ? "es" : "en"; const [, setLocation] = useLocation(); const [, params] = useRoute("/admin/dashboard/services/:serviceId"); const id = params?.serviceId; const qc = useQueryClient();
   const workspace = new URLSearchParams(useSearch()).get("workspace");
+  const quoteWorkspace = new URLSearchParams(useSearch()).get("quoteWorkspace");
   const identity = useCurrentIdentity();
   const permissions = (identity.data?.isImpersonated ? identity.data.operatorAccess : identity.data?.user)?.effectivePermissions || [];
   const canExecute = hasPlatformPermission(permissions, PLATFORM_CAPABILITIES.SERVICE_OPERATIONS_EXECUTE);
@@ -131,8 +132,17 @@ export default function AdminServiceDetails() {
       setNote(""); setEvidence("");
     },
   });
-  const service = query.data as Service | undefined; const quote = service?.quote || service?.snapshot || service || {}; const collection = service?.collection || service?.collections?.[0]; const paymentDeadline = service?.paymentDeadline || collection?.deadline || quote.paymentDeadline; const stage = normalizeServiceStage(service?.stage); const stageText = lang === "es" ? SERVICE_STAGE_LABELS[stage].es : SERVICE_STAGE_LABELS[stage].en;
-  const paymentEvidenceLocked = hasCommercialConfirmation(quote);
+  const service = query.data as Service | undefined;
+  const liveQuote = service?.quote || {};
+  const accepted = service?.snapshot || {};
+  const quote = { ...(accepted.commercialTerms?.snapshot?.quote || {}), id: service?.quoteId,
+    customerName: accepted.contact?.name, contactEmail: accepted.contact?.email,
+    fromAddress: accepted.addresses?.from, toAddress: accepted.addresses?.to,
+    clientNotes: accepted.clientNotes };
+  const collection = service?.collection || service?.collections?.[0]; const paymentDeadline = service?.paymentDeadline || collection?.deadline; const stage = normalizeServiceStage(service?.stage);
+  const stageText = SERVICE_LIFECYCLE.find(item => item.key === serviceLifecycleForRecord(service || {}).stage)?.[lang]
+    || (lang === "es" ? "Etapa sin clasificar" : "Unclassified stage");
+  const paymentEvidenceLocked = hasCommercialConfirmation(liveQuote);
    const act = (toStage: string) => {
      const canonicalStage: Record<string, string> = { pre_service: "scheduled", ready: "team_assigned", post_service: "finished", completed: "finished", exception: "on_hold" };
      toStage = canonicalStage[toStage] || toStage;
@@ -143,6 +153,7 @@ export default function AdminServiceDetails() {
   if (query.isLoading) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="p-8 text-muted-foreground">{lang === "es" ? "Cargando…" : "Loading…"}</div></DashboardLayout>;
   if (query.isError || !service) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="p-8 text-red-700">{lang === "es" ? "No se pudo cargar el servicio." : "Service could not be loaded."}</div></DashboardLayout>;
   const checklist = service.checklist || []; const collections = service.collections || (service.collection ? [service.collection] : []);
+  const settledAmendments = (service.amendments?.items || []).filter((item: any) => item.status === "settled");
   const snapshot = service.snapshot || {};
    const commercialTerms = snapshot.commercialTerms || {};
    const agreedOffer = commercialTerms.snapshot || {};
@@ -158,7 +169,9 @@ export default function AdminServiceDetails() {
     const serviceQuoteId = String(service.quoteId || quote.id || "");
    const hasSnapshotOffer = !!(snapshot.paymentPolicy || snapshot.offerRevisionId || snapshot.offerId || snapshot.finalOffer || quote.paymentPolicy || quote.finalOffer || (quote.offers || []).some((offer: any) => !!offer?.snapshot));
   const addresses = snapshot.addresses || {};
-  const price = snapshot.price || {};
+  const price = commercialTerms.offerRevisionId
+    ? { amount: commercialTerms.amount, currency: commercialTerms.currency || "—" }
+    : { ...(snapshot.price || {}), currency: snapshot.price?.currency || "—" };
   const capacity = snapshot.capacity || {};
   const currentFlowIndex = SERVICE_FLOW.indexOf(stage as typeof SERVICE_FLOW[number]);
   const completedChecklist = checklist.filter(item => item.completed).length;
@@ -169,9 +182,9 @@ export default function AdminServiceDetails() {
     <header className="flex flex-col gap-3 sm:flex-row sm:items-start">
       <div className="flex flex-1 items-start gap-3">
         <Button aria-label={lang === "es" ? "Volver a servicios" : "Back to services"} variant="ghost" size="icon" onClick={() => setLocation(serviceWorkspaceHref("/admin/dashboard/services", workspace))}><ArrowLeft className="h-5 w-5" /></Button>
-        <div><p className="text-xs font-semibold uppercase tracking-[.18em] text-[#b85631]">{workspace === "admin-customer-care" ? (lang === "es" ? "Atención al cliente · Servicios" : "Customer Care · Services") : (lang === "es" ? "Operaciones · Servicios" : "Operations · Services")}</p><h1 className="mt-1 text-3xl font-semibold text-[#351d3d]">{title}</h1><p className="text-muted-foreground">{quote.quoteNumber || snapshot.quoteNumber || service.id}</p></div>
+        <div><p className="text-xs font-semibold uppercase tracking-[.18em] text-[#b85631]">{workspace === "admin-customer-care" ? (lang === "es" ? "Atención al cliente · Servicios" : "Customer Care · Services") : (lang === "es" ? "Operaciones · Servicios" : "Operations · Services")}</p><h1 className="mt-1 text-3xl font-semibold text-[#351d3d]">{title} · {service.serviceNumber || (lang === "es" ? "Histórico · sin número de servicio" : "Historical · no service number")}</h1><p className="text-muted-foreground">{lang === "es" ? "Cotización de origen" : "Originating quote"}: {quote.quoteNumber || snapshot.quoteNumber || "—"}</p></div>
       </div>
-      <div className="flex items-center gap-2 self-end sm:self-auto">{hasPlatformPermission(permissions, "module:quotes") && <Button variant="outline" onClick={() => setLocation(`/admin/dashboard/quotes/${service.quoteId || quote.id}`)}>{lang === "es" ? "Ver cotización" : "View quote"}</Button>}<Badge className="bg-[#351d3d] px-3 py-1.5 text-white">{stageText}</Badge></div>
+      <div className="flex items-center gap-2 self-end sm:self-auto">{hasPlatformPermission(permissions, "module:quotes") && <Button variant="outline" onClick={() => setLocation(originatingQuoteHref(service.quoteId || quote.id, workspace, quoteWorkspace))}>{lang === "es" ? "Ver cotización" : "View quote"}</Button>}<Badge className="bg-[#351d3d] px-3 py-1.5 text-white">{stageText}</Badge></div>
     </header>
     {service.alerts?.length ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{service.alerts.join(" · ")}</div> : null}
      {(service as any).completion && <section className="break-words rounded-xl border bg-card p-4 text-sm">
@@ -180,7 +193,26 @@ export default function AdminServiceDetails() {
        <p>{(service as any).completion.evidenceReference}</p>
      </section>}
      {service.quoteId && canFinance && <div id="quote-finance-panel"><QuoteFinancePanel quoteId={String(service.quoteId)} lang={lang} /></div>}
-     {commercialTerms.snapshot && <Card className="overflow-hidden border-[#b9a5be] bg-[#fffdfa]">
+    <Card><CardHeader><CardTitle>{lang === "es" ? "Contacto actual · separado del acuerdo original" : "Current contact · separate from the original agreement"}</CardTitle></CardHeader><CardContent className="text-sm">
+      <p>{service.customer?.fullName || liveQuote.contactName || "—"} · {service.customer?.email || liveQuote.contactEmail || "—"} · {service.customer?.phone || liveQuote.contactPhone || "—"}</p>
+      <p className="mt-2 text-muted-foreground">{lang === "es" ? "La reserva confirmada no garantiza cita, Mover, vehículo ni personal asignados." : "A confirmed booking does not guarantee an appointment, Mover, vehicle or personnel assignment."}</p>
+      {!service.assignmentId && <p>{lang === "es" ? "Mover, vehículo y personal pendientes de asignación." : "Mover, vehicle and personnel assignment pending."}</p>}
+    </CardContent></Card>
+    <Card><CardHeader><CardTitle>{lang === "es" ? "Asignación operativa actual" : "Current operational assignment"}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
+      <p>Mover: {service.mover?.companyName || (lang === "es" ? "Sin asignación" : "Unassigned")}</p>
+      <p>{lang === "es" ? "Vehículos" : "Vehicles"}: {vehicles.length ? vehicles.map((v: any) => v.name || v.licensePlate || v.id).join(", ") : (lang === "es" ? "Pendientes" : "Pending")}</p>
+      <p>{lang === "es" ? "Personal" : "Personnel"}: {service.personnel?.length ? service.personnel.map((p: any) => p.name || p.id).join(", ") : (lang === "es" ? "Pendiente" : "Pending")}</p>
+      <p className="text-muted-foreground">{lang === "es" ? "Los vínculos de recursos no acreditan por sí solos una reserva vigente; consulta la preparación." : "Resource links alone do not prove a current reservation; check readiness."}</p>
+    </CardContent></Card>
+    {settledAmendments.length > 0 && <Card><CardHeader><CardTitle>{lang === "es" ? "Ajustes aprobados · evidencia financiera separada" : "Approved amendments · separate financial evidence"}</CardTitle></CardHeader><CardContent className="space-y-3 text-sm">
+      {settledAmendments.map((item: any) => <div key={item.id} className="rounded border p-3">
+        <p>{item.reference || item.id} · {item.settlementStatus} · {item.revisedTotal} {item.currency}</p>
+        <p>{item.reason}</p><p className="whitespace-pre-wrap">{displayValue(item.changes)}</p>
+        <p>{lang === "es" ? "El acuerdo original y el número de servicio se conservan. La liquidación no aplica automáticamente cambios operativos." : "Original agreement and service number retained. Settlement does not automatically apply operational changes."}</p>
+      </div>)}
+      {service.amendments?.reconciliationRequired && <p role="alert">{lang === "es" ? "Conciliación financiera requerida." : "Finance reconciliation required."}</p>}
+    </CardContent></Card>}
+    {commercialTerms.snapshot && <Card className="overflow-hidden border-[#b9a5be] bg-[#fffdfa]">
        <CardHeader className="border-b border-[#e6dce8] bg-[#f7f1f8]">
          <div className="flex flex-wrap items-start justify-between gap-3">
            <div><p className="text-[11px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{lang === "es" ? "Registro inmutable" : "Immutable record"}</p><CardTitle className="mt-1">{lang === "es" ? "Términos comerciales acordados" : "Agreed commercial terms"}</CardTitle><p className="mt-1 text-sm text-muted-foreground">{lang === "es" ? "Copia congelada al confirmar la venta; no representa la asignación ni el estado actual de la operación." : "Frozen copy from sale confirmation; it does not represent assignment or the current operational state."}</p></div>
@@ -244,7 +276,7 @@ export default function AdminServiceDetails() {
       <Card><CardContent className="flex items-center gap-3 pt-6"><Users className="h-8 w-8 text-[#b85631]" /><div><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Cuadrillas" : "Crews"}</p><p className="font-semibold">{service.assignment?.crewCountRequired || service.assignment?.crewCount || capacity.crewCount || 0}</p></div></CardContent></Card>
     </div>
     <div className="grid gap-4 lg:grid-cols-3"><Card><CardHeader><CardTitle>{lang === "es" ? "Cliente y alcance" : "Customer & scope"}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm"><p className="font-semibold">{quote.customerName || quote.user?.fullName || quote.contactName || quote.user?.email || "—"}</p><p>{quote.fromAddress || "—"} → {quote.toAddress || "—"}</p><p>{lang === "es" ? "Días solicitados" : "Requested days"}: {requestedDayLabel(quote, lang)}</p><p>{quote.storageBranchName || quote.branchName || quote.companyName || "—"}</p></CardContent></Card>
-      <Card><CardHeader><CardTitle className="flex items-center gap-2"><CreditCard className="h-4 w-4" />{lang === "es" ? "Cobro" : "Collection"}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm"><p><span className="text-muted-foreground">{lang === "es" ? "Estado" : "State"}: </span><Badge variant="outline">{collection?.status || collection?.state || quote.collectionStatus || "—"}</Badge></p><p>{lang === "es" ? "Plazo" : "Deadline"}: <strong>{paymentDeadline ? new Date(paymentDeadline).toLocaleString() : "—"}</strong></p><p>{lang === "es" ? "Importe" : "Amount"}: {formatQuantity(quote.finalPrice ?? quote.priceProposalAmount, lang)} {quote.priceProposalCurrency || "MXN"}</p></CardContent></Card>
+      <Card><CardHeader><CardTitle className="flex items-center gap-2"><CreditCard className="h-4 w-4" />{lang === "es" ? "Cobro" : "Collection"}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm"><p><span className="text-muted-foreground">{lang === "es" ? "Estado" : "State"}: </span><Badge variant="outline">{collection?.status || collection?.state || "—"}</Badge></p><p>{lang === "es" ? "Plazo" : "Deadline"}: <strong>{paymentDeadline ? new Date(paymentDeadline).toLocaleString() : "—"}</strong></p><p>{lang === "es" ? "Importe" : "Amount"}: {formatQuantity(collection?.amount, lang)} {collection?.currency || "—"}</p></CardContent></Card>
        <Card><CardHeader><CardTitle className="flex items-center gap-2"><Truck className="h-4 w-4" />{lang === "es" ? "Recursos y capacidad" : "Resources & capacity"}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm"><p>{service.assignment?.partnerName || service.assignment?.companyName || quote.assignedMover?.companyName || "—"}</p>{vehicles.length ? vehicles.map((vehicle: any) => <p key={vehicle.id} className="rounded bg-muted/50 px-2 py-1">{vehicle.name || vehicle.licensePlate || vehicle.id}</p>) : <p className="text-muted-foreground">{lang === "es" ? "Sin vehículos registrados" : "No vehicles recorded"}</p>}<p>{lang === "es" ? "Capacidad requerida" : "Required capacity"}: {formatQuantity(capacity.weightKg, lang)} kg · {formatQuantity(capacity.volumeM3, lang)} m³</p></CardContent></Card></div>
     <Card><CardHeader><CardTitle className="flex items-center gap-2"><MapPin className="h-4 w-4" />{lang === "es" ? "Ruta y alcance operativo" : "Route & operational scope"}</CardTitle></CardHeader><CardContent className="grid gap-4 md:grid-cols-2"><div className="rounded-lg border p-4"><p className="text-xs font-semibold uppercase text-muted-foreground">{lang === "es" ? "Origen" : "Origin"}</p><p className="mt-1 font-medium">{addresses.from || quote.fromAddress || "—"}</p></div><div className="rounded-lg border p-4"><p className="text-xs font-semibold uppercase text-muted-foreground">{lang === "es" ? "Destino" : "Destination"}</p><p className="mt-1 font-medium">{addresses.to || quote.toAddress || "—"}</p></div><div><p className="text-sm text-muted-foreground">{lang === "es" ? "Precio confirmado" : "Confirmed price"}</p><p className="text-lg font-semibold">{formatQuantity(price.amount ?? quote.finalPrice ?? quote.priceProposalAmount, lang)} {price.currency || quote.priceProposalCurrency || "MXN"}</p></div><div><p className="text-sm text-muted-foreground">{lang === "es" ? "Notas del cliente" : "Customer notes"}</p><p className="whitespace-pre-wrap">{snapshot.clientNotes || quote.clientNotes || "—"}</p></div></CardContent></Card>
      <PartnerServiceReports key={service.id + ":" + (service.assignmentId || "")} serviceId={service.id} lang={lang} />

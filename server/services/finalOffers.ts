@@ -2,7 +2,7 @@ import { loadEditorial, editorialText } from "./communicationEditorial";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import { db, inQuoteCommercialTransaction } from "../db";
-import { quotes, inventoryItems, quoteServices, services, quoteAddOns, addOns,
+import { quotes, inventoryItems, quoteServices, services, quoteAddOns, addOns, quoteIntakeAttachments,
   quoteOfferRevisions, quoteFinalOfferStates, quoteActivityLog, quoteCustomerDecisions, quoteCancellations, tokuLinks, tokuOperations } from "@shared/schema";
 import { canonical, REVIEW_KEYS, finalOfferInput, reviewDetailsSchema, accessIsDocumented } from "@shared/finalOffer";
 import { z } from "zod";
@@ -295,7 +295,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       if (!b.deadlineOverrideReason || !b.deadlineOverrideEvidence) fail("Extension requires an authority/reason/evidence record and renewed reviewed terms");
     }
     const version = Math.max(latest?.version || 0, q.priceProposalVersion) + 1;
-    const quote = Object.fromEntries(["id", "quoteNumber", "contactName", "contactEmail", "contactPhone", "fromAddress", "toAddress",
+    const quote = Object.fromEntries(["id", "quoteNumber", "userId", "companyId", "contactName", "contactEmail", "contactPhone", "fromAddress", "toAddress",
       "moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates", "homeSize",
       "storageOption", "serviceMode", "storageBranchName", "storageBranchAddress", "storageBranchSnapshot",
       "storageExistingAreaM2", "storageExistingHeightM", "storageContractStatus", "storageRentalIntent",
@@ -304,7 +304,10 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       "storageMoveType", "storageSizeLabel", "storageSizeM2", "storageSelectedUnitSnapshot", "storageReservationStatus",
       "requiredVehicleWeightKg", "requiredVehicleVolumeM3", "requiredCrewCount"].map(k => [k, (c.quote as any)[k]]));
     const dashboardUrl = finalOfferDashboardUrl(quoteId);
-    const snapshot = JSON.parse(JSON.stringify({ quote, inventory: c.inventory, services: c.services, addOns: c.addOns,
+    const attachments = await tx.select({ id: quoteIntakeAttachments.id, fileName: quoteIntakeAttachments.fileName,
+      mimeType: quoteIntakeAttachments.mimeType, fileSize: quoteIntakeAttachments.fileSize })
+      .from(quoteIntakeAttachments).where(and(eq(quoteIntakeAttachments.quoteId, q.id), eq(quoteIntakeAttachments.status, "ready")));
+    const snapshot = JSON.parse(JSON.stringify({ quote, attachments, inventory: c.inventory, services: c.services, addOns: c.addOns,
       calculationSummary: q.finalReview?.calculation?.summary || null,
       // Internal linkage only. Partner compensation is never copied to customer price/PDF.
       ...(sourcing ? { sourcingCommitmentId: sourcing.id } : {}),

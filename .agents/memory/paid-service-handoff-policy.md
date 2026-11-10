@@ -34,3 +34,15 @@ customer messages. A stable provider identity alone does not grant release.
 **How to apply:** Commit intent only with successful service linkage. Retain
 suppressed/ambiguous history and require separate review instead of creating
 another service or another send identity.
+
+Treat missing accepted-offer fields as unknown rather than filling them from a
+later live quote, profile, inventory or uploaded file. Preserve historical moves
+without automatically assigning numbers or manufacturing missing moves.
+
+**Why:** The owner's move-identity scope explicitly excludes historical creation
+and numbering backfill, and requires the original agreement to remain distinct
+from current contact, operational assignment and approved amendments.
+
+**How to apply:** Freeze new agreement references before acceptance; retain
+explicit legacy gaps and require separate target-specific approval for optional
+historical assignment. Programada proves booking, not an appointment or fleet.

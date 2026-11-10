@@ -11,7 +11,7 @@ import { financeCommand } from "./quoteFinance";
 import { finalReviewContext } from "./finalOffers";
 import { proposeAssignment, respondToAssignment } from "./dispatchService";
 import { serviceCommand, readinessReport } from "./serviceExecution";
-import { getServiceDetail, transitionService, setChecklist } from "./serviceOperations";
+import { getServiceDetail, transitionService, setChecklist, listOperationalServices } from "./serviceOperations";
 import { migrationFilesInOrder } from "../../scripts/migration-order";
 
 test.before(async () => {
@@ -54,7 +54,7 @@ async function fixture() {
   const [offer] = await db.insert(s.quoteOfferRevisions).values({ quoteId: q.id, version: 1, amount: "10000.00", sentBy: admin.id,
     deadline, snapshot: { fingerprints: context.fingerprints, paymentPolicy: COMMERCIAL_POLICY,
       agreedServiceStart: start.toISOString(), serviceTimezone: "America/Mexico_City",
-      quote: { contactName: "Synthetic client", contactEmail: client.email, contactPhone: "+525555555555" } },
+      quote: { ...q, contactName: "Synthetic client", contactEmail: client.email, contactPhone: "+525555555555" } },
     paymentRequest: { instructions: "Synthetic only", amount: "10000.00", currency: "MXN" } }).returning();
   await db.insert(s.quoteFinalOfferStates).values({ quoteId: q.id, offerRevisionId: offer.id, deliveryState: "accepted", acceptedAt: sentAt,
     sendKey: `synthetic-send-${n}`, pdfEs: "synthetic", pdfEn: "synthetic", providerEvidence: { offerRevisionId: offer.id, recipient: client.email } });
@@ -150,6 +150,9 @@ test("service readiness accepts company activation bypass but retains live resou
   assert.equal((await f.report()).ready, true);
   await db.update(s.partnerVehicles).set({ isActive: false }).where(eq(s.partnerVehicles.id, f.vehicle.id));
   assert.equal((await f.report()).ready, false, "company activation never bypasses resource identity");
+  assert.equal((await listOperationalServices({ quoteId: f.q.id, view: "ready_for_service" })).length, 0,
+    "A stale persisted ready label must not match the current ready filter");
+  assert.equal((await listOperationalServices({ quoteId: f.q.id, view: "preparing" })).some(row => row.id === f.service.id), true);
   await db.update(s.partnerVehicles).set({ isActive: true }).where(eq(s.partnerVehicles.id, f.vehicle.id));
   await db.update(s.moverProfiles).set({ partnerStatus: "inactive" }).where(eq(s.moverProfiles.id, f.partner.id));
   assert.equal((await f.report()).teams.operations.blockers.includes("partner_ineligible"), true);

@@ -1,3 +1,11 @@
+# Numbered operational move linkage
+
+The shared confirmation transaction returns one linked USG move; verification
+alone remains distinct from manual confirmation. Numbering failure aborts the
+commercial milestone and handoff together. See
+[numbered moves](numbered-quote-linked-moves.md) for schema/readiness requirements,
+historical compatibility and owner verification.
+
 # Paid service handoff
 
 The current-offer ledger is the authority for paid commercial confirmation.

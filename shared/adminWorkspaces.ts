@@ -16,6 +16,19 @@ export function serviceWorkspaceHref(href: string, workspace?: string | null): s
   return `${href}?workspace=${workspace === "admin-customer-care" ? workspace : "admin-operations"}`;
 }
 
+/** A move lives in Operations/CX; remember a quote's distinct return workspace. */
+export function quoteMoveHref(serviceId: string, quoteWorkspace?: string | null): string {
+  const href = serviceWorkspaceHref(`/admin/dashboard/services/${serviceId}`, quoteWorkspace);
+  const valid = ADMIN_WORKSPACE_DEFINITIONS.some(item => item.key === quoteWorkspace);
+  return valid && !SERVICE_WORKSPACES.includes(quoteWorkspace as typeof SERVICE_WORKSPACES[number])
+    ? `${href}&quoteWorkspace=${encodeURIComponent(quoteWorkspace!)}` : href;
+}
+export function originatingQuoteHref(quoteId: string, serviceWorkspace?: string | null, quoteWorkspace?: string | null): string {
+  const valid = ADMIN_WORKSPACE_DEFINITIONS.some(item => item.key === quoteWorkspace);
+  return valid ? `/admin/dashboard/quotes/${quoteId}?workspace=${encodeURIComponent(quoteWorkspace!)}`
+    : serviceWorkspaceHref(`/admin/dashboard/quotes/${quoteId}`, serviceWorkspace);
+}
+
 export interface AdminWorkspaceLayoutItem {
   href: string;
   workspaceKey: AdminWorkspaceKey;

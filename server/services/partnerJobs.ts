@@ -1,4 +1,5 @@
 import { appointmentDisplay } from "@shared/quoteDateDisplay";
+import { serviceReference } from "@shared/serviceIdentity";
 import { companyOperationalAccess } from "@shared/companyOperationalAccess";
 import { assertCompanyCommand } from "../companyCommandAuthority";
 import { createHash, randomUUID } from "node:crypto";
@@ -140,7 +141,7 @@ export function projectPartnerJob(c: Awaited<ReturnType<typeof context>>, detail
     [...currentChecks].reverse().find(e => e.checkKey === item.key)?.state || "")).length;
   const readiness = [...events].reverse().find(e => e.type === "report" && e.kind === "readiness" && !e.stale);
   const job: PartnerJob = {
-    id: s.id, folio: string(snapshot.quoteNumber) || s.id.slice(0, 8), assignmentId: a.id, companyId: a.moverProfileId,
+    id: s.id, folio: serviceReference(s.serviceNumber), assignmentId: a.id, companyId: a.moverProfileId,
     version: c.version, stage: lifecycle.stage, rawStage: s.stage, compatibility: lifecycle.compatibility,
     terminal: terminalPartnerJob(s.stage), startsAt: a.startsAt.toISOString(), endsAt: a.endsAt.toISOString(),
     appointment: appointmentDisplay(snapshot),
@@ -166,7 +167,9 @@ export function projectPartnerJob(c: Awaited<ReturnType<typeof context>>, detail
       storage: scalars(snapshot.storage, ["storageOption", "storageBranchName", "storageAddress", "storageSize", "storageUnitSize", "storageUnitNumber", "storageAreaM2", "storageHeightM", "storageEstimatedHeightM", "storageUnitAreaM2", "storageUnitHeightM"]),
       access: scalars(snapshot.details, ["originAccess", "destinationAccess", "agreedHours", "specialRequirements", "crew", "vehicle", "equipment", "fromFloor", "toFloor", "fromElevator", "toElevator", "originFloor", "destinationFloor", "originElevator", "destinationElevator", "stairs", "parking", "accessInstructions", "maneuverRequirements", "fromAccess", "toAccess", "fromCarryDistance", "toCarryDistance"]),
       ancillaries: list(snapshot.ancillaryBreakdown).map(i => ({ name: string(i.name || i.label || i.serviceName), nameEs: string(i.nameEs), quantity: number(i.quantity) })),
-      instructions: string(snapshot.clientNotes), exception: string(s.exceptionReason),
+       // Generic service exceptions can contain internal staff notes. Only
+       // dedicated partner reports/reviews are authorized partner communication.
+       instructions: string(snapshot.clientNotes), exception: null,
     };
   }
   return job;

@@ -15,21 +15,25 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ServiceStageManagement } from "@/components/admin/ServiceStageManagement";
 import { normalizeServiceStage, SERVICE_STAGE_LABELS } from "@shared/workflowStages";
 import { pickupLabel } from "@shared/quoteDateDisplay";
+import { serviceReference } from "@shared/serviceIdentity";
+import { SERVICE_LIFECYCLE, serviceLifecycleForRecord } from "@shared/serviceLifecycle";
 
 type Service = {
   snapshot?: any;
-  id: string; quoteId?: string; quoteNumber?: string | null; customerName?: string | null;
+  lifecycle?: { stage: string | null };
+  id: string; serviceNumber?: string | null; quoteId?: string; quoteNumber?: string | null; customerName?: string | null;
   customerEmail?: string | null; branchName?: string | null; companyName?: string | null;
   serviceDate?: string | null; moveDate?: string | null; collectionStatus?: string | null;
   readinessStatus?: string | null; resourceStatus?: string | null; resources?: { vehicles?: any[]; crews?: any[] } | null; stage?: string | null;
   operationalStage?: string | null; alerts?: string[]; paymentDeadline?: string | null;
 };
-const filters = ["all", "upcoming", "today", "confirmed", "scheduled", "team_assigned", "en_route", "in_progress", "finished", "on_hold", "cancelled"];
+const filters = ["all", "upcoming", "today", ...SERVICE_LIFECYCLE.map(s => s.key), "scheduled", "team_assigned", "finished"];
 const labels: Record<string, [string, string]> = {
   all: ["All services", "Todos los servicios"], upcoming: ["Upcoming", "Próximos"], today: ["Today", "Hoy"],
   confirmed: ["Confirmed", "Confirmados"], scheduled: ["Scheduled", "Programados"], team_assigned: ["Team assigned", "Equipo asignado"],
   en_route: ["En route", "En camino"], in_progress: ["In progress", "En curso"], finished: ["Finished", "Finalizados"],
   on_hold: ["On hold", "En pausa"], cancelled: ["Cancelled", "Cancelados"],
+  ...Object.fromEntries(SERVICE_LIFECYCLE.map(s => [s.key, [s.en, s.es]])),
 };
 const pick = (body: any): Service[] => {
   const rows = Array.isArray(body) ? body : body?.services || body?.data || [];
@@ -49,13 +53,27 @@ export default function AdminServices() {
     const r = await fetch(`/api/admin/services?view=${filter}`, { credentials: "include" }); if (!r.ok) throw new Error("services"); return r.json();
   }});
   const services = useMemo(() => pick(query.data).filter((s) => {
-    const text = `${s.customerName || ""} ${s.customerEmail || ""} ${s.quoteNumber || ""} ${s.branchName || ""} ${s.companyName || ""}`.toLowerCase();
+    const text = `${s.serviceNumber || ""} ${s.customerName || ""} ${s.customerEmail || ""} ${s.quoteNumber || ""} ${s.branchName || ""} ${s.companyName || ""}`.toLowerCase();
     return !search || text.includes(search.toLowerCase());
   }), [query.data, search]);
   const title = lang === "es" ? "Servicios" : "Services";
+  const compatibility = useQuery<{ historical_unnumbered: number; installed: boolean; sequence_installed: boolean }>({
+    queryKey: ["/api/admin/services/numbering-compatibility"],
+    queryFn: async () => {
+      const response = await fetch("/api/admin/services/numbering-compatibility", { credentials: "include" });
+      if (!response.ok) throw new Error("Numbering compatibility unavailable");
+      return response.json();
+    },
+  });
    return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="space-y-5">
     <header><div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[.18em] text-[#b85631]"><ClipboardList className="h-4 w-4" />{workspace === "admin-customer-care" ? (lang === "es" ? "Atención al cliente" : "Customer Care") : (lang === "es" ? "Operaciones" : "Operations")}</div><h1 className="mt-1 text-3xl font-semibold text-[#351d3d]">{title}</h1><p className="text-muted-foreground">{lang === "es" ? "Gestiona cada servicio después de la venta y hasta su cierre." : "Manage every service from sale handoff through completion."}</p></header>
      <Tabs defaultValue="services" className="w-full">
+       {compatibility.data && <p role="status" className="text-sm text-muted-foreground">
+         {lang === "es" ? "Servicios históricos sin número" : "Historical services without a number"}: {compatibility.data.historical_unnumbered}.
+         {" "}{lang === "es" ? "No se asignan números históricos automáticamente." : "Historical numbers are never assigned automatically."}
+         {(!compatibility.data.installed || !compatibility.data.sequence_installed) && (lang === "es" ? " La nueva numeración requiere instalación aprobada." : " New numbering requires approved installation.")}
+       </p>}
+       {compatibility.isError && <p role="alert" className="text-sm text-amber-800">{lang === "es" ? "No se pudo verificar la compatibilidad de numeración." : "Numbering compatibility could not be verified."}</p>}
        <TabsList>
          <TabsTrigger value="services" data-testid="tab-services"><ClipboardList className="mr-2 h-4 w-4" />{lang === "es" ? "Servicios" : "Services"}<Badge variant="secondary" className="ml-2">{services.length}</Badge></TabsTrigger>
          <TabsTrigger value="stages" data-testid="tab-service-stages"><GitBranch className="mr-2 h-4 w-4" />{lang === "es" ? "Etapas del servicio" : "Service stages"}</TabsTrigger>
@@ -66,14 +84,14 @@ export default function AdminServices() {
       {query.isLoading ? <div className="p-8 text-center text-muted-foreground">{lang === "es" ? "Cargando servicios…" : "Loading services…"}</div> :
        query.isError ? <div className="p-8 text-center text-red-700">{lang === "es" ? "No se pudieron cargar los servicios." : "Services could not be loaded."}</div> :
        services.length === 0 ? <div className="p-8 text-center text-muted-foreground">{lang === "es" ? "No hay servicios para este filtro." : "No services match this filter."}</div> :
-       <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="border-b bg-muted/40"><tr>{["Customer","Quote","Branch / company","Date","Collection","Readiness","Resources","Stage","Alerts"].map((x, i) => <th key={x} className="whitespace-nowrap p-3 text-left font-semibold">{lang === "es" ? ["Cliente","Cotización","Sucursal / empresa","Fecha","Cobro","Preparación","Recursos","Etapa","Alertas"][i] : x}</th>)}</tr></thead><tbody>
+       <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="border-b bg-muted/40"><tr>{["Customer","Move / originating quote","Branch / company","Date","Collection","Readiness","Resources","Stage","Alerts"].map((x, i) => <th key={x} className="whitespace-nowrap p-3 text-left font-semibold">{lang === "es" ? ["Cliente","Mudanza / cotización de origen","Sucursal / empresa","Fecha","Cobro","Preparación","Recursos","Etapa","Alertas"][i] : x}</th>)}</tr></thead><tbody>
          {services.map(s => { const date = dateValue(s); const deadline = s.paymentDeadline && new Date(s.paymentDeadline); const urgent = deadline && !isNaN(deadline.getTime()) && deadline.getTime() < Date.now() + 48 * 3600000; return <tr key={s.id} onClick={() => setLocation(serviceWorkspaceHref(`/admin/dashboard/services/${s.id}`, workspace))} className="cursor-pointer border-b hover:bg-muted/30">
            <td className="p-3"><div className="font-medium">{s.customerName || s.customerEmail || "—"}</div>{urgent && <div className="mt-1 flex items-center gap-1 text-xs text-amber-700"><Clock3 className="h-3 w-3" />{lang === "es" ? "Plazo cercano" : "Deadline soon"}</div>}</td>
-           <td className="p-3 font-medium">{s.quoteNumber || s.quoteId?.slice(0, 8) || "—"}</td><td className="p-3">{s.branchName || s.companyName || "—"}</td>
+           <td className="p-3 font-medium"><p>{serviceReference(s.serviceNumber, lang)}</p><a className="text-xs underline" onClick={e => e.stopPropagation()} href={serviceWorkspaceHref(`/admin/dashboard/quotes/${s.quoteId}`, workspace)}>{lang === "es" ? "Cotización" : "Quote"}: {s.quoteNumber || "—"}</a></td><td className="p-3">{s.branchName || s.companyName || "—"}</td>
            <td className="whitespace-nowrap p-3"><span className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{pickupLabel(s.snapshot?.commercialTerms?.snapshot || s.snapshot, lang)}</span></td>
            <td className="p-3"><Badge variant={s.collectionStatus === "verified" || s.collectionStatus === "paid" ? "default" : "outline"}>{s.collectionStatus || "—"}</Badge></td>
            <td className="p-3"><Badge variant={s.readinessStatus === "ready" ? "default" : "outline"}>{s.readinessStatus || "—"}</Badge></td>
-    <td className="p-3"><span className="flex items-center gap-1"><Truck className="h-3.5 w-3.5" />{s.resourceStatus || (s.resources ? `${s.resources.vehicles?.length || 0} / ${s.resources.crews?.length || 0}` : "—")}</span></td><td className="p-3"><Badge variant="secondary">{SERVICE_STAGE_LABELS[normalizeServiceStage(s.stage || s.operationalStage)][lang === "es" ? "es" : "en"]}</Badge></td>
+    <td className="p-3"><span className="flex items-center gap-1"><Truck className="h-3.5 w-3.5" />{s.resourceStatus || (s.resources ? `${Array.isArray(s.resources) ? s.resources.length : s.resources.vehicles?.length || 0}` : (lang === "es" ? "Pendientes" : "Pending"))}</span></td><td className="p-3"><Badge variant="secondary">{SERVICE_LIFECYCLE.find(item => item.key === serviceLifecycleForRecord(s).stage)?.[lang] || (lang === "es" ? "Sin clasificar" : "Unclassified")}</Badge></td>
            <td className="p-3">{s.alerts?.length ? <Badge className="bg-amber-100 text-amber-900"><AlertTriangle className="mr-1 h-3 w-3" />{s.alerts.length}</Badge> : "—"}</td>
          </tr>})}</tbody></table></div>}
      </CardContent></Card>

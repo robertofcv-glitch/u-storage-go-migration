@@ -19,7 +19,7 @@ import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
 import { financeCommand, getQuoteFinance, expireQuotePayments, confirmQuoteFromLedger } from "./quoteFinance";
 import { commercialEvidence, quoteCommand, applyCommercialStage, setAuditActor } from "./quoteLifecycle";
 import { finalReviewContext } from "./finalOffers";
-import { recordCustomerDecision, transitionService, updateCollection } from "./serviceOperations";
+import { recordCustomerDecision, transitionService, updateCollection, listOperationalServices } from "./serviceOperations";
 import { proposeAssignment, respondToAssignment } from "./dispatchService";
 import { serviceCommand } from "./serviceExecution";
 import { PREPARATION_ITEMS } from "@shared/servicePreparation";
@@ -34,6 +34,57 @@ test.before(async () => {
     await db.execute(sql.raw(await readFile(`migrations/${f}`, "utf8")));
 });
 test.after(async () => { await pool.end(); });
+
+test("missing numbering guard aborts commercial confirmation and every required handoff record", async () => {
+  const f = await fixture();
+  await f.verifyOnly(await f.receive());
+  await pool.query("ALTER TABLE operational_services DISABLE TRIGGER operational_service_number_guard");
+  try {
+    await assert.rejects(f.command({ action: "confirm_booking", reason: "Schema readiness test" }), /approved installation/);
+  } finally {
+    await pool.query("ALTER TABLE operational_services ENABLE TRIGGER operational_service_number_guard");
+  }
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+  assert.equal((await getPaidHandoff(f.q.id)).service, null);
+  assert.equal((await getPaidHandoff(f.q.id)).confirmation, null);
+  assert.equal((await db.select().from(quoteFinanceEvents).where(and(eq(quoteFinanceEvents.quoteId, f.q.id), eq(quoteFinanceEvents.type, "payment.confirmed")))).length, 0);
+  await f.command({ action: "confirm_booking", reason: "Recovered after schema installation" });
+  assert.match((await getPaidHandoff(f.q.id)).service!.serviceNumber!, /^USG-\d{6,}$/);
+});
+
+test("concurrent explicit confirmation returns one numbered unscheduled move and frozen scope; reads never create moves", async () => {
+  const f = await fixture({ snapshot: { agreedServiceStart: null, serviceTimezone: null,
+    attachments: [{ id: "accepted-reference", fileName: "accepted.pdf", mimeType: "application/pdf", fileSize: 10 }],
+    inventory: [{ itemName: "Accepted cabinet", quantity: 3 }], details: { originAccess: "Accepted lift" },
+    quote: { contactName: "Accepted contact", fromAddress: "Accepted origin" } } });
+  assert.equal((await getPaidHandoff(f.q.id)).service, null);
+  assert.equal((await getPaidHandoff(f.q.id)).service, null);
+  const receipt = await f.receive();
+  await f.verifyOnly(receipt);
+  assert.equal((await getPaidHandoff(f.q.id)).service, null, "verification alone is manual-first, not booking");
+  const results = await Promise.all(Array.from({ length: 5 }, () => f.command({
+    action: "confirm_booking", reason: "Explicit fixture confirmation" })));
+  assert.equal(new Set(results.map((r: any) => r.service.id)).size, 1);
+  assert.equal(new Set(results.map((r: any) => r.service.serviceNumber)).size, 1);
+  const identity = (results[0] as any).service;
+  assert.match(identity.serviceNumber, /^USG-\d{6,}$/);
+  const service = (await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, identity.id) }))!;
+  assert.equal(service.assignmentId, null);
+  const frozen = service.snapshot as any;
+  assert.equal(frozen.serviceStart, null); assert.equal(frozen.timezone, null);
+  assert.equal(frozen.contact.name, "Accepted contact");
+  assert.deepEqual(frozen.attachments, (f.offer.snapshot as any).attachments);
+  await assert.rejects(db.update(quotes).set({ fromAddress: "Later live origin", contactName: "Later live contact" }).where(eq(quotes.id, f.q.id)),
+    "Existing accepted-quote guards must not be weakened to permit a live agreement rewrite");
+  await db.update(users).set({ fullName: "Later live contact", phone: "+525555555556" }).where(eq(users.id, f.customer.id));
+  const retained = (await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, identity.id) }))!;
+  assert.deepEqual(retained.snapshot, frozen);
+  assert.equal((await listOperationalServices({ search: identity.serviceNumber })).some(s => s.id === identity.id), true);
+  assert.equal((await db.select().from(serviceCollections).where(eq(serviceCollections.serviceId, identity.id))).length, 1);
+  assert.equal((await db.select().from(serviceConfirmations).where(eq(serviceConfirmations.serviceId, identity.id))).length, 1);
+  assert.equal((await db.select().from(serviceTimelineEvents).where(and(eq(serviceTimelineEvents.serviceId, identity.id),
+    eq(serviceTimelineEvents.type, "service.booking_created")))).length, 1);
+});
 let serial = 0;
 async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHours?: number; disclosedExtraHours?: number; snapshot?: any; weight?: number } = {}) {
   await db.execute(sql`insert into platform_role_modules(role_id,module_key)
@@ -61,7 +112,7 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
   const [offer] = await db.insert(quoteOfferRevisions).values({ quoteId: q.id, version: 1, amount: "10000.00", currency: "MXN",
     sentBy: admin.id, deadline: new Date(deadline.getTime() + (options.disclosedExtraHours || 0) * 3600_000), snapshot: { fingerprints: context.fingerprints,
       paymentPolicy: COMMERCIAL_POLICY, agreedServiceStart: start.toISOString(), serviceTimezone: "America/Mexico_City", taxes: "1379.31", ...options.snapshot,
-      quote: { contactEmail: customer.email, contactPhone: "+525555555555", ...(options.snapshot?.quote || {}) } },
+      quote: { ...q, contactName: customer.fullName || "Synthetic customer", contactEmail: customer.email, contactPhone: "+525555555555", ...(options.snapshot?.quote || {}) } },
     paymentRequest: { instructions: "Synthetic only", amount: "10000.00", currency: "MXN" } }).returning();
   await db.insert(quoteFinalOfferStates).values({ quoteId: q.id, offerRevisionId: offer.id, acceptedAt: sentAt,
     deliveryState: "accepted", sendKey: `synthetic-${suffix}`, pdfEs: "synthetic", pdfEn: "synthetic",
@@ -149,6 +200,8 @@ test("successful paid service closes once with immutable identity, actor, audit 
   assert.equal(completions.length, 1);
   assert.equal(completions[0].actorId, f.admin.id);
   assert.equal(completions[0].serviceId, f.service.id);
+  assert.equal((await listOperationalServices({ view: "service_performed", search: f.service.serviceNumber! })).some(s => s.id === f.service.id), true,
+    "Successful performance must not hide the move after the quote becomes completed");
   const unrelated = await fixture();
   await assert.rejects(db.update(operationalServices).set({ quoteId: unrelated.q.id })
     .where(eq(operationalServices.id, f.service.id)));
@@ -198,6 +251,8 @@ for (const initiator of ["customer", "admin", "provider"]) test(`${initiator} ca
     f.command({ action: "approve_cancel", cancellationId: c.id, reason: "Approved outcome; obligations preserved" })]);
   const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
   assert.equal(q.commercialStage, "cancelled");
+  assert.equal((await listOperationalServices({ view: "cancelled", search: f.service.serviceNumber! })).some(s => s.id === f.service.id), true,
+    "Cancelled moves remain discoverable independently of the quote label");
   assert.deepEqual((await db.execute(sql`SELECT * FROM quote_client_intakes WHERE quote_id=${f.q.id}`)).rows, intakeBefore);
   assert.deepEqual((await db.execute(sql`SELECT * FROM quote_prospects WHERE quote_id=${f.q.id}`)).rows, linksBefore);
   assert.equal((await db.execute(sql`SELECT count(*) n FROM admin_deletion_operations WHERE target_id=${f.q.id}`)).rows[0].n, "0");
@@ -663,7 +718,9 @@ test("paid handoff freezes the actual agreed offer, scope, quantities and ready 
   assert.equal(snapshot.storage.storageSizeLabel, "12 m²");
   assert.equal(snapshot.commercialTerms.offerRevisionId, f.offer.id);
   assert.equal(snapshot.commercialTerms.offerVersion, 1);
-  assert.deepEqual(snapshot.attachments, [{ id: file.id, fileName: "access.pdf", mimeType: "application/pdf", fileSize: 100 }]);
+  assert.deepEqual(snapshot.attachments, [], "A file uploaded after the offer was frozen is not part of accepted scope");
+  assert.equal(snapshot.source.attachments, "unknown_in_accepted_offer");
+  assert.ok(file.id);
   assert.equal(handoff.service?.id, service.id);
   const text = confirmationMessage(handoff.confirmation!.payload, handoff.confirmation!.reservation as any).html;
   assert.match(text, /Frozen origin/); assert.match(text, /America\/Mexico_City/); assert.match(text, /Caja: 7/);
@@ -1135,6 +1192,8 @@ test("exact connected-email amendment sends once, preserves booking, and zero di
   assert.equal((await customerQuoteAdjustments(f.q.id)).items[0].documentPath, `/api/client/quotes/${f.q.id}/price-adjustments/${a.id}/pdf`);
   const services = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id));
   assert.equal(services.length, 1); assert.equal(services[0].id, originalService!.id);
+  assert.equal(services[0].serviceNumber, originalService!.serviceNumber);
+  assert.deepEqual(services[0].snapshot, originalService!.snapshot, "Settled amendments preserve original accepted terms");
   assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, f.q.id))).length, 1);
 });
 

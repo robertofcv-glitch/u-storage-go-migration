@@ -174,7 +174,7 @@ export async function getPaidHandoff(quoteId: string) {
       status: quotePaymentReceipts.status, reference: quotePaymentReceipts.reference }).from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, quoteId)),
   ]);
   // Payload contains only operational confirmation details; never payment instructions.
-  return { service: service ? { id: service.id, stage: service.stage, assignmentId: service.assignmentId } : null,
+  return { service: service ? { id: service.id, serviceNumber: service.serviceNumber, stage: service.stage, assignmentId: service.assignmentId } : null,
     confirmation: confirmation ? { ...confirmation, currentReservation: await currentPaidReservation(db, service) } : null, receipts };
 }
 export async function recoverInterruptedServiceConfirmationClaims() {

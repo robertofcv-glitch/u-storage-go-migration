@@ -5,7 +5,9 @@ import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { useEffect, useRef, useState } from "react";
 import { ancillaryBreakdown, ancillarySummarySelections, canonicalAncillaryIds, restoreAncillaryIds } from "@shared/ancillaryServices";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
+import { quoteMoveHref } from "@shared/adminWorkspaces";
+import { serviceReference } from "@shared/serviceIdentity";
 import { ArrowRight, CalendarDays, CheckCircle2, Clock3, FileText, LockKeyhole, MapPin, Package, TriangleAlert, Pencil, Paperclip, Download, Eye, Upload, X, RefreshCw, AlertCircle, CircleDollarSign, ClipboardCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -119,7 +121,7 @@ async function call(url: string, body: unknown) {
 }
 
 type PaidHandoffData = {
-  service: { id: string; stage: string; assignmentId: string | null } | null;
+  service: { id: string; serviceNumber?: string | null; stage: string; assignmentId: string | null } | null;
   confirmation: { id: string; status: string; providerId: string | null; safeError: string | null; reservation: { status: string; issues: string[]; assignmentId?: string | null }; currentReservation?: { status: string; issues?: string[]; assignmentId?: string | null } | null; payload: { offerRevisionId: string; offerVersion: number; amount: string | number; currency: string; serviceStart: string; timezone: string }; createdAt: string } | null;
   receipts: Array<{ id: string; amount: string | number; currency: string; status: string; reference: string | null }>;
 };
@@ -135,7 +137,7 @@ function PaidHandoffSummary({ data, lang, onService, onRetry, retrying, retryErr
   return <section data-testid="paid-handoff-summary" className="rounded-xl border border-[#d9d0df] bg-white p-4" aria-label={tr("Entrega de venta a operaciones", "Sales-to-operations handoff")}>
     {c?.payload?.serviceStart && <p className="mb-3 text-sm">{tr("Inicio acordado", "Agreed start")}: {new Date(c.payload.serviceStart).toLocaleString(lang === "es" ? "es-MX" : "en-US", { timeZone: c.payload.timezone || "UTC" })} · {c.payload.timezone || "UTC"} · {tr("Oferta", "Offer")} v{c.payload.offerVersion}</p>}
     <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-[11px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{tr("Entrega a Servicios", "Services handoff")}</p><h3 className="mt-1 font-semibold text-[#24152e]">{tr("Pago y comunicación con el cliente", "Payment & customer communication")}</h3><p className="mt-1 text-xs text-[#6d6075]">{tr("La evidencia confirma la reserva pagada; no acredita la realización del servicio ni la asignación de un mudancero.", "Payment evidence confirms the paid booking, not successful service performance or a mover assignment.")}</p></div>
-      {data.service?.id ? <Button variant="outline" size="sm" onClick={() => onService(data.service!.id)}>{tr("Abrir servicio operativo", "Open operational service")}<ArrowRight className="ml-2 h-4 w-4" /></Button> : <Badge variant="outline">{tr("Servicio no vinculado", "Service not linked")}</Badge>}
+      {data.service?.id ? <Button variant="outline" size="sm" onClick={() => onService(data.service!.id)}>{tr("Abrir servicio operativo", "Open operational service")} · {serviceReference(data.service.serviceNumber, lang)}<ArrowRight className="ml-2 h-4 w-4" /></Button> : <Badge variant="outline">{tr("Servicio no vinculado", "Service not linked")}</Badge>}
     </div>
     <div className="mt-4 grid gap-3 sm:grid-cols-2">
       <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3"><p className="text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{tr("Estado operativo", "Operational state")}</p>
@@ -171,6 +173,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const canContinue = canContinueAssistedQuote(principal?.effectivePermissions || [],
     sessionData?.isImpersonated ? undefined : user?.id, quote || {});
   const [, setLocation] = useLocation();
+  const serviceWorkspace = new URLSearchParams(useSearch()).get("workspace");
   const queryClient = useQueryClient();
   const stage = quoteStageForRecord(quote || {});
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
@@ -719,7 +722,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             </div>}
             {paidHandoff.isFetching && <div className="space-y-2 rounded-xl border border-[#d9d0df] bg-white p-4"><div className="h-4 w-48 animate-pulse rounded bg-[#eee7ef]" /><div className="h-3 w-full max-w-lg animate-pulse rounded bg-[#f3eef3]" /></div>}
             {paidHandoff.isError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e6b4ac] bg-[#fff8f6] p-4 text-sm text-[#8e352c]"><span>{t(lang, "No se pudo cargar el resumen de entrega a Servicios.", "The Services handoff summary could not be loaded.")}</span><Button variant="outline" size="sm" onClick={() => paidHandoff.refetch()}>{t(lang, "Reintentar", "Retry")}</Button></div>}
-            {paidHandoff.data && <PaidHandoffSummary data={paidHandoff.data} lang={lang} onService={id => setLocation(`/admin/dashboard/services/${id}`)} onRetry={() => retryPaidHandoff.mutate()} retrying={retryPaidHandoff.isPending} retryError={retryPaidHandoff.isError ? (retryPaidHandoff.error as Error).message : undefined} />}
+            {paidHandoff.data && <PaidHandoffSummary data={paidHandoff.data} lang={lang} onService={id => setLocation(quoteMoveHref(id, serviceWorkspace))} onRetry={() => retryPaidHandoff.mutate()} retrying={retryPaidHandoff.isPending} retryError={retryPaidHandoff.isError ? (retryPaidHandoff.error as Error).message : undefined} />}
             {commercialStage === "cancelled" && <div className="rounded-xl border border-[#e6b4ac] bg-[#fff8f6] p-4 text-sm text-[#6f2631]"><b>{t(lang, "Obligaciones preservadas", "Obligations retained")}.</b> {t(lang, "La cancelación no elimina pagos ni ejecuta automáticamente un reembolso. Usa Finanzas para revisar política y evidencia.", "Cancellation does not erase payments or execute a refund automatically. Use Finance to review policy and evidence.")}</div>}
             {commercialStage === "lost" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4 text-sm text-[#514657]"><p className="font-semibold text-[#24152e]">{t(lang, "Motivo y reactivación", "Reason and follow-up")}</p><p className="mt-1">{t(lang, "Revisa la razón estructurada y el seguimiento registrado. La reapertura invalida la oferta anterior y requiere un motivo.", "Review the structured reason and recorded follow-up. Reopening invalidates the previous offer and requires a reason.")}</p></div>}
             {["lost", "cancelled"].includes(commercialStage) && <div className="rounded-lg border p-3 text-sm" data-testid="commercial-closure-reason">

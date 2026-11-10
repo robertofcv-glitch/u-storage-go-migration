@@ -789,6 +789,8 @@ export const dispatchAssignments = pgTable("dispatch_assignments", {
 // aggregate is the record operators execute and complete.
 export const operationalServices = pgTable("operational_services", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  // Nullable only for retained historical rows; the reviewed INSERT trigger allocates new numbers.
+  serviceNumber: text("service_number").unique(),
   quoteId: varchar("quote_id").notNull().references(() => quotes.id, { onDelete: "restrict" }).unique(),
   assignmentId: varchar("assignment_id").references(() => dispatchAssignments.id, { onDelete: "set null" }),
   customerId: varchar("customer_id").references(() => users.id, { onDelete: "set null" }),

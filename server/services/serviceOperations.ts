@@ -7,8 +7,9 @@ import {
   operationalServices, quoteOfferRevisions, quoteCustomerDecisions, serviceCollections,
   serviceCollectionEvents, serviceChecklistItems, serviceTimelineEvents,
   serviceFeedbackRequests, quoteActivityLog, quoteStatusHistory, COLLECTION_STATUS, RESERVATION_STATUS, SERVICE_CHECKLIST_KEYS,
-  SERVICE_STAGE, ratings, inventoryItems, quoteIntakeAttachments, serviceConfirmations, cityTruckPricing,
+  SERVICE_STAGE, ratings, inventoryItems, serviceConfirmations, cityTruckPricing,
   quoteServiceCompletions, quoteCancellations, servicePreparations, servicePhysicalCompletions,
+  assignmentCrews, partnerCrews,
 } from "@shared/schema";
 import {
   canTransitionServiceStage,
@@ -46,15 +47,15 @@ const terminalQuoteStages = new Set<string>([
 
 const toSnapshot = (quote: any) => ({
   quoteId: quote.id, quoteNumber: quote.quoteNumber, customerId: quote.userId,
-  companyId: quote.companyId, contact: { name: quote.contactName, email: quote.contactEmail, phone: quote.contactPhone },
+  companyId: quote.companyId,
   addresses: { from: quote.fromAddress, to: quote.toAddress }, moveDate: quote.moveDate,
   endpointIdentities: { fromPlaceId: quote.fromPlaceId, toPlaceId: quote.toPlaceId,
     fromBranchId: quote.fromBranchId, toBranchId: quote.toBranchId },
   preferredMoveDates: quote.preferredMoveDates, blockedMoveDates: quote.blockedMoveDates,
+  moveAvailabilityStart: quote.moveAvailabilityStart, moveAvailabilityEnd: quote.moveAvailabilityEnd,
+  serviceMode: quote.serviceMode,
   homeSize: quote.homeSize, storageOption: quote.storageOption, clientNotes: quote.clientNotes,
-  price: { amount: quote.priceProposalAmount || quote.finalPrice || quote.suggestedPrice || quote.estimatedCost, currency: quote.priceProposalCurrency || quote.estimatedCurrency || "MXN" },
   capacity: { weightKg: quote.requiredVehicleWeightKg, volumeM3: quote.requiredVehicleVolumeM3, crewCount: quote.requiredCrewCount },
-  services: quote.quoteServices || [], addOns: quote.quoteAddOns || [],
 });
 
 export async function linkAssignmentToService(quoteId: string, assignmentId: string) {
@@ -66,6 +67,7 @@ async function logTimeline(tx: any, serviceId: string, actorId: string | null, t
 }
 
 export async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: string | null) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + quote.id}, 0))`);
   const existing = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
   const assignment = await tx.query.dispatchAssignments.findFirst({
     where: and(eq(dispatchAssignments.quoteId, quote.id), inArray(dispatchAssignments.status, ["accepted", "proposed"])),
@@ -81,32 +83,40 @@ export async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: stri
     }
     return existing;
   }
-  const price = quote.priceProposalAmount || quote.finalPrice || quote.suggestedPrice || quote.estimatedCost;
-  if (!price) throw new ServiceOperationError("An accepted quote must have a final price", 409);
+  if (quote.commercialStage !== "confirmed")
+    throw new ServiceOperationError("Only the shared verified booking confirmation may create a move", 409);
   const [latestOffer] = await tx.select().from(quoteOfferRevisions)
     .where(and(eq(quoteOfferRevisions.quoteId, quote.id), eq(quoteOfferRevisions.version, quote.priceProposalVersion)))
     .orderBy(desc(quoteOfferRevisions.version))
     .limit(1);
   const frozen = latestOffer?.snapshot as any;
-  const customer = quote.userId ? await tx.query.users.findFirst({ where: eq(users.id, quote.userId) }) : null;
-  const files = await tx.select({ id: quoteIntakeAttachments.id, fileName: quoteIntakeAttachments.fileName,
-    mimeType: quoteIntakeAttachments.mimeType, fileSize: quoteIntakeAttachments.fileSize })
-    .from(quoteIntakeAttachments).where(and(eq(quoteIntakeAttachments.quoteId, quote.id), eq(quoteIntakeAttachments.status, "ready")));
-  const agreedQuote = { ...quote, ...(frozen?.quote || {}) };
+  if (!frozen) throw new ServiceOperationError("A verified accepted offer is required to create a move", 409);
+  const price = latestOffer.amount;
+  // Missing accepted fields are unknown, not permission to copy a later edit.
+  const frozenRelationships = Object.hasOwn(frozen.quote || {}, "userId") && Object.hasOwn(frozen.quote || {}, "companyId");
+  const agreedQuote = { ...frozen.quote, id: quote.id, quoteNumber: frozen.quote?.quoteNumber,
+    userId: Object.hasOwn(frozen.quote || {}, "userId") ? frozen.quote.userId : quote.userId,
+    companyId: Object.hasOwn(frozen.quote || {}, "companyId") ? frozen.quote.companyId : quote.companyId };
   const snapshot = {
     ...toSnapshot(agreedQuote),
-    contact: { name: agreedQuote.contactName || customer?.fullName, email: agreedQuote.contactEmail || customer?.email, phone: agreedQuote.contactPhone || customer?.phone },
-    inventory: frozen?.inventory || await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id)),
-    details: frozen?.details || quote.finalReview?.details || {},
+    source: { version: 1, scope: "accepted_offer",
+      relationships: frozenRelationships ? "accepted_offer" : "confirmation_time_legacy_offer",
+      attachments: frozen?.attachments ? "accepted_offer" : "unknown_in_accepted_offer" },
+    contact: { name: agreedQuote.contactName ?? null, email: agreedQuote.contactEmail ?? null, phone: agreedQuote.contactPhone ?? null },
+    inventory: frozen.inventory || [],
+    details: frozen.details || {},
     storage: Object.fromEntries(Object.entries(agreedQuote).filter(([key]) => key.startsWith("storage"))),
     services: frozen?.services || [], addOns: frozen?.addOns || [],
-    ancillaryBreakdown: frozen?.ancillaryBreakdown || null, attachments: files,
+    ancillaryBreakdown: frozen?.ancillaryBreakdown || null, attachments: frozen.attachments || [],
     serviceStart: frozen?.agreedServiceStart || null, timezone: frozen?.serviceTimezone || null,
     appointmentContext: frozen?.appointmentContext || null,
-    ...(frozen ? { commercialTerms: { offerRevisionId: latestOffer.id, offerVersion: latestOffer.version,
+    commercialTerms: { offerRevisionId: latestOffer.id, offerVersion: latestOffer.version,
       amount: latestOffer.amount, currency: latestOffer.currency, snapshot: frozen },
-      price: { amount: latestOffer.amount, currency: latestOffer.currency } } : {}),
+    price: { amount: latestOffer.amount, currency: latestOffer.currency },
   };
+  const installed = await tx.execute(sql`select 1 from pg_trigger where tgrelid = 'operational_services'::regclass
+    and tgname = 'operational_service_number_guard' and tgenabled = 'O' and not tgisinternal`);
+  if (!installed.rows?.length) throw new ServiceOperationError("Service numbering schema requires approved installation before confirmation", 503);
   const [service] = await tx.insert(operationalServices).values({
     quoteId: quote.id,
     assignmentId: assignment?.id || null,
@@ -117,7 +127,9 @@ export async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: stri
   }).onConflictDoNothing({ target: operationalServices.quoteId }).returning();
   const row = service || await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
   if (!row) throw new ServiceOperationError("Accepted quote booking could not be created", 500);
-  const amount = Number(price);
+  if (!service) return row;
+  if (!row.serviceNumber) throw new ServiceOperationError("Service number allocation failed", 503);
+  const amount = Number(latestOffer?.amount ?? price);
   await tx.insert(serviceCollections).values({
     serviceId: row.id,
     offerRevisionId: latestOffer?.id || null,
@@ -125,7 +137,7 @@ export async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: stri
     status: latestOffer?.snapshot && quote.commercialStage === "confirmed" ? COLLECTION_STATUS.VERIFIED : amount > 0 ? COLLECTION_STATUS.PENDING : COLLECTION_STATUS.WAIVED,
     ...(latestOffer?.snapshot && quote.commercialStage === "confirmed" ? { verifiedAt: new Date(), evidenceReference: "quote_payment_receipts:" + quote.id, actorId } : {}),
     amount: String(amount),
-    currency: quote.priceProposalCurrency || quote.estimatedCurrency || "MXN",
+    currency: latestOffer?.currency || quote.priceProposalCurrency || quote.estimatedCurrency || "MXN",
     deadline: latestOffer?.deadline || null,
     notes: latestOffer?.paymentTerms || null,
   }).onConflictDoNothing({ target: serviceCollections.serviceId });
@@ -154,7 +166,9 @@ export async function handoffAcceptedQuote(quoteId: string, actorId: string | nu
       await (await import("./quoteFinance")).confirmQuoteFromLedger(tx, quote, actorId || "system", "ledger_recovery");
       return tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quoteId) });
     }
-    return ensureAcceptedServiceTx(tx, quote, actorId);
+    const existing = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quoteId) });
+    if (existing) return existing;
+    throw new ServiceOperationError("Historical quote has no verified accepted offer; individual review required, no service manufactured", 409);
   });
 }
 
@@ -547,7 +561,6 @@ export async function recordCustomerDecision(input: { quoteId: string; decision:
     });
     if (input.decision === "accepted") {
       if (evidence.offer?.snapshot) await (await import("./quoteFinance")).confirmQuoteFromLedger(tx, updatedQuote, input.actorId, "ledger_recovery");
-      else await ensureAcceptedServiceTx(tx, updatedQuote, input.actorId);
     }
     return decision;
   });
@@ -781,6 +794,11 @@ export async function getServiceDetail(serviceId: string) {
   ]);
   const customer = service.customerId ? await db.query.users.findFirst({ where: eq(users.id, service.customerId) }) : undefined;
   const resources = assignment ? await db.select({ vehicle: partnerVehicles }).from(assignmentVehicles).innerJoin(partnerVehicles, eq(assignmentVehicles.vehicleId, partnerVehicles.id)).where(eq(assignmentVehicles.assignmentId, assignment.id)) : [];
+  const personnel = assignment ? await db.select({ id: partnerCrews.id, name: partnerCrews.name, role: partnerCrews.role })
+    .from(assignmentCrews).innerJoin(partnerCrews, eq(assignmentCrews.crewId, partnerCrews.id))
+    .where(eq(assignmentCrews.assignmentId, assignment.id)) : [];
+  const mover = assignment ? await db.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, assignment.moverProfileId),
+    columns: { id: true, companyName: true } }) : null;
   let readiness = "incomplete";
   const paymentDeadline = collection?.deadline || null;
   const alerts = [
@@ -794,6 +812,7 @@ export async function getServiceDetail(serviceId: string) {
     return readinessReport(tx, service, quote);
   });
   const physicalCompletion = await db.query.servicePhysicalCompletions.findFirst({ where: eq(servicePhysicalCompletions.serviceId, serviceId) });
+  const amendments = await (await import("./quoteAdjustments")).getQuoteAdjustments(service.quoteId);
   readiness = preparation.ready ? "ready" : "incomplete";
   if (!preparation.ready && !physicalCompletion) alerts.push("Current Operations and Customer Care approvals required");
   // A stale persisted readiness label never appears as a current green light.
@@ -814,17 +833,30 @@ export async function getServiceDetail(serviceId: string) {
     alerts.push("City-local appointment evidence needs review; original timestamps and frozen offer retained");
   const queueFields = {
     quoteId: service.quoteId, quoteNumber: quote?.quoteNumber || (service.snapshot as any)?.quoteNumber || null,
-    customerName: customer?.fullName || (service.snapshot as any)?.contact?.name || null,
-    customerEmail: customer?.email || (service.snapshot as any)?.contact?.email || null,
+    customerName: (service.snapshot as any)?.contact?.name || null,
+    customerEmail: (service.snapshot as any)?.contact?.email || null,
     moveDate: (service.snapshot as any)?.moveDate || null,
   };
   return {
-    preparation, physicalCompletion, completion,
-    lifecycle: { ...serviceLifecycleForRecord(service),
+    preparation, physicalCompletion, completion, amendments,
+    lifecycle: { ...serviceLifecycleForRecord({ ...service, stage: displayedStage }),
       operationsApproval: preparation.teams.operations.approval, cxApproval: preparation.teams.cx.approval },
-    service: { ...service, stage: displayedStage, ...queueFields, quote, customer, collection, checklist, assignment, resources, readinessStatus: readiness, paymentDeadline, alerts },
+    service: { ...service, stage: displayedStage, lifecycle: serviceLifecycleForRecord({ ...service, stage: displayedStage }), ...queueFields, quote, customer, collection, checklist, assignment, mover, resources, personnel, readinessStatus: readiness, paymentDeadline, alerts },
     quote, customer, collection, checklist, assignment, resources, readinessStatus: readiness, paymentDeadline, alerts, timeline, feedback, offerRevisions, customerDecisions,
   };
+}
+
+/** Aggregate-only compatibility report; no allocation or history mutation. */
+export async function serviceNumberCompatibility() {
+  const result = await db.execute(sql`select count(*)::int as total,
+    count(service_number)::int as numbered,
+    count(*) filter (where service_number is null)::int as historical_unnumbered
+    from operational_services`);
+  const guard = await db.execute(sql`select exists(select 1 from pg_trigger
+    where tgrelid = 'operational_services'::regclass and tgname = 'operational_service_number_guard'
+    and tgenabled = 'O' and not tgisinternal) as installed,
+    to_regclass('public.operational_service_number_seq') is not null as sequence_installed`);
+  return { ...result.rows[0], ...guard.rows[0], automaticHistoricalAssignment: false };
 }
 
 export async function listOperationalServices(input: { quoteId?: string; view?: string; search?: string }) {
@@ -834,7 +866,6 @@ export async function listOperationalServices(input: { quoteId?: string; view?: 
   const details = await Promise.all(rows.map(row => getServiceDetail(row.id)));
   const now = new Date();
   return details.filter((detail): detail is NonNullable<typeof detail> => !!detail).filter(detail => {
-    if (!input.quoteId && normalizeQuoteStage(detail.quote?.workflowStatus) !== QUOTE_STAGE.CLOSED_WON) return false;
     const stage = normalizeServiceStage(detail.service.stage);
     const snapshot = detail.service.snapshot as any;
     const date = explicitInstant(snapshot?.serviceStart) ? new Date(snapshot.serviceStart) : null;
@@ -845,8 +876,9 @@ export async function listOperationalServices(input: { quoteId?: string; view?: 
     const matchView = view === "all"
       || (view === "upcoming" && !!date && date >= now)
       || (view === "today" && !!today)
-      || view === stage;
-    const text = JSON.stringify({ snapshot: detail.service.snapshot, customer: detail.customer, quote: detail.quote }).toLowerCase();
+      || (["preparing", "ready_for_service", "service_performed", "closed"].includes(view)
+        ? view === detail.lifecycle.stage : view === stage);
+    const text = JSON.stringify({ serviceNumber: detail.service.serviceNumber, snapshot: detail.service.snapshot, customer: detail.customer, quote: detail.quote }).toLowerCase();
     return matchView && (!input.search || text.includes(input.search.toLowerCase()));
   }).map(detail => detail.service);
 }

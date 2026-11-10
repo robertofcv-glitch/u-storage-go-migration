@@ -139,6 +139,7 @@ export async function confirmQuoteFromLedger(tx: any, q: any, actorId: string, o
       ? q.ownerAtConfirmationId ?? null : q.followUpOwnerId ?? null,
     offerRevisionId: e.offer!.id, amount: e.offer!.amount, currency: e.offer!.currency,
   });
+  return service;
 }
 async function current(tx: any, q: any) {
   return tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.quoteId, q.id), eq(quoteOfferRevisions.version, q.priceProposalVersion)) });
@@ -291,10 +292,12 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
       const blocker = await confirmationBlocker(tx, q);
       if (blocker) fail(blocker);
       const was = q.commercialStage === "confirmed";
-      await confirmQuoteFromLedger(tx, q, actorId, "manual_command");
+      const service = await confirmQuoteFromLedger(tx, q, actorId, "manual_command");
+      if (!service) fail("Booking service linkage could not be verified");
       const saved = await tx.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
       if (!was) await event(tx, quoteId, "booking.confirmation_commanded", actorId, b.reason);
-      return { confirmed: saved?.commercialStage === "confirmed", alreadyConfirmed: was };
+      return { confirmed: saved?.commercialStage === "confirmed", alreadyConfirmed: was,
+        service: { id: service.id, serviceNumber: service.serviceNumber } };
     }
     if (b.action === "followup") {
       const o = await current(tx, q);
