@@ -14,8 +14,8 @@ per step; leave unnecessary content in full details).
 **How to apply:** Do not reintroduce duplicate summaries or checklists in the stage workspace.
 
 The final total in this workspace is the amount the customer pays, taxes included (service + add-ons),
-with no tax or fee fields here. Default sent-quote validity is 48 hours.
+with no tax or fee fields here. Default sent-quote validity is 48 hours, adjustable by the administrator.
 
-**Why:** Owner chose "Yes, taxes included" and "48 hours" (2026-11-09).
+**Why:** Owner chose "Yes, taxes included" and "48 hours", then clarified "48 hours by default but adjustable by the admin".
 
 **How to apply:** Do not invent tax rates or breakdowns, and do not change finance/CFDI rules because of this.
