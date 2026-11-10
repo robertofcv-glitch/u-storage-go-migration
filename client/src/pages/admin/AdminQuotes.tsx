@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { canContinueAssistedQuote } from "@shared/platformAdmin";
@@ -102,6 +102,9 @@ export default function AdminQuotes() {
   const setView = (value: string) => updateFilters({ view: value });
   const heading = useWorkspaceHeadingFocus("quotes");
   const searchInput = useRef<HTMLInputElement>(null);
+  const quotesPage = useRef<HTMLDivElement>(null);
+  const quotesToolbar = useRef<HTMLDivElement>(null);
+  const quotesResults = useRef<HTMLElement>(null);
   const sidebarLinks = getAdminSidebarLinks(i18n.language);
   const permissions = (sessionData?.isImpersonated ? sessionData.operatorAccess : user)?.effectivePermissions || [];
   const assistedAccess = canAccessAdminPage("/admin/dashboard/assisted-sales", permissions);
@@ -238,28 +241,63 @@ export default function AdminQuotes() {
     updateFilters({ cohort: "all", stage: "all", owner: "all", creator: "all", origin: "all", search: "" });
   };
 
+  useLayoutEffect(() => {
+    const page = quotesPage.current;
+    const toolbar = quotesToolbar.current;
+    const results = quotesResults.current;
+    if (!page || !toolbar || !results) return;
+
+    const measure = () => {
+      const occupiedTop = Math.max(toolbar.getBoundingClientRect().bottom, results.getBoundingClientRect().top);
+      const available = Math.floor(window.innerHeight - occupiedTop - 48);
+      const contained = window.innerWidth >= 768 && window.innerHeight > 680 && available >= 360;
+      const containedValue = String(contained);
+      if (page.dataset.contained !== containedValue) page.dataset.contained = containedValue;
+      const height = `${Math.max(0, available)}px`;
+      if (page.style.getPropertyValue("--sales-quotes-results-height") !== height)
+        page.style.setProperty("--sales-quotes-results-height", height);
+    };
+
+    measure();
+    let frame = 0;
+    const scheduleMeasure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    const observer = new ResizeObserver(scheduleMeasure);
+    observer.observe(toolbar);
+    window.addEventListener("resize", scheduleMeasure);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", scheduleMeasure);
+    };
+  }, []);
+
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
-      <div className="sales-workspace sales-workspace-page flex flex-col gap-5 pb-8">
+      <div ref={quotesPage} className="sales-workspace sales-workspace-page sales-quotes-page flex flex-col gap-4 pb-8">
+        <div ref={quotesToolbar} className="sales-quotes-toolbar">
         <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <p className="workspace-kicker">{spanish ? "Comercial · espacio de ventas" : "Commercial · sales workspace"}</p>
             <h1 ref={heading} tabIndex={-1} className="mt-1 text-2xl font-bold tracking-tight">{spanish ? "Cotizaciones" : "Quotes"}</h1>
-              <p className="mt-1 text-sm text-muted-foreground">{spanish ? "Organiza solicitudes y oportunidades sin confundir un inicio con una venta." : "Organize requests and opportunities without mistaking a start for a sale."}</p>
           </div>
           <div className="space-y-1 sm:max-w-xs"><Button variant="outline" asChild className="w-fit">
             <a href="/api/admin/quotes/export.csv" data-testid="button-export-quote-operations" aria-label={spanish ? "Exportar todas las operaciones; incluye Iniciadas e ignora los filtros de esta página" : "Export all operations; includes Started quotes and ignores this page’s filters"}>
               <Download className="mr-2 h-4 w-4" />{spanish ? "Exportar todas las operaciones" : "Export all operations"}
             </a>
-          </Button><p className="text-xs text-muted-foreground">{spanish ? "CSV: todas las operaciones, incluidas Iniciadas; no aplica filtros ni orden de esta página." : "CSV: all operations, including Started; this page’s filters and ordering do not apply."}</p></div>
+          </Button><p className="text-xs text-muted-foreground">{spanish ? "CSV completo · sin filtros" : "Full CSV · unfiltered"}</p></div>
         </header>
 
-          <section id="received-quotes-panel" className="sales-worklist space-y-4">
+          <section id="received-quotes-panel" className="sales-worklist space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="workspace-kicker">{spanish ? "Trabajo comercial del equipo" : "Team sales worklist"}</p>
-                <h2 className="text-xl font-semibold">{spanish ? "Solicitudes y oportunidades" : "Requests & opportunities"}</h2>
-                <p className="text-xs text-muted-foreground">{spanish ? "Iniciada incluye cotizaciones sin terminar, públicas y asistidas; aún no se han enviado ni cuentan como venta. El resumen personal solo incluye envíos verificados." : "Started includes unfinished public and assisted quotes; they are not submitted and do not count as sales. Personal overview includes verified submissions only."}</p>
+                <h2 className="text-sm font-semibold">{spanish ? "Solicitudes y oportunidades" : "Requests & opportunities"}</h2>
+                <details className="mt-1 text-xs text-muted-foreground">
+                  <summary className="cursor-pointer">{spanish ? "Acerca de las etapas" : "About the stages"}</summary>
+                  <p className="mt-2 max-w-xl">{spanish ? "Iniciada incluye cotizaciones sin terminar, públicas y asistidas; aún no se han enviado ni cuentan como venta. El resumen personal solo incluye envíos verificados." : "Started includes unfinished public and assisted quotes; they are not submitted and do not count as sales. Personal overview includes verified submissions only."}</p>
+                </details>
               </div>
               <div className="inline-flex rounded-lg border bg-card p-1" role="group" aria-label={spanish ? "Cambiar presentación" : "Change presentation"}>
                 <Button type="button" size="sm" variant={view === "board" ? "default" : "ghost"} onClick={() => setView("board")} aria-pressed={view === "board"}><LayoutGrid className="mr-1.5 h-4 w-4" />Kanban</Button>
@@ -267,7 +305,7 @@ export default function AdminQuotes() {
               </div>
             </div>
 
-            <div className="grid min-w-0 gap-2 rounded-xl border bg-card p-3 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid min-w-0 gap-2 rounded-xl border bg-card p-3 sm:grid-cols-2 lg:grid-cols-3">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input ref={searchInput} data-testid="input-search-quotes" value={search} onChange={event => setSearch(event.target.value)} placeholder={spanish ? "Buscar folio, cliente o ruta" : "Search quote, customer or route"} className="pl-9" aria-label={spanish ? "Buscar cotizaciones" : "Search quotes"} />
@@ -327,12 +365,16 @@ export default function AdminQuotes() {
               </div>
             </div>
 
-            <Card className="overflow-hidden">
+        </section>
+        </div>
+
+        <section ref={quotesResults} className="sales-worklist-results min-w-0" aria-label={spanish ? "Resultados de cotizaciones" : "Quote results"}>
+            <Card className="sales-quotes-results-card overflow-hidden">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b bg-[#f9f7fa] px-4 py-3">
                 <CardTitle className="flex items-center gap-2 text-base"><FileText className="h-4 w-4 text-[#4e2069]" />{spanish ? "Trabajo comercial" : "Sales worklist"}</CardTitle>
                 <Badge variant="outline">{filterCountsUnavailable ? "—" : displayed.length}</Badge>
               </CardHeader>
-              <CardContent className="p-3 sm:p-4">
+              <CardContent className="sales-quotes-results-content p-3 sm:p-4">
                 {quotesQuery.isError ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 p-4">
                   <p className="text-sm">{(quotesQuery.error as { status?: number })?.status === 403
                     ? spanish ? "Tu rol activo no permite ver cotizaciones." : "Your active role cannot view quotes."
@@ -355,7 +397,8 @@ export default function AdminQuotes() {
                   <Button variant="outline" size="sm" onClick={() => assistedQuery.refetch()}>{spanish ? "Reintentar iniciadas" : "Retry Started quotes"}</Button>
                 </div>}
                 <BiddingReadNotice unavailable={displayed.some(quote => quote.biddingMetadataUnavailable)} spanish={spanish} />
-                 {!quotesQuery.isError && !quotesQuery.isLoading && !(cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading)) && (displayed.length ? <QuoteViews quotes={(view === "list" ? pageRows : displayed).map(quote => ({ ...quote, continuation: { allowed: continuationAllowed(quote) } }))} spanish={spanish} view={view} tableState={{ sort, direction, onSort, page: safePage, pageCount, total: displayed.length, totalVerified: !filterCountsUnavailable, onPage: value => updateFilters({ page: String(value) }) }}
+                <div className="sales-quotes-view min-w-0">
+                  {!quotesQuery.isError && !quotesQuery.isLoading && !(cohort === "mine" && (attributionQuery.isError || attributionQuery.isLoading)) && (displayed.length ? <QuoteViews quotes={(view === "list" ? pageRows : displayed).map(quote => ({ ...quote, continuation: { allowed: continuationAllowed(quote) } }))} spanish={spanish} view={view} tableState={{ sort, direction, onSort, page: safePage, pageCount, total: displayed.length, totalVerified: !filterCountsUnavailable, onPage: value => updateFilters({ page: String(value) }) }}
                    onLossClose={canCloseLoss ? quote => <LossClosureControl key={`loss-${quote.id}`} quoteId={quote.id} lang={lang} customer={quote.contactName || quote.user?.fullName || quote.contactEmail || quote.user?.email || undefined} reference={quote.quoteNumber || quote.id} compact /> : undefined}
                    onOpen={(id, quote) => {
                   const origin = (quote?.quoteOrigin || "").toLowerCase();
@@ -371,9 +414,10 @@ export default function AdminQuotes() {
                     <p className="mt-1 text-sm text-muted-foreground">{worklist.length === 0 ? (spanish ? "Las solicitudes aparecerán aquí al guardarse o enviarse." : "Requests appear here when saved or submitted.") : (spanish ? "Prueba cambiando la búsqueda o los filtros." : "Try adjusting your search or filters.")}</p>
                     {worklist.length > 0 && <Button variant="ghost" size="sm" className="mt-2" onClick={allQuotes}>{spanish ? "Limpiar filtros" : "Clear filters"}</Button>}
                   </div>)}
+                </div>
               </CardContent>
             </Card>
-          </section>
+        </section>
       </div>
     </DashboardLayout>
   );

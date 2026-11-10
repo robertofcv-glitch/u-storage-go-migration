@@ -184,10 +184,10 @@ export function QuoteTable<T extends SalesQuoteRow>({
       <p className="mb-2 text-xs text-muted-foreground">{label("Customer quote amount, not internal cost. Amount sorting groups currencies alphabetically (unknown last), then sorts within each currency; no currency conversion.", "Importe cotizado al cliente, no costo interno. El orden por importe agrupa monedas alfabéticamente (sin moneda al final), luego ordena dentro de cada moneda; sin conversión.")}</p>
 
       <div
-        className="w-full min-w-0 overflow-x-auto overscroll-x-contain rounded-lg border border-[#4e2069]/15 bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069] focus-visible:ring-offset-2"
+        className="sales-quote-table-scroll w-full min-w-0 overflow-x-auto overscroll-x-contain rounded-lg border border-[#4e2069]/15 bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069] focus-visible:ring-offset-2"
         role="region"
         tabIndex={0}
-        aria-label={label("Quote table, scroll horizontally to see all columns", "Tabla de cotizaciones, desplácese horizontalmente para ver todas las columnas")}
+        aria-label={label("Quote table, scroll horizontally for all columns and vertically to browse requests", "Tabla de cotizaciones, desplácese horizontalmente para ver todas las columnas y verticalmente para recorrer solicitudes")}
       >
         <table className="w-full min-w-[1120px] border-collapse text-left text-xs">
           <thead className="sticky top-0 z-[1] border-b border-[#4e2069]/15 bg-[#f7f4f8]">

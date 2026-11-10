@@ -159,6 +159,8 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
   };
   await context.route("**/*", fixtureRoute);
   const page = await context.newPage(); page.setDefaultTimeout(12_000);
+  // A cold Vite compilation can take longer than ordinary UI interactions.
+  page.setDefaultNavigationTimeout(45_000);
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
   const ids = async () => (await page.locator("[data-testid^=quote-row-]").evaluateAll(nodes =>
     nodes.map(node => node.getAttribute("data-testid")!.replace("quote-row-", "")))).sort();

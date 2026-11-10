@@ -37,3 +37,14 @@ that it must apply to all sections of the Ventas workspace.
 **How to apply:** Check a freshly loaded preview as well as isolated layout
 tests after updates; do not assume an already-open preview received every
 layout change.
+
+For Cotizaciones, keep the page header and filters visible while working through
+results. The list needs its own scrolling; Kanban needs horizontal stage
+navigation and independent vertical scrolling in each column.
+
+**Why:** The user explicitly requested this working layout rather than a page
+whose controls disappear when browsing long quote lists.
+
+**How to apply:** Preserve room for results rather than expanding repeated
+introductory text. Keep controls reachable on phones, short windows and zoomed
+layouts, where safe document scrolling may be necessary.
