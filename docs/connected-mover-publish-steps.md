@@ -1,5 +1,10 @@
 # Quote review and Mover repair: merge and live-site steps
 
+The shareable [operator handoff](connected-mover-operator-handoff.md) contains the
+exact seven-protection manifest, reviewed source digests, approval requirements,
+rollout order, stop conditions and completion receipt. It is not installation
+approval or an executable production migration.
+
 ## What is ready to merge
 
 The owner requested merging the verified development portion before finishing

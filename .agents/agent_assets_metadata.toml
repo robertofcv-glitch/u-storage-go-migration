@@ -294,3 +294,17 @@ mtime_ms = 1793819600867
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/e77ace28-e8c1-4e38-abf5-5de4a5ef61a4/4c1f69ff-7ff8-453a-a29b-a6cb4b43e479"
 storage_version_token = "1793819601660096"
 content_type = "text/html"
+
+[[outputs]]
+id = "fF6WicG2j3Hwyyvcp-bG5"
+uri = "file://generated-artifacts/connected-mover-operator-handoff.html"
+type = "html"
+title = "Production repair operator handoff"
+description = "Shareable checklist covering the seven protections, approvals, backup requirements, rollout order and verification. Contains no executable production SQL."
+logical_id = "7a5b3f7b-1f10-41a4-ba5f-c94f54eab06d"
+content_hash = "sha256:81692c9177bb15f9259b3bc410901a7a38fb8ceca868ee6703532fb30b66e634"
+size = 14651
+mtime_ms = 1794347105016
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/7a5b3f7b-1f10-41a4-ba5f-c94f54eab06d/92574dae-37f3-40f3-a9fa-d846b20ff82f"
+storage_version_token = "1794347111050014"
+content_type = "text/html"
