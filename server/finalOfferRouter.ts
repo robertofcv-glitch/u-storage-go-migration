@@ -1,9 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
-import { and, eq, desc, asc, inArray, sql } from "drizzle-orm";
+import { and, eq, desc, inArray } from "drizzle-orm";
 import { db } from "./db";
-import { quotes, quoteFinalOfferStates, quoteOfferRevisions, quoteActivityLog, activityLogs } from "@shared/schema";
-import { customerEstimateFromCalculation } from "./services/customerEstimate";
+import { quotes, quoteFinalOfferStates, quoteOfferRevisions, quoteActivityLog } from "@shared/schema";
 import { requireAdmin, requireAdminPermission, requirePlatformPermission, requireClient, getActiveUserId } from "./authMiddleware";
 import { FinalOfferError, lockFinalQuote, finalReviewContext, finalOfferRows, saveFinalReview, prepareFinalOffer, sendFinalOffer, reconcileFinalOffer, assertFinalOfferCurrent, finalOfferMessage, finalOfferSubject, guidedStandardDefaults, currentGuidedPriceEvidence, guidedOfferCurrent } from "./services/finalOffers";
 import { setAuditActor } from "./services/quoteLifecycle";
@@ -45,15 +44,9 @@ export function registerFinalOfferRouter() {
         quoteReviewVersion: q.quoteReviewVersion,
       });
       const c = await finalReviewContext(db, q);
-      const [historicalCalculation] = await db.select({ details: activityLogs.details, createdAt: activityLogs.createdAt })
-        .from(activityLogs).where(and(eq(activityLogs.action, "estimate.calculated"),
-          sql`${activityLogs.details}->>'linkedQuoteId' = ${q.id}`))
-        .orderBy(asc(activityLogs.createdAt), asc(activityLogs.id)).limit(1);
-      const historicalEstimate = customerEstimateFromCalculation(historicalCalculation);
-      const estimateHistory = reviewEstimateHistory(q);
-      if (!estimateHistory.original && historicalEstimate) estimateHistory.original = { low: historicalEstimate.estimatedCost,
-        high: historicalEstimate.estimatedCostHigh, currency: historicalEstimate.currency,
-        at: historicalEstimate.recordedAt, communicationVerified: false } as any;
+      const estimateHistory = reviewEstimateHistory(c.quote);
+      if (c.estimateEvidence?.original) estimateHistory.original = c.estimateEvidence.original;
+      if (c.estimateEvidence) estimateHistory.staleChanges = c.estimateEvidence.applicability.changes;
       const offers = (await finalOfferRows(db, q.id)).map(offer => ({
         ...offer, ...(offer.snapshot?.taxInclusiveTotal ? { guidedCurrent: guidedOfferCurrent(q, c, offer) } : {}),
       }));
@@ -76,6 +69,7 @@ export function registerFinalOfferRouter() {
         guidedPriceEvidence: currentGuidedPriceEvidence(q, c),
         standardDefaults: guidedStandardDefaults(q),
         calculationState: c.calculated ? "fresh" : q.finalReview?.calculation?.outcome === "succeeded" ? "stale" : "unknown",
+         estimateApplicability: c.estimateEvidence?.applicability,
         lastCalculation: q.finalReview?.calculation || null,
         // Legacy finalPrice is not evidence of an agreed exact offer.
         agreedPrice: { amount: sentOffer?.amount ?? null, currency: sentOffer?.currency ?? null },

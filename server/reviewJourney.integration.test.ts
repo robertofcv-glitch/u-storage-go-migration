@@ -15,6 +15,7 @@ import { renderFinalOfferPreview } from "./services/finalOffers";
 import { seedCityTimeFixture, cityAppointmentFixture } from "./testSupport/cityTimeFixture";
 import { seedReviewPricingFixture } from "./testSupport/reviewPricingFixture";
 import { renderedRouteReview } from "./testSupport/renderedRouteReview";
+import { estimateInputs } from "@shared/estimateEvidence";
 
 test("review save, Clara proposals, stale range, deliberate calculation, audit and immutable final preview", { timeout: 120000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -86,6 +87,10 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
       { quoteId: q.id, itemName: "Silla", category: "chairs", room: "living", quantity: 2, notes: "Customer wording" },
       { quoteId: q.id, itemName: "Silla", category: "chairs", room: "bedroom", quantity: 1 },
     ]).returning();
+    await db.insert(activityLogs).values({ action: "estimate.calculated", details: {
+      linkedQuoteId: q.id, estimateInputs: estimateInputs(q, [chair, duplicate]),
+      result: { estimatedCost: { low: 1000, high: 2000, currency: "MXN" } },
+    } });
     // Reproduce the restored application's read-only general connection without
     // giving the routes ambient access to the bounded review writer.
     const clients = await Promise.all(Array.from({ length: pool.options.max || 10 }, () => pool.connect()));
@@ -146,7 +151,7 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     const trace = await review();
     assert.equal(trace.calculationState, "fresh");
     assert.equal(trace.calculationHistory.length, 1);
-    assert.equal(trace.estimateHistory.original, null);
+    assert.equal(Number(trace.estimateHistory.original.low), 1000);
     const evidence = trace.calculationHistory[0].metadata;
     assert.equal(evidence.actorId, root.id);
     assert.equal(evidence.inputs.inventory.length, 1);
@@ -155,7 +160,7 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     assert.ok(evidence.pricingProvenance.fingerprint);
     const again = await ok(await request(`${base}/review-workspace/recalculate`, "POST", { expectedReviewVersion: priced.quoteReviewVersion }));
     assert.deepEqual(again.estimate, first.estimate, "unchanged amount is still a successful current-inventory calculation");
-    assert.equal((await review()).calculationHistory.length, 2);
+    assert.equal((await review()).calculationHistory.length, 1, "unchanged retries never duplicate calculation evidence");
     let current = await reload();
     await ok(await request(`${base}/review-workspace`, "PATCH", { expectedReviewVersion: current.quoteReviewVersion,
       inventoryItems: [{ id: chair.id, itemName: "Silla", quantity: 4, room: "living", category: "chairs", notes: "Customer wording" }] }));
@@ -163,7 +168,7 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     assert.equal(current.finalReview.fingerprintVersion, 3, "inventory saves retain configured-city review authority");
     assert.equal(current.finalReview.inventoryLoad.totalUnits, 4);
     assert.equal((await review()).calculationState, "stale");
-    assert.ok((await review()).estimateHistory.staleChanges.some((field: string) => field.startsWith("inventory.")));
+    assert.ok((await review()).estimateHistory.staleChanges.includes("inventory"));
     assert.equal((await review()).calculated, false);
     const brokenPricing = mock.method(storage, "getResolvedPricing", async () => { throw new Error("Synthetic pricing outage"); });
     const failed = await request(`${base}/review-workspace/recalculate`, "POST", { expectedReviewVersion: current.quoteReviewVersion });
@@ -171,7 +176,7 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     brokenPricing.mock.restore();
     assert.equal((await reload()).estimatedCost, null);
     assert.equal((await review()).calculationState, "stale");
-    assert.equal((await review()).calculationHistory.filter((entry: any) => entry.metadata.outcome === "succeeded").length, 2);
+    assert.equal((await review()).calculationHistory.filter((entry: any) => entry.metadata.outcome === "succeeded").length, 1);
     assert.equal((await review()).calculationHistory.filter((entry: any) => entry.metadata.outcome === "failed").length, 1);
     await ok(await request(`${base}/review-workspace/recalculate`, "POST", { expectedReviewVersion: current.quoteReviewVersion }));
     current = await reload();
@@ -216,7 +221,7 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     assert.ok((await chat(current.quoteReviewVersion + 1, "root", proposal.reviewItems)).status >= 400);
     assert.equal((await reload()).inventoryItems.length, 1);
     assert.equal((await db.select().from(quoteActivityLog).where(and(eq(quoteActivityLog.quoteId, q.id),
-      eq(quoteActivityLog.actionType, "quote.estimate_recalculated")))).length, 3);
+      eq(quoteActivityLog.actionType, "quote.estimate_recalculated")))).length, 2);
     // Active default-priced trucks are not approval for a reviewed city quote.
     const fallback = await storage.getResolvedPricing("NoMatch-ZZX999");
     assert.equal(fallback.source, "default");
@@ -230,6 +235,10 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
       }).returning();
       await tx.update(quotes).set({ workflowStatus: "under_review", commercialStage: "under_review" }).where(eq(quotes.id, row.id));
       await tx.insert(inventoryItems).values({ quoteId: row.id, itemName: "Silla", quantity: 1, category: "chairs" });
+      const originalItems = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, row.id));
+      await tx.insert(activityLogs).values({ action: "estimate.calculated", details: { linkedQuoteId: row.id,
+        estimateInputs: estimateInputs({ ...row, fromAddress: "Original synthetic pickup" }, originalItems),
+        result: { estimatedCost: { low: 5000, high: 6500, currency: "MXN" } } } });
       return row;
     });
     const missingBase = `/api/admin/quotes/${unpriced.id}`;
@@ -274,12 +283,12 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     }));
     assert.equal(destinationEdit.quote.finalReview.preparationDraft.destinationCityId, "");
     assert.equal(destinationEdit.quote.finalReview.preparationDraft.originCityId, "review-guadalajara");
-    // An unchanged request deliberately recalculates against current tariffs.
+    // Tariff changes alone never trigger preliminary repricing.
     current = await reload();
     const previousCalculated = Number(current.estimatedCost);
     await pool.query(`UPDATE city_truck_pricing SET base_rate=base_rate+500 WHERE city_id='city-time-origin'`);
     const tariffRefresh = await ok(await request(`${base}/review-workspace/recalculate`, "POST", { expectedReviewVersion: current.quoteReviewVersion }));
-    assert.notEqual(Number(tariffRefresh.quote.estimatedCost), previousCalculated);
+    assert.equal(Number(tariffRefresh.quote.estimatedCost), previousCalculated);
     assert.equal(tariffRefresh.quote.finalReview.calculation.summary.itemCount,
       current.inventoryItems.reduce((sum: number, item: any) => sum + item.quantity, 0));
     assert.equal(tariffRefresh.quote.finalReview.calculation.actorId, root.id);
@@ -287,13 +296,16 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     await ok(await request(`${base}/final-review`, "PATCH", { expectedReviewVersion: current.quoteReviewVersion,
       details, contactOutcome: "Confirmación de nuevo rango por teléfono", validate: ["pricing"] }));
     current = await reload();
-    // A failed unchanged-input refresh retains history, but cannot stay approved.
+    // Unchanged inputs bypass pricing even while pricing is unavailable.
     await pool.query(`DELETE FROM city_truck_pricing WHERE city_id='city-time-origin'`);
-    assert.equal((await request(`${base}/review-workspace/recalculate`, "POST", { expectedReviewVersion: current.quoteReviewVersion })).status, 409);
+    assert.equal((await request(`${base}/review-workspace/recalculate`, "POST", { expectedReviewVersion: current.quoteReviewVersion })).status, 200);
     const afterFailedRefresh = await reload();
-    assert.equal(afterFailedRefresh.finalReview.calculation.invalidationReason, "requested_refresh_failed");
-    assert.equal(afterFailedRefresh.finalReview.checks.pricing, undefined);
+    assert.equal(afterFailedRefresh.finalReview.calculation.invalidationReason, undefined);
+    assert.ok(afterFailedRefresh.finalReview.checks.pricing);
     assert.equal(afterFailedRefresh.estimatedCost, current.estimatedCost);
+    await inQuoteCommercialTransaction(tx => tx.update(quotes).set({ finalReview: {
+      ...afterFailedRefresh.finalReview, estimateHistory: { ...afterFailedRefresh.finalReview.estimateHistory, original: null },
+    } }).where(eq(quotes.id, q.id)));
     await db.insert(activityLogs).values([
       { action: "estimate.calculated", createdAt: new Date(Date.now() - 20000),
         details: { linkedQuoteId: q.id, result: { estimatedCost: { low: 12, high: 24, currency: "MXN" } } } },

@@ -1,0 +1,87 @@
+import { canonical } from "./finalOffer";
+
+export type EstimateRange = { low: string | number; high: string | number; currency: string };
+export type EstimateInputs = {
+  version: 1;
+  origin: { address: string; placeId: string; branchId: string };
+  destination: { address: string; placeId: string; branchId: string };
+  inventory: Array<Record<string, string | number>>;
+};
+const text = (v: unknown) => String(v ?? "").normalize("NFC").trim().replace(/\s+/g, " ");
+/** Only actual calculation inputs; record identity/order and commercial decisions are not inputs. */
+export function estimateInputs(q: any, items: any[]): EstimateInputs | null {
+  if (!text(q.fromAddress) || !text(q.toAddress) || !Array.isArray(items) || !items.length) return null;
+  const identities = q.finalReview?.endpointIdentities || q;
+  const inventory = new Map<string, Record<string, string | number>>();
+  for (const item of items) {
+    const name = text(item.itemName ?? item.name);
+    const quantity = Number(item.quantity);
+    if (!name || !Number.isSafeInteger(quantity) || quantity <= 0) return null;
+    const row: Record<string, string | number> = { itemName: name, category: text(item.category),
+      room: text(item.room), notes: text(item.notes) };
+    // Preserve explicit estimate-driving attributes if future inventory sources supply them.
+    for (const key of ["weightKg", "volumeM3", "width", "height", "length", "requiresDisassembly"])
+      if (item[key] != null) row[key] = text(item[key]);
+    const key = canonical(row);
+    const existing = inventory.get(key);
+    if (existing) existing.quantity = Number(existing.quantity) + quantity;
+    else inventory.set(key, { ...row, quantity });
+  }
+  return { version: 1,
+    origin: { address: text(q.fromAddress), placeId: text(identities.fromPlaceId), branchId: text(identities.fromBranchId) },
+    destination: { address: text(q.toAddress), placeId: text(identities.toPlaceId), branchId: text(identities.toBranchId) },
+    inventory: [...inventory.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, row]) => row) };
+}
+export function verifiedEstimateInputs(value: any): EstimateInputs | null {
+  if (value?.version !== 1 || !value.origin || !value.destination || !Array.isArray(value.inventory)) return null;
+  if ([value.origin, value.destination].some(endpoint =>
+    ["address", "placeId", "branchId"].some(key => typeof endpoint[key] !== "string")) ||
+    value.inventory.some((row: any) => !row ||
+      ["itemName", "category", "room", "notes"].some(key => typeof row[key] !== "string"))) return null;
+  return estimateInputs({ fromAddress: value.origin.address, toAddress: value.destination.address,
+    fromPlaceId: value.origin.placeId, toPlaceId: value.destination.placeId,
+    fromBranchId: value.origin.branchId, toBranchId: value.destination.branchId }, value.inventory);
+}
+export function validEstimateRange(value: any): value is EstimateRange {
+  return value?.low != null && value?.high != null && Number.isFinite(Number(value.low)) &&
+    String(value.low).trim() !== "" && String(value.high).trim() !== "" &&
+    Number.isFinite(Number(value.high)) && Number(value.low) >= 0 &&
+    Number(value.high) >= Number(value.low) && /^[A-Z]{3}$/.test(value.currency || "");
+}
+export function estimateChanges(before: EstimateInputs, after: EstimateInputs): string[] {
+  return (["origin", "destination", "inventory"] as const).filter(key => canonical(before[key]) !== canonical(after[key]));
+}
+export type EstimateApplicability = {
+  state: "original_reused" | "recalculated_current" | "changed" | "unverifiable";
+  range: EstimateRange | null;
+  changes: string[];
+  evidenceId: string | null;
+  reason?: "original_inputs_unavailable" | "current_inputs_incomplete";
+};
+export function estimateApplicability(current: EstimateInputs | null, original: any, calculation: any): EstimateApplicability {
+  const baseline = verifiedEstimateInputs(original?.inputs);
+  const latest = verifiedEstimateInputs(calculation?.estimateInputs);
+  if (!current) return { state: "unverifiable", range: null, changes: [], evidenceId: null, reason: "current_inputs_incomplete" };
+  if (baseline && validEstimateRange(original) && !estimateChanges(baseline, current).length)
+    return { state: "original_reused", range: { low: original.low, high: original.high, currency: original.currency },
+      changes: [], evidenceId: (original as any).evidenceId || null };
+  if (latest && calculation.outcome === "succeeded" && validEstimateRange(calculation.result) &&
+      !estimateChanges(latest, current).length && calculation.invalidationReason !== "requested_refresh_failed")
+    return { state: "recalculated_current", range: calculation.result, changes: [], evidenceId: calculation.id };
+  const comparison = (latest && calculation?.outcome === "succeeded" ? latest : null) || baseline;
+  const changes = comparison ? estimateChanges(comparison, current) : [];
+  if (changes.length) return { state: "changed", range: null, changes, evidenceId: null };
+  return { state: "unverifiable", range: null, changes: [], evidenceId: null, reason: "original_inputs_unavailable" };
+}
+
+export function estimateStatusText(evidence: EstimateApplicability, lang: "es" | "en"): string {
+  const es = lang === "es";
+  if (evidence.state === "original_reused") return es ? "Sin cambios; se conserva el rango original" : "No changes; original range retained";
+  if (evidence.state === "recalculated_current") return es ? "El rango recalculado corresponde a las direcciones y al inventario guardados." : "Recalculated range matches saved addresses and inventory.";
+  if (evidence.state === "unverifiable") return evidence.reason === "current_inputs_incomplete"
+    ? es ? "Faltan direcciones o inventario válidos guardados para verificar el rango." : "Valid saved addresses or inventory are missing to verify the range."
+    : es ? "No están disponibles los datos originales de direcciones e inventario; no se puede verificar el rango histórico." : "Original address and inventory inputs are unavailable; the historical range cannot be verified.";
+  const labels: Record<string, string> = es ? { origin: "origen", destination: "destino", inventory: "inventario" }
+    : { origin: "origin", destination: "destination", inventory: "inventory" };
+  return `${es ? "Cambió" : "Changed"}: ${evidence.changes.map(key => labels[key]).join(", ")}. ${es ? "Recalcula el rango con los datos guardados." : "Recalculate the range using saved inputs."}`;
+}

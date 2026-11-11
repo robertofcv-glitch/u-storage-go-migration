@@ -105,7 +105,7 @@ test("final review saves and rehydrates the server preparation draft without loc
     await page.waitForTimeout(2500);
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => (document.querySelector("#final-offer-total") as HTMLInputElement | null)?.value === "1835.00");
-    await page.getByText("Current estimate", { exact: true }).waitFor();
+    await page.getByText("Applicable range", { exact: true }).waitFor();
     await page.getByText("Saved preparation price", { exact: true }).waitFor();
     await page.getByText("6 items outstanding", { exact: true }).waitFor();
      assert.equal(await page.getByRole("button", { name: "Changes saved", exact: true }).isDisabled(), true,

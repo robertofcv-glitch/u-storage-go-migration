@@ -27,6 +27,7 @@ import { formatAppointment } from "@shared/cityTime";
 import { emailFrame, emailButton } from "./emailPresentation";
 import { deliveryLanguage, assertFrozenSpanish, requireSpanish } from "./communicationLanguage";
 import { safeMailText } from "./supportInboxMime";
+import { reviewEstimateEvidence } from "./reviewEstimateEvidence";
 
 export class FinalOfferError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -43,6 +44,17 @@ async function context(tx: any, q: any, frozen?: any) {
   q = await readExistingStorageMetadata(q, tx);
   const ancillary = frozen ? { selected: frozen.ancillaryReview || [], ready: true, fingerprint: "" } : await ancillaryReviewContext(tx, q);
   const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, q.id)).orderBy(inventoryItems.id);
+  // A prepared revision preserves its original provenance independently of the
+  // intake log's later availability; it never borrows today's mutable amounts.
+  const evidenceQuote = frozen?.estimateEvidence?.original ? { ...q, finalReview: { ...q.finalReview,
+    estimateHistory: { ...q.finalReview?.estimateHistory, original: frozen.estimateEvidence.original } } } : q;
+  const estimateEvidence = !frozen || frozen.estimateEvidence ? await reviewEstimateEvidence(tx, evidenceQuote, inventory) : null;
+  // A read projection, never a write or a synthetic calculation. Reverted inputs
+  // may reuse original amounts even when mutable quote amounts were cleared.
+  if (estimateEvidence?.applicability.range) q = { ...q,
+    estimatedCost: Number(estimateEvidence.applicability.range.low).toFixed(2),
+    estimatedCostHigh: Number(estimateEvidence.applicability.range.high).toFixed(2),
+    estimatedCurrency: estimateEvidence.applicability.range.currency };
   const sv = await tx.select({ id: services.id, name: services.name, nameEs: services.nameEs })
     .from(quoteServices).innerJoin(services, eq(services.id, quoteServices.serviceId)).where(eq(quoteServices.quoteId, q.id)).orderBy(services.id);
   const ao = frozen?.addOns ?? await tx.select({ id: addOns.id, name: addOns.name, nameEs: addOns.nameEs })
@@ -96,9 +108,14 @@ async function context(tx: any, q: any, frozen?: any) {
     Number(calculation.result?.low) === Number(q.estimatedCost) &&
     Number(calculation.result?.high) === Number(q.estimatedCostHigh) &&
     calculation.result?.currency === q.estimatedCurrency);
-  const calculated = verifiedCalculation && !calculation?.invalidatedAt &&
+  const legacyCalculated = verifiedCalculation && !calculation?.invalidatedAt &&
     calculation?.fingerprint === pricing && !!q.estimatedCost && !!q.estimatedCostHigh;
-  return { quote: q, inventory, services: sv, addOns: ao, ancillary, details, fingerprints, pricingScopeFingerprint: pricing, checklist, missing, calculated };
+  const calculated = !!estimateEvidence?.applicability.range || (!!frozen && !frozen.estimateEvidence && legacyCalculated);
+  // Legacy evidence retains its exact historical contract. Modern applicability
+  // satisfies preliminary pricing only, never the independent commercial checks.
+  if (estimateEvidence?.applicability.range) checklist.pricing = true;
+  return { quote: q, inventory, services: sv, addOns: ao, ancillary, details, fingerprints, pricingScopeFingerprint: pricing, checklist, missing, calculated,
+    estimateEvidence };
 }
 export async function finalReviewContext(tx: any, q: any) { return context(tx, q); }
 /** Only explicitly approved saved configuration can supply text or payment authority.
@@ -116,7 +133,9 @@ export function currentGuidedPriceEvidence(q: any, c: Awaited<ReturnType<typeof 
   const evidence = q.finalReview?.guidedPriceEvidence;
   return evidence && c.calculated && REVIEW_KEYS.every(key => c.checklist[key]) &&
     evidence.sourcingVersion === q.sourcingVersion &&
-    evidence.calculationId === q.finalReview?.calculation?.id &&
+    (evidence.estimateEvidenceId !== undefined
+      ? evidence.estimateEvidenceId === c.estimateEvidence?.applicability.evidenceId
+      : evidence.calculationId === q.finalReview?.calculation?.id) &&
     canonical(evidence.fingerprints) === canonical(c.fingerprints) &&
     evidence.preparationHash === hash(q.finalReview?.preparationDraft) ? evidence : null;
 }
@@ -209,10 +228,10 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
         staleChanges: [...new Set([...history.staleChanges, ...materialDetails.map(key => `review.${key}`)])] };
     }
     const c = await context(tx, { ...q, finalReview });
-    if (finalReview.calculation && finalReview.calculation.fingerprint !== c.pricingScopeFingerprint) {
+    if (finalReview.calculation && !finalReview.calculation.estimateInputs && finalReview.calculation.fingerprint !== c.pricingScopeFingerprint) {
       finalReview.calculation = { ...finalReview.calculation, invalidatedAt: new Date().toISOString(),
         invalidatedReviewVersion: q.quoteReviewVersion + 1 };
-      c.calculated = false;
+      if (!c.estimateEvidence?.applicability.range) c.calculated = false;
     }
     const checks = { ...finalReview.checks };
     const reviewer = await tx.query.users.findFirst({ where: eq(users.id, actorId) });
@@ -224,7 +243,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     if (body.guidedStep === "price") {
       const draft = finalReview.preparationDraft;
       if (!guidedStandardDefaults({ finalReview })) fail("Configura los términos e instrucciones de pago aprobados en Finanzas antes de guardar precio y fecha.");
-      if (!c.calculated || !c.checklist.pricing) fail("Recalcula el alcance guardado antes de guardar precio y fecha.");
+      if (!c.calculated || !c.checklist.pricing) fail("Verifica el rango vigente de direcciones e inventario antes de guardar precio y fecha.");
       if (!draft?.agreedServiceStart) fail("Guarda la fecha y hora local del servicio.");
       try {
         const pickup = await configuredAppointmentCity(tx, draft.originCityId);
@@ -238,7 +257,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       } catch (error) { fail((error as Error).message); }
       const service = moneyMinor(draft.baseAmount || draft.baseSubtotal);
       const total = moneyMinor(draft.amount);
-      if (service === null || total === null || total <= 0n || draft.currency !== q.estimatedCurrency ||
+      if (service === null || total === null || total <= 0n || draft.currency !== c.quote.estimatedCurrency ||
           moneyMinor(draft.subtotal) !== total || moneyMinor(draft.taxes) !== 0n || moneyMinor(draft.fees) !== 0n ||
           moneyMinor(draft.maneuverAdjustment || "0") !== 0n ||
           moneyMinor(draft.baseSubtotal) !== service)
@@ -249,7 +268,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
         expected = moneyMinor(breakdown.subtotal)!;
       }
       if (expected !== total) fail("El total debe incluir los adicionales exactamente una vez.");
-      const low = moneyMinor(q.estimatedCost), high = moneyMinor(q.estimatedCostHigh);
+      const low = moneyMinor(c.quote.estimatedCost), high = moneyMinor(c.quote.estimatedCostHigh);
       if (low === null || high === null) fail("Falta un rango calculado vigente.");
       if ((service! < low! || service! > high!) && (draft.pricingReason?.trim().length || 0) < 10)
         fail("Explica el importe del servicio fuera del rango calculado.");
@@ -262,6 +281,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     if (body.guidedStep === "price") finalReview.guidedPriceEvidence = { actorId, actorName, at: new Date().toISOString(),
       sourcingVersion: q.sourcingVersion,
       calculationId: q.finalReview?.calculation?.id,
+      ...(c.estimateEvidence?.applicability.range ? { estimateEvidenceId: c.estimateEvidence.applicability.evidenceId } : {}),
       fingerprints: c.fingerprints, preparationHash: hash(finalReview.preparationDraft) };
     await audit(tx, q, actorId, "quote.review_validated", { groups: body.validate });
     const [updated] = await tx.update(quotes).set({ finalReview: { ...finalReview, checks },
@@ -343,7 +363,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
   const b = finalOfferInput.parse(candidate?.guided === true && candidate.deadline === undefined
     ? { ...candidate, deadline: new Date() } : input);
   return inQuoteCommercialTransaction(async tx => {
-    const q = await lockFinalQuote(tx, quoteId);
+    let q = await lockFinalQuote(tx, quoteId);
     editable(q, b.expectedReviewVersion);
     if (await retainedReviewOfferLocked(tx, q))
       fail("Existing frozen commitments remain protected; use controlled reopening before replacing an offer");
@@ -362,6 +382,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       return prior;
     }
     const c = await context(tx, q);
+    q = c.quote;
     if (b.guided && !currentGuidedPriceEvidence(q, c)) fail("Guarda el precio y la fecha del alcance vigente antes de preparar.");
     if (b.guided) {
       const draft = q.finalReview.preparationDraft;
@@ -468,6 +489,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       .from(quoteIntakeAttachments).where(and(eq(quoteIntakeAttachments.quoteId, q.id), eq(quoteIntakeAttachments.status, "ready")));
     const snapshot = JSON.parse(JSON.stringify({ quote, attachments, inventory: c.inventory, services: c.services, addOns: c.addOns,
       calculationSummary: q.finalReview?.calculation?.summary || null,
+      ...(c.estimateEvidence?.applicability.range ? { estimateEvidence: c.estimateEvidence } : {}),
       // Internal linkage only. Partner compensation is never copied to customer price/PDF.
       ...(sourcing ? { sourcingCommitmentId: sourcing.id } : {}),
       ...(breakdown ? { ancillaryBreakdown: breakdown, ancillaryReview: c.ancillary.selected } : {}),

@@ -30,6 +30,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
 import { configuredAppointmentCity } from "./cityAppointments";
 import { migrationModeEnabled } from "../migrationSafety";
+import { estimateInputs } from "@shared/estimateEvidence";
+import { reviewEstimateEvidence } from "./reviewEstimateEvidence";
 
 export class ServiceOperationError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -299,6 +301,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
   actorId: string | null;
   actorName?: string | null;
 }) {
+  let calculationAttempted = false;
   return inQuoteCommercialTransaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
@@ -322,6 +325,12 @@ export async function recalculateReviewedQuoteEstimate(input: {
       throw new ServiceOperationError("Inventory changed before recalculation started", 409);
     }
     const items = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
+    const savedEvidence = await reviewEstimateEvidence(tx, quote, items);
+    if (savedEvidence.applicability.range)
+      return { quote, estimate: savedEvidence.applicability.range, replayed: true, reused: true };
+    if (savedEvidence.applicability.state !== "changed")
+      throw new ServiceOperationError("Original address/inventory evidence is unavailable; the historical range cannot be verified.", 409);
+    calculationAttempted = true;
     let originCity: Awaited<ReturnType<typeof configuredAppointmentCity>>;
     try {
       originCity = await configuredAppointmentCity(tx, quote.finalReview?.preparationDraft?.originCityId);
@@ -372,6 +381,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
     const history = reviewEstimateHistory(quote);
     const result = { low: lowEstimate, high: highEstimate, currency: pricing.currency || "MXN" };
     const calculation = {
+      estimateInputs: estimateInputs(quote, items),
       id: randomUUID(), outcome: "succeeded", trigger: "administrator_requested",
       reason: "Explicit Recalcular rango action", requestVersion: input.expectedReviewVersion,
       reviewVersion: input.expectedReviewVersion + 1,
@@ -402,7 +412,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
         checks,
         inventoryLoad,
         estimateHistory: {
-          original: history.original,
+          original: savedEvidence.original || history.original,
           previous: calculation.previous,
           staleChanges: [],
         },
@@ -436,6 +446,8 @@ export async function recalculateReviewedQuoteEstimate(input: {
       estimate: { low: lowEstimate, high: highEstimate, currency: pricing.currency || "MXN" },
     };
   }).catch(async error => {
+    // Rejected/no-op requests are not calculation attempts or audit events.
+    if (!calculationAttempted) throw error;
     // Keep the displayed historical range, but a failed requested refresh
     // cannot leave the prior calculation approved for a new preparation/send.
     try {
@@ -450,7 +462,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
           quote.quoteReviewVersion === input.expectedReviewVersion + 1 &&
           saved.outcome === "succeeded" && !saved.invalidatedAt)
           return { quote, estimate: saved.result as { low: number; high: number; currency: string }, replayed: true };
-        if (saved?.outcome === "succeeded" && !saved.invalidatedAt &&
+        if (saved?.outcome === "succeeded" && !saved.estimateInputs && !saved.invalidatedAt &&
           quote.quoteReviewVersion === input.expectedReviewVersion && quote.commercialStage === "under_review") {
           await setAuditActor(tx, input.actorId, "requested_refresh_failed");
           const checks = { ...quote.finalReview?.checks };

@@ -45,6 +45,7 @@ import { quoteDeadlineOverdue } from "@shared/quoteWorkspace";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, type QuoteStage } from "@shared/workflowStages";
 import { GuidedReviewSteps, type GuidedStep, type GuidedStepId } from "@/components/quote/GuidedReviewSteps";
 import { CommercialActionGuidance } from "./CommercialActionGuidance";
+import { estimateStatusText, type EstimateApplicability } from "@shared/estimateEvidence";
 
 type Props = {
   quoteId: string;
@@ -315,6 +316,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     details?: { originAccess?: string; destinationAccess?: string; agreedHours?: string; specialRequirements?: string };
     contactOutcome?: string; callSummary?: { text?: string }; checklist?: Record<string, boolean>; checkEvidence?: Record<string, any>;
     calculated?: boolean; calculationState?: string; guidedPriceEvidence?: { actorId?: string | null; actorName?: string | null; at?: string | null };
+    estimateApplicability?: EstimateApplicability;
     lastCalculation?: { actorId?: string | null; at?: string | null };
     calculationHistory?: Array<{ actorId?: string | null; createdAt?: string | null }>;
   }>({
@@ -689,7 +691,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     { id: "inventory", complete: !!reviewDetails.data?.checklist?.inventory && !!reviewDetails.data?.checklist?.scope,
       evidence: guidedEvidence.inventory || guidedEvidence.scope },
     { id: "estimate", complete: !!reviewDetails.data?.calculated && reviewDetails.data?.calculationState === "fresh",
-      evidence: { actorId: reviewDetails.data?.calculationHistory?.[0]?.actorId || reviewDetails.data?.lastCalculation?.actorId,
+      summary: reviewDetails.data?.estimateApplicability ? estimateStatusText(reviewDetails.data.estimateApplicability, lang) : undefined,
+      evidence: reviewDetails.data?.estimateApplicability?.state === "original_reused" ? null : { actorId: reviewDetails.data?.calculationHistory?.[0]?.actorId || reviewDetails.data?.lastCalculation?.actorId,
         at: reviewDetails.data?.calculationHistory?.[0]?.createdAt || reviewDetails.data?.lastCalculation?.at } },
     { id: "allocation", complete: currentSourcing?.status === "accepted" && !guidedSourcing.data?.issue && !currentSourcing.issue,
       evidence: {
@@ -744,7 +747,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                   <p className="mt-1 text-sm text-[#514657]">{quote?.contactEmail || quote?.user?.email || "—"} · {quote?.contactPhone || quote?.user?.phone || "—"}</p>
                   <p className="mt-2 text-xs text-[#6d6075]">{quote?.inventoryItems?.length || 0} {t(lang, "registros de inventario", "inventory records")} · {quote?.quoteServices?.length || 0} {t(lang, "servicios", "services")}</p>
                 </div>
-                <div className="text-right"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Estimación guardada · vigente", "Saved estimate · current")}</p><p className="mt-1 text-lg font-bold text-[#4e2069]">{money(quote?.estimatedCost, quote?.estimatedCurrency || "MXN")}{quote?.estimatedCostHigh ? ` — ${money(quote.estimatedCostHigh, quote?.estimatedCurrency || "MXN")}` : ""}</p></div>
+                <p className="text-xs text-[#6d6075]">{t(lang, "Consulta el rango aplicable en Estimación.", "See the applicable range in Estimate.")}</p>
               </div>
               <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2" data-testid="review-call-sections">
                 <section className="rounded-lg border border-[#d9d0df] bg-[#fffdfa] p-3"><h3 className="font-semibold">{t(lang, "02 · Origen y destino", "02 · Origin & destination")}</h3><p className="mt-1 break-words">{quote?.fromAddress || "—"} → {quote?.toAddress || "—"}</p><p className="mt-1 text-xs text-muted-foreground">{t(lang, "Edita direcciones y sucursales con los selectores oficiales.", "Edit addresses and branches with the official selectors.")}</p></section>

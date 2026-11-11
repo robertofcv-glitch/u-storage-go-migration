@@ -16,7 +16,7 @@ const definitions: Array<{ id: GuidedStepId; es: string; en: string; esSummary: 
   { id: "contact", es: "Cliente", en: "Customer", esSummary: "Revisa y confirma los datos guardados del cliente.", enSummary: "Review and confirm the saved customer details." },
   { id: "route", es: "Ruta y bodega", en: "Route & storage", esSummary: "Revisa direcciones, accesos y sucursales aplicables.", enSummary: "Review addresses, access, and relevant branches." },
   { id: "inventory", es: "Inventario y adicionales", en: "Inventory & add-ons", esSummary: "Alinea la lista, la conversación y el alcance adicional.", enSummary: "Align the item list, conversation, and add-on scope." },
-  { id: "estimate", es: "Estimación", en: "Estimate", esSummary: "Calcula el rango vigente para el alcance guardado.", enSummary: "Calculate the current range for the saved scope." },
+  { id: "estimate", es: "Estimación", en: "Estimate", esSummary: "Conserva el rango original o recalcula si cambian direcciones o inventario.", enSummary: "Keep the original range or recalculate after address or inventory changes." },
   { id: "allocation", es: "Asignación", en: "Allocation", esSummary: "Obtén una selección vigente y aceptada.", enSummary: "Secure a current accepted mover selection." },
   { id: "price", es: "Precio y fecha", en: "Price & date", esSummary: "Guarda el importe final con impuestos incluidos y el horario.", enSummary: "Save the tax-inclusive customer amount and schedule." },
   { id: "delivery", es: "Vista previa y envío", en: "Preview & send", esSummary: "Verifica la revisión congelada antes de enviarla.", enSummary: "Verify the frozen revision before sending." },

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { seedChangedEstimateEvidence } from "../testSupport/estimateEvidenceFixture";
 import test from "node:test";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, pool } from "../db";
@@ -552,6 +553,7 @@ test("inventory saves cannot leave a stale in-flight recalculation on the quote"
   const [item] = await db.insert(inventoryItems).values({
     quoteId: fixture.quote, itemName: "Sofa", category: "sofas_large", quantity: 1,
   }).returning();
+  await seedChangedEstimateEvidence(db, (await db.query.quotes.findFirst({ where: eq(quotes.id, fixture.quote) }))!);
   const outcomes = await Promise.allSettled([
     recalculateReviewedQuoteEstimate({
       quoteId: fixture.quote,

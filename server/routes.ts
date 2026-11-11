@@ -187,6 +187,7 @@ import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
 import { storageReceiptQuoteId, submittedStorageSelection } from "./services/submittedStorage";
 import { existingStorageMeasurementsReady, readExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
+import { estimateInputs } from "@shared/estimateEvidence";
 import { quoteInventoryLoad } from "./services/inventoryLoad";
 import { db, getAccountDatabase, inDatabaseTransaction, inQuoteCommercialTransaction } from "./db";
 import { accountNameParts } from "@shared/accountNames";
@@ -3429,6 +3430,12 @@ export async function registerRoutes(
           entityType: 'calculation',
           details: {
             quoteSessionId: quoteSessionId || null,
+            // Captured with this actual calculation, never reconstructed on review.
+            estimateInputs: estimateInputs({
+              fromAddress: routeFromAddress, toAddress: routeToAddress,
+              ...(routeQuote && routeFromAddress === routeQuote.fromAddress && routeToAddress === routeQuote.toAddress
+                ? { finalReview: routeQuote.finalReview } : {}),
+            }, items),
             input: { 
               originCity, 
               originCountry, 
@@ -5695,7 +5702,7 @@ export async function registerRoutes(
         }
         if (pricingImpact) {
           const history = reviewEstimateHistory(quote);
-          if (reviewState.calculation) reviewState.calculation = { ...reviewState.calculation,
+          if (reviewState.calculation && !reviewState.calculation.estimateInputs) reviewState.calculation = { ...reviewState.calculation,
             invalidatedAt: new Date().toISOString(), invalidatedReviewVersion: quote.quoteReviewVersion + 1 };
           reviewState.estimateHistory = { original: history.original,
             previous: quote.estimatedCost != null ? estimateRange(quote) : history.previous,

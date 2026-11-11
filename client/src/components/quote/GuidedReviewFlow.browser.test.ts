@@ -188,6 +188,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
     await page.getByText("Calculation matches the current saved scope.").waitFor();
     assert.equal(calculations, 1);
+    assert.equal(await page.getByRole("button", { name: "Recalculate range", exact: true }).isDisabled(), true);
     assert.ok(state.checklist.pricing);
     await open("price");
     await page.waitForFunction(() => (document.querySelector("#guided-service-amount") as HTMLInputElement)?.value === "1000.00");
@@ -242,6 +243,34 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
        assert.equal(state.details.originAccess, saved);
        assert.ok(await page.getByRole("checkbox", { name: label, exact: true }).isChecked());
      }
+    // The server's reused original range is the single primary range. No
+    // request, metric or staff calculation evidence is manufactured by opening it.
+    state.calculated = true; state.calculationState = "fresh"; state.checklist.pricing = true;
+    state.estimateApplicability = { state: "original_reused", range: { low: 800, high: 1400, currency: "MXN" },
+      changes: [], evidenceId: "intake:synthetic" };
+    state.estimateHistory.current = { low: "800", high: "1400", currency: "MXN" };
+    for (const lang of ["es", "en"]) {
+      await page.goto(`http://127.0.0.1:${address.port}/?guidedStep=estimate&lang=${lang}`);
+      await page.getByText(lang === "es" ? "Sin cambios; se conserva el rango original" : "No changes; original range retained", { exact: true }).waitFor();
+      assert.match(await page.getByTestId("applicable-estimate-range").innerText(), /800\.00 MXN.*1,400\.00 MXN/);
+      assert.ok(await page.getByRole("button", { name: lang === "es" ? "Recalcular rango" : "Recalculate range", exact: true }).isDisabled());
+      assert.equal(calculations, 1);
+      const disclosure = page.getByText(lang === "es" ? "Historial y detalles" : "History and details", { exact: true });
+      await disclosure.focus(); await page.keyboard.press("Enter");
+      assert.equal(await disclosure.evaluate(node => node.parentElement?.hasAttribute("open")), true);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    }
+    state.calculated = false; state.calculationState = "stale";
+    state.estimateApplicability = { state: "changed", range: null, changes: ["origin"], evidenceId: null };
+    await open("estimate");
+    await page.getByText("Changed: origin. Recalculate the range using saved inputs.", { exact: true }).waitFor();
+    assert.ok(await page.getByRole("button", { name: "Recalculate range", exact: true }).isEnabled());
+    assert.equal(await page.getByTestId("applicable-estimate-range").innerText(), "No current range");
+    state.estimateApplicability = { state: "unverifiable", range: null, changes: [], evidenceId: null,
+      reason: "original_inputs_unavailable" };
+    await open("estimate");
+    await page.getByText("Original address and inventory inputs are unavailable; the historical range cannot be verified.", { exact: true }).waitFor();
+    assert.ok(await page.getByRole("button", { name: "Recalculate range", exact: true }).isDisabled());
     assert.deepEqual(errors, []);
   } finally {
     await context.close(); await browser.close(); await vite.close(); server.closeAllConnections();

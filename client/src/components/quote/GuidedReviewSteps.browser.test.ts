@@ -43,6 +43,9 @@ test("guided review shell preserves step order, default expansion, evidence stat
     await page.getByRole("button", { name: "Toggle contact evidence" }).click();
     await page.getByText("Done · review-admin", { exact: false }).waitFor();
     assert.match(await page.getByTestId("guided-review-progress").innerText(), /^1 of 7$/);
+    await page.getByRole("button", { name: "Load reused estimate" }).click();
+    assert.match(await page.getByTestId("guided-review-progress").innerText(), /^2 of 7$/);
+    assert.match(await page.getByTestId("guided-step-estimate").innerText(), /Done.*No changes; original range retained/s);
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "step shell fits a phone viewport");
     assert.deepEqual(errors, []);

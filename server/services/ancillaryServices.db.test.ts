@@ -11,6 +11,7 @@ import { ancillaryCatalog, ancillaryReviewCatalog, resolveAncillarySelection, sa
 import { fallbackAncillaryServices } from "@shared/ancillaryServices";
 import { prepareFinalOffer, saveFinalReview, finalReviewContext, assertFinalOfferCurrent, sendFinalOffer } from "./finalOffers";
 import { recalculateReviewedQuoteEstimate } from "./serviceOperations";
+import { seedChangedEstimateEvidence } from "../testSupport/estimateEvidenceFixture";
 import { storage } from "../storage";
 import { ancillaryReadiness } from "./ancillaryReadiness";
 
@@ -266,6 +267,7 @@ test("additive rollout, atomic capture, permissions boundary, money and frozen h
       moveDate: new Date(Date.now() + 10 * 86400000), contactName: "Synthetic customer", contactEmail: "synthetic@example.test", contactPhone: "5550000000" })
       .where(eq(quotes.id, q.id)).returning();
     await db.insert(inventoryItems).values({ quoteId: q.id, itemName: "Chair", quantity: 1 });
+    await seedChangedEstimateEvidence(db, q);
     const details = { originAccess: "Floor 1, elevator yes, parking reserved, entry unrestricted",
       destinationAccess: "Floor 0, elevator none, parking loading zone, entry unrestricted", agreedHours: "09:00-13:00",
       specialRequirements: "Reviewed insurance and boxes" };

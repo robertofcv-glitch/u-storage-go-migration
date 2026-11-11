@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import test, { before, after } from "node:test";
+import test, { before, after, mock } from "node:test";
 import { readFile } from "node:fs/promises";
 import { eq, and, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { users, userRoles, quotes, adminPermissions, inventoryItems, quoteFinalOfferStates,
   quoteOfferRevisions, quoteCustomerDecisions, operationalServices, serviceCollections, tokuLinks, tokuOperations,
-  platformRoles, platformRoleModules, quoteActivityLog, quoteFollowupAttempts } from "@shared/schema";
+  platformRoles, platformRoleModules, quoteActivityLog, quoteFollowupAttempts, activityLogs } from "@shared/schema";
+import { estimateInputs } from "@shared/estimateEvidence";
+import { storage } from "../storage";
 import { sharedMailboxKey } from "./supportInboxStore";
 import { inboxEnvironment } from "./supportInboxRepository";
 import { registerTokuRouter } from "../tokuRouter";
@@ -31,6 +33,7 @@ import { cityAppointmentFixture, seedCityTimeFixture } from "../testSupport/city
 import { seedReviewPricingFixture } from "../testSupport/reviewPricingFixture";
 import { formatAppointment, localInput, resolveLocalTime } from "@shared/cityTime";
 import { routeCityReview } from "./routeCityReview";
+import { seedChangedEstimateEvidence } from "../testSupport/estimateEvidenceFixture";
 
 before(async () => {
   await seedCityTimeFixture(pool);
@@ -61,6 +64,8 @@ async function fixture() {
     contactPhone: "5550000000", followUpOwnerId: actor.id }).returning();
   const [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review" }).where(eq(quotes.id, inserted.id)).returning();
   await db.insert(inventoryItems).values({ quoteId: q.id, itemName: "Sofa <special>", quantity: 2, room: "Living room", notes: "Wrap carefully" });
+  await seedChangedEstimateEvidence(db, q);
+  q.finalReview = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.finalReview;
   return { actor: actor.id, customer: customer.id, q };
 }
 async function ready(f: Awaited<ReturnType<typeof fixture>>) {
@@ -84,6 +89,104 @@ function input(q: any, extra: any = {}) {
 }
 const acceptedTransport = async () => ({ id: "synthetic-provider-accepted-message", state: "accepted" }) as any;
 const rejectDb = (pattern: RegExp) => (e: any) => pattern.test(`${e.message} ${e.cause?.message}`);
+
+test("linked unchanged intake range is reused through price/date, preview and send without pricing reads or calculation history", async () => {
+  const f = await fixture();
+  const items = await db.select().from(inventoryItems).where(eq(inventoryItems.quoteId, f.q.id));
+  await db.update(quotes).set({ finalReview: null, estimatedCost: "99999", estimatedCostHigh: "199999" }).where(eq(quotes.id, f.q.id));
+  const [log] = await db.insert(activityLogs).values({ action: "estimate.calculated", details: {
+    linkedQuoteId: f.q.id, estimateInputs: estimateInputs(f.q, items),
+    result: { estimatedCost: { low: 1000, high: 2000, currency: "MXN" } },
+  } }).returning();
+  const pricing = mock.method(storage, "getResolvedPricing", async () => { throw new Error("No pricing read permitted for unchanged inputs"); });
+  try {
+    let q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+    const initial = await finalReviewContext(db, q);
+    assert.equal(initial.calculated, true);
+    assert.equal(initial.estimateEvidence?.applicability.state, "original_reused");
+    assert.equal(initial.estimateEvidence?.applicability.evidenceId, `intake:${log.id}`);
+    assert.equal(initial.quote.estimatedCost, "1000.00", "mutable amounts are not relabeled original");
+    await Promise.all([1, 2].map(() => recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: 0, actorId: f.actor })));
+    q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+    assert.equal(q.quoteReviewVersion, 0);
+    assert.equal(q.finalReview, null);
+    await assert.rejects(prepareFinalOffer(q.id, input(q), f.actor), /GENERAL_CALL_REQUIRED/);
+    const approved = input(initial.quote);
+    const amount = "1500.00";
+    const draft = { ...cityAppointmentFixture, amount, subtotal: amount, baseSubtotal: amount, baseAmount: amount,
+      currency: "MXN", taxes: "0", fees: "0", maneuverAdjustment: "0", pricingReason: "",
+      terms: approved.terms, exclusions: approved.exclusions, paymentInstructions: approved.paymentInstructions,
+      paymentAuthorization: approved.paymentAuthorization, paymentProvider: "existing",
+      policyVersion: "approved-commercial-v1", termsConfirmed: true,
+      agreedServiceStart: localInput(q.moveDate!, "America/Mexico_City"), serviceTimezone: "America/Mexico_City" };
+    for (const guidedStep of ["contact", "route", "inventory", "price"] as const) {
+      await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+        contactOutcome: "Customer confirmed original request by telephone", validate: [], guidedStep,
+        preparationDraft: draft }, f.actor);
+      q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+      assert.equal((await finalReviewContext(db, q)).calculated, true);
+    }
+    let c = await finalReviewContext(db, q);
+    assert.ok(currentGuidedPriceEvidence(q, c));
+    await db.update(quotes).set({ sourcingRequired: true }).where(eq(quotes.id, q.id));
+    await assert.rejects(prepareFinalOffer(q.id, input(c.quote, { guided: true }), f.actor), /Resolve partner sourcing/);
+    await db.update(quotes).set({ sourcingRequired: false }).where(eq(quotes.id, q.id));
+    const offer = await prepareFinalOffer(q.id, input(c.quote, { guided: true, amount, subtotal: amount,
+      taxes: "0", fees: "0", pricingAgreement: { baseAmount: amount, maneuverAdjustment: "0", reason: "" },
+      agreedServiceStart: resolveLocalTime(draft.agreedServiceStart, draft.serviceTimezone).toISOString(),
+      agreedServiceLocal: draft.agreedServiceStart, deadline: undefined }), f.actor);
+    q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+    await assertFinalOfferCurrent(db, q, offer.id);
+    assert.equal(offer.snapshot!.estimateEvidence.applicability.state, "original_reused");
+    await sendFinalOffer(q.id, offer.id, f.actor, "es", acceptedTransport);
+    assert.equal(pricing.mock.callCount(), 0);
+    const logs = await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id));
+    assert.equal(logs.filter(row => row.actionType.startsWith("quote.estimate_")).length, 0);
+    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.finalReview!.calculation, undefined);
+    await db.delete(activityLogs).where(eq(activityLogs.id, log.id));
+    q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+    await assertFinalOfferCurrent(db, q, offer.id);
+  } finally { pricing.mock.restore(); }
+});
+
+test("recalculated input evidence survives unrelated edits and retries, then exact revert reuses original", async () => {
+  const f = await fixture();
+  let q = await ready(f);
+  const initial = q.finalReview!.calculation;
+  const count = async () => (await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id)))
+    .filter(row => row.actionType === "quote.estimate_recalculated").length;
+  const before = await count();
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion,
+    details: { ...details, agreedHours: "New commercial hours", specialRequirements: "New scope confirmation" }, validate: [],
+    preparationDraft: { ...cityAppointmentFixture, agreedServiceStart: "2031-01-01T09:00" } }, f.actor);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.equal((await finalReviewContext(db, q)).calculated, true);
+  assert.equal((await finalReviewContext(db, q)).checklist.scope, false);
+  await assert.rejects(prepareFinalOffer(q.id, input(q), f.actor), /validation/);
+  await Promise.all([1, 2].map(() => recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor })));
+  assert.equal(await count(), before);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.finalReview!.calculation.id, initial.id);
+  await db.update(quotes).set({ fromAddress: "Synthetic original pickup before edit", estimatedCost: null, estimatedCostHigh: null })
+    .where(eq(quotes.id, q.id));
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const reverted = await finalReviewContext(db, q);
+  assert.equal(reverted.estimateEvidence?.applicability.state, "original_reused");
+  assert.equal(reverted.quote.estimatedCost, "1000.00");
+  assert.equal(reverted.checklist.route, false, "reused preliminary evidence does not approve a changed route");
+});
+
+test("missing historical input evidence blocks new calculations and preparations without duplicate failure history", async () => {
+  const f = await fixture();
+  await db.update(quotes).set({ finalReview: null, estimatedCost: "1000", estimatedCostHigh: "2000" }).where(eq(quotes.id, f.q.id));
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const c = await finalReviewContext(db, q);
+  assert.equal(c.calculated, false);
+  assert.equal(c.estimateEvidence?.applicability.state, "unverifiable");
+  for (let i = 0; i < 2; i++) await assert.rejects(recalculateReviewedQuoteEstimate({
+    quoteId: q.id, expectedReviewVersion: 0, actorId: f.actor }), /evidence is unavailable/);
+  assert.equal((await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id))).length, 0);
+  await assert.rejects(prepareFinalOffer(q.id, input(q), f.actor), /GENERAL_CALL_REQUIRED/);
+});
 
 test("saved addresses confirm without access prose, while city and operational authority stay separate", async () => {
   const f = await fixture();
@@ -491,7 +594,7 @@ test("new offers enforce configured city ownership and freeze it without rewriti
     await assert.rejects(prepareFinalOffer(q.id, input(q, { terms: "A newly changed revision with stale origin zone" }), f.actor), /configured origin city/);
   } finally { await pool.query("UPDATE cities SET timezone='America/Mexico_City' WHERE id='city-time-origin'"); }
 });
-test("reviewed city changes invalidate route/timing and pricing without rewriting the prior snapshot", async () => {
+test("reviewed city changes invalidate route/timing but retain the preliminary range and prior snapshot", async () => {
   const f = await fixture(); const q = await ready(f);
   const prepared = await prepareFinalOffer(q.id, input(q), f.actor);
   await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
@@ -501,7 +604,8 @@ test("reviewed city changes invalidate route/timing and pricing without rewritin
   const review = await finalReviewContext(db, current);
   assert.equal(review.checklist.route, false);
   assert.equal(review.checklist.timing, false);
-  assert.equal(review.calculated, false);
+  assert.equal(review.calculated, true);
+  await assert.rejects(assertFinalOfferCurrent(db, current, prepared.id), /details changed/);
   const retained = (await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, prepared.id) }))!;
   assert.equal(retained.snapshot!.serviceTimezone, "America/Mexico_City");
   assert.equal(retained.snapshot!.appointmentContext.pickup.cityId, cityAppointmentFixture.originCityId);
