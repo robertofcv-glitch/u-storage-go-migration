@@ -19,6 +19,7 @@ import type { GuidedStepId } from "./GuidedReviewSteps";
 import { inferOriginCity } from "@shared/inferOriginCity";
 import { getStorageMoveContext } from "@shared/storageMoveContext";
 import { ReviewCallSummary } from "./ReviewCallSummary";
+import { CommercialActionGuidance, CommercialFieldError, type CommercialBlocker } from "./CommercialActionGuidance";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
@@ -115,13 +116,15 @@ async function request<T>(url: string, method = "GET", body?: unknown): Promise<
   });
   if (!response.ok) {
     const problem = await response.json().catch(() => null);
-    throw new Error(problem?.message || problem?.error || `Request failed (${response.status})`);
+    throw Object.assign(new Error(problem?.message || problem?.error || `Request failed (${response.status})`),
+      { status: response.status, fields: problem?.fields });
   }
   return response.json();
 }
 
-export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = false, guidedStep, onOpenFinance, routeContext }: {
+type FinalQuoteReviewProps = {
   quoteId: string; lang: Lang; canPrepare: boolean; linkedService?: boolean; guidedStep?: GuidedStepId;
+  blocker?: CommercialBlocker;
   onOpenFinance?: () => void;
   routeContext?: {
     fromAddress?: string | null; toAddress?: string | null;
@@ -129,7 +132,11 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
     storageBranchBrand?: string | null; storageBranchName?: string | null; storageBranchAddress?: string | null;
     storageBranchGooglePlaceId?: string | null; storageBranchSnapshot?: unknown;
   };
-}) {
+};
+export function FinalQuoteReview(props: FinalQuoteReviewProps) {
+  return <QuoteReview key={props.quoteId} {...props} />;
+}
+function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false, guidedStep, onOpenFinance, routeContext }: FinalQuoteReviewProps) {
   const queryClient = useQueryClient();
   const reviewKey = [`/api/admin/quotes/${quoteId}/final-review`];
   const offersKey = [`/api/admin/quotes/${quoteId}/final-offers`];
@@ -227,6 +234,33 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
   const [maneuverEvidence, setManeuverEvidence] = useState("");
   const [deactivateEvidence, setDeactivateEvidence] = useState("");
   const [actionError, setActionError] = useState("");
+  const [serverFields, setServerFields] = useState<string[]>([]);
+  const fieldTargets: Record<string, { id: string; label: string; step?: GuidedStepId }> = {
+    amount: { id: guidedStep ? "guided-service-amount" : "final-offer-total", label: tx(lang, "Precio del servicio", "Service amount"), step: "price" },
+    agreedServiceStart: { id: "guided-service-start", label: tx(lang, "Fecha y hora acordadas", "Agreed date and time"), step: "price" },
+    "details.originAccess": { id: `origin-access-${quoteId}`, label: tx(lang, "Acceso en origen", "Origin access"), step: "route" },
+    "details.destinationAccess": { id: `destination-access-${quoteId}`, label: tx(lang, "Acceso en destino", "Destination access"), step: "route" },
+    "pricingAgreement.reason": { id: "guided-price-reason", label: tx(lang, "Justificación del precio", "Pricing explanation"), step: "price" },
+  };
+  function handleActionError(cause: unknown) {
+    const error = cause as Error & { status?: number; fields?: string[] };
+    const known = error.status === 400 ? (error.fields || []).filter(field => !!fieldTargets[field]) : [];
+    setServerFields(known);
+    setActionError(error.status && error.status >= 500
+      ? tx(lang, "El servicio no está disponible. Tus cambios se conservan. Verifica el estado antes de reintentar.", "The service is unavailable. Your edits are preserved. Verify the state before retrying.")
+      : error.status === 403 || error.status === 401
+      ? tx(lang, "La acción no está autorizada. Verifica tu acceso; tus cambios se conservan.", "The action is not authorized. Check your access; your edits are preserved.")
+      : error.status === 409
+      ? tx(lang, "La evidencia o la versión ya no permite esta acción. Revisa los requisitos actuales; tus cambios se conservan.", "Current evidence or version no longer permits this action. Review the current requirements; your edits are preserved.")
+      : known.length
+      ? tx(lang, "Corrige los datos indicados y vuelve a intentarlo.", "Correct the indicated details and try again.")
+      : lang === "es" ? "No se pudo completar esta acción. Revisa los requisitos indicados y vuelve a verificar el estado; tus cambios se conservan." : error.message);
+    if (known.length) {
+      const target = fieldTargets[known[0]];
+      document.dispatchEvent(new CustomEvent("commercial-reveal-step", { detail: { step: target.step, fieldId: target.id } }));
+      requestAnimationFrame(() => document.getElementById(target.id)?.focus());
+    }
+  }
   const [, setVersionEpoch] = useState(0);
   const initializedVersion = useRef<number | null>(null);
   const savedVersion = useRef<number | null>(null);
@@ -359,7 +393,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
       setVersionEpoch(epoch => epoch + 1);
     },
-    onError: error => { setActionError((error as Error).message); void review.refetch(); },
+    onError: error => { handleActionError(error); void review.refetch(); },
   });
   const recalculate = useMutation({
     mutationFn: () => request(`/api/admin/quotes/${quoteId}/review-workspace/recalculate`, "POST", {
@@ -370,7 +404,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
       setVersionEpoch(epoch => epoch + 1);
     },
-    onError: error => setActionError((error as Error).message),
+    onError: handleActionError,
   });
   const createOffer = useMutation({
     mutationFn: () => request(`/api/admin/quotes/${quoteId}/final-offers`, "POST", {
@@ -405,17 +439,17 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       setDeadlineOverrideEvidence("");
       return refresh();
     },
-    onError: error => setActionError((error as Error).message),
+    onError: handleActionError,
   });
   const deactivate = useMutation({
     mutationFn: (id: string) => request(`/api/admin/quotes/${quoteId}/final-offers/${id}/deactivate`, "POST", { evidence: deactivateEvidence.trim() }),
     onSuccess: () => { setDeactivateEvidence(""); return refresh(); },
-    onError: error => setActionError((error as Error).message),
+    onError: handleActionError,
   });
   const reconcile = useMutation({
     mutationFn: (id: string) => request(`/api/admin/quotes/${quoteId}/final-offers/${id}/reconcile`, "POST", {}),
     onSuccess: refresh,
-    onError: error => { setActionError((error as Error).message); void refresh(); },
+    onError: error => { handleActionError(error); void refresh(); },
   });
   const reopen = useMutation({
     mutationFn: () => request(`/api/admin/quotes/${quoteId}/reopen-inventory-revision`, "POST", {
@@ -423,7 +457,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
       reason: tx(lang, "Reapertura controlada para preparar una nueva cotización final.", "Controlled reopen to prepare a new final quote."),
     }),
     onSuccess: refresh,
-    onError: error => setActionError((error as Error).message),
+    onError: handleActionError,
   });
 
   const data = review.data;
@@ -500,6 +534,35 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
      (guidedPreparationMode ? guidedTotalValid : hasAncillaryItems
        ? (validDecimal(exactBaseSubtotal) && !!pricingBreakdown && ancillarySubtotalCurrent)
        : (Math.abs((Number(subtotal) || 0) - Number(exactBaseSubtotal)) < 0.005));
+  const commonBlockers: Array<CommercialBlocker | false> = [
+    !canPrepare && (blocker || { message: tx(lang, "No tienes autorización vigente para esta acción. Verifica el acceso y el estado de la cotización.", "You do not have current authorization for this action. Check access and quote state.") }),
+    versionConflict && { message: tx(lang, "La revisión cambió. Conserva tus cambios y verifica la versión actual antes de guardar.", "The review changed. Keep your edits and verify the current version before saving.") },
+    linkedService && { message: tx(lang, "Existe un servicio vinculado. Resuelve los cambios con Operaciones.", "A linked service exists. Resolve changes with Operations.") },
+    (reviewChangesDirty || preparationDirty) && { message: tx(lang, "Guarda los cambios antes de continuar.", "Save changes before continuing.") },
+  ];
+  const preparationBlockers: Array<CommercialBlocker | false> = [
+    ...commonBlockers,
+    ...groups.filter(group => !data?.checklist?.[group.key]).map(group => ({
+      message: tx(lang, `Falta confirmar: ${group.es}.`, `Confirmation required: ${group.en}.`),
+      step: ({ contact: "contact", route: "route", inventory: "inventory", scope: "inventory", pricing: "estimate", timing: "price" } as const)[group.key],
+    })),
+    !data?.calculated && { message: tx(lang, "Calcula la estimación vigente.", "Calculate the current estimate."), step: "estimate" },
+    data?.missing?.includes("general_call_summary") === true && { message: tx(lang, "Guarda el comentario general de llamada.", "Save the general call comment."), fieldId: `call-summary-${quoteId}` },
+    sourcingBlocksOffer && { message: tx(lang, "Revisa la asignación vigente y la aceptación del Mover.", "Review the current allocation and Mover acceptance."), step: "allocation" },
+    !accessValid && { message: accessTermsHint, step: "route", fieldId: `origin-access-${quoteId}` },
+    (!originCityId || !destinationCityId || !isValidTimezone(destinationZone)) && { message: tx(lang, "Guarda las ciudades y sus zonas horarias.", "Save the cities and their timezones."), step: "route" },
+    (!agreedServiceStart || !serviceTimezoneValid || !guidedScheduleValid) && { message: tx(lang, "Completa una fecha y hora válidas del servicio.", "Complete a valid service date and time."), step: "price", fieldId: "guided-service-start" },
+    (guidedPreparationMode ? !guidedTotalValid : !totalMatches) && { message: tx(lang, "Revisa el importe, desglose y moneda.", "Review the amount, breakdown and currency."), step: "price", fieldId: "guided-service-amount" },
+    (!adjustmentValid || !agreementEvidenceValid || !agreementBaseValid) && { message: tx(lang, "Completa la justificación del precio y su evidencia.", "Complete the pricing explanation and evidence."), step: "price", fieldId: "guided-price-reason" },
+    (!terms.trim() || !termsConfirmed || !policyVersion.trim() || !paymentInstructions.trim()) && { message: tx(lang, "Confirma los términos, política e instrucciones aprobados en Finanzas.", "Confirm approved terms, policy and instructions in Finance.") },
+    (paymentProvider === "toku" ? currency !== "MXN" : hostedUrl.trim() ? !linkVerification.trim() : paymentAuthorization.trim().length < 10) && { message: tx(lang, "Completa la autorización o verificación del método de pago en Finanzas.", "Complete payment-method authorization or verification in Finance.") },
+    (!guidedPreparationMode && (!deadline || !deadlineOverrideComplete)) && { message: tx(lang, "Completa la vigencia y la evidencia de excepción si corresponde.", "Complete the deadline and exception evidence when applicable.") },
+    (!ancillaryCurrenciesMatch || ancillaryUnavailableNeedsReconfirmation || (!guidedPreparationMode && hasAncillaryItems && !ancillarySubtotalCurrent)) && { message: tx(lang, "Revisa y guarda adicionales, cantidades y moneda.", "Review and save add-ons, quantities and currency."), step: "inventory" },
+    unresolved && { message: tx(lang, "El envío está pendiente o sin resolver. Concílialo; no vuelvas a enviar.", "Delivery is pending or unresolved. Reconcile it; do not resend.") },
+    offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) && { message: tx(lang, "Ya existe una oferta enviada vigente. Usa la revisión controlada.", "A current sent offer already exists. Use controlled revision.") },
+    guidedPreparationMode && !data?.guidedPriceEvidence && { message: tx(lang, "Guarda Precio y fecha para renovar su evidencia.", "Save Price & date to renew its evidence."), step: "price" },
+  ];
+  useEffect(() => { setActionError(""); setServerFields([]); }, [quoteId, guidedStep, details, amount, guidedPriceReason, agreedServiceStart, originCityId, destinationCityId]);
   const updateDetails = (key: keyof ReviewDetails, value: string) => setDetails(current => ({ ...current, [key]: value }));
   const previewPdf = (offer: FinalOffer, client = false) => {
     const url = client
@@ -540,6 +603,12 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         {dirty && <Button size="sm" variant="outline" disabled={!canPrepare || versionConflict || saveReview.isPending}
           onClick={() => { setActionError(""); saveReview.mutate("save"); }}>{tx(lang, "Guardar cambios", "Save changes")}</Button>}
         <p className="text-xs text-[#6d6075]">{tx(lang, "Edita y guarda primero; después confirma los datos guardados.", "Edit and save first; then confirm the saved details.")}</p>
+        {!checked && <CommercialActionGuidance lang={lang} blockers={[
+          !canPrepare && commonBlockers[0], versionConflict && commonBlockers[1],
+          dirty && { message: tx(lang, "Guarda los cambios antes de confirmar.", "Save changes before confirming.") },
+          saveReview.isPending && { message: tx(lang, "Guardado pendiente. Espera el resultado.", "Save pending. Wait for the result.") },
+          step === "route" && !routeCitiesReady && { message: tx(lang, "Selecciona y guarda las dos ciudades.", "Select and save both cities.") },
+        ]} />}
         <label data-testid={`guided-confirmation-${step}`} className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ${checked ? "border-[#b6cbbd] bg-[#edf7f1] text-[#28513b]" : "border-[#d9d0df] bg-white text-[#4e2069]"}`}>
         <input type="checkbox" aria-label={label} checked={checked}
           disabled={!canPrepare || versionConflict || dirty || saveReview.isPending || (step === "route" && !routeCitiesReady) || checked}
@@ -551,7 +620,11 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         {saveReview.isPending ? tx(lang, "Guardando confirmación…", "Saving confirmation…") : label}
       </label></div>;
     };
-    const guidanceError = actionError && <p role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{actionError}</p>;
+    const guidanceError = actionError && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{actionError}
+      <CommercialActionGuidance lang={lang} blockers={serverFields.map(field => ({
+        message: tx(lang, `Revisa ${fieldTargets[field].label}.`, `Check ${fieldTargets[field].label}.`),
+        fieldId: fieldTargets[field].id, step: fieldTargets[field].step,
+      }))} /></div>;
     return <div data-testid={`guided-review-content-${guidedStep}`} className="min-w-0 w-full space-y-4">
       {versionConflict && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
         <span>{tx(lang, "La revisión cambió en el servidor. Tus cambios locales se conservaron; recarga explícitamente para descartarlos y continuar con la versión vigente.", "The server review changed. Local edits are preserved; explicitly reload to discard them and continue with the current version.")}</span>
@@ -579,8 +652,8 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
           {cityQuery.isError && <p role="alert" className="text-xs text-[#8e352c] sm:col-span-2">{tx(lang, "No se pudo cargar el catálogo de ciudades.", "City settings could not be loaded.")} <Button variant="link" onClick={() => cityQuery.refetch()}>{tx(lang, "Reintentar", "Retry")}</Button></p>}
         </section>}
         <div className="grid gap-3 sm:grid-cols-2">
-          <div><Label>{tx(lang, "Acceso en origen", "Origin access")}</Label><Textarea disabled={!canPrepare || versionConflict} value={details.originAccess} onChange={event => updateDetails("originAccess", event.target.value)} rows={3} /></div>
-          <div><Label>{tx(lang, "Acceso en destino", "Destination access")}</Label><Textarea disabled={!canPrepare || versionConflict} value={details.destinationAccess} onChange={event => updateDetails("destinationAccess", event.target.value)} rows={3} /></div>
+          <div><Label htmlFor={`origin-access-${quoteId}`}>{tx(lang, "Acceso en origen", "Origin access")}</Label><Textarea id={`origin-access-${quoteId}`} aria-invalid={!accessIsDocumented(details.originAccess)} aria-describedby={`origin-access-error-${quoteId}`} disabled={!canPrepare || versionConflict} value={details.originAccess} onChange={event => updateDetails("originAccess", event.target.value)} rows={3} /><CommercialFieldError id={`origin-access-error-${quoteId}`} message={!accessIsDocumented(details.originAccess) ? accessTermsHint : undefined} /></div>
+          <div><Label htmlFor={`destination-access-${quoteId}`}>{tx(lang, "Acceso en destino", "Destination access")}</Label><Textarea id={`destination-access-${quoteId}`} aria-invalid={!accessIsDocumented(details.destinationAccess)} aria-describedby={`destination-access-error-${quoteId}`} disabled={!canPrepare || versionConflict} value={details.destinationAccess} onChange={event => updateDetails("destinationAccess", event.target.value)} rows={3} /><CommercialFieldError id={`destination-access-error-${quoteId}`} message={!accessIsDocumented(details.destinationAccess) ? accessTermsHint : undefined} /></div>
         </div>
         {!accessValid && <p role="status" className="text-xs text-amber-900">{accessTermsHint}</p>}
         {checkButton("route", tx(lang, "Ruta confirmada", "Route confirmed"), !!data.checklist?.route)}
@@ -611,7 +684,11 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
               : tx(lang, "Sin cálculo vigente", "No current calculation")}</p></div>
           <p className="text-xs text-[#6d6075] sm:col-span-2">{tx(lang, "No reserva recursos ni cambia una oferta ya enviada.", "This does not reserve resources or change an offer already sent.")} {data.lastCalculation?.result && ` · ${tx(lang, "Camiones", "Trucks")}: ${calculationMetric("truckCount", "trucks", "vehicleCount")} · ${tx(lang, "Cargadores", "Loaders")}: ${calculationMetric("loaderCount", "loaders", "crewCount", "includedMovers")} · ${tx(lang, "Horas", "Hours")}: ${calculationMetric("estimatedHours", "hours", "totalHours")}`}</p>
         </div>
-        {recalculate.error && <p role="alert" className="text-sm text-[#8e352c]">{(recalculate.error as Error).message}</p>}
+        {!!recalculate.error && actionError && <p role="alert" className="text-sm text-[#8e352c]">{actionError}</p>}
+        <CommercialActionGuidance lang={lang} blockers={[...commonBlockers,
+          !guidedEstimateReady && { message: tx(lang, "Confirma Cliente, Ruta e Inventario y guarda la ciudad de origen antes de calcular.", "Confirm Customer, Route and Inventory and save the origin city before calculating."), step: !data.checklist.contact ? "contact" : !data.checklist.route || !guidedOriginSaved ? "route" : "inventory" },
+          recalculate.isPending && { message: tx(lang, "Cálculo pendiente. Espera el resultado.", "Calculation pending. Wait for the result.") },
+        ]} />
         <Button disabled={!canPrepare || linkedService || versionConflict || reviewChangesDirty || preparationDirty || recalculate.isPending || !guidedEstimateReady}
           onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular rango", "Recalculate range")}</Button>
         {!guidedEstimateReady && <p role="status" className="text-xs text-amber-900">{!guidedOriginSaved
@@ -627,7 +704,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
           {onOpenFinance && <Button className="mt-3" variant="outline" size="sm" onClick={onOpenFinance}>{tx(lang, "Configurar en Finanzas", "Configure in Finance")}</Button>}
         </div>}
         <div className="grid gap-3 sm:grid-cols-2">
-          <div><Label htmlFor="guided-service-amount">{tx(lang, "Precio del servicio", "Service amount")}</Label><Input id="guided-service-amount" inputMode="decimal" value={amount} disabled={!canPrepare || versionConflict} onChange={event => setAmount(event.target.value)} /></div>
+          <div><Label htmlFor="guided-service-amount">{tx(lang, "Precio del servicio", "Service amount")}</Label><Input id="guided-service-amount" aria-invalid={!validDecimal(amount)} aria-describedby="guided-service-amount-error" inputMode="decimal" value={amount} disabled={!canPrepare || versionConflict} onChange={event => setAmount(event.target.value)} /><CommercialFieldError id="guided-service-amount-error" message={!validDecimal(amount) ? tx(lang, "Escribe un importe válido con hasta dos decimales.", "Enter a valid amount with up to two decimals.") : undefined} /></div>
           <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3"><p className="text-xs text-[#6d6075]">{tx(lang, "Adicionales del catálogo", "Catalog add-ons")}</p>
             <p className="mt-1 font-semibold">{money(String(guidedAddOnTotal), currency)}</p></div>
         </div>
@@ -638,13 +715,14 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         </div>
         {guidedOutsideRange && <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
           <Label htmlFor="guided-price-reason">{tx(lang, "Explica el precio fuera del rango vigente", "Explain the price outside the current range")}</Label>
-          <Textarea id="guided-price-reason" value={guidedPriceReason} disabled={!canPrepare || versionConflict} onChange={event => setGuidedPriceReason(event.target.value)} rows={2} />
+          <Textarea id="guided-price-reason" aria-invalid={guidedPriceReason.trim().length < 10} aria-describedby="guided-price-reason-error" value={guidedPriceReason} disabled={!canPrepare || versionConflict} onChange={event => setGuidedPriceReason(event.target.value)} rows={2} />
+          <CommercialFieldError id="guided-price-reason-error" message={guidedPriceReason.trim().length < 10 ? tx(lang, "Explica el precio con al menos 10 caracteres.", "Explain the price in at least 10 characters.") : undefined} />
           <p className="text-xs text-amber-900">{tx(lang, `Rango de servicio: ${money(String(estimateLow), currency)}–${money(String(estimateHigh), currency)}.`, `Service range: ${money(String(estimateLow), currency)}–${money(String(estimateHigh), currency)}.`)}</p>
         </div>}
         {!routeCitiesReady ? <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{tx(lang, "Vuelve a Ruta y bodega para resolver y guardar las ciudades antes de acordar fecha y hora.", "Return to Route & storage to resolve and save the cities before agreeing a date and time.")}</p> : <p className="text-xs text-[#6d6075]">
           {originCity?.name || review.data.appointmentSetup?.pickup?.city} · {serviceTimezone} {destinationZone !== serviceTimezone ? `→ ${destinationCity?.name || review.data.appointmentSetup?.destination?.city} · ${destinationZone}` : ""}</p>}
         <div><Label htmlFor="guided-service-start">{tx(lang, "Fecha y hora acordadas · hora local del origen", "Agreed date and time · origin local time")}</Label>
-          <Input id="guided-service-start" type="datetime-local" value={agreedServiceStart} disabled={!canPrepare || versionConflict} onChange={event => { setAgreedServiceStart(event.target.value); setServiceDisambiguation(""); }} /></div>
+          <Input id="guided-service-start" aria-invalid={!agreedServiceStart || serviceTimezoneValid && !guidedScheduleValid} aria-describedby="guided-service-start-error" type="datetime-local" value={agreedServiceStart} disabled={!canPrepare || versionConflict} onChange={event => { setAgreedServiceStart(event.target.value); setServiceDisambiguation(""); }} /><CommercialFieldError id="guided-service-start-error" message={!agreedServiceStart ? tx(lang, "Selecciona la fecha y hora acordadas.", "Select the agreed date and time.") : undefined} /></div>
         {serviceCandidates.length > 1 && <label className="block text-sm">{tx(lang, "Esta hora ocurre dos veces; elige una", "This local time occurs twice; choose one")}
           <PlatformSelect className="mt-1 block w-full rounded border p-2" value={serviceDisambiguation} disabled={!canPrepare || versionConflict}
             onChange={event => setServiceDisambiguation(event.target.value)}>
@@ -654,7 +732,14 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
           </PlatformSelect>
         </label>}
         {agreedServiceStart && serviceTimezoneValid && serviceCandidates.length === 0 && <p role="alert" className="text-xs text-amber-900">{tx(lang, "Esta hora local no existe por el cambio horario. Elige otra hora.", "This local time does not exist due to the timezone transition. Choose another time.")}</p>}
-        {saveReview.error && <p role="alert" className="text-sm text-[#8e352c]">{(saveReview.error as Error).message}</p>}
+        {!!saveReview.error && actionError && <p role="alert" className="text-sm text-[#8e352c]">{actionError}</p>}
+        <CommercialActionGuidance lang={lang} blockers={[
+          !canPrepare && commonBlockers[0], versionConflict && commonBlockers[1],
+          !validDecimal(amount) && { message: tx(lang, "Escribe un precio válido con hasta dos decimales.", "Enter a valid price with up to two decimals."), fieldId: "guided-service-amount" },
+          !agreedServiceStart && { message: tx(lang, "Selecciona la fecha y hora acordadas.", "Select the agreed date and time."), fieldId: "guided-service-start" },
+          !defaultsReady && { message: tx(lang, "Completa los términos y el método de pago aprobados en Finanzas.", "Complete approved terms and payment setup in Finance.") },
+          saveReview.isPending && { message: tx(lang, "Guardado pendiente. Espera el resultado.", "Save pending. Wait for the result.") },
+        ]} />
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={!canPrepare || versionConflict || saveReview.isPending || !defaultsReady || !agreedServiceStart || !validDecimal(amount)}
             onClick={() => { setActionError(""); saveReview.mutate(undefined); }}>{saveReview.isPending ? tx(lang, "Guardando…", "Saving…") : tx(lang, "Guardar acuerdo", "Save agreement")}</Button>
@@ -674,7 +759,8 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
           {data.guidedPriceEvidence?.at
             ? <p role="status" className="text-xs text-[#286044]">{tx(lang, "Precio y fecha vigentes", "Current price and date evidence")} · {data.guidedPriceEvidence.actorName || data.guidedPriceEvidence.actorId || tx(lang, "Actor registrado", "Recorded actor")}</p>
             : <p role="alert" className="text-xs text-amber-900">{tx(lang, "Guarda de nuevo Precio y fecha; el servidor no confirma evidencia vigente para la preparación actual.", "Save Price & date again; the server has no current evidence for this preparation.")}</p>}
-          {createOffer.error && <p role="alert" className="text-sm text-[#8e352c]">{(createOffer.error as Error).message}</p>}
+          {!!createOffer.error && actionError && <p role="alert" className="text-sm text-[#8e352c]">{actionError}</p>}
+          {!canCreate && <CommercialActionGuidance lang={lang} blockers={preparationBlockers} />}
           <Button data-testid="guided-prepare-offer" disabled={!canCreate || createOffer.isPending}
             onClick={() => { setActionError(""); createOffer.mutate(); }}>
             {createOffer.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileCheck2 className="mr-2 h-4 w-4" />}
@@ -845,7 +931,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         {!accessValid && <p className="flex items-center gap-2 text-xs text-amber-800"><AlertTriangle className="h-4 w-4" />{accessTermsHint}</p>}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-[#6d6075]">{tx(lang, "Marca solo los grupos revisados; el servidor validará cada grupo solicitado.", "Select only groups you reviewed; the server validates each requested group.")}</p>
-          <Button variant="outline" size="sm" disabled={!canPrepare || versionConflict || saveReview.isPending || (!preparationDirty && !reviewChangesDirty)} onClick={() => saveReview.mutate(undefined)}>{saveReview.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}{tx(lang, preparationDirty || reviewChangesDirty ? "Guardar revisión y preparación" : "Cambios guardados", preparationDirty || reviewChangesDirty ? "Save review and preparation" : "Changes saved")}</Button>
+          <Button variant="outline" size="sm" disabled={!canPrepare || versionConflict || saveReview.isPending || (!preparationDirty && !reviewChangesDirty)} onClick={() => saveReview.mutate(undefined)}>{saveReview.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}{tx(lang, preparationDirty || reviewChangesDirty ? "Guardar revisión" : "Cambios guardados", preparationDirty || reviewChangesDirty ? "Save review" : "Changes saved")}</Button>
         </div>
         <p role="status" className="text-xs text-[#6d6075]">{preparationDirty ? tx(lang, "Hay preparación sin guardar. La oferta no se habilita hasta guardar y confirmar que la revisión siga vigente.", "Preparation has unsaved changes. Offer creation stays locked until saved and the review remains current.") : tx(lang, "Revisión y preparación guardadas en el servidor.", "Review and preparation are saved on the server.")}</p>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -950,6 +1036,7 @@ export function FinalQuoteReview({ quoteId, lang, canPrepare, linkedService = fa
         <label className="flex items-start gap-2 text-sm text-[#514657]"><input className="mt-1" type="checkbox" checked={termsConfirmed} onChange={event => setTermsConfirmed(event.target.checked)} /><span>{tx(lang, "Confirmo que los términos y la versión de política se revisaron expresamente antes de congelar esta oferta.", "I confirm the terms and policy version were explicitly reviewed before freezing this offer.")}</span></label>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className={`text-xs ${totalMatches ? "text-[#28513b]" : "text-amber-900"}`}>{tx(lang, "Subtotal ajustado + impuestos + cargos", "Adjusted subtotal + taxes + fees")}: {money(String(requiredTotal), currency)}{totalMatches ? "" : ` · ${tx(lang, "El total no coincide", "Total does not match")}`}</p>
+          {!canCreate && <CommercialActionGuidance lang={lang} blockers={preparationBlockers} />}
           <Button onClick={() => { setActionError(""); createOffer.mutate(); }} disabled={!canCreate || createOffer.isPending}>
             {createOffer.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileCheck2 className="mr-2 h-4 w-4" />}{tx(lang, "Preparar oferta final", "Prepare final offer")}
           </Button>

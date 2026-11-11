@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { formatAmount } from "@shared/numberPresentation";
+import { CommercialActionGuidance } from "./CommercialActionGuidance";
 
 type Lang = "es" | "en";
 export type SettlementData = {
@@ -105,20 +106,32 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh }: {
       {confirmation.eligible
         ? <p className="text-xs text-[#6d6075]">{tx(lang, "El pago está verificado al 100% y se cumplen las condiciones existentes. La verificación por sí sola no avanza la etapa; esta acción sí. No exige disponibilidad de flota.", "Payment is verified at 100% and the existing conditions hold. Verification alone does not advance the stage; this action does. No fleet availability gate is applied.")}</p>
         : <p className="text-xs text-[#6d6075]">{tx(lang, "Aún no se puede confirmar", "Not yet eligible")}: {confirmation.blocker}</p>}
-      <Label className="text-xs">{tx(lang, "Motivo de la confirmación", "Confirmation reason")}</Label>
-      <Textarea rows={2} value={confirmReason} onChange={e => setConfirmReason(e.target.value)} />
+      <Label htmlFor={`booking-reason-${quoteId}`} className="text-xs">{tx(lang, "Motivo de la confirmación", "Confirmation reason")}</Label>
+      <Textarea id={`booking-reason-${quoteId}`} aria-invalid={!confirmReason.trim()} rows={2} value={confirmReason} onChange={e => { setConfirmReason(e.target.value); setError(""); }} />
+      <CommercialActionGuidance lang={lang} blockers={[
+        !confirmReason.trim() && { message: tx(lang, "Escribe el motivo de la confirmación.", "Enter the confirmation reason."), fieldId: `booking-reason-${quoteId}` },
+        confirm.isPending && { message: tx(lang, "Confirmación pendiente. Espera el resultado.", "Confirmation pending. Wait for the result.") },
+      ]} />
       <Button disabled={!confirmation.eligible || !confirmReason.trim() || confirm.isPending} onClick={() => confirm.mutate()}>
-        <CheckCircle2 className="mr-2 h-4 w-4" />{tx(lang, "Confirmar y pasar a Cerrada – Programada", "Confirm and move to Closed – Scheduled")}</Button>
+        <CheckCircle2 className="mr-2 h-4 w-4" />{tx(lang, "Confirmar reserva", "Confirm booking")}</Button>
+      {confirm.isError && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </div>}
 
     {data.finance.canOperate && <div className="space-y-2 border-t pt-3">
       {!requote ? <Button variant="outline" size="sm" onClick={() => setRequote(true)}><RotateCcw className="mr-2 h-4 w-4" />{tx(lang, "Volver a revisión", "Return to review")}</Button>
         : <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3" data-testid="requote-form">
           <p className="text-xs text-amber-950">{tx(lang, "El cliente pidió cambios. Se conserva la oportunidad y el número; se creará una nueva revisión de la oferta (v+1). La oferta y los enlaces de pago anteriores quedan retirados y nada se envía hasta que revises y envíes la nueva versión.", "The customer asked for changes. The opportunity and quote number are kept; a new offer revision (v+1) is created. The old offer and payment links are retired and nothing is sent until you review and send the new version.")}</p>
-          <Label className="text-xs">{tx(lang, "Explicación del cambio solicitado (obligatoria)", "Explanation of the requested change (required)")}</Label>
-          <Textarea rows={3} value={reason} onChange={e => setReason(e.target.value)} />
+          <Label htmlFor={`requote-reason-${quoteId}`} className="text-xs">{tx(lang, "Explicación del cambio solicitado (obligatoria)", "Explanation of the requested change (required)")}</Label>
+          <Textarea id={`requote-reason-${quoteId}`} aria-invalid={!reason.trim()} rows={3} value={reason} onChange={e => { setReason(e.target.value); setError(""); }} />
+          <CommercialActionGuidance lang={lang} blockers={[
+            !reason.trim() && { message: tx(lang, "Explica el cambio solicitado.", "Explain the requested change."), fieldId: `requote-reason-${quoteId}` },
+            !commercial.data && { message: tx(lang, "No se pudo verificar la versión comercial. Reintenta la verificación.", "The commercial version could not be verified. Retry verification.") },
+            reopen.isPending && { message: tx(lang, "Reapertura pendiente. Espera el resultado.", "Reopening pending. Wait for the result.") },
+          ]} />
+          {commercial.isError && <Button variant="outline" onClick={() => commercial.refetch()}>{tx(lang, "Verificar etapa", "Check stage")}</Button>}
+          {reopen.isError && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <div className="flex gap-2">
-            <Button disabled={!reason.trim() || !commercial.data || reopen.isPending} onClick={() => reopen.mutate()}>{tx(lang, "Confirmar regreso a revisión", "Confirm return to review")}</Button>
+            <Button disabled={!reason.trim() || !commercial.data || reopen.isPending} onClick={() => reopen.mutate()}>{tx(lang, "Confirmar regreso", "Confirm return")}</Button>
             <Button variant="ghost" onClick={() => { setRequote(false); setReason(""); }}>{tx(lang, "Cancelar", "Cancel")}</Button>
           </div>
         </div>}

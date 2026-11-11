@@ -12,6 +12,7 @@ import { useCommercialActionSlot } from "@/components/quote/CommercialActionSlot
 import { LossClosureControl } from "@/components/quote/LossClosureControl";
 import { useAuth } from "@/hooks/useAuth";
 import { hasPlatformManagement, PLATFORM_MANAGEMENT_PERMISSIONS } from "@shared/platformAdmin";
+import { CommercialActionGuidance, CommercialFieldError } from "./CommercialActionGuidance";
 
 type State = {
   completion?: { serviceId: string; completedAt: string; actorId: string; evidenceReference: string } | null;
@@ -25,7 +26,10 @@ type State = {
   audit: Array<{ id: string; eventType: string; actorType: string; actorId: string | null; ownerId: string | null; revision: number; createdAt: string }>;
 };
 
-export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }) {
+export function CommercialGuardControls(props: { quoteId: string; lang: "es" | "en" }) {
+  return <GuardControls key={props.quoteId} {...props} />;
+}
+function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }) {
   const { user, sessionData } = useAuth();
   const principal = sessionData?.isImpersonated ? sessionData.operatorAccess : user;
   const canManageQuotes = hasPlatformManagement(principal?.effectivePermissions || [], PLATFORM_MANAGEMENT_PERMISSIONS.canManageQuotes);
@@ -151,7 +155,7 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
         <div><dt>{lang === "es" ? "Responsable al confirmar" : "Owner at confirmation"}</dt><dd>{name(data.ownerAtConfirmationId)}</dd></div>
       </dl>
       <label className="block text-sm">{lang === "es" ? "Motivo de otras acciones (obligatorio)" : "Reason for other actions (required)"}
-        <Textarea value={reason} onChange={e => setReason(e.target.value)} maxLength={2000} />
+        <Textarea id={`commercial-reason-${quoteId}`} value={reason} onChange={e => { setReason(e.target.value); command.reset(); }} maxLength={2000} />
       </label>
       <div className="flex flex-wrap gap-2">
         <label>{lang === "es" ? "Responsable" : "Owner"} <PlatformSelect className="rounded border p-2" value={selected} onChange={e => setSelected(e.target.value)}>
@@ -161,6 +165,11 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
         <Button variant="outline" disabled={!owners.data || !reason.trim() || command.isPending}
           onClick={() => submitCommand({ command: "assign", ownerId: selected || null })}>{lang === "es" ? "Asignar / quitar" : "Assign / unassign"}</Button>
       </div>
+      <CommercialActionGuidance lang={lang} blockers={[
+        !reason.trim() && { message: lang === "es" ? "Escribe el motivo para asignar, registrar contacto o volver a revisión." : "Enter a reason to assign, record contact or return to review.", fieldId: `commercial-reason-${quoteId}` },
+        owners.isError && { message: lang === "es" ? "No se pudo verificar la lista de responsables." : "The owner list could not be verified." },
+        command.isPending && { message: lang === "es" ? "Operación pendiente. Espera el resultado." : "Operation pending. Wait for the result." },
+      ]} />
       <div className="space-y-2">
         <details className="rounded-md border p-3">
           <summary className="cursor-pointer font-semibold">{lang === "es" ? "Registrar contacto / seguimiento" : "Record contact / follow-up"}</summary>
@@ -179,8 +188,8 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
           <a className="underline" href={`/admin/dashboard/services/${data.completion.serviceId}`}>{lang === "es" ? "Ver servicio vinculado" : "View linked service"}</a>
         </section>}
         {data.safeguards && !["draft", "lost", "cancelled", "confirmed", "completed"].includes(data.stage) && <ul className="space-y-2 rounded-md border p-3 text-sm">
-          {!data.safeguards.currentSend && <li>{lang === "es" ? "Falta envío exitoso de la oferta vigente; preparar o generar un PDF no equivale a enviar." : "Current-offer delivery is missing; preparing or generating a PDF is not sending."} <Button variant="link" className="h-auto whitespace-normal p-0" onClick={() => navigate("offers")}>{lang === "es" ? "Revisar y enviar oferta" : "Review and send offer"}</Button></li>}
-          {!data.safeguards.fullyPaid && <li>{lang === "es" ? "Falta pago verificado del 100% y conciliación de excepciones en la moneda cotizada." : "100% verified payment and exception reconciliation in the quoted currency are required."} <Button variant="link" className="h-auto whitespace-normal p-0" onClick={() => navigate("offers")}>{lang === "es" ? "Revisar pagos y evidencia" : "Review payments and evidence"}</Button></li>}
+          {!data.safeguards.currentSend && <li>{lang === "es" ? "Falta envío exitoso de la oferta vigente; preparar o generar un PDF no equivale a enviar." : "Current-offer delivery is missing; preparing or generating a PDF is not sending."} <Button variant="link" className="h-auto whitespace-normal p-0" onClick={() => navigate("offers")}>{lang === "es" ? "Revisar oferta" : "Review offer"}</Button></li>}
+          {!data.safeguards.fullyPaid && <li>{lang === "es" ? "Falta pago verificado del 100% y conciliación de excepciones en la moneda cotizada." : "100% verified payment and exception reconciliation in the quoted currency are required."} <Button variant="link" className="h-auto whitespace-normal p-0" onClick={() => navigate("offers")}>{lang === "es" ? "Revisar pagos" : "Review payments"}</Button></li>}
           {data.safeguards.hasFundsOrUncertainty && <li>{lang === "es" ? "Hay fondos o evidencia pendiente; no se permite marcar Perdida." : "Funds or unresolved evidence prevent marking Lost."}</li>}
           {data.ambiguous && <li><Button variant="link" className="h-auto p-0" onClick={() => navigate("activity")}>{lang === "es" ? "Revisar historial" : "Review history"}</Button></li>}
         </ul>}
@@ -190,8 +199,9 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
          {!actionSlot && transitionAction}
         {["sent", "lost"].includes(data.stage) && <Button variant="outline"
           disabled={!!data.reopenBlockedReason || !reason.trim() || command.isPending} onClick={() => submitCommand({ command: "reopen" })}>
-          {lang === "es" ? "Volver a revisión (invalida la oferta anterior)" : "Return to review (invalidates old offer)"}
+          {lang === "es" ? "Volver a revisión" : "Return to review"}
         </Button>}
+        {["sent", "lost"].includes(data.stage) && <p className="text-xs text-muted-foreground">{lang === "es" ? "Volver a revisión invalida la oferta anterior; requiere el motivo indicado arriba." : "Returning to review invalidates the old offer and requires the reason above."}</p>}
         {data.reopenBlockedReason && ["sent", "lost", "cancelled"].includes(data.stage) && <p className="text-xs text-muted-foreground">{blockedCopy(data.reopenBlockedReason)}</p>}
       </div>
       {command.error && <p role="alert" className="text-sm text-destructive">{(command.error as Error & { code?: string }).code === "SERVICE_OPERATION_FAILED" || command.error.message === "Service operation failed"
@@ -213,8 +223,13 @@ export function CommercialGuardControls({ quoteId, lang }: { quoteId: string; la
             <DialogDescription>{pendingTransition && `${COMMERCIAL_LABELS[data.stage][lang]} → ${COMMERCIAL_LABELS[pendingTransition][lang]}. ${lang === "es" ? "Se aplicará la acción existente con la versión comercial verificada." : "The existing action will run against the verified commercial version."}`}</DialogDescription>
           </DialogHeader>
           <label className="block text-sm font-medium">{lang === "es" ? "Motivo de avance (obligatorio)" : "Transition reason (required)"}
-            <Textarea className="mt-2" value={transitionReason} onChange={event => setTransitionReason(event.target.value)} maxLength={2000} disabled={command.isPending} />
+            <Textarea id={`commercial-transition-reason-${quoteId}`} aria-invalid={!transitionReason.trim()} aria-describedby={`commercial-transition-reason-error-${quoteId}`} className="mt-2" value={transitionReason} onChange={event => { setTransitionReason(event.target.value); command.reset(); }} maxLength={2000} disabled={command.isPending} />
           </label>
+          <CommercialFieldError id={`commercial-transition-reason-error-${quoteId}`} message={!transitionReason.trim() ? (lang === "es" ? "Escribe el motivo del cambio de etapa." : "Enter the reason for the stage change.") : undefined} />
+          <CommercialActionGuidance lang={lang} blockers={[
+            !transitionReason.trim() && { message: lang === "es" ? "Falta el motivo del cambio." : "The transition reason is required.", fieldId: `commercial-transition-reason-${quoteId}` },
+            (command.isPending || state.isFetching) && { message: lang === "es" ? "Operación pendiente." : "Operation pending." },
+          ]} />
           {transitionOpenedVersion !== null && data.version !== transitionOpenedVersion && <p role="alert" className="text-sm text-amber-900">{lang === "es" ? "La etapa o versión cambió desde que abriste esta confirmación. Cierra y verifica de nuevo antes de continuar." : "The stage or version changed after this confirmation opened. Close and verify again before continuing."}</p>}
           {command.error && <p role="alert" className="text-sm text-destructive">{(command.error as Error & { code?: string }).code === "SERVICE_OPERATION_FAILED" || command.error.message === "Service operation failed"
             ? (lang === "es" ? "No se pudo completar la operación. Reintenta; si continúa, contacta soporte." : "The operation could not be completed. Retry; if it continues, contact support.")

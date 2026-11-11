@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PlatformSelect } from "@/components/ui/platform-select";
 import { Textarea } from "@/components/ui/textarea";
+import { CommercialActionGuidance, CommercialFieldError } from "./CommercialActionGuidance";
 
 type CommercialRead = {
   stage: string;
@@ -155,16 +156,18 @@ export function LossClosureControl({ quoteId, lang, customer, reference, compact
             <Button type="button" variant="link" onClick={() => void state.refetch()}>{tr("Reintentar", "Retry")}</Button></div>}
           {state.data && !allowed && <p role="alert" className="text-sm text-destructive">{tr("Esta etapa ya no admite cierre manual. Actualiza la cotización antes de continuar.", "This stage is no longer eligible for manual loss closure. Refresh the quote before continuing.")}</p>}
           <label className="block text-sm font-medium">{tr("Categoría del motivo (obligatoria)", "Reason category (required)")}
-            <PlatformSelect className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={reasonCode}
+            <PlatformSelect id={`loss-category-${quoteId}`} aria-invalid={!attempt && !reasonCode} aria-describedby={`loss-category-error-${quoteId}`} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={reasonCode}
               onChange={event => setReasonCode(event.target.value)} disabled={mutation.isPending || !!attempt}>
               <option value="">{tr("Selecciona una categoría", "Select a category")}</option>
               {MANUAL_LOSS_REASONS.map(code => <option value={code} key={code}>{categoryLabel(code)}</option>)}
             </PlatformSelect>
+            <CommercialFieldError id={`loss-category-error-${quoteId}`} message={!reasonCode ? tr("Selecciona la categoría del motivo.", "Select the reason category.") : undefined} />
           </label>
           <label className="block text-sm font-medium">{tr("Explicación específica (obligatoria)", "Case-specific explanation (required)")}
-            <Textarea className="mt-1 min-h-24" maxLength={2000} value={explanation}
+            <Textarea id={`loss-explanation-${quoteId}`} aria-invalid={!attempt && !explanation.trim()} aria-describedby={`loss-explanation-error-${quoteId}`} className="mt-1 min-h-24" maxLength={2000} value={explanation}
               onChange={event => setExplanation(event.target.value)} disabled={mutation.isPending || !!attempt}
               placeholder={tr("Describe qué ocurrió con este cliente y esta solicitud.", "Describe what happened with this customer and request.")} />
+            <CommercialFieldError id={`loss-explanation-error-${quoteId}`} message={!explanation.trim() ? tr("Escribe la explicación específica del caso.", "Enter the case-specific explanation.") : undefined} />
           </label>
           <p className="text-xs text-muted-foreground">{tr("La solicitud se valida con la versión comercial vigente. Pagos, fondos inciertos o compromisos de abastecimiento pueden impedir el cierre.", "The request is checked against the current commercial version. Payments, uncertain funds, or sourcing commitments may block closure.")}</p>
           {mutation.isError && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
@@ -176,6 +179,12 @@ export function LossClosureControl({ quoteId, lang, customer, reference, compact
             </div>
           </div>}
         </div>
+        <CommercialActionGuidance lang={lang} blockers={[
+          !attempt && !reasonCode && { message: tr("Falta la categoría del motivo.", "The reason category is required."), fieldId: `loss-category-${quoteId}` },
+          !attempt && !explanation.trim() && { message: tr("Falta explicar la pérdida.", "The loss explanation is required."), fieldId: `loss-explanation-${quoteId}` },
+          state.isFetching && { message: tr("Verificación de etapa pendiente.", "Stage verification pending.") },
+          mutation.isPending && { message: tr("Guardado pendiente. Espera el resultado.", "Save pending. Wait for the result.") },
+        ]} />
         <DialogFooter>
           <Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>{tr("Volver", "Back")}</Button>
           <Button type="button" variant="destructive" disabled={(!allowed && !attempt) || (!attempt && (!reasonCode || !explanation.trim())) || state.isFetching || mutation.isPending}

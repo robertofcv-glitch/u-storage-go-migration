@@ -7,7 +7,14 @@ import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
 import { CommercialActionSlotMount, CommercialActionSlotProvider } from "@/components/quote/CommercialActionSlot";
 import "@/index.css";
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+const queryClient = new QueryClient({ defaultOptions: { queries: {
+  retry: false, staleTime: Infinity,
+  queryFn: async ({ queryKey }) => {
+    const response = await fetch(String(queryKey[0]));
+    if (!response.ok) throw new Error("Synthetic read unavailable");
+    return response.json();
+  },
+} } });
 const params = new URLSearchParams(window.location.search);
 const lang = params.get("lang") === "es" ? "es" : "en";
 const canPrepare = !params.has("dirty");

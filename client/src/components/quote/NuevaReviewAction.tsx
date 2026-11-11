@@ -3,12 +3,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { CommercialActionGuidance, CommercialFieldError } from "./CommercialActionGuidance";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 type Owner = { id?: string; fullName?: string | null; email?: string | null } | null;
 const copy = (lang: "es" | "en", es: string, en: string) => lang === "es" ? es : en;
 
-export function NuevaReviewAction({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }) {
+export function NuevaReviewAction(props: { quoteId: string; lang: "es" | "en" }) {
+  return <ReviewEntry key={props.quoteId} {...props} />;
+}
+function ReviewEntry({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }) {
   const cache = useQueryClient();
   const path = `/api/admin/quotes/${quoteId}/commercial`;
   const requestLock = useRef(false);
@@ -125,6 +129,7 @@ export function NuevaReviewAction({ quoteId, lang }: { quoteId: string; lang: "e
           <Check className="mr-2 h-4 w-4" />{claim.isPending ? copy(lang, "Asignando…", "Claiming…") : copy(lang, "Pasar a Revisión", "Move to review")}
         </Button>
       </div>
+      {(state.isLoading || state.isFetching || claim.isPending) && <p role="status" className="mt-2 text-sm">{copy(lang, "Verificación pendiente. Espera el resultado.", "Verification pending. Wait for the result.")}</p>}
       {state.isError && <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-sm text-destructive">{copy(lang, "No se pudo verificar la etapa. La acción está bloqueada.", "Stage could not be verified. The action is blocked.")}<Button variant="outline" size="sm" onClick={() => state.refetch()}>{copy(lang, "Reintentar", "Retry")}</Button></div>}
       {failure && <p role="alert" className="mt-3 text-sm text-destructive">{explanation}{serviceFailure && failure.supportReference && <span className="mt-1 block text-xs">{copy(lang, "Referencia de soporte", "Support reference")}: {failure.supportReference}</span>}</p>}
     </section>
@@ -143,9 +148,11 @@ export function NuevaReviewAction({ quoteId, lang }: { quoteId: string; lang: "e
         <div className="rounded-lg border bg-muted/40 p-3 text-sm"><p className="font-medium">{copy(lang, "Responsable registrado", "Current owner")}</p><p>{ownerName}</p>{owner?.email && owner?.fullName && <p className="text-muted-foreground">{owner.email}</p>}</div>
         {confirmationStale && <p role="alert" className="text-sm text-amber-900">{copy(lang, "Cambió el responsable, la versión o la etapa desde que abriste esta confirmación. Cancela y verifica de nuevo.", "The owner, version, or stage changed after this confirmation opened. Cancel and verify again.")}</p>}
         <label className="block text-sm font-medium">{copy(lang, "Motivo de avance (obligatorio)", "Transition reason (required)")}
-          <Textarea className="mt-2" value={reason} onChange={event => setReason(event.target.value)} maxLength={2000} disabled={claim.isPending} />
+          <Textarea id={`review-entry-reason-${quoteId}`} aria-invalid={!reason.trim()} aria-describedby={`review-entry-reason-error-${quoteId}`} className="mt-2" value={reason} onChange={event => { setReason(event.target.value); claim.reset(); }} maxLength={2000} disabled={claim.isPending} />
         </label>
+        <CommercialFieldError id={`review-entry-reason-error-${quoteId}`} message={!reason.trim() ? copy(lang, "Escribe el motivo para confirmar el cambio de etapa.", "Enter a reason to confirm the stage change.") : undefined} />
         {failure && <p role="alert" className="text-sm text-destructive">{explanation}{serviceFailure && failure.supportReference && <span className="mt-1 block text-xs">{copy(lang, "Referencia de soporte", "Support reference")}: {failure.supportReference}</span>}</p>}
+        <CommercialActionGuidance lang={lang} blockers={[!reason.trim() && { message: copy(lang, "Falta el motivo del cambio.", "The transition reason is required."), fieldId: `review-entry-reason-${quoteId}` }, claim.isPending && { message: copy(lang, "Guardado pendiente.", "Save pending.") }]} />
         <DialogFooter><Button variant="outline" disabled={claim.isPending} onClick={() => { setOpen(false); setOpenedContext(null); setReason(""); }}>{copy(lang, "Cancelar", "Cancel")}</Button><Button data-testid="confirm-nueva-claim" disabled={!reason.trim() || claim.isPending || confirmationStale} onClick={submit}>{claim.isPending ? copy(lang, "Guardando…", "Saving…") : copy(lang, "Confirmar cambio", "Confirm change")}</Button></DialogFooter>
       </DialogContent>
     </Dialog>

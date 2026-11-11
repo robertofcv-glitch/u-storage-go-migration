@@ -33,6 +33,22 @@ export function GuidedReviewSteps({ lang, steps, children, resetKey }: {
   const [visited, setVisited] = useState<Set<GuidedStepId>>(() => new Set([initialId]));
   const previousResetKey = useRef(resetKey);
   useEffect(() => {
+    const reveal = (event: Event) => {
+      const { step, fieldId } = (event as CustomEvent<{ step?: GuidedStepId; fieldId?: string }>).detail || {};
+      if (!step || !definitions.some(item => item.id === step)) return;
+      setVisited(current => new Set([...current, step]));
+      setOpenId(step);
+      requestAnimationFrame(() => {
+        const target = (fieldId ? document.getElementById(fieldId) : null) ||
+          document.querySelector<HTMLElement>(`[data-testid="guided-step-${step}"]`);
+        target?.scrollIntoView({ block: "center" });
+        target?.focus();
+      });
+    };
+    document.addEventListener("commercial-reveal-step", reveal);
+    return () => document.removeEventListener("commercial-reveal-step", reveal);
+  }, []);
+  useEffect(() => {
     const nextId = steps[pendingIndex]?.id || "delivery";
     setOpenId(nextId);
     if (previousResetKey.current !== resetKey) {

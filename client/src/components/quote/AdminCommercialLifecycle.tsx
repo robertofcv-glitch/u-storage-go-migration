@@ -44,6 +44,7 @@ import { LOSS_REASON_LABELS } from "@shared/quoteFinance";
 import { quoteDeadlineOverdue } from "@shared/quoteWorkspace";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, type QuoteStage } from "@shared/workflowStages";
 import { GuidedReviewSteps, type GuidedStep, type GuidedStepId } from "@/components/quote/GuidedReviewSteps";
+import { CommercialActionGuidance } from "./CommercialActionGuidance";
 
 type Props = {
   quoteId: string;
@@ -811,11 +812,18 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <GuidedReviewSteps lang={lang} steps={guidedReviewSteps} resetKey={quoteId}>
           {(stepId: GuidedStepId) => {
             const canReview = offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending && !contactEditsPending;
+            const reviewBlocker = contactEditsPending
+              ? { message: t(lang, "Hay datos del cliente sin guardar. Revisa el impacto y actualízalos.", "Customer details have unsaved changes. Review the impact and update them."), step: "contact" as const }
+              : workspaceConflict ? { message: t(lang, "La revisión cambió. Resuelve el conflicto sin sobrescribir otra versión.", "The review changed. Resolve the conflict without overwriting another version.") }
+              : reviewMutation.isPending ? { message: t(lang, "Hay un guardado pendiente. Espera el resultado.", "A save is pending. Wait for the result.") }
+              : changedFields.length > 0 ? { message: t(lang, "Guarda los cambios de detalles antes de confirmar.", "Save the detail edits before confirming.") }
+              : { message: t(lang, "La acción no está autorizada en el estado actual.", "This action is not authorized in the current state.") };
             if (stepId === "contact") return <div className="space-y-4">
               <ReviewContactPropagation key={quoteId} quoteId={quoteId}
                 contact={{ contactName: quote?.contactName || quote?.user?.fullName, contactEmail: quote?.contactEmail || quote?.user?.email, contactPhone: quote?.contactPhone || quote?.user?.phone }}
                 lang={lang} editable={editable && !workspaceConflict} onPendingChange={setContactEditsPending} compact />
-              <FinalQuoteReview key={`${quoteId}:contact`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="contact" />
+              {contactEditsPending && <p role="status" className="text-sm text-amber-900">{t(lang, "Revisa el impacto y actualiza los datos antes de confirmar Cliente.", "Review the impact and update the details before confirming Customer.")}</p>}
+              <FinalQuoteReview key={`${quoteId}:contact`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="contact" />
             </div>;
             if (stepId === "route") return <div className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2">
@@ -830,7 +838,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               <Button variant="outline" disabled={!editable || workspaceConflict} onClick={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("route"); setWorkspaceOpen(true); }}>
                 <Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar ruta", "Edit route")}
               </Button>
-              <FinalQuoteReview key={`${quoteId}:route`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="route"
+              <FinalQuoteReview key={`${quoteId}:route`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="route"
                 routeContext={{ fromAddress: quote?.fromAddress, toAddress: quote?.toAddress, serviceMode: quote?.serviceMode,
                   storageMoveType: quote?.storageMoveType, storageBranchId: quote?.storageBranchId,
                   storageBranchBrand: quote?.storageBranchBrand, storageBranchName: quote?.storageBranchName,
@@ -859,14 +867,14 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                 <Button variant="outline" onClick={openInventory} disabled={!editable && !canReopenInventory}><Package className="mr-2 h-4 w-4" />{t(lang, "Editar inventario", "Edit inventory")}</Button>
                 <Button variant="outline" onClick={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("services"); setWorkspaceOpen(true); }} disabled={!editable || workspaceConflict}><Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar adicionales", "Edit add-ons")}</Button>
               </div>
-              <FinalQuoteReview key={`${quoteId}:inventory`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="inventory" />
+              <FinalQuoteReview key={`${quoteId}:inventory`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="inventory" />
             </div>;
-            if (stepId === "estimate") return <FinalQuoteReview key={`${quoteId}:estimate`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="estimate" />;
+            if (stepId === "estimate") return <FinalQuoteReview key={`${quoteId}:estimate`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="estimate" />;
             if (stepId === "allocation") return quote?.workflowMode === "dispatch"
               ? <QuoteSourcingPanel key={`guided:${quoteId}:${editable}`} quoteId={quoteId} lang={lang} editable={editable && !workspaceConflict} />
               : <p className="text-sm text-[#6d6075]">{t(lang, "Esta cotización no requiere asignación de mudancero en esta etapa.", "This quote does not require mover allocation at this stage.")}</p>;
-            if (stepId === "price") return <FinalQuoteReview key={`${quoteId}:price`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="price" onOpenFinance={() => onNavigate?.("finance")} />;
-            return <FinalQuoteReview key={`${quoteId}:delivery`} quoteId={quoteId} lang={lang} canPrepare={canReview} linkedService={!!service.data?.id} guidedStep="delivery" />;
+            if (stepId === "price") return <FinalQuoteReview key={`${quoteId}:price`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="price" onOpenFinance={() => onNavigate?.("finance")} />;
+            return <FinalQuoteReview key={`${quoteId}:delivery`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="delivery" />;
           }}
         </GuidedReviewSteps>}
         {commercialStage === "sent" && <SentQuoteFollowup key={quoteId} quoteId={quoteId} lang={lang} onOpenFinance={() => onNavigate?.("finance")} />}
@@ -1173,6 +1181,14 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
              :(reviewMutation.error as Error).message}</p>
              {coverageFailure && <Button type="button" variant="outline" className="mt-2" onClick={()=>setCoverageRecoveryOpen(true)}>{t(lang,"Ver cobertura","View coverage")}</Button>}
            </div>}
+            <CommercialActionGuidance lang={lang} blockers={[
+              !editable && { message: t(lang, "La edición no está autorizada en el estado actual.", "Editing is not authorized in the current state.") },
+              reviewMutation.isPending && { message: t(lang, "Guardado pendiente.", "Save pending.") },
+              (addOnCatalog.isLoading || addOnCatalog.isError) && { message: t(lang, "Verifica el catálogo de adicionales antes de guardar.", "Verify the add-on catalog before saving.") },
+              unconfirmedUnavailableIds.length > 0 && { message: t(lang, "Confirma o retira los adicionales no disponibles.", "Confirm or remove unavailable add-ons.") },
+              invalidCatalogQuantitySelections.length > 0 && { message: t(lang, "Corrige las cantidades del catálogo.", "Correct the catalog quantities.") },
+              (!intake.fromAddress.trim() || !intake.toAddress.trim()) && { message: t(lang, "Completa las direcciones de origen y destino.", "Complete both origin and destination addresses.") },
+            ]} />
             <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => { resetWorkspaceDraft(); setWorkspaceOpen(false); }}><X className="mr-2 h-4 w-4" />{t(lang, "Cancelar", "Cancel")}</Button><Button onClick={() => reviewMutation.mutate()} disabled={!editable || reviewMutation.isPending || addOnCatalog.isLoading || addOnCatalog.isError || unconfirmedUnavailableIds.length > 0 || invalidCatalogQuantitySelections.length > 0 || !intake.fromAddress.trim() || !intake.toAddress.trim()}>{reviewMutation.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Guardar cambios", "Save changes")}</Button></div>
          </DialogContent>
        </Dialog>

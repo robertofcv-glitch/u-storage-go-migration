@@ -57,7 +57,7 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     const id = p.split("/")[4], q = quotes[id];
     if (p.endsWith("/review-contact/preview")) {
       const after = route.request().postDataJSON();
-      return route.fulfill({ json: { token: "synthetic-reviewed-token", customer: { id: "customer", name: "Synthetic" },
+      return route.fulfill({ json: { token: "synthetic-reviewed-token", expiresAt: Date.now() + 600000, customer: { id: "customer", name: "Synthetic" },
         before: { contactName: q.contactName, contactEmail: q.contactEmail, contactPhone: q.contactPhone }, after,
         affected: [{ id: "review-one", quoteNumber: "Q-ONE", stage: "under_review" }, { id: "review-two", quoteNumber: "Q-TWO", stage: "under_review" }],
         protected: [{ id: "closed", quoteNumber: "Q-CLOSED", stage: "completed", reason: "Closed lifecycle record" }] } });
@@ -139,14 +139,15 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
      await page.waitForFunction(() => document.querySelector('[data-testid="guided-step-contact"]')?.getAttribute("aria-expanded") === "true");
      assert.match(await page.getByTestId("guided-review-progress").innerText(), /^0 of 7$/);
     await page.getByLabel("Contact email", { exact: true }).fill("corrected@example.test");
-    await page.getByRole("button", { name: "Preview changes", exact: true }).click();
+    await page.getByRole("button", { name: "Review changes", exact: true }).click();
     await page.getByText("Q-CLOSED", { exact: true }).waitFor();
     assert.equal(contactSaves.length, 0, "preview never writes contacts");
-    await page.getByRole("button", { name: "Save contact", exact: true }).click();
-    await page.getByText("Contact changed; preview again", { exact: false }).waitFor();
-    await page.getByRole("button", { name: "Save contact", exact: true }).click();
+    await page.getByRole("button", { name: "Update details", exact: true }).click();
+    await page.getByText("The review expired, records changed", { exact: false }).waitFor();
+    await page.getByRole("button", { name: "Review changes", exact: true }).click();
+    await page.getByRole("button", { name: "Update details", exact: true }).click();
     await page.waitForFunction(() => (document.querySelector('[id="review-email-review-one"]') as HTMLInputElement)?.value === "corrected@example.test");
-    await page.getByRole("button", { name: "Preview changes", exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Review changes", exact: true }).waitFor({ state: "visible" });
     assert.equal(contactSaves.length, 2);
     await mkdir("generated-artifacts", { recursive: true });
     await page.screenshot({ path: "generated-artifacts/guided-review-desktop.png", animations: "disabled" });

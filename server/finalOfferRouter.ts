@@ -25,6 +25,7 @@ import { saveReviewCall } from "./services/finalOffers";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
+  fields: e instanceof z.ZodError ? [...new Set(e.issues.map(issue => issue.path.join(".")))] : undefined,
   message: e instanceof z.ZodError ? e.issues.map(x => x.message).join("; ") : e instanceof FinalOfferError ? e.message : e instanceof TokuError ? `Payment operation unavailable: ${e.code}` : "Final offer operation failed; review durable send state before retrying",
 });
 export function registerFinalOfferRouter() {

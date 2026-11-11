@@ -20,3 +20,14 @@ application-level check under row locks, or add an approved installer. Add a
 test that renames the helper away to reproduce the live database. Unlisted
 SQLSTATEs used to be dropped from logs; they are now logged as codes, so check
 the code field first when a 503 appears.
+
+Schema-export fixtures can also conceal an unapplied additive table rollout.
+Do not infer that a restored development target has every table merely because
+an authenticated integration test passes.
+
+**Why:** Fully provisioned fixtures and the restored application's schema can
+differ even when both use the same schema source.
+
+**How to apply:** Inspect only schema capabilities on the intended target,
+reproduce the missing capability in isolation, and use the reviewed development
+migration path. Keep production rollout and startup DDL separately bounded.

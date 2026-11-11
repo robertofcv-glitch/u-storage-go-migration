@@ -126,7 +126,7 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, "mobile summary fits the viewport");
     const confirmation = page.getByTestId("confirm-booking");
     await confirmation.locator("textarea").fill("Customer payment verified against the bank statement");
-    await confirmation.getByRole("button", { name: "Confirm and move to Closed – Scheduled" }).click();
+    await confirmation.getByRole("button", { name: "Confirm booking" }).click();
     await page.waitForFunction(() => document.body.textContent?.includes("Confirm and move to Closed – Scheduled") === false);
     assert.equal(financeActions.some(body => body.action === "confirm_booking" && body.reason === "Customer payment verified against the bank statement"), true, "confirmation requires an explicit reason and uses the finance endpoint");
     assert.equal((await page.locator('[data-testid="sent-quote-followup"]').textContent())?.includes("in_progress_or_interrupted"), false, "internal delivery tokens are never rendered raw");
@@ -154,13 +154,13 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
     assert.equal(sentActions.filter(body => body.action === "dispatch").length, 1, "manual send is dispatched only after the deliberate send action");
     await page.getByText("Manual sharing is not proof that the message was sent, delivered, or read.").waitFor();
 
-    const receiptInputs = page.getByTestId("sent-followup-receipt").locator("input");
-    await receiptInputs.nth(0).fill("450");
-    await receiptInputs.nth(1).fill("MXN");
-    await receiptInputs.nth(2).fill("2025-01-02T10:30");
-    await receiptInputs.nth(3).fill("bank-778");
-    await receiptInputs.nth(4).fill("proof-778");
-    await page.getByRole("button", { name: "Record evidence · not verification" }).click();
+    const receiptForm = page.getByTestId("sent-followup-receipt");
+    await receiptForm.getByLabel("Amount", { exact: true }).fill("450");
+    await receiptForm.getByLabel("Currency", { exact: true }).fill("MXN");
+    await receiptForm.locator('input[type="datetime-local"]').fill("2025-01-02T10:30");
+    await receiptForm.getByLabel("Reference", { exact: true }).fill("bank-778");
+    await receiptForm.getByLabel("Evidence reference", { exact: true }).fill("proof-778");
+    await page.getByRole("button", { name: "Record evidence", exact: true }).click();
     await page.waitForFunction(() => document.body.textContent?.includes("450.00 MXN") || false);
     assert.equal(receipt?.source, "bank_transfer");
     assert.equal(receipt?.transactionFee, "0");

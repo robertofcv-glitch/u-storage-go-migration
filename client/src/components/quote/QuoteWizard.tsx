@@ -33,6 +33,7 @@ import { ExistingStorageAssessment } from "./ExistingStorageAssessment";
 import { TransferSizeComparison } from "./TransferSizeComparison";
 import { estimateFailure, estimateFailureMessage, verifiedEstimate, type EstimateFailure } from "@/lib/estimateRecovery";
 import { OptionalMoveOutStorageSize } from "./OptionalMoveOutStorageSize";
+import { CommercialActionGuidance } from "./CommercialActionGuidance";
 import { useReportedStorageSizes } from "@/hooks/useReportedStorageSizes";
 import { quoteRecoveryKind, quoteRecoveryMessage } from "@shared/quoteLimitRecovery";
 import { quoteRequest } from "@/lib/quoteRequest";
@@ -1138,7 +1139,7 @@ export function QuoteWizard({
         'availabilityEnd',
         'preferredDates',
         'blockedDates',
-      ]);
+      ], { shouldFocus: true });
       if (!stillCurrent() || !isValid) return;
 
       // During restricted launch, a verified branch selection is the authority.
@@ -1254,17 +1255,17 @@ export function QuoteWizard({
     if (currentStepType === 'contact') {
       const values = form.getValues();
       if (submitBeforeAccess && !z.string().trim().email().safeParse(values.contactEmail).success) {
-        form.setError("contactEmail", { type: "manual", message: t('quote.form.validation.email') });
+        form.setError("contactEmail", { type: "manual", message: t('quote.form.validation.email') }, { shouldFocus: true });
         return;
       }
       const hasEmailOrPhone = (values.contactEmail && values.contactEmail.length > 0) || 
                               (values.contactPhone && values.contactPhone.length > 0);
       if (!values.contactName) {
-        form.setError("contactName", { type: "manual", message: t('quote.form.validation.required') });
+        form.setError("contactName", { type: "manual", message: t('quote.form.validation.required') }, { shouldFocus: true });
         return;
       }
       if (!hasEmailOrPhone) {
-        form.setError("contactEmail", { type: "manual", message: isSpanish ? "Ingresa email o teléfono" : "Enter email or phone" });
+        form.setError("contactEmail", { type: "manual", message: isSpanish ? "Ingresa email o teléfono" : "Enter email or phone" }, { shouldFocus: true });
         return;
       }
       // For non-logged users, save partial quote after contact step (creates the quote with placeholder user)
@@ -1272,7 +1273,7 @@ export function QuoteWizard({
     }
     
     if (currentStepType === 'inventory') {
-      const isValid = await form.trigger(['homeSize']);
+      const isValid = await form.trigger(['homeSize'], { shouldFocus: true });
       if (!stillCurrent() || !isValid) return;
       setInventoryVolumeEstimate(null);
       const requestedInventory = JSON.stringify(inventoryItems);
@@ -1386,7 +1387,7 @@ export function QuoteWizard({
           : "Verify the service catalog and remove unavailable services before continuing.");
         return;
       }
-      const isValid = await form.trigger(['storage']);
+      const isValid = await form.trigger(['storage'], { shouldFocus: true });
       if (!stillCurrent() || !isValid) return;
       if ((selectedBranches.from || selectedBranches.to) && (!storageRec || storageRecLoading)) {
         setShowStepWarning(isSpanish ? "Verifica la sucursal antes de continuar. Intenta de nuevo." : "Verify the branch before continuing. Please retry.");
@@ -3014,6 +3015,13 @@ export function QuoteWizard({
                 )}
               </AnimatePresence>
 
+              {Object.keys(form.formState.errors).length > 0 && <p role="alert" className="text-sm text-destructive">{isSpanish ? "Revisa los campos indicados antes de continuar. Tus datos se conservan." : "Check the indicated fields before continuing. Your entries are preserved."}</p>}
+              <CommercialActionGuidance lang={isSpanish ? "es" : "en"} blockers={[
+                (addressValidating || routeCalculating) && { message: isSpanish ? "Verificación pendiente. Espera el resultado." : "Verification pending. Wait for the result." },
+                (isAdvancingStep || retryingMeasurements) && { message: isSpanish ? "Guardado pendiente. Espera el resultado." : "Save pending. Wait for the result." },
+                (isSubmitting || form.formState.isSubmitting) && { message: isSpanish ? "Envío pendiente. No vuelvas a enviarlo." : "Submission pending. Do not submit again." },
+                currentStepType === "inventory" && estimateRetryBlocked && { message: isSpanish ? "La estimación requiere esperar. Reintenta después de la hora indicada." : "The estimate requires a wait. Retry after the indicated time." },
+              ]} />
               {currentStepType === 'inventory' && routeError && (
                 <div role="alert" className="text-sm text-red-700 space-y-2" data-testid="driving-route-error">
                   {routeError}

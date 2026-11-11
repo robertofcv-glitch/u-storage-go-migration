@@ -47,7 +47,7 @@ test("finance summaries and guided actions work bilingually on desktop/mobile wi
     state: { deliveryState: "accepted", acceptedAt: "2026-10-21T14:00:00Z" }, deadline: "2100-01-01T00:00:00Z",
     timezone: "America/Mexico_City", payable: true, received: "4000.00", verified: "4000.00", balance: "6000.00",
     verifiedAt: "2026-10-21T16:00:00Z", paymentRequestStatus: "external_unverified",
-    charges: [], receipts: [], exceptions: [], followups: [], refunds: [],
+    charges: [], receipts: [{ id: "pending-fixture", status: "pending", amount: "500.00", currency: "MXN" }], exceptions: [], followups: [], refunds: [],
     canOperate: true, canCreateCharge: true, canSupervise: true, canVerify: true, canApprove: true,
   };
   await page.route("**/api/**", async route => {
@@ -87,6 +87,19 @@ test("finance summaries and guided actions work bilingually on desktop/mobile wi
     assert.equal(await page.getByRole("link", { name: "Abrir solicitud", exact: true }).getAttribute("href"), "https://example.test/payment");
     assert.equal(await page.locator("details[open]").count(), 0);
     assert.equal(attempts.length, 0);
+    await page.locator("summary").click();
+    const verify = page.getByRole("button", { name: "Verificar pago", exact: true });
+    await verify.waitFor();
+    assert.equal(await verify.isDisabled(), true);
+    const verifyReason = page.getByLabel("Motivo de validación / conciliación", { exact: true });
+    assert.equal(await verifyReason.getAttribute("aria-invalid"), "true");
+    await page.getByRole("status").filter({ hasText: "Falta el motivo de validación." }).waitFor();
+    await verifyReason.fill("Synthetic validation reason");
+    await page.getByLabel("Evidencia adicional", { exact: true }).fill("Synthetic evidence");
+    assert.equal(await verify.isEnabled(), true);
+    assert.equal(await verifyReason.getAttribute("aria-invalid"), "false");
+    finance.receipts = [];
+    await page.reload();
     await page.getByRole("button", { name: "Cobro adicional", exact: true }).click();
     assert.equal(attempts.length, 0, "opening a charge must not mutate or send");
     const dialog = page.getByRole("dialog");

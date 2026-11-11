@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { clerkClient } from "@clerk/express";
 import { eq } from "drizzle-orm";
-import { db, pool } from "./db";
+import { db, pool, closeQuoteDatabase } from "./db";
 import { users, freshLaunchState, quotes, quoteProspects, clientProspects, authIdentities,
   customerCommercialContacts, quoteActivityLog, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions } from "@shared/schema";
 import { registerRoutes } from "./routes";
@@ -80,16 +80,37 @@ test("guided review contact preview propagates by durable identity only and prot
     const after = { contactName: "Corrected commercial name", contactEmail: "commercial-only@example.test", contactPhone: "5552223344" };
     assert.equal((await request(`${base}/preview`, after, "")).status, 401);
     assert.equal((await request(`${base}/preview`, after, "customer")).status, 403);
+    // Deployment parity: schema export provisioned this table but the restored
+    // development database had never received the additive migration.
+    await pool.query("ALTER TABLE customer_commercial_contacts RENAME TO fixture_contacts_before_rollout");
+    const unavailable = await request(`${base}/preview`, after);
+    assert.equal(unavailable.status, 503);
+    assert.equal((await unavailable.json()).code, "CONTACT_SETUP_REQUIRED");
+    await pool.query(await readFile("migrations/0078_customer_commercial_contacts.sql", "utf8"));
+    const badInput = await request(`${base}/preview`, { ...after, contactPhone: "bad" });
+    assert.equal(badInput.status, 400);
+    assert.deepEqual((await badInput.json()).fields, ["contactPhone"]);
     const preview = await ok(await request(`${base}/preview`, after));
     assert.deepEqual(new Set(preview.affected.map((q: any) => q.id)), new Set([source.id, sibling.id, sent.id]));
     assert.ok(preview.protected.some((q: any) => q.id === closed.id));
     assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, source.id) }))!.contactName, "Original");
-    assert.equal((await request(`${base}/save`, { ...after, contactPhone: "5552223355", token: preview.token })).status, 409);
+    assert.equal((await request(`${base}/save`, { ...after, contactPhone: "5552223355", token: preview.token, expiresAt: preview.expiresAt })).status, 409);
     await db.update(quotes).set({ quoteReviewVersion: 1 }).where(eq(quotes.id, sibling.id));
-    assert.equal((await request(`${base}/save`, { ...after, token: preview.token })).status, 409);
+    assert.equal((await request(`${base}/save`, { ...after, token: preview.token, expiresAt: preview.expiresAt })).status, 409);
     const fresh = await ok(await request(`${base}/preview`, after));
-    await ok(await request(`${base}/save`, { ...after, token: fresh.token }));
-    assert.equal((await request(`${base}/save`, { ...after, token: fresh.token })).status, 409, "replayed preview cannot rewrite newer records");
+    assert.equal((await request(`${base}/save`, { ...after, token: fresh.token, expiresAt: Date.now() - 1 })).status, 409);
+    // A late write failure rolls back the profile, customer and every quote.
+    await pool.query(`CREATE FUNCTION fixture_reject_contact_save() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.contact_name='Corrected commercial name' THEN RAISE EXCEPTION 'synthetic failure' USING ERRCODE='P0001'; END IF; RETURN NEW; END $$;
+      CREATE TRIGGER fixture_reject_contact_save BEFORE UPDATE ON quotes FOR EACH ROW EXECUTE FUNCTION fixture_reject_contact_save()`);
+    assert.equal((await request(`${base}/save`, { ...after, token: fresh.token, expiresAt: fresh.expiresAt })).status, 503);
+    assert.equal((await db.query.users.findFirst({ where: eq(users.id, customer.id) }))!.fullName, customer.fullName);
+    assert.equal(await db.query.customerCommercialContacts.findFirst({ where: eq(customerCommercialContacts.userId, customer.id) }), undefined);
+    for (const q of [source, sibling, sent])
+      assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.contactName, "Original");
+    await pool.query("DROP TRIGGER fixture_reject_contact_save ON quotes; DROP FUNCTION fixture_reject_contact_save()");
+    await ok(await request(`${base}/save`, { ...after, token: fresh.token, expiresAt: fresh.expiresAt }));
+    assert.equal((await request(`${base}/save`, { ...after, token: fresh.token, expiresAt: fresh.expiresAt })).status, 409, "replayed preview cannot rewrite newer records");
     for (const q of [source, sibling, sent]) {
       const current = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
       assert.equal(current.contactEmail, after.contactEmail);
@@ -109,7 +130,7 @@ test("guided review contact preview propagates by durable identity only and prot
     const concurrentChange = { ...after, contactName: "Concurrent approved correction" };
     const concurrentPreview = await ok(await request(`${base}/preview`, concurrentChange));
     const concurrentSaves = await Promise.all([1, 2].map(() => request(`${base}/save`,
-      { ...concurrentChange, token: concurrentPreview.token })));
+      { ...concurrentChange, token: concurrentPreview.token, expiresAt: concurrentPreview.expiresAt })));
     assert.deepEqual(concurrentSaves.map(response => response.status).sort(), [200, 409],
       "only one save of the same approved preview may commit");
     const [other] = await db.insert(users).values({ fullName: "Other identity", email: "collision@example.test", phone: "5553334455" }).returning();
@@ -127,7 +148,7 @@ test("guided review contact preview propagates by durable identity only and prot
     const pbase = `/api/admin/quotes/${pq.id}/review-contact`;
     const pafter = { contactName: "Corrected lead", contactEmail: "corrected-lead@example.test", contactPhone: "5556667788" };
     const pp = await ok(await request(`${pbase}/preview`, pafter));
-    await ok(await request(`${pbase}/save`, { ...pafter, token: pp.token }));
+    await ok(await request(`${pbase}/save`, { ...pafter, token: pp.token, expiresAt: pp.expiresAt }));
     assert.equal((await db.query.clientProspects.findFirst({ where: eq(clientProspects.userId, prospect.id) }))!.state, "unclaimed");
     assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, pq.id) }))!.userId, null);
     await db.update(quotes).set({ leadCustomerId: other.id }).where(eq(quotes.id, pq.id));
@@ -135,6 +156,7 @@ test("guided review contact preview propagates by durable identity only and prot
   } finally {
     mock.restoreAll();
     await new Promise<void>(resolve => server.close(() => resolve()));
+    await closeQuoteDatabase();
     await pool.end();
   }
 });

@@ -77,7 +77,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
   const unresolved = ["sending", "review"].includes(offer.deliveryState);
   const sendButton = <Button ref={sendTriggerRef} size="sm" className="w-full sm:w-auto"
     disabled={!canPrepare || locked || !ready?.ready || !delivery?.email.ready || action.isPending || unresolved || !!offer.acceptedAt}
-    onClick={() => { setSendConfirmationOpen(true); }}>{action.isPending ? (es ? "Procesando…" : "Processing…") : es ? "Enviar correo con PDF exacto" : "Send email with exact PDF"}</Button>;
+    onClick={() => { setSendConfirmationOpen(true); }}>{action.isPending ? (es ? "Procesando…" : "Processing…") : es ? "Enviar correo" : "Send email"}</Button>;
   return <div className="space-y-3 border-t pt-3">
     {actionSlot && createPortal(sendButton, actionSlot)}
     <h4 className="font-semibold">{es ? "Enviar cotización" : "Send quote"}</h4>
@@ -87,18 +87,19 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       {ready?.safeError ? ` · ${ready.safeError}` : ""}</p>
     <Button size="sm" variant="outline" disabled={previewEmail.isPending} onClick={() => previewEmail.mutate()}>
       {previewEmail.isPending ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />}
-      {es ? "Vista previa del correo exacto" : "Preview exact outgoing email"}
+      {es ? "Revisar correo" : "Review email"}
     </Button>
     {previewEmail.error && <p role="alert" className="text-sm text-[#8e352c]">{safeActionError(previewEmail.error)}</p>}
     {offer.paymentRequest?.method === "toku_pending" && !ready?.ready && <div className="flex flex-wrap gap-2">
       <Button variant="outline" size="sm" disabled={!canPrepare || locked || action.isPending || ready?.state !== "awaiting_request"}
-        onClick={() => action.mutate("request")}>{es ? "Solicitar enlace de esta revisión" : "Request revision payment link"}</Button>
+        onClick={() => action.mutate("request")}>{es ? "Solicitar enlace" : "Request link"}</Button>
       <Button size="sm" disabled={!canPrepare || locked || action.isPending || ready?.state !== "ready_to_bind"}
-        onClick={() => action.mutate("bind")}>{es ? "Vincular enlace y generar PDF de envío" : "Bind link and generate outgoing PDF"}</Button>
-      <Button variant="ghost" size="sm" disabled={action.isPending} onClick={() => void refresh()}>{es ? "Actualizar estado (sin recrear)" : "Refresh state (no recreation)"}</Button>
+        onClick={() => action.mutate("bind")}>{es ? "Vincular enlace" : "Bind link"}</Button>
+      <Button variant="ghost" size="sm" disabled={action.isPending} onClick={() => void refresh()}>{es ? "Actualizar estado" : "Refresh state"}</Button>
       {["review", "sending"].includes(ready?.state || "") && <Button variant="outline" size="sm"
         disabled={!canPrepare || locked || action.isPending} onClick={() => action.mutate("recover")}>
-        {es ? "Recuperar evidencia local (sin crear deuda)" : "Recover local evidence (no new debt)"}</Button>}
+        {es ? "Recuperar evidencia" : "Recover evidence"}</Button>}
+      <p className="w-full text-xs">{es ? "El enlace se solicita para esta revisión. Vincularlo genera el PDF de envío; actualizar consulta el estado y recuperar solo conserva evidencia local, sin recrear operaciones ni crear deuda." : "The link is requested for this revision. Binding generates the outgoing PDF; refreshing reads the state and recovery only retains local evidence, without recreating operations or creating debt."}</p>
     </div>}
     {ready?.operationId && <p className="text-xs">{es ? "Operación para Finanzas" : "Finance operation"}: {ready.operationId}</p>}
     <p className="text-sm"><b>{es ? "Destinatario congelado" : "Frozen recipient"}:</b> {offer.snapshot?.quote?.contactEmail}</p>
@@ -114,7 +115,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     </> : <>
       <p className="text-xs text-amber-900">{es ? "El proveedor WhatsApp no tiene aprobación verificable de remitente/plantilla. Copiar o abrir no envía desde la aplicación ni cambia a Enviada." :
         "WhatsApp sender/template approval is unverified. Copying or opening does not send through the application or mark the offer Sent."}</p>
-      <Button size="sm" disabled>{es ? "Envío integrado no habilitado" : "Integrated send not enabled"}</Button>
+      <Button size="sm" disabled>{es ? "Envío no habilitado" : "Send unavailable"}</Button>
       <Button variant="outline" size="sm" disabled={locked || !ready?.ready || sharing.isPending} onClick={() => sharing.mutate()}>{es ? "Preparar mensaje manual" : "Prepare manual message"}</Button>
       {handoff && <div className="space-y-2"><pre className="whitespace-pre-wrap rounded border p-3 text-xs">{handoff.message}</pre>
         <Button variant="outline" size="sm" onClick={async () => {

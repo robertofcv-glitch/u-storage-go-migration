@@ -17,7 +17,11 @@ test("manual commercial transitions and offer delivery require confirmation and 
     configFile: false, root: process.cwd(), cacheDir: path.join(directory, "vite-cache"),
     plugins: [(await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
     css: { postcss: { plugins: [] } },
-    resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
+    resolve: { alias: [
+      { find: "@/hooks/useAuth", replacement: path.resolve("client/src/components/quote/CommercialStageActions.browser.auth.ts") },
+      { find: "@", replacement: path.resolve("client/src") },
+      { find: "@shared", replacement: path.resolve("shared") },
+    ] },
     server: { middlewareMode: true, hmr: { server }, fs: { strict: false } }, appType: "custom",
   });
   app.get("/", async (_req, res) => res.type("html").send(await vite.transformIndexHtml("/", `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("client/src/components/quote/CommercialStageActions.browser.fixture.tsx")}"></script></body></html>`)));
@@ -36,6 +40,7 @@ test("manual commercial transitions and offer delivery require confirmation and 
   let permissionBlocked = false;
   let sendFail = true;
   let legacyGenericDeliveryFail = false;
+  await context.route("**/api/admin/quotes/eligible-owners", route => route.fulfill({ json: { teamMembers: [] } }));
   await context.route("**/api/admin/quotes/guard-fixture/commercial", async route => {
     if (route.request().method() === "POST") {
       const body = route.request().postDataJSON() as Record<string, unknown>;
@@ -86,6 +91,9 @@ test("manual commercial transitions and offer delivery require confirmation and 
     await page.goto(base, { waitUntil: "domcontentloaded" });
     assert.equal(await page.getByLabel("Transition reason (required)").count(), 0, "reason is not rendered outside the confirmation");
     const transition = page.getByRole("button", { name: "Sent to customer", exact: true });
+    await transition.waitFor().catch(async cause => {
+      throw new Error(`Stage action unavailable in synthetic harness: ${runtimeErrors.join("; ")}; ${await page.locator("body").innerText()}`, { cause });
+    });
     await transition.click();
     const dialog = page.getByTestId("commercial-transition-dialog");
     await dialog.waitFor();
@@ -119,11 +127,11 @@ test("manual commercial transitions and offer delivery require confirmation and 
 
     await page.setViewportSize({ width: 320, height: 740 });
     await page.goto(`${base}?delivery=1&dirty=1`, { waitUntil: "domcontentloaded" });
-    assert.equal(await page.getByRole("button", { name: "Send email with exact PDF" }).isDisabled(), true,
+    assert.equal(await page.getByRole("button", { name: "Send email" }).isDisabled(), true,
       "unsaved preparation prevents opening a delivery confirmation");
     assert.equal(await page.getByRole("dialog").count(), 0);
     await page.goto(`${base}?delivery=1`, { waitUntil: "domcontentloaded" });
-    const send = page.getByRole("button", { name: "Send email with exact PDF" });
+    const send = page.getByRole("button", { name: "Send email" });
     await send.click();
     const sendDialog = page.getByTestId("offer-send-confirmation");
     await sendDialog.waitFor();
@@ -175,7 +183,7 @@ test("manual commercial transitions and offer delivery require confirmation and 
     }
     legacyGenericDeliveryFail = true;
     await page.goto(`${base}?delivery=1&lang=es`, { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: "Enviar correo con PDF exacto" }).click();
+    await page.getByRole("button", { name: "Enviar correo" }).click();
     const legacyDeliveryDialog = page.getByTestId("offer-send-confirmation");
     await page.getByTestId("confirm-offer-send").click();
     await legacyDeliveryDialog.getByText("Resultado técnico no confirmado. Revisa la evidencia antes de reintentar esta revisión.").waitFor();

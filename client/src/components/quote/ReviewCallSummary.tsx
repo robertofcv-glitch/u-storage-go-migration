@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { CommercialActionGuidance, CommercialFieldError } from "./CommercialActionGuidance";
 
 type Summary = { activityId: string; text: string; actorName?: string | null; recordedAt?: string };
 type Review = { quoteReviewVersion: number; contactOutcome?: string; callSummary?: Summary | null; readOnly?: boolean; availability?: string };
@@ -68,8 +69,9 @@ function CallSummary({ quoteId, lang, editable }: { quoteId: string; lang: "es" 
     <p className="text-xs text-[#6d6075]">{es
       ? "Registra toda la información revisada y el seguimiento acordado. Cada guardado conserva el historial; no confirma secciones ni envía mensajes."
       : "Record all reviewed information and agreed follow-up. Each save preserves history; it does not confirm sections or send messages."}</p>
-    <Textarea id={`call-summary-${quoteId}`} value={draft} rows={3} maxLength={4000} disabled={!allowed || save.isPending || review.isLoading}
+    <Textarea id={`call-summary-${quoteId}`} aria-invalid={dirty && draft.trim().length < 10} aria-describedby={`call-summary-error-${quoteId}`} value={draft} rows={3} maxLength={4000} disabled={!allowed || save.isPending || review.isLoading}
       onChange={event => { setDraft(event.target.value); setDirty(true); retry.current = null; setError(""); }} />
+    <CommercialFieldError id={`call-summary-error-${quoteId}`} message={dirty && draft.trim().length < 10 ? (es ? "Escribe al menos 10 caracteres para guardar el comentario." : "Enter at least 10 characters to save the comment.") : undefined} />
     {review.isError && <p role="alert">{es ? "No se pudo cargar el comentario." : "Could not load the comment."}</p>}
     {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
     {conflict && <div role="alert" className="space-y-2 text-sm">
@@ -80,6 +82,10 @@ function CallSummary({ quoteId, lang, editable }: { quoteId: string; lang: "es" 
         retry.current = null; setConflict(false); setError("");
       }}>{es ? "Usar versión actual" : "Use current version"}</Button>
     </div>}
+    <CommercialActionGuidance lang={lang} blockers={[
+      dirty && draft.trim().length < 10 && { message: es ? "El comentario requiere al menos 10 caracteres." : "The comment requires at least 10 characters.", fieldId: `call-summary-${quoteId}` },
+      save.isPending && { message: es ? "Guardado pendiente. Espera el resultado." : "Save pending. Wait for the result." },
+    ]} />
     <div className="flex flex-wrap items-center gap-3">
       <Button size="sm" disabled={!allowed || !dirty || draft.trim().length < 10 || save.isPending || conflict || !review.data}
         onClick={() => { setError(""); save.mutate(); }}>{save.isPending ? (es ? "Guardando…" : "Saving…") : (es ? "Guardar comentario" : "Save comment")}</Button>

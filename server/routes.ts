@@ -5470,9 +5470,19 @@ export async function registerRoutes(
         const action = operation === "preview" ? previewReviewContact : saveReviewContact;
         res.json(await action(req.params.quoteId, req.body, getActiveUserId(req)!));
       } catch (error: any) {
-        res.status(error instanceof z.ZodError ? 400 : error?.status || 503).json({
-          message: error instanceof z.ZodError ? "Valid name, email and phone required"
-            : error?.status ? error.message : "Customer contact propagation is unavailable; no changes were saved",
+        const status = error instanceof z.ZodError ? 400 : error?.status || 503;
+        const supportReference = crypto.randomUUID();
+        logEvent("quote.contact_failed", { error, status, supportReference,
+          route: `/api/admin/quotes/:quoteId/review-contact/${operation}` }, status >= 500 ? "error" : "warn");
+        res.status(status).json({
+          code: error instanceof z.ZodError ? "CONTACT_INPUT_INVALID" : error?.code === "CONTACT_SETUP_REQUIRED"
+            ? error.code : status === 409 ? "CONTACT_REVIEW_CONFLICT" : status === 403 ? "CONTACT_FORBIDDEN"
+            : status === 404 ? "CONTACT_NOT_FOUND" : "CONTACT_UNAVAILABLE",
+          fields: error instanceof z.ZodError ? [...new Set(error.issues.map(issue => issue.path[0])
+            .filter(field => ["contactName", "contactEmail", "contactPhone"].includes(String(field))))] : undefined,
+          message: status >= 500 ? "Customer contact propagation is unavailable; no changes were saved"
+            : "Contact update could not be completed",
+          supportReference,
         });
       }
     });

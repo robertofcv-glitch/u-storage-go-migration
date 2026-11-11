@@ -13,7 +13,7 @@ type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "ta
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
 type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
   "blog.action_failed" | "blog.view_count_failed" | "website.collection_failed" |
-  "pricing.configuration_write_failed" |
+  "pricing.configuration_write_failed" | "quote.contact_failed" |
   "lead_report.failed" |
   "clara.stage" |
    "quote.budget_rejected" | "quote.budget_unavailable" | "quote.budget_readiness" | "quote.budget_rollback_failed" |
@@ -36,6 +36,7 @@ const codes = new Set([
    "23505", "23503", "42501", "42P01", "42703", "25001", "25006", "57014", "53300", "08001", "08006", "55P03", "P0001", "28P01", "28000",
   "rate_limit_exceeded", "invalid_api_key", "authentication_error",
   "permission_error", "overloaded_error", "invalid_request_error",
+  "CONTACT_SETUP_REQUIRED",
 ]);
 const errorTypes = new Set(["Error", "TypeError", "SyntaxError", "RangeError", "APIError",
   "AuthenticationError", "PermissionDeniedError", "RateLimitError", "ConnectionError"]);

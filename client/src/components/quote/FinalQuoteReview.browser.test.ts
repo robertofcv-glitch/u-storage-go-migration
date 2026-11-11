@@ -111,7 +111,7 @@ test("final review saves and rehydrates the server preparation draft without loc
      assert.equal(await page.getByRole("button", { name: "Changes saved", exact: true }).isDisabled(), true,
        "hydrated preparation is clean regardless of object-key insertion order");
     await page.getByLabel("Explicitly reviewed terms").fill("Confirmed revised scope by phone");
-    await page.getByRole("button", { name: "Save review and preparation" }).click();
+    await page.getByRole("button", { name: "Save review", exact: true }).click();
     await page.getByText("Changes saved", { exact: true }).waitFor();
     assert.equal(patchBodies.length, 1);
     assert.equal(patchBodies[0].expectedReviewVersion, 4);
@@ -136,7 +136,7 @@ test("final review saves and rehydrates the server preparation draft without loc
       assert.equal(sourcingCommands[0].body.expectedVersion, 7);
       if (lang === "en") {
         await page.locator("#final-offer-total").fill("1935.00");
-        await page.getByRole("button", { name: "Save review and preparation", exact: true }).click();
+        await page.getByRole("button", { name: "Save review", exact: true }).click();
         await page.getByText("Changes saved", { exact: true }).waitFor();
         assert.equal(String(draft.paymentInstructions), "", "saving customer preparation does not require payment instructions");
         assert.equal(String(draft.paymentAuthorization), "", "saving customer preparation does not require payment authorization");

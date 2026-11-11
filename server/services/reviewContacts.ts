@@ -55,6 +55,10 @@ async function collisions(tx: any, id: string, after: z.infer<typeof reviewConta
 }
 async function snapshot(tx: any, quoteId: string, actorId: string, after: z.infer<typeof reviewContactInput>) {
   await requireSourcingStaffAuthority(tx, actorId);
+  const readiness = await tx.execute(sql`select to_regclass('public.customer_commercial_contacts') is not null as ready`);
+  if (!readiness.rows[0]?.ready) throw Object.assign(new Error("Commercial contact schema is not ready"), {
+    status: 503, code: "CONTACT_SETUP_REQUIRED",
+  });
   const source = await tx.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
   if (!source) error("Quote not found", 404);
   if (quoteStageForRecord(source) !== QUOTE_STAGE.UNDER_REVIEW || source.isPartial)
@@ -101,7 +105,7 @@ async function snapshot(tx: any, quoteId: string, actorId: string, after: z.infe
   }
   if (!affected.some(q => q.id === quoteId)) error("Current quote has protected evidence; contact editing is unavailable");
   const before = profile ? contact(profile) : contact(current.find((q: any) => q.id === quoteId));
-  const token = tokenFor({ actorId, quoteId, id, after, state, profile: profile || null,
+   const token = tokenFor({ actorId, quoteId, id, after, state, profile: profile || null,
     customerProfile: { name: customer.fullName, phone: customer.phone, updatedAt: customer.updatedAt } });
   return { token, customer: { id, name: profile?.contactName || customer.fullName },
     affected, protected: protectedRecords, before, after, rows: current, profile };
@@ -110,14 +114,19 @@ export async function previewReviewContact(quoteId: string, raw: unknown, actorI
   const after = reviewContactInput.parse(raw);
   return inQuoteCommercialTransaction(async tx => {
     const { rows, profile, ...preview } = await snapshot(tx, quoteId, actorId, after);
-    return preview;
+    const expiresAt = Date.now() + 10 * 60_000;
+    return { ...preview, token: tokenFor({ snapshot: preview.token, expiresAt }), expiresAt };
   });
 }
 export async function saveReviewContact(quoteId: string, raw: unknown, actorId: string) {
-  const { token, ...after } = reviewContactInput.extend({ token: z.string().regex(/^[a-f0-9]{64}$/) }).parse(raw);
+  const { token, expiresAt, ...after } = reviewContactInput.extend({
+    token: z.string().regex(/^[a-f0-9]{64}$/),
+    expiresAt: z.number().int().positive(),
+  }).parse(raw);
   return inQuoteCommercialTransaction(async tx => {
     const preview = await snapshot(tx, quoteId, actorId, after);
-    if (!timingSafeEqual(Buffer.from(token), Buffer.from(preview.token)))
+    if (expiresAt <= Date.now() || expiresAt > Date.now() + 10 * 60_000 ||
+      !timingSafeEqual(Buffer.from(token), Buffer.from(tokenFor({ snapshot: preview.token, expiresAt }))))
       error("Contact, quote or protected records changed. Preview again before saving.");
     await setAuditActor(tx, actorId, "quote.customer_contact_propagated");
     const now = new Date();

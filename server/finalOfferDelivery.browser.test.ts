@@ -56,9 +56,9 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       });
       const go = () => page.goto(`http://127.0.0.1:${address.port}/__delivery?lang=${lang}`);
       await go();
-      const request = page.getByRole("button", { name: lang === "es" ? "Solicitar enlace de esta revisión" : "Request revision payment link", exact: true });
-      const bind = page.getByRole("button", { name: lang === "es" ? "Vincular enlace y generar PDF de envío" : "Bind link and generate outgoing PDF", exact: true });
-      const send = page.getByRole("button", { name: lang === "es" ? "Enviar correo con PDF exacto" : "Send email with exact PDF", exact: true });
+      const request = page.getByRole("button", { name: lang === "es" ? "Solicitar enlace" : "Request link", exact: true });
+      const bind = page.getByRole("button", { name: lang === "es" ? "Vincular enlace" : "Bind link", exact: true });
+      const send = page.getByRole("button", { name: lang === "es" ? "Enviar correo" : "Send email", exact: true });
       await request.waitFor();
       assert.equal(await send.isDisabled(), true);
       await request.click();
@@ -75,7 +75,7 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       await go(); assert.equal(await send.isDisabled(), true);
       offer.emailReady = true; await go();
       await selectPlatformOption(page.getByRole("combobox"), "whatsapp");
-      assert.equal(await page.getByRole("button", { name: lang === "es" ? "Envío integrado no habilitado" : "Integrated send not enabled" }).isDisabled(), true);
+      assert.equal(await page.getByRole("button", { name: lang === "es" ? "Envío no habilitado" : "Send unavailable" }).isDisabled(), true);
       await page.getByRole("button", { name: lang === "es" ? "Preparar mensaje manual" : "Prepare manual message" }).click();
       const handoff = page.getByRole("link", { name: lang === "es" ? "Abrir WhatsApp (no enviado)" : "Open WhatsApp (not sent)" });
       await handoff.waitFor(); assert.ok((await handoff.getAttribute("href"))?.startsWith("https://wa.me/525512345678"));
