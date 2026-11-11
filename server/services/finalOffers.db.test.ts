@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { before, after, mock } from "node:test";
 import { readFile } from "node:fs/promises";
 import { eq, and, sql } from "drizzle-orm";
-import { db, pool } from "../db";
+import { db, pool, closeQuoteDatabase } from "../db";
 import { users, userRoles, quotes, adminPermissions, inventoryItems, quoteFinalOfferStates,
   quoteOfferRevisions, quoteCustomerDecisions, operationalServices, serviceCollections, tokuLinks, tokuOperations,
   platformRoles, platformRoleModules, quoteActivityLog, quoteFollowupAttempts, activityLogs } from "@shared/schema";
@@ -34,6 +34,7 @@ import { seedReviewPricingFixture } from "../testSupport/reviewPricingFixture";
 import { formatAppointment, localInput, resolveLocalTime } from "@shared/cityTime";
 import { routeCityReview } from "./routeCityReview";
 import { seedChangedEstimateEvidence } from "../testSupport/estimateEvidenceFixture";
+import pg from "pg";
 
 before(async () => {
   await seedCityTimeFixture(pool);
@@ -200,8 +201,7 @@ test("linked unchanged intake range is reused through price/date, preview and se
     assert.equal(initial.estimateEvidence?.applicability.state, "original_reused");
     assert.equal(initial.estimateEvidence?.applicability.evidenceId, `intake:${log.id}`);
     assert.equal(initial.quote.estimatedCost, "1000.00", "mutable amounts are not relabeled original");
-    await Promise.all([1, 2].map(() => recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: 0, actorId: f.actor })));
-    q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+    // Reuse is optional: reads and independent review confirmations do not calculate.
     assert.equal(q.quoteReviewVersion, 0);
     assert.equal(q.finalReview, null);
     await assert.rejects(prepareFinalOffer(q.id, input(q), f.actor), /GENERAL_CALL_REQUIRED/);
@@ -243,7 +243,7 @@ test("linked unchanged intake range is reused through price/date, preview and se
   } finally { pricing.mock.restore(); }
 });
 
-test("recalculated input evidence survives unrelated edits and retries, then exact revert reuses original", async () => {
+test("deliberate unchanged refresh creates one result for duplicate retries; revert cannot revive original", async () => {
   const f = await fixture();
   let q = await ready(f);
   const initial = q.finalReview!.calculation;
@@ -258,28 +258,122 @@ test("recalculated input evidence survives unrelated edits and retries, then exa
   assert.equal((await finalReviewContext(db, q)).checklist.scope, false);
   await assert.rejects(prepareFinalOffer(q.id, input(q), f.actor), /validation/);
   await Promise.all([1, 2].map(() => recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor })));
-  assert.equal(await count(), before);
-  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.finalReview!.calculation.id, initial.id);
+  assert.equal(await count(), before + 1);
+  assert.notEqual((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.finalReview!.calculation.id, initial.id);
   await db.update(quotes).set({ fromAddress: "Synthetic original pickup before edit", estimatedCost: null, estimatedCostHigh: null })
     .where(eq(quotes.id, q.id));
   q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   const reverted = await finalReviewContext(db, q);
-  assert.equal(reverted.estimateEvidence?.applicability.state, "original_reused");
-  assert.equal(reverted.quote.estimatedCost, "1000.00");
+  assert.equal(reverted.estimateEvidence?.applicability.state, "changed");
+  assert.equal(reverted.calculated, false);
+  assert.ok(reverted.estimateEvidence?.displayed);
   assert.equal(reverted.checklist.route, false, "reused preliminary evidence does not approve a changed route");
 });
 
-test("missing historical input evidence blocks new calculations and preparations without duplicate failure history", async () => {
+test("missing historical inputs permit a new verifiable calculation without inventing original evidence", async () => {
   const f = await fixture();
-  await db.update(quotes).set({ finalReview: null, estimatedCost: "1000", estimatedCostHigh: "2000" }).where(eq(quotes.id, f.q.id));
+  await db.update(quotes).set({ finalReview: { preparationDraft: cityAppointmentFixture }, estimatedCost: "1000", estimatedCostHigh: "2000" }).where(eq(quotes.id, f.q.id));
   const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
   const c = await finalReviewContext(db, q);
   assert.equal(c.calculated, false);
   assert.equal(c.estimateEvidence?.applicability.state, "unverifiable");
-  for (let i = 0; i < 2; i++) await assert.rejects(recalculateReviewedQuoteEstimate({
-    quoteId: q.id, expectedReviewVersion: 0, actorId: f.actor }), /evidence is unavailable/);
-  assert.equal((await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id))).length, 0);
-  await assert.rejects(prepareFinalOffer(q.id, input(q), f.actor), /GENERAL_CALL_REQUIRED/);
+  const results = await Promise.all([1, 2].map(() => recalculateReviewedQuoteEstimate({
+    quoteId: q.id, expectedReviewVersion: 0, actorId: f.actor })));
+  assert.equal(results[0].quote.finalReview.calculation.id, results[1].quote.finalReview.calculation.id);
+  const reloaded = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const fresh = await finalReviewContext(db, reloaded);
+  assert.equal(fresh.calculated, true);
+  assert.equal(fresh.estimateEvidence?.original, null);
+  assert.equal(fresh.estimateEvidence?.applicability.state, "recalculated_current");
+  await assert.rejects(prepareFinalOffer(reloaded.id, input(reloaded), f.actor), /GENERAL_CALL_REQUIRED/);
+});
+
+test("unchanged refresh reads new city rates, repeats intentionally, and recovers only an exact lost acknowledgment", async () => {
+  const f = await fixture();
+  let q = await ready(f);
+  const reload = async () => (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const before = q.finalReview!.calculation;
+  const original = q.finalReview!.estimateHistory.original;
+  const rates = await pool.query("SELECT * FROM city_truck_pricing WHERE city_id=$1", [cityAppointmentFixture.originCityId]);
+  try {
+    await pool.query("UPDATE city_truck_pricing SET base_rate=base_rate+500 WHERE city_id=$1", [cityAppointmentFixture.originCityId]);
+    const read = await finalReviewContext(db, await reload());
+    assert.equal(read.estimateEvidence?.applicability.evidenceId, before.id, "reads never reprice");
+    assert.equal(Number(read.quote.estimatedCost), before.result.low);
+    const request = { quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor };
+    const [first, duplicate] = await Promise.all([recalculateReviewedQuoteEstimate(request), recalculateReviewedQuoteEstimate(request)]);
+    assert.equal(first.quote.finalReview.calculation.id, duplicate.quote.finalReview.calculation.id);
+    assert.ok(Number(first.estimate.low) > Number(before.result.low));
+    q = await reload();
+    assert.deepEqual(q.finalReview!.estimateHistory.original, original);
+    const latest = await finalReviewContext(db, q);
+    assert.equal(latest.estimateEvidence?.applicability.evidenceId, q.finalReview!.calculation.id);
+    assert.equal(latest.estimateEvidence?.displayed?.low, first.estimate.low);
+    assert.ok(q.finalReview!.calculation.pricingProvenance.fingerprint);
+    assert.equal(q.finalReview!.calculation.actorId, f.actor);
+    const firstId = q.finalReview!.calculation.id;
+    // Existing audited connections bind their query method at connect time.
+    // Reopen the isolated review pool so the simulated lost ACK is observed.
+    await closeQuoteDatabase();
+    let armed = true;
+    const query = pg.Client.prototype.query;
+    const lostAck = mock.method(pg.Client.prototype, "query", function(this: any, ...args: any[]) {
+      const result = (query as any).apply(this, args);
+      const statement = typeof args[0] === "string" ? args[0] : args[0]?.text;
+      if (armed && statement?.trim().toLowerCase() === "commit") {
+        armed = false;
+        return result.then(() => { throw new Error("Synthetic lost commit acknowledgment"); });
+      }
+      return result;
+    } as any);
+    try {
+      const recovered = await recalculateReviewedQuoteEstimate({ ...request, expectedReviewVersion: q.quoteReviewVersion });
+      assert.equal(armed, false);
+      assert.equal(recovered.replayed, true);
+      assert.notEqual(recovered.quote.finalReview.calculation.id, firstId);
+      assert.deepEqual(recovered.estimate, first.estimate, "a new intentional calculation may have identical amounts");
+    } finally { lostAck.mock.restore(); await closeQuoteDatabase(); }
+    q = await reload();
+    const logs = await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id));
+    assert.equal(logs.filter(row => row.actionType === "quote.estimate_recalculated").length, 3);
+    assert.equal(logs.filter(row => row.actionType === "quote.estimate_recalculation_failed").length, 0);
+    await assert.rejects(recalculateReviewedQuoteEstimate(request), /changed/);
+  } finally {
+    for (const rate of rates.rows) await pool.query("UPDATE city_truck_pricing SET base_rate=$1 WHERE id=$2", [rate.base_rate, rate.id]);
+  }
+});
+
+test("same-amount refresh retires an unsent agreement and preview without changing the agreed draft", async () => {
+  const f = await fixture();
+  let q = await ready(f);
+  const approved = input(q);
+  const draft = { ...cityAppointmentFixture, amount: "1500.00", subtotal: "1500.00",
+    baseAmount: "1500.00", baseSubtotal: "1500.00", currency: "MXN", taxes: "0", fees: "0",
+    maneuverAdjustment: "0", pricingReason: "Explicit customer agreement outside the preliminary range",
+    agreedServiceStart: localInput(q.moveDate!, "America/Mexico_City"), serviceTimezone: "America/Mexico_City",
+    terms: approved.terms, exclusions: approved.exclusions, paymentInstructions: approved.paymentInstructions,
+    paymentAuthorization: approved.paymentAuthorization, paymentProvider: "existing", policyVersion: approved.policyVersion,
+    termsConfirmed: true };
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+    guidedStep: "price", validate: [], preparationDraft: draft }, f.actor);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const offer = await prepareFinalOffer(q.id, input(q, { guided: true, amount: draft.amount, subtotal: draft.amount,
+    baseSubtotal: draft.baseSubtotal, taxes: "0", fees: "0",
+    pricingAgreement: { baseAmount: draft.baseAmount, maneuverAdjustment: "0", reason: draft.pricingReason },
+    agreedServiceStart: resolveLocalTime(draft.agreedServiceStart, draft.serviceTimezone).toISOString(),
+    agreedServiceLocal: draft.agreedServiceStart, deadline: undefined }), f.actor);
+  const old = q.finalReview!.calculation;
+  await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor });
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.deepEqual(q.finalReview!.calculation.result, old.result);
+  assert.notEqual(q.finalReview!.calculation.id, old.id);
+  assert.deepEqual(q.finalReview!.preparationDraft, draft);
+  assert.equal(q.finalReview!.guidedPriceEvidence, null);
+  assert.equal(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)), null);
+  await assert.rejects(assertFinalOfferCurrent(db, q, offer.id));
+  let sends = 0;
+  await assert.rejects(sendFinalOffer(q.id, offer.id, f.actor, "es", async () => { sends++; return acceptedTransport(); }));
+  assert.equal(sends, 0);
 });
 
 test("saved addresses confirm without access prose, while city and operational authority stay separate", async () => {

@@ -22,7 +22,7 @@ import { getStorageMoveContext } from "@shared/storageMoveContext";
 import { ReviewCallSummary } from "./ReviewCallSummary";
 import { RouteAddressSummary } from "./RouteAddressSummary";
 import { CommercialActionGuidance, CommercialFieldError, type CommercialBlocker } from "./CommercialActionGuidance";
-import { estimateStatusText, type EstimateApplicability } from "@shared/estimateEvidence";
+import { estimateStatusText, latestSavedEstimate, type EstimateRange, type EstimateApplicability } from "@shared/estimateEvidence";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
@@ -66,6 +66,7 @@ type ReviewPayload = {
   } | null;
   calculationState?: "fresh" | "stale" | "unknown";
   estimateApplicability?: EstimateApplicability;
+  displayedEstimate?: (EstimateRange & { at: string | null; source: string }) | null;
   lastCalculation?: {
     at?: string;
     summary?: Record<string, unknown> | null;
@@ -301,6 +302,10 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   const applicableRange = review.data?.estimateApplicability
     ? review.data.estimateApplicability.range
     : review.data?.estimateHistory?.current ?? review.data?.lastCalculation?.result ?? null;
+  const displayedRange = review.data?.displayedEstimate !== undefined ? review.data.displayedEstimate
+    : latestSavedEstimate(review.data?.estimateHistory?.original,
+      review.data?.lastCalculation?.result ? { ...review.data.lastCalculation, outcome: "succeeded" } : null,
+      review.data?.estimateHistory?.current);
   const estimateLow = Number(applicableRange?.low);
   const estimateHigh = Number(applicableRange?.high);
   const estimateCurrency = applicableRange?.currency || "";
@@ -459,6 +464,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       expectedReviewVersion: review.data?.quoteReviewVersion ?? 0,
     }),
     onSuccess: async () => {
+      setActionError("");
       await refresh();
       savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
       setVersionEpoch(epoch => epoch + 1);
@@ -832,17 +838,18 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       </section>}
       {guidedStep === "estimate" && <section className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Rango vigente", "Current estimate")}</h3>
+          <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Último rango", "Latest range")}</h3>
             <p role="status" className="mt-1 text-xs text-[#6d6075]">{data.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : data.calculationState === "fresh"
               ? tx(lang, "El cálculo corresponde al alcance guardado vigente.", "Calculation matches the current saved scope.")
               : tx(lang, "Recalcula después de guardar inventario, ruta y alcance.", "Recalculate after saving inventory, route, and scope.")}</p></div>
           <Badge variant="outline">{data.calculationState === "fresh" ? tx(lang, "Vigente", "Current") : tx(lang, "Pendiente", "Pending")}</Badge>
         </div>
         <div className="space-y-2 rounded-lg bg-[#f7f1f8] p-4">
-          <p className="text-xs text-[#6d6075]">{data.estimateApplicability?.state === "original_reused" ? tx(lang, "Rango original", "Original range") : tx(lang, "Rango aplicable", "Applicable range")}</p>
-           <p data-testid="applicable-estimate-range" className="text-lg font-semibold text-[#4e2069]">{applicableRange
-             ? `${money(String(applicableRange.low), applicableRange.currency)} – ${money(String(applicableRange.high), applicableRange.currency)}`
-            : tx(lang, "Sin rango vigente", "No current range")}</p>
+          <p className="text-xs text-[#6d6075]">{tx(lang, "Último rango guardado", "Latest saved range")}</p>
+           <p data-testid="applicable-estimate-range" className="text-lg font-semibold text-[#4e2069]">{displayedRange
+             ? `${money(String(displayedRange.low), displayedRange.currency)} – ${money(String(displayedRange.high), displayedRange.currency)}`
+            : tx(lang, "Sin rango disponible", "No range available")}</p>
+          {displayedRange?.at && <p data-testid="estimate-calculated-at" className="text-xs text-[#6d6075]">{tx(lang, "Calculado", "Calculated")}: {new Date(displayedRange.at).toLocaleString(lang)}</p>}
           <p className="text-xs text-[#6d6075]">{tx(lang, "No reserva recursos ni cambia una oferta ya enviada.", "This does not reserve resources or change an offer already sent.")}</p>
           <details><summary className="cursor-pointer text-xs">{tx(lang, "Historial y detalles", "History and details")}</summary>
             <div className="mt-2 space-y-2 text-xs">
@@ -855,17 +862,17 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
         </div>
         {!!recalculate.error && actionError && <p role="alert" className="text-sm text-[#8e352c]">{actionError}</p>}
         <CommercialActionGuidance lang={lang} blockers={[...commonBlockers,
-          !data.calculated && !data.checklist.contact && { message: tx(lang, "Confirma los datos guardados del cliente.", "Confirm the saved customer details."), step: "contact" },
-          !data.calculated && !data.checklist.route && { message: tx(lang, "Confirma las direcciones guardadas.", "Confirm the saved addresses."), step: "route" },
-          !data.calculated && (!data.checklist.inventory || !data.checklist.scope) && { message: tx(lang, "Confirma el inventario y el alcance guardados.", "Confirm the saved inventory and scope."), step: "inventory" },
-          !data.calculated && !guidedOriginReady && { message: !guidedOriginSaved && originCityReady
+          !data.checklist.contact && { message: tx(lang, "Confirma los datos guardados del cliente.", "Confirm the saved customer details."), step: "contact" },
+          !data.checklist.route && { message: tx(lang, "Confirma las direcciones guardadas.", "Confirm the saved addresses."), step: "route" },
+          (!data.checklist.inventory || !data.checklist.scope) && { message: tx(lang, "Confirma el inventario y el alcance guardados.", "Confirm the saved inventory and scope."), step: "inventory" },
+          !guidedOriginReady && { message: !guidedOriginSaved && originCityReady
             ? tx(lang, "La ciudad de origen se muestra, pero aún no está guardada. Pulsa Guardar ciudades en Ruta y bodega.", "The origin city is displayed but not yet saved. Choose Save cities in Route & storage.")
             : tx(lang, "Revisa la ciudad de origen: debe estar guardada, activa y tener una zona horaria válida.", "Review the origin city: it must be saved, active and have a valid timezone."), step: "route" },
           recalculate.isPending && { message: tx(lang, "Cálculo pendiente. Espera el resultado.", "Calculation pending. Wait for the result.") },
         ]} />
-        <Button disabled={!!data.calculated || data.estimateApplicability?.state === "unverifiable" || !canPrepare || linkedService || versionConflict || reviewChangesDirty || preparationEdited || recalculate.isPending || !guidedEstimateReady}
+        <Button disabled={!canPrepare || linkedService || versionConflict || reviewChangesDirty || preparationEdited || recalculate.isPending || !guidedEstimateReady}
           onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular rango", "Recalculate range")}</Button>
-        {!data.calculated && !guidedEstimateReady && <p role="status" className="text-xs text-amber-900">{!guidedOriginReady
+        {!guidedEstimateReady && <p role="status" className="text-xs text-amber-900">{!guidedOriginReady
           ? tx(lang, "Guarda una ciudad de origen configurada en Ruta y bodega antes de recalcular.", "Save a configured origin city in Route & storage before recalculating.")
           : tx(lang, "Confirma inventario, ruta, contacto y alcance antes de calcular. El horario se confirma en Precio y fecha.", "Confirm inventory, route, contact, and scope before calculating. Timing is confirmed in Price & date.")}</p>}
       </section>}
@@ -1152,9 +1159,10 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           : data.calculationState === "stale" ? tx(lang, "Desactualizado; revisa los cambios y recalcula", "Stale; review changes and recalculate")
           : tx(lang, "Sin evidencia verificable de cálculo", "Calculation evidence unknown")}.
           {" "}{tx(lang, "No reemplaza el precio final acordado. Un cálculo guardado no prueba envío ni lectura del cliente.", "Does not replace the final agreed price. A saved calculation is not proof of customer delivery or reading.")}</p>
-        <div className="sm:col-span-3 rounded-lg bg-[#f7f1f8] p-3"><p className="text-xs">{tx(lang, "Rango aplicable", "Applicable range")}</p><p className="mt-1 text-lg font-semibold">{applicableRange
-          ? `${money(String(applicableRange.low), applicableRange.currency)} – ${money(String(applicableRange.high), applicableRange.currency)}`
-          : tx(lang, "Sin rango vigente", "No current range")}</p></div>
+        <div className="sm:col-span-3 rounded-lg bg-[#f7f1f8] p-3"><p className="text-xs">{tx(lang, "Último rango guardado", "Latest saved range")}</p><p className="mt-1 text-lg font-semibold">{displayedRange
+          ? `${money(String(displayedRange.low), displayedRange.currency)} – ${money(String(displayedRange.high), displayedRange.currency)}`
+          : tx(lang, "Sin rango disponible", "No range available")}</p>
+          {displayedRange?.at && <p className="text-xs">{tx(lang, "Calculado", "Calculated")}: {new Date(displayedRange.at).toLocaleString(lang)}</p>}</div>
         <details className="sm:col-span-3"><summary className="cursor-pointer text-sm">{tx(lang, "Historial y detalles", "History and details")}</summary><div className="mt-2 grid gap-3 sm:grid-cols-3">
         {[
           [tx(lang, "Estimación original", "Original estimate"), data.estimateHistory?.original],
@@ -1222,7 +1230,13 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       </section>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4">
         <div><p className="font-semibold text-[#24152e]">{tx(lang, "Cálculo comercial", "Commercial calculation")}</p><p className="text-xs text-[#6d6075]">{data.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : data?.calculated ? tx(lang, "Cálculo actualizado para esta revisión.", "Calculation is current for this review.") : tx(lang, "Recalcula después de validar inventario y alcance.", "Recalculate after inventory and scope are validated.")}</p></div>
-         <Button variant="outline" disabled={!!data.calculated || data.estimateApplicability?.state === "unverifiable" || !canPrepare || versionConflict || reviewChangesDirty || preparationDirty || recalculate.isPending || !prePricingValidated} onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular", "Recalculate")}</Button>
+         <Button variant="outline" disabled={!canPrepare || linkedService || versionConflict || reviewChangesDirty || preparationDirty || recalculate.isPending || !prePricingValidated || !guidedOriginReady} onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular rango", "Recalculate range")}</Button>
+         <CommercialActionGuidance lang={lang} blockers={[...commonBlockers,
+           preparationDirty && { message: tx(lang, "Guarda la preparación antes de recalcular.", "Save preparation before recalculating.") },
+           !prePricingValidated && { message: tx(lang, "Confirma las secciones pendientes antes de recalcular.", "Confirm outstanding sections before recalculating.") },
+           !guidedOriginReady && { message: tx(lang, "Guarda y confirma la ciudad de origen en Ruta y bodega.", "Save and confirm the origin city in Route & storage."), step: "route" },
+           recalculate.isPending && { message: tx(lang, "Cálculo pendiente. Espera el resultado.", "Calculation pending. Wait for the result.") },
+         ]} />
       </div>
        {!!ancillaryItems.length && <section className="space-y-3 rounded-xl border border-[#d9d0df] bg-white p-4">
          <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Servicios adicionales revisados", "Reviewed add-on services")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "La base de precio y las cantidades provienen de la configuración y selección guardadas. Los precios pendientes deben configurarse antes de emitir una oferta.", "Pricing basis and quantities come from the saved configuration and selection. Pending prices must be configured before an offer can be issued.")}</p></div>

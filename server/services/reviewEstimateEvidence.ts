@@ -1,6 +1,6 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { activityLogs } from "@shared/schema";
-import { estimateApplicability, estimateInputs, validEstimateRange, verifiedEstimateInputs } from "@shared/estimateEvidence";
+import { estimateApplicability, estimateInputs, latestSavedEstimate, validEstimateRange, verifiedEstimateInputs } from "@shared/estimateEvidence";
 import { createHash } from "node:crypto";
 import { canonical } from "@shared/finalOffer";
 
@@ -19,5 +19,9 @@ export async function reviewEstimateEvidence(tx: any, q: any, items: any[]) {
     evidenceId: `intake:${log.id}`, provenance: "linked_intake_calculation",
     at: new Date(log.createdAt).toISOString(), communicationVerified: false } : null
     : null;
-  return { original, applicability: estimateApplicability(estimateInputs(q, items), original, q.finalReview?.calculation) };
+  return { original,
+    displayed: latestSavedEstimate(original, q.finalReview?.calculation,
+      { low: q.estimatedCost, high: q.estimatedCostHigh, currency: q.estimatedCurrency }),
+    applicability: estimateApplicability(estimateInputs(q, items), original, q.finalReview?.calculation,
+      !!q.finalReview?.estimateRefreshFailure) };
 }

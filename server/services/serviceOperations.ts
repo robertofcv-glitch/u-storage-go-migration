@@ -317,7 +317,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
       await retainedReviewOfferLocked(tx, quote))
       throw new ServiceOperationError("Existing commitments remain protected; review ownership does not authorize recalculation", 409);
     const lastCalculation = quote.finalReview?.calculation;
-    if (lastCalculation?.requestVersion === input.expectedReviewVersion && !lastCalculation.invalidatedAt &&
+    if (lastCalculation?.requestVersion === input.expectedReviewVersion && lastCalculation.actorId === input.actorId && !lastCalculation.invalidatedAt &&
       quote.quoteReviewVersion === input.expectedReviewVersion + 1 && lastCalculation.outcome === "succeeded") {
       return { quote, estimate: lastCalculation.result, replayed: true };
     }
@@ -326,17 +326,16 @@ export async function recalculateReviewedQuoteEstimate(input: {
     }
     const items = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
     const savedEvidence = await reviewEstimateEvidence(tx, quote, items);
-    if (savedEvidence.applicability.range)
-      return { quote, estimate: savedEvidence.applicability.range, replayed: true, reused: true };
-    if (savedEvidence.applicability.state !== "changed")
-      throw new ServiceOperationError("Original address/inventory evidence is unavailable; the historical range cannot be verified.", 409);
-    calculationAttempted = true;
+    const savedInputs = estimateInputs(quote, items);
+    if (!savedInputs)
+      throw new ServiceOperationError("Valid saved origin, destination and inventory are required before recalculating.", 409);
     let originCity: Awaited<ReturnType<typeof configuredAppointmentCity>>;
     try {
       originCity = await configuredAppointmentCity(tx, quote.finalReview?.preparationDraft?.originCityId);
     } catch {
       throw new ServiceOperationError("Select a valid reviewed origin city before recalculating its configured pricing.", 409);
     }
+    calculationAttempted = true;
     const pricing = await storage.getResolvedPricing(originCity.city);
     if (pricing.source !== "city" || pricing.cityId !== originCity.cityId)
       throw new ServiceOperationError("Applicable city pricing is unavailable. Default or country rates cannot price a reviewed quote.", 409);
@@ -381,14 +380,14 @@ export async function recalculateReviewedQuoteEstimate(input: {
     const history = reviewEstimateHistory(quote);
     const result = { low: lowEstimate, high: highEstimate, currency: pricing.currency || "MXN" };
     const calculation = {
-      estimateInputs: estimateInputs(quote, items),
+       estimateInputs: savedInputs,
       id: randomUUID(), outcome: "succeeded", trigger: "administrator_requested",
       reason: "Explicit Recalcular rango action", requestVersion: input.expectedReviewVersion,
       reviewVersion: input.expectedReviewVersion + 1,
       fingerprint: reviewContext.pricingScopeFingerprint,
       inventoryFingerprint: reviewContext.fingerprints.inventory,
       actorId: input.actorId, at: now.toISOString(),
-      previous: quote.estimatedCost != null ? estimateRange(quote) : history.previous,
+       previous: savedEvidence.displayed || history.previous,
       result, summary: { truckCount, loaders: selectedTruck!.includedMovers * truckCount,
         hours: selectedTruck!.baseServiceHours, itemCount: inventoryLoad.totalUnits,
         volumeM3: inventoryLoad.volumeM3, weightKg: inventoryLoad.weightKg },
@@ -409,6 +408,8 @@ export async function recalculateReviewedQuoteEstimate(input: {
       estimatedCostHigh: highEstimate.toFixed(2),
       estimatedCurrency: pricing.currency || "MXN",
       finalReview: { ...quote.finalReview,
+         guidedPriceEvidence: null,
+         estimateRefreshFailure: null,
         checks,
         inventoryLoad,
         estimateHistory: {
@@ -458,18 +459,19 @@ export async function recalculateReviewedQuoteEstimate(input: {
         const saved = quote.finalReview?.calculation;
         // A lost COMMIT acknowledgment is not a failed calculation. Reuse only
         // a persisted successful result for this exact request/current version.
-        if (saved?.requestVersion === input.expectedReviewVersion &&
+        if (saved?.requestVersion === input.expectedReviewVersion && saved.actorId === input.actorId &&
           quote.quoteReviewVersion === input.expectedReviewVersion + 1 &&
           saved.outcome === "succeeded" && !saved.invalidatedAt)
           return { quote, estimate: saved.result as { low: number; high: number; currency: string }, replayed: true };
-        if (saved?.outcome === "succeeded" && !saved.estimateInputs && !saved.invalidatedAt &&
-          quote.quoteReviewVersion === input.expectedReviewVersion && quote.commercialStage === "under_review") {
+        if (quote.quoteReviewVersion === input.expectedReviewVersion && quote.commercialStage === "under_review") {
           await setAuditActor(tx, input.actorId, "requested_refresh_failed");
           const checks = { ...quote.finalReview?.checks };
           delete checks.pricing;
           await tx.update(quotes).set({ quoteReviewVersion: quote.quoteReviewVersion + 1, updatedAt: new Date(),
-            finalReview: { ...quote.finalReview, checks, calculation: { ...saved,
-              invalidatedAt: new Date().toISOString(), invalidationReason: "requested_refresh_failed" } },
+            finalReview: { ...quote.finalReview, checks, guidedPriceEvidence: null,
+              estimateRefreshFailure: { requestVersion: input.expectedReviewVersion, at: new Date().toISOString() },
+              ...(saved ? { calculation: { ...saved,
+                invalidatedAt: new Date().toISOString(), invalidationReason: "requested_refresh_failed" } } : {}) },
           }).where(eq(quotes.id, quote.id));
         }
         await tx.insert(quoteActivityLog).values({

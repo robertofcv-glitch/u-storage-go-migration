@@ -73,6 +73,7 @@ export function registerFinalOfferRouter() {
         standardDefaults: guidedStandardDefaults(q),
         calculationState: c.calculated ? "fresh" : q.finalReview?.calculation?.outcome === "succeeded" ? "stale" : "unknown",
          estimateApplicability: c.estimateEvidence?.applicability,
+         displayedEstimate: c.estimateEvidence?.displayed,
         lastCalculation: q.finalReview?.calculation || null,
         // Legacy finalPrice is not evidence of an agreed exact offer.
         agreedPrice: { amount: sentOffer?.amount ?? null, currency: sentOffer?.currency ?? null },

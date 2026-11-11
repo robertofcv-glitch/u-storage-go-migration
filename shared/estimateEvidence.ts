@@ -56,26 +56,48 @@ export type EstimateApplicability = {
   range: EstimateRange | null;
   changes: string[];
   evidenceId: string | null;
-  reason?: "original_inputs_unavailable" | "current_inputs_incomplete";
+  reason?: "original_inputs_unavailable" | "calculation_inputs_unavailable" | "current_inputs_incomplete" | "requested_refresh_failed";
 };
-export function estimateApplicability(current: EstimateInputs | null, original: any, calculation: any): EstimateApplicability {
+/** Display is historical information, not commercial preparation authority. */
+export function latestSavedEstimate(original: any, calculation: any, mutable?: any) {
+  if (calculation?.outcome === "succeeded" && validEstimateRange(calculation.result))
+    return { ...calculation.result as EstimateRange, at: calculation.at || null, source: "calculation" as const };
+  if (validEstimateRange(original))
+    return { low: original.low, high: original.high, currency: original.currency,
+      at: (original as any).at || null, source: "original" as const };
+  if (validEstimateRange(mutable))
+    return { ...mutable as EstimateRange, at: null, source: "unverified" as const };
+  return null;
+}
+export function estimateApplicability(current: EstimateInputs | null, original: any, calculation: any, refreshFailed = false): EstimateApplicability {
   const baseline = verifiedEstimateInputs(original?.inputs);
   const latest = verifiedEstimateInputs(calculation?.estimateInputs);
+  if (refreshFailed || calculation?.invalidationReason === "requested_refresh_failed")
+    return { state: "unverifiable", range: null, changes: [], evidenceId: null, reason: "requested_refresh_failed" };
   if (!current) return { state: "unverifiable", range: null, changes: [], evidenceId: null, reason: "current_inputs_incomplete" };
-  if (baseline && validEstimateRange(original) && !estimateChanges(baseline, current).length)
-    return { state: "original_reused", range: { low: original.low, high: original.high, currency: original.currency },
-      changes: [], evidenceId: (original as any).evidenceId || null };
   if (latest && calculation.outcome === "succeeded" && validEstimateRange(calculation.result) &&
       !estimateChanges(latest, current).length && calculation.invalidationReason !== "requested_refresh_failed")
     return { state: "recalculated_current", range: calculation.result, changes: [], evidenceId: calculation.id };
-  const comparison = (latest && calculation?.outcome === "succeeded" ? latest : null) || baseline;
+  // Once refreshed, older original evidence must never silently replace it.
+  const hasCalculation = calculation?.outcome === "succeeded";
+  if (!hasCalculation && baseline && validEstimateRange(original) && !estimateChanges(baseline, current).length)
+    return { state: "original_reused", range: { low: original.low, high: original.high, currency: original.currency },
+      changes: [], evidenceId: (original as any).evidenceId || null };
+  const comparison = hasCalculation ? latest : baseline;
   const changes = comparison ? estimateChanges(comparison, current) : [];
   if (changes.length) return { state: "changed", range: null, changes, evidenceId: null };
-  return { state: "unverifiable", range: null, changes: [], evidenceId: null, reason: "original_inputs_unavailable" };
+  return { state: "unverifiable", range: null, changes: [], evidenceId: null,
+    reason: hasCalculation ? "calculation_inputs_unavailable" : "original_inputs_unavailable" };
 }
 
 export function estimateStatusText(evidence: EstimateApplicability, lang: "es" | "en"): string {
   const es = lang === "es";
+  if (evidence.reason === "requested_refresh_failed") return es
+    ? "Falló la actualización. Se conserva el último rango; recalcula antes de preparar una oferta."
+    : "Refresh failed. The last range is retained; recalculate before preparing an offer.";
+  if (evidence.reason === "calculation_inputs_unavailable") return es
+    ? "Faltan los datos históricos del último cálculo; el rango se conserva sin verificar."
+    : "The latest calculation's historical inputs are missing; its range is retained but unverified.";
   if (evidence.state === "original_reused") return es ? "Sin cambios; se conserva el rango original" : "No changes; original range retained";
   if (evidence.state === "recalculated_current") return es ? "El rango recalculado corresponde a las direcciones y al inventario guardados." : "Recalculated range matches saved addresses and inventory.";
   if (evidence.state === "unverifiable") return evidence.reason === "current_inputs_incomplete"

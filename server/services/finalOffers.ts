@@ -49,8 +49,7 @@ async function context(tx: any, q: any, frozen?: any) {
   const evidenceQuote = frozen?.estimateEvidence?.original ? { ...q, finalReview: { ...q.finalReview,
     estimateHistory: { ...q.finalReview?.estimateHistory, original: frozen.estimateEvidence.original } } } : q;
   const estimateEvidence = !frozen || frozen.estimateEvidence ? await reviewEstimateEvidence(tx, evidenceQuote, inventory) : null;
-  // A read projection, never a write or a synthetic calculation. Reverted inputs
-  // may reuse original amounts even when mutable quote amounts were cleared.
+   // A read projection, never a write or an automatic calculation.
   if (estimateEvidence?.applicability.range) q = { ...q,
     estimatedCost: Number(estimateEvidence.applicability.range.low).toFixed(2),
     estimatedCostHigh: Number(estimateEvidence.applicability.range.high).toFixed(2),
@@ -582,6 +581,9 @@ export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) 
   // Once sent, catalog edits cannot change the financial/scope commitment.
   // Old snapshots never acquire a newly inferred ancillary charge or fingerprint.
   const c = await context(tx, q, s.acceptedAt || !o.snapshot.ancillaryReview ? o.snapshot : undefined);
+  if (!s.acceptedAt && o.snapshot.estimateEvidence?.applicability.evidenceId !==
+      c.estimateEvidence?.applicability.evidenceId)
+    fail("Quote details changed: range evidence changed; prepare a new reviewed revision");
   if (!s.acceptedAt && o.snapshot.taxInclusiveTotal && !guidedOfferCurrent(q, c, o))
     fail("El precio, la fecha o la asignación cambiaron; prepara una nueva revisión antes de enviar.");
   if (s.acceptedAt) {

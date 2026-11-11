@@ -65,6 +65,9 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
   const calls: any[] = [], callRecords = new Map<string, any>();
   let loseCallResponse = true;
   let calculations = 0;
+  let failCalculation = false;
+  let releaseCalculation: (() => void) | null = null;
+  let pauseCalculation = false;
   let cityTimezone = "America/Mexico_City";
   let failNextPriceSave = false, conflictNextPriceSave = false, failNextEdit = false;
   await context.route("**/api/**", async route => {
@@ -134,9 +137,22 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
       return route.fulfill({ json: state });
     }
     if (pathname.endsWith("/review-workspace/recalculate")) {
+      if (pauseCalculation) await new Promise<void>(resolve => { releaseCalculation = resolve; });
+      if (failCalculation) {
+        state.calculated = false; state.calculationState = "stale";
+        state.estimateApplicability = { state: "unverifiable", range: null, changes: [], evidenceId: null,
+          reason: "requested_refresh_failed" };
+        state.quoteReviewVersion++;
+        return route.fulfill({ status: 503, json: { message: "Synthetic pricing unavailable" } });
+      }
       calculations++; state.calculated = true; state.calculationState = "fresh"; state.checklist.pricing = true;
       state.lastCalculation = { at: "2030-01-01T12:00:00Z", result: { low: 900, high: 1500, currency: "MXN" },
         summary: { truckCount: 1, loaders: 2, hours: 4 } };
+      if (state.estimateApplicability) {
+        state.estimateApplicability = { state: "recalculated_current", range: state.lastCalculation.result,
+          changes: [], evidenceId: `calculation:${calculations}` };
+        state.displayedEstimate = { ...state.lastCalculation.result, at: state.lastCalculation.at, source: "calculation" };
+      }
       return route.fulfill({ json: { quote: { quoteReviewVersion: ++state.quoteReviewVersion } } });
     }
     if (pathname.endsWith("/final-offers") && request.method() === "POST") {
@@ -266,7 +282,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
     await page.getByText("Calculation matches the current saved scope.").waitFor();
     assert.equal(calculations, 1);
-    assert.equal(await page.getByRole("button", { name: "Recalculate range", exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Recalculate range", exact: true }).isEnabled(), true);
     assert.ok(state.checklist.pricing);
     await open("price");
     await page.waitForFunction(() => (document.querySelector("#guided-service-amount") as HTMLInputElement)?.value === "1200.00");
@@ -390,23 +406,50 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     state.estimateApplicability = { state: "original_reused", range: { low: 800, high: 1400, currency: "MXN" },
       changes: [], evidenceId: "intake:synthetic" };
     state.estimateHistory.current = { low: "800", high: "1400", currency: "MXN" };
+    state.displayedEstimate = { low: 800, high: 1400, currency: "MXN", source: "original", at: "2030-01-01T12:00:00Z" };
     for (const lang of ["es", "en"]) {
       await page.goto(`http://127.0.0.1:${address.port}/?guidedStep=estimate&lang=${lang}`);
       await page.getByText(lang === "es" ? "Sin cambios; se conserva el rango original" : "No changes; original range retained", { exact: true }).waitFor();
       assert.match(await page.getByTestId("applicable-estimate-range").innerText(), /800\.00 MXN.*1,400\.00 MXN/);
-      assert.ok(await page.getByRole("button", { name: lang === "es" ? "Recalcular rango" : "Recalculate range", exact: true }).isDisabled());
+      assert.ok(await page.getByRole("button", { name: lang === "es" ? "Recalcular rango" : "Recalculate range", exact: true }).isEnabled());
       assert.equal(calculations, 1);
       const disclosure = page.getByText(lang === "es" ? "Historial y detalles" : "History and details", { exact: true });
       await disclosure.focus(); await page.keyboard.press("Enter");
       assert.equal(await disclosure.evaluate(node => node.parentElement?.hasAttribute("open")), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     }
+    await open("estimate");
+    pauseCalculation = true;
+    await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
+    await page.getByText("Calculation pending. Wait for the result.", { exact: true }).waitFor();
+    assert.ok(await page.getByRole("button", { name: "Recalculate range", exact: true }).isDisabled());
+    assert.ok(releaseCalculation);
+    const resumed = page.waitForResponse(response => response.url().endsWith("/final-review") && response.request().method() === "GET");
+    (releaseCalculation as () => void)();
+    pauseCalculation = false;
+    await resumed;
+    assert.equal(calculations, 2);
+    assert.match(await page.getByTestId("applicable-estimate-range").innerText(), /900\.00 MXN.*1,500\.00 MXN/);
+    await page.getByTestId("estimate-calculated-at").waitFor();
+    await Promise.all([
+      page.waitForResponse(response => response.url().endsWith("/final-review") && response.request().method() === "GET"),
+      page.getByRole("button", { name: "Recalculate range", exact: true }).click(),
+    ]);
+    assert.equal(calculations, 3);
+    await page.reload();
+    assert.match(await page.getByTestId("applicable-estimate-range").innerText(), /900\.00 MXN.*1,500\.00 MXN/);
+    failCalculation = true;
+    await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
+    await page.getByText("Refresh failed. The last range is retained; recalculate before preparing an offer.", { exact: true }).waitFor();
+    assert.match(await page.getByTestId("applicable-estimate-range").innerText(), /900\.00 MXN.*1,500\.00 MXN/);
+    assert.equal(calculations, 3);
+    failCalculation = false;
     state.calculated = false; state.calculationState = "stale";
     state.estimateApplicability = { state: "changed", range: null, changes: ["origin"], evidenceId: null };
     await open("estimate");
     await page.getByText("Changed: origin. Recalculate the range using saved inputs.", { exact: true }).waitFor();
     assert.ok(await page.getByRole("button", { name: "Recalculate range", exact: true }).isEnabled());
-    assert.equal(await page.getByTestId("applicable-estimate-range").innerText(), "No current range");
+    assert.match(await page.getByTestId("applicable-estimate-range").innerText(), /900\.00 MXN.*1,500\.00 MXN/);
     await open("price");
     assert.match(await page.getByTestId("guided-range-comparison").innerText(), /No verifiable current range/);
     assert.equal(await page.getByLabel("Explain the service price outside the range").count(), 0,
@@ -415,7 +458,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
       reason: "original_inputs_unavailable" };
     await open("estimate");
     await page.getByText("Original address and inventory inputs are unavailable; the historical range cannot be verified.", { exact: true }).waitFor();
-    assert.ok(await page.getByRole("button", { name: "Recalculate range", exact: true }).isDisabled());
+    assert.ok(await page.getByRole("button", { name: "Recalculate range", exact: true }).isEnabled());
     state.guidedPriceEvidence = null;
     state.calculated = true;
     state.estimateApplicability = { state: "original_reused", range: { low: 800, high: 1400, currency: "MXN" },

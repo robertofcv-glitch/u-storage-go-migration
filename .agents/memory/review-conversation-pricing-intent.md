@@ -13,18 +13,22 @@ deleting and adjusting inventory during administrative review.
 staff permissions; do not interpret this as new customer access or permission to
 alter immutable sent commitments.
 
-Reuse a verifiable original preliminary range when saved addresses/endpoints and
-inventory are unchanged. Recalculate deliberately only after a meaningful change
-to those inputs; an exact return to the original baseline permits reuse.
+Allow optional reuse of a verifiable original preliminary range until a newer
+successful calculation exists. Authorized administrators may deliberately
+recalculate unchanged saved inputs, including when original snapshots are missing.
+Display the latest successful saved range independently of commercial eligibility;
+never substitute an older original when the latest calculation becomes stale.
 
-**Why:** The owner superseded deliberate recalculation without edits. Confirming
-sections, call notes, contacts, appointments and commercial scope must not require
-a new preliminary estimate.
+**Why:** The owner explicitly superseded change-only recalculation and original-first
+selection: city pricing can change independently of request inputs. Confirming
+sections, call notes, contacts and appointments still must not cause automatic repricing.
 
 **How to apply:** Keep original evidence and actual saved-input calculations
 separate from independent final-price, scope, sourcing and sending requirements.
 Unknown historical inputs are not proof of no changes; never recreate old inputs
 from today's request, generate unsolicited estimates or fabricate calculation events.
+Every new deliberate action must read configured city pricing and record independent
+input, actor and pricing evidence; duplicate transport retries must not recalculate.
 
 Completing review does not authorize substitute truck prices when applicable
 city pricing is missing.
@@ -52,8 +56,9 @@ new final offer. Missing historical original ranges must remain unknown.
 pricing provenance or successful calculation produced the displayed amounts.
 
 **How to apply:** Preserve immutable sent commitments. Incomplete historical
-input evidence must remain explicitly unavailable for new preparations; it is not
-permission for automatic or unchanged-input recalculation.
+input evidence cannot authorize new preparations, but must not block a deliberate
+new calculation from valid saved inputs. Failed refreshes retain successful
+historical display without restoring approval for new preparations.
 
 The reviewed final quotation needs a polished branded email with a place for an
 eventual payment link.
@@ -67,7 +72,7 @@ request as authorization to activate payment or send live messages.
 
 The owner wants En revisión organized around explicitly checked sections:
 customer contact, route and U-Storage endpoints, selected bodega, Clara inventory,
-original-range reuse or changed-input recalculation, and direct-versus-bidding sourcing.
+optional original-range reuse or deliberate recalculation, and direct-versus-bidding sourcing.
 The final price needs an explanation outside the calculated range; use date/time
 inputs until a fleet-availability selection experience is ready.
 

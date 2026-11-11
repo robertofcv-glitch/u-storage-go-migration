@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { estimateInputs, estimateApplicability, estimateChanges, estimateStatusText } from "./estimateEvidence";
+import { estimateInputs, estimateApplicability, estimateChanges, estimateStatusText, latestSavedEstimate } from "./estimateEvidence";
 
 const q = { fromAddress: "Pickup", toAddress: "Destination" };
 const items = [{ id: "old", itemName: "Sofa", quantity: 2, category: "furniture", room: "Living", notes: null }];
@@ -24,13 +24,30 @@ test("address/endpoint changes and meaningful inventory values require a deliber
     assert.deepEqual(result.changes, ["inventory"]);
   }
 });
-test("successful saved-input calculation survives commercial edits; revert reuses original evidence", () => {
+test("latest successful saved-input calculation wins; revert leaves its stale range visible", () => {
   const changed = estimateInputs({ ...q, toAddress: "New address" }, items)!;
   const calculation = { id: "new-calculation", outcome: "succeeded", estimateInputs: changed,
     result: { low: 300, high: 400, currency: "MXN" }, invalidatedAt: "generic-commercial-invalidation" };
   assert.equal(estimateApplicability(changed, original, calculation).state, "recalculated_current");
-  assert.equal(estimateApplicability(inputs, original, calculation).state, "original_reused");
+  assert.equal(estimateApplicability(inputs, original, calculation).state, "changed");
+  assert.equal(estimateApplicability(inputs, original, calculation).range, null);
+  assert.equal(latestSavedEstimate(original, calculation)?.low, 300);
   assert.deepEqual(estimateChanges(changed, inputs), ["destination"]);
+});
+test("unchanged refresh and absent original use independently verified latest calculation", () => {
+  const calculation = { id: "fresh", outcome: "succeeded", estimateInputs: inputs, at: "2030-01-01T00:00:00Z",
+    result: { low: 500, high: 700, currency: "USD" } };
+  for (const baseline of [original, null]) {
+    assert.equal(estimateApplicability(inputs, baseline, calculation).evidenceId, "fresh");
+    assert.equal(latestSavedEstimate(baseline, calculation)?.currency, "USD");
+    assert.equal(latestSavedEstimate(baseline, calculation)?.at, calculation.at);
+    assert.equal(estimateApplicability(inputs, baseline, calculation, true).range, null);
+    assert.equal(latestSavedEstimate(baseline, calculation)?.low, 500);
+  }
+  assert.equal(latestSavedEstimate(null, null), null);
+  assert.equal(latestSavedEstimate(null, null, { low: 1, high: 2, currency: "MXN" })?.source, "unverified");
+  assert.equal(estimateApplicability(inputs, original, { ...calculation, estimateInputs: null }).range, null);
+  assert.equal(estimateApplicability(inputs, original, null, true).range, null);
 });
 test("missing original snapshots remain unknown, not today's mutable estimate", () => {
   const result = estimateApplicability(inputs, { low: 100, high: 200, currency: "MXN" }, null);
