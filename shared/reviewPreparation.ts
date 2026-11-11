@@ -1,4 +1,50 @@
 import { z } from "zod";
+import { ancillaryBreakdown, type AncillaryService } from "./ancillaryServices";
+import { moneyMinor } from "./quoteLifecycle";
+import { calendarDate, localTimeCandidates } from "./cityTime";
+import { isValidTimezone } from "./timezone";
+
+/** Reconcile an explicit all-in total against the existing catalog formula.
+ * Never add catalog charges to an amount the customer already agreed to pay. */
+export function reconcileInclusiveTotal(amount: string, currency: string, selected: AncillaryService[]) {
+  const total = moneyMinor(amount);
+  if (total === null || total <= 0n) throw new Error("Enter a positive final total");
+  const decimal = (minor: bigint) => `${minor / 100n}.${String(minor % 100n).padStart(2, "0")}`;
+  let low = 0n, high = total;
+  while (low <= high) {
+    const base = (low + high) / 2n;
+    const breakdown = ancillaryBreakdown(selected, currency, decimal(base));
+    const value = moneyMinor(breakdown.subtotal)!;
+    if (value === total) return { serviceAmount: decimal(base), ...breakdown };
+    if (value < total) low = base + 1n;
+    else high = base - 1n;
+  }
+  throw new Error("Final total cannot reconcile with selected additions; review the amount or catalog");
+}
+
+/** Intake stores requested calendar days as midnight UTC. A timestamp alone is
+ * not evidence of a requested appointment; only an exact saved clock is eligible. */
+export function requestedAgreementSchedule(q: any, timezone: string) {
+  const raw = q.moveDate instanceof Date ? q.moveDate.toISOString() : q.moveDate;
+  const day = typeof raw === "string" && (/^\d{4}-\d{2}-\d{2}$/.test(raw) ||
+    /^\d{4}-\d{2}-\d{2}T00:00:00(?:\.000)?Z$/.test(raw)) ? raw.slice(0, 10) : "";
+  let requestedDate: string | null = null;
+  try { requestedDate = calendarDate(day); } catch { /* unknown remains unknown */ }
+  const requestedTime = typeof q.finalReview?.details?.agreedHours === "string"
+    ? q.finalReview.details.agreedHours.trim() : "";
+  let proposedLocal: string | null = null;
+  if (requestedDate && /^\d{2}:\d{2}$/.test(requestedTime) && isValidTimezone(timezone)) {
+    const local = `${requestedDate}T${requestedTime}`;
+    try {
+      const candidates = localTimeCandidates(local, timezone);
+      if (candidates.length === 1 && candidates[0] > new Date()) proposedLocal = local;
+    } catch { /* ask explicitly */ }
+  }
+  return { requestedDate, requestedTime: requestedTime || null,
+    availabilityStart: q.moveAvailabilityStart || null, availabilityEnd: q.moveAvailabilityEnd || null,
+    preferredDates: q.preferredMoveDates || [], blockedDates: q.blockedMoveDates || [],
+    timezone: isValidTimezone(timezone) ? timezone : null, proposedLocal };
+}
 
 /** Server-persisted staff draft, not customer acknowledgment or pricing approval. */
 export const preparationDraftSchema = z.object({

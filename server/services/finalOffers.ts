@@ -16,7 +16,7 @@ import { quoteOfferPaymentWindows } from "@shared/schema";
 import { COMMERCIAL_POLICY, paymentDeadline, paymentPolicyText } from "@shared/quoteFinance";
 import { ancillaryReviewContext } from "./ancillaryServices";
 import { ancillaryBreakdown } from "@shared/ancillaryServices";
-import { preparationDraftSchema, serviceDayProblem, reviewEstimateHistory, estimateRange } from "@shared/reviewPreparation";
+import { preparationDraftSchema, serviceDayProblem, reviewEstimateHistory, estimateRange, reconcileInclusiveTotal } from "@shared/reviewPreparation";
 import { readExistingStorageMetadata } from "./existingStorageMetadata";
 import { moneyMinor } from "@shared/quoteLifecycle";
 import { outgoingOffer, outgoingPdf, paymentReadiness } from "./finalOfferPayments";
@@ -96,7 +96,7 @@ async function context(tx: any, q: any, frozen?: any) {
   const guidedScheduleSaved = q.finalReview?.guidedPriceEvidence &&
     q.finalReview?.preparationDraft?.agreedServiceStart && q.finalReview?.preparationDraft?.serviceTimezone;
   if ((!q.moveDate || !details.agreedHours?.trim()) && !guidedScheduleSaved) missing.push("timing: agreed date and hours required");
-  if (q.moveDate && q.blockedMoveDates?.includes(new Date(q.moveDate).toISOString().slice(0, 10))) missing.push("timing: agreed date is blocked");
+   if (!guidedScheduleSaved && q.moveDate && q.blockedMoveDates?.includes(new Date(q.moveDate).toISOString().slice(0, 10))) missing.push("timing: agreed date is blocked");
   if (!q.contactName?.trim() || !z.string().email().safeParse(q.contactEmail).success || !q.contactPhone?.trim()) missing.push("contact");
   if (!details.specialRequirements?.trim()) missing.push("scope: special requirements or explicit none required");
    if (!(q.finalReview?.callSummary ? q.finalReview.callSummary.text : q.finalReview?.contactOutcome)?.trim())
@@ -132,6 +132,7 @@ export function guidedStandardDefaults(q: any) {
 export function currentGuidedPriceEvidence(q: any, c: Awaited<ReturnType<typeof context>>) {
   const evidence = q.finalReview?.guidedPriceEvidence;
   return evidence && c.calculated && REVIEW_KEYS.every(key => c.checklist[key]) &&
+    (evidence.reviewVersion === undefined || evidence.reviewVersion === q.quoteReviewVersion) &&
     evidence.sourcingVersion === q.sourcingVersion &&
     (evidence.estimateEvidenceId !== undefined
       ? evidence.estimateEvidenceId === c.estimateEvidence?.applicability.evidenceId
@@ -140,7 +141,9 @@ export function currentGuidedPriceEvidence(q: any, c: Awaited<ReturnType<typeof 
     evidence.preparationHash === hash(q.finalReview?.preparationDraft) ? evidence : null;
 }
 export function guidedOfferCurrent(q: any, c: Awaited<ReturnType<typeof context>>, offer: any) {
-  return !!currentGuidedPriceEvidence(q, c) &&
+  const evidence = currentGuidedPriceEvidence(q, c);
+  return !!evidence &&
+    (!offer.snapshot?.guidedAgreementId || offer.snapshot.guidedAgreementId === evidence.id) &&
     offer.snapshot?.guidedPreparationHash === hash(q.finalReview?.preparationDraft) &&
     offer.snapshot?.guidedSourcingVersion === q.sourcingVersion;
 }
@@ -184,6 +187,7 @@ export async function finalOfferRows(tx: any, quoteId: string) {
   }));
 }
 export const reviewEvidenceInput = z.object({
+  agreementAction: z.literal("edit").optional(),
   guidedStep: z.enum(["contact", "route", "inventory", "price"]).optional(),
   expectedReviewVersion: z.number().int().nonnegative(), details: reviewDetailsSchema,
   contactOutcome: z.string().trim().max(4000).optional(), validate: z.array(z.enum(REVIEW_KEYS)),
@@ -222,6 +226,13 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       ...(!q.finalReview?.callSummary && body.contactOutcome !== undefined ? { contactOutcome: body.contactOutcome } : {}),
       ...(body.guidedStep === "contact" || body.validate.includes("contact") ? { contactDataOnly: true } : {}),
       ...(body.preparationDraft ? { preparationDraft: body.preparationDraft } : {}) };
+    if (body.agreementAction && (body.guidedStep || !q.finalReview?.guidedPriceEvidence))
+      fail("Only an existing unsent agreement can be opened for editing.");
+    // Retire authority rather than letting restoring old field values resurrect
+    // an earlier confirmation or preview.
+    if (body.agreementAction || materialDetails.length || citiesChanged ||
+        body.preparationDraft && hash(body.preparationDraft) !== hash(q.finalReview?.preparationDraft))
+      finalReview.guidedPriceEvidence = null;
     if (materialDetails.length) {
       const history = reviewEstimateHistory(q);
       finalReview.estimateHistory = { original: history.original, previous: q.estimatedCost != null ? estimateRange(q) : history.previous,
@@ -242,7 +253,6 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       body.guidedStep === "price" ? ["timing"] : body.validate;
     if (body.guidedStep === "price") {
       const draft = finalReview.preparationDraft;
-      if (!guidedStandardDefaults({ finalReview })) fail("Configura los términos e instrucciones de pago aprobados en Finanzas antes de guardar precio y fecha.");
       if (!c.calculated || !c.checklist.pricing) fail("Verifica el rango vigente de direcciones e inventario antes de guardar precio y fecha.");
       if (!draft?.agreedServiceStart) fail("Guarda la fecha y hora local del servicio.");
       try {
@@ -264,10 +274,17 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
         fail("El total con impuestos incluidos debe ser servicio más adicionales, sin cargos ni impuestos separados.");
       let expected = service;
       if (c.ancillary.selected.length) {
-        const breakdown = ancillaryBreakdown(c.ancillary.selected, draft.currency, draft.baseSubtotal, {});
-        expected = moneyMinor(breakdown.subtotal)!;
+        try {
+          const breakdown = ancillaryBreakdown(c.ancillary.selected, draft.currency, draft.baseSubtotal, {});
+          expected = moneyMinor(breakdown.subtotal)!;
+        } catch (error) { fail((error as Error).message); }
       }
       if (expected !== total) fail("El total debe incluir los adicionales exactamente una vez.");
+      if (c.ancillary.selected.some((item: any) => item.unavailable || item.active === false))
+        fail("Revisa los adicionales no disponibles antes de confirmar el acuerdo.");
+      const reconciled = reconcileInclusiveTotal(draft.amount!, draft.currency!, c.ancillary.selected);
+      if (moneyMinor(reconciled.serviceAmount) !== service)
+        fail("El desglose debe conciliar con el total final y los adicionales seleccionados.");
       const low = moneyMinor(c.quote.estimatedCost), high = moneyMinor(c.quote.estimatedCostHigh);
       if (low === null || high === null) fail("Falta un rango calculado vigente.");
       if ((service! < low! || service! > high!) && (draft.pricingReason?.trim().length || 0) < 10)
@@ -278,12 +295,19 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       if (key === "pricing" && !c.calculated) fail("Recalculate current scope before approving pricing");
       checks[key] = { fingerprint: c.fingerprints[key], actorId, actorName, at: new Date().toISOString(), reviewVersion: q.quoteReviewVersion + 1 };
     }
-    if (body.guidedStep === "price") finalReview.guidedPriceEvidence = { actorId, actorName, at: new Date().toISOString(),
+    if (body.guidedStep === "price") finalReview.guidedPriceEvidence = { id: randomUUID(), actorId, actorName, at: new Date().toISOString(),
+      reviewVersion: q.quoteReviewVersion + 1,
+      amount: finalReview.preparationDraft.amount, currency: finalReview.preparationDraft.currency,
+      appointmentInstant: resolveAppointmentInput({ local: finalReview.preparationDraft.agreedServiceStart,
+        timezone: finalReview.preparationDraft.serviceTimezone,
+        disambiguation: finalReview.preparationDraft.serviceDisambiguation || undefined }).toISOString(),
       sourcingVersion: q.sourcingVersion,
       calculationId: q.finalReview?.calculation?.id,
       ...(c.estimateEvidence?.applicability.range ? { estimateEvidenceId: c.estimateEvidence.applicability.evidenceId } : {}),
       fingerprints: c.fingerprints, preparationHash: hash(finalReview.preparationDraft) };
-    await audit(tx, q, actorId, "quote.review_validated", { groups: body.validate });
+    await audit(tx, q, actorId, body.guidedStep === "price" ? "quote.agreement_confirmed" :
+      body.agreementAction ? "quote.agreement_editing" : "quote.review_validated", {
+      groups: body.validate, ...(body.guidedStep === "price" ? { agreement: finalReview.guidedPriceEvidence } : {}) });
     const [updated] = await tx.update(quotes).set({ finalReview: { ...finalReview, checks },
       quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date() }).where(eq(quotes.id, quoteId)).returning();
     return { quoteReviewVersion: updated.quoteReviewVersion };
@@ -373,8 +397,9 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     try { sourcing = await requireSourcingForOffer(tx, q); }
     catch (e) { if (e instanceof SourcingError) fail(e.message); throw e; }
     requireSavedCustomerPrice(q, b);
-    const preparationHash = hash(b.guided && !b.deadlineOverrideReason && !b.deadlineOverrideEvidence
-      ? { ...b, deadline: null, deadlineLocal: null } : b);
+    const preparationHash = hash(b.guided
+      ? { ...b, ...(!b.deadlineLocal && !b.deadlineOverrideReason && !b.deadlineOverrideEvidence ? { deadline: null, deadlineLocal: null } : {}),
+        agreementId: q.finalReview?.guidedPriceEvidence?.id || null } : b);
     const prior = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.quoteId, quoteId),
       eq(quoteOfferRevisions.version, q.priceProposalVersion)) });
     if (prior?.paymentRequest?.preparationHash === preparationHash) {
@@ -393,9 +418,18 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       if (moneyMinor(b.taxes) !== 0n || moneyMinor(b.fees) !== 0n ||
           moneyMinor(b.pricingAgreement?.maneuverAdjustment || "0") !== 0n ||
           moneyMinor(b.baseSubtotal ?? b.subtotal) !== moneyMinor(draft.baseSubtotal) ||
+          moneyMinor(b.pricingAgreement?.baseAmount) !== moneyMinor(draft.baseAmount) ||
           b.agreedServiceLocal !== draft.agreedServiceStart || b.serviceTimezone !== draft.serviceTimezone ||
+          (b.serviceDisambiguation || "") !== (draft.serviceDisambiguation || "") ||
+          (q.finalReview.guidedPriceEvidence.appointmentInstant &&
+            new Date(b.agreedServiceStart!).toISOString() !== q.finalReview.guidedPriceEvidence.appointmentInstant) ||
           b.pricingAgreement?.reason !== (draft.pricingReason || ""))
         fail("La preparación debe usar el precio y horario guardados sin impuestos ni cargos separados.");
+      if ((b.deadlineLocal || "") !== (draft.deadline || "") ||
+          (b.deadlineDisambiguation || "") !== (draft.deadlineDisambiguation || "") ||
+          (b.deadlineOverrideReason || "") !== (draft.deadlineOverrideReason || "").trim() ||
+          (b.deadlineOverrideEvidence || "") !== (draft.deadlineOverrideEvidence || "").trim())
+        fail("La vigencia debe usar los valores guardados del acuerdo.");
     }
     if (c.missing.includes("general_call_summary"))
       fail("GENERAL_CALL_REQUIRED: Save the general call comment above the review steps before preparing the offer.");
@@ -447,7 +481,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       if (b.serviceTimezone !== pickup.timezone) fail("Pickup timezone must match the configured origin city; reload city settings");
       serviceStart = resolveAppointmentInput({ local: b.agreedServiceLocal, instant: b.agreedServiceStart,
         timezone: pickup.timezone, disambiguation: b.serviceDisambiguation });
-      if (b.deadlineLocal && !b.guided) {
+      if (b.deadlineLocal) {
         const deadline = resolveAppointmentInput({ local: b.deadlineLocal, timezone: pickup.timezone,
           disambiguation: b.deadlineDisambiguation });
         if (deadline.getTime() !== b.deadline.getTime()) fail("Deadline and origin-local deadline disagree");
@@ -459,7 +493,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     if (dayProblem) fail(dayProblem);
     if (serviceStart <= new Date()) fail("Agreed service start must be in the future");
     const expires = Math.min(Date.now() + 48 * 3600_000, serviceStart.getTime() - 24 * 3600_000);
-    if (b.guided && !b.deadlineOverrideReason && !b.deadlineOverrideEvidence) {
+    if (b.guided && !b.deadlineLocal && !b.deadlineOverrideReason && !b.deadlineOverrideEvidence) {
       if (expires <= Date.now()) fail("Servicio urgente: revisa la excepción de vigencia autorizada en Finanzas.");
       b.deadline = new Date(expires);
     }
@@ -495,6 +529,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       ...(breakdown ? { ancillaryBreakdown: breakdown, ancillaryReview: c.ancillary.selected } : {}),
       details: c.details, terms: b.terms, exclusions: b.exclusions, subtotal: b.subtotal, taxes: b.taxes, fees: b.fees,
       ...(b.guided ? { taxInclusiveTotal: true, guidedPreparationHash: hash(q.finalReview.preparationDraft),
+        guidedAgreementId: q.finalReview.guidedPriceEvidence.id,
         guidedSourcingVersion: q.sourcingVersion } : {}),
       ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
       editorial: await loadEditorial("reviewed_final_quote", tx),

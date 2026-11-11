@@ -149,6 +149,11 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     assert.equal(Number(priced.estimatedCostHigh), first.estimate.high);
     assert.equal(priced.finalPrice, "1160.00");
     const trace = await review();
+    assert.equal(trace.requestedSchedule.requestedDate, null,
+      "a historical timestamp without calendar evidence does not invent a requested day");
+    assert.equal(trace.requestedSchedule.requestedTime, "09:00");
+    assert.equal(trace.requestedSchedule.timezone, "America/Mexico_City");
+    assert.equal(trace.requestedSchedule.proposedLocal, null);
     assert.equal(trace.calculationState, "fresh");
     assert.equal(trace.calculationHistory.length, 1);
     assert.equal(Number(trace.estimateHistory.original.low), 1000);

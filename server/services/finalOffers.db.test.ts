@@ -90,6 +90,100 @@ function input(q: any, extra: any = {}) {
 const acceptedTransport = async () => ({ id: "synthetic-provider-accepted-message", state: "accepted" }) as any;
 const rejectDb = (pattern: RegExp) => (e: any) => pattern.test(`${e.message} ${e.cause?.message}`);
 
+test("agreement confirmation persists atomically without Finance, retires on editing, and binds exact preview and send", async () => {
+  const f = await fixture();
+  let q = await ready(f);
+  await db.update(quotes).set({ blockedMoveDates: [q.moveDate!.toISOString().slice(0, 10)] }).where(eq(quotes.id, q.id));
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const requested = { moveDate: q.moveDate, moveAvailabilityStart: q.moveAvailabilityStart,
+    moveAvailabilityEnd: q.moveAvailabilityEnd, preferredMoveDates: q.preferredMoveDates, blockedMoveDates: q.blockedMoveDates };
+  const reload = async () => (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const approved = input(q);
+  const draft = { ...cityAppointmentFixture, amount: "1500.00", subtotal: "1500.00",
+    baseAmount: "1500.00", baseSubtotal: "1500.00", currency: "MXN", taxes: "0", fees: "0",
+    maneuverAdjustment: "0", pricingReason: "Explicitly agreed with customer outside preliminary range",
+    agreedServiceStart: localInput(new Date(Date.now() + 9 * 86400000), "America/Mexico_City"),
+    serviceTimezone: "America/Mexico_City", serviceDisambiguation: "" as const };
+  const confirm = (d: any = draft, version = q.quoteReviewVersion) =>
+    saveFinalReview(q.id, { expectedReviewVersion: version, details, validate: [],
+      guidedStep: "price", preparationDraft: d }, f.actor);
+  const before = q.finalReview;
+  for (const overrides of [{ amount: "" }, { agreedServiceStart: "" }, { serviceTimezone: "UTC" },
+    { amount: "0", subtotal: "0" }, { agreedServiceStart: "2030-02-30T09:00" }]) {
+    await assert.rejects(confirm({ ...draft, ...overrides }));
+    assert.deepEqual((await reload()).finalReview, before);
+  }
+  await confirm();
+  q = await reload();
+  const firstEvidence = currentGuidedPriceEvidence(q, await finalReviewContext(db, q));
+  assert.ok(firstEvidence?.id);
+  assert.equal(firstEvidence.amount, "1500.00");
+  assert.equal(firstEvidence.currency, "MXN");
+  assert.equal(firstEvidence.reviewVersion, q.quoteReviewVersion);
+  assert.equal(firstEvidence.actorId, f.actor);
+  assert.equal(firstEvidence.appointmentInstant, resolveLocalTime(draft.agreedServiceStart, draft.serviceTimezone).toISOString());
+  assert.equal(guidedStandardDefaults(q), null);
+  await assert.rejects(confirm(draft, q.quoteReviewVersion - 1), /changed/);
+  assert.deepEqual((await reload()).finalReview.guidedPriceEvidence, firstEvidence);
+  const payload = () => input(q, { guided: true, amount: draft.amount, subtotal: draft.amount,
+    baseSubtotal: draft.baseSubtotal, taxes: "0", fees: "0",
+    pricingAgreement: { baseAmount: draft.baseAmount, maneuverAdjustment: "0", reason: draft.pricingReason },
+    agreedServiceStart: resolveLocalTime(draft.agreedServiceStart, draft.serviceTimezone).toISOString(),
+    agreedServiceLocal: draft.agreedServiceStart, deadline: undefined });
+  await assert.rejects(prepareFinalOffer(q.id, payload(), f.actor), /approved|aprobados|Save the current/i);
+  // Approved sending settings are not invented by agreement confirmation.
+  const complete = { ...draft, terms: approved.terms, exclusions: approved.exclusions,
+    paymentInstructions: approved.paymentInstructions, paymentAuthorization: approved.paymentAuthorization,
+    policyVersion: approved.policyVersion, termsConfirmed: true, paymentProvider: "existing" };
+  await confirm(complete);
+  q = await reload();
+  const offer = await prepareFinalOffer(q.id, payload(), f.actor);
+  assert.equal(offer.amount, draft.amount);
+  assert.equal(offer.snapshot.agreedServiceStart, q.finalReview.guidedPriceEvidence.appointmentInstant);
+  assert.equal(offer.snapshot.serviceTimezone, draft.serviceTimezone);
+  assert.equal(offer.snapshot.guidedAgreementId, q.finalReview.guidedPriceEvidence.id);
+  for (const overrides of [
+    { amount: "1501.00", subtotal: "1501.00" },
+    { agreedServiceLocal: draft.agreedServiceStart.replace(/T.*/, "T20:00") },
+    { serviceDisambiguation: "later" },
+  ]) await assert.rejects(prepareFinalOffer(q.id, { ...payload(), ...overrides }, f.actor));
+  // A failed edit must not retire valid evidence or mutate a frozen draft.
+  const saved = (await reload()).finalReview;
+  await pool.query(`ALTER TABLE quotes ADD CONSTRAINT synthetic_agreement_rollback
+    CHECK (id <> '${q.id}' OR final_review->'guidedPriceEvidence' <> 'null'::jsonb) NOT VALID`);
+  try {
+    await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion,
+      details, validate: [], agreementAction: "edit" }, f.actor));
+  } finally { await pool.query("ALTER TABLE quotes DROP CONSTRAINT synthetic_agreement_rollback"); }
+  assert.deepEqual((await reload()).finalReview, saved);
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion,
+    details, validate: [], agreementAction: "edit" }, f.actor);
+  q = await reload();
+  assert.equal(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)), null);
+  await assert.rejects(assertFinalOfferCurrent(db, q, offer.id));
+  let sends = 0;
+  await assert.rejects(sendFinalOffer(q.id, offer.id, f.actor, "es", async () => { sends++; return acceptedTransport(); }));
+  assert.equal(sends, 0);
+  await confirm(complete);
+  q = await reload();
+  assert.notEqual(q.finalReview.guidedPriceEvidence.id, offer.snapshot.guidedAgreementId);
+  await assert.rejects(assertFinalOfferCurrent(db, q, offer.id));
+  const renewed = await prepareFinalOffer(q.id, payload(), f.actor);
+  assert.notEqual(renewed.id, offer.id, "identical reconfirmed values still require a new preview");
+  await sendFinalOffer(q.id, renewed.id, f.actor, "es", async (...args: any[]) => {
+    sends++;
+    assert.equal(renewed.amount, "1500.00");
+    assert.equal(renewed.snapshot.agreedServiceStart, q.finalReview.guidedPriceEvidence.appointmentInstant);
+    return acceptedTransport();
+  });
+  assert.equal(sends, 1);
+  const after = await reload();
+  assert.deepEqual({ moveDate: after.moveDate, moveAvailabilityStart: after.moveAvailabilityStart,
+    moveAvailabilityEnd: after.moveAvailabilityEnd, preferredMoveDates: after.preferredMoveDates, blockedMoveDates: after.blockedMoveDates }, requested);
+  assert.equal(after.finalReview.calculation.id, before.calculation.id, "appointment does not recalculate the preliminary range");
+  await assert.rejects(confirm(complete), /commitments|changed|In review/);
+});
+
 test("linked unchanged intake range is reused through price/date, preview and send without pricing reads or calculation history", async () => {
   const f = await fixture();
   const items = await db.select().from(inventoryItems).where(eq(inventoryItems.quoteId, f.q.id));
@@ -422,7 +516,10 @@ test("guided review derives action evidence, tax-inclusive pricing and bounded 4
     serviceTimezone: "America/Mexico_City" };
   const savePrice = (preparationDraft: any) => saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion,
     details, contactOutcome: "Cliente confirmó por teléfono", validate: [], guidedStep: "price", preparationDraft }, f.actor);
-  await assert.rejects(savePrice({ ...draft, termsConfirmed: false }), /Configura/);
+  await savePrice({ ...draft, termsConfirmed: false });
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.ok(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)),
+    "agreement confirmation is independent of approved sending defaults");
   await assert.rejects(savePrice({ ...draft, taxes: "1" }), /impuestos incluidos/);
   await assert.rejects(savePrice({ ...draft, amount: "99999999", subtotal: "99999999",
     baseAmount: "99999999", baseSubtotal: "99999999" }), /fuera del rango/);
@@ -451,10 +548,19 @@ test("guided review derives action evidence, tax-inclusive pricing and bounded 4
   assert.ok(offer.deadline!.getTime() <= Date.now() + 48 * 3600_000);
   const replay = await prepareFinalOffer(q.id, { ...guidedInput(), deadline: undefined }, f.actor);
   assert.equal(replay.id, offer.id, "retry keeps the exact prepared revision and its original deadline");
+  const customValidity = localInput(new Date(Date.now() + 12 * 3600_000), draft.serviceTimezone);
+  await savePrice({ ...draft, deadline: customValidity });
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const adjusted = await prepareFinalOffer(q.id, { ...guidedInput(), deadlineLocal: customValidity,
+    deadline: resolveLocalTime(customValidity, draft.serviceTimezone).toISOString() }, f.actor);
+  assert.equal(adjusted.deadline.getTime(), resolveLocalTime(customValidity, draft.serviceTimezone).getTime(),
+    "a deliberately saved earlier administrator expiry is not silently replaced by 48 hours");
+  await assert.rejects(prepareFinalOffer(q.id, { ...guidedInput(), deadlineLocal: customValidity,
+    deadline: new Date(Date.now() + 24 * 3600_000).toISOString() }, f.actor), /disagree/);
   draft.agreedServiceStart = localInput(new Date(Date.now() + 36 * 3600_000), draft.serviceTimezone);
   await savePrice(draft);
   q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
-  await assert.rejects(assertFinalOfferCurrent(db, q, offer.id), /cambiaron/);
+  await assert.rejects(assertFinalOfferCurrent(db, q, adjusted.id), /cambiaron/);
   const urgent = await prepareFinalOffer(q.id, guidedInput(), f.actor);
   assert.equal(urgent.deadline!.getTime(),
     resolveLocalTime(draft.agreedServiceStart, draft.serviceTimezone).getTime() - 24 * 3600_000);

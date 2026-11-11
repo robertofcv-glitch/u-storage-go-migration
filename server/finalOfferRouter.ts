@@ -8,7 +8,7 @@ import { FinalOfferError, lockFinalQuote, finalReviewContext, finalOfferRows, sa
 import { setAuditActor } from "./services/quoteLifecycle";
 import { paymentWindow } from "./services/quoteFinance";
 import { quoteCancellations, quotePriceAdjustments } from "@shared/schema";
-import { reviewEstimateHistory } from "@shared/reviewPreparation";
+import { reviewEstimateHistory, requestedAgreementSchedule } from "@shared/reviewPreparation";
 import { offerPayment, outgoingOffer, outgoingPdf, paymentReadiness } from "./services/finalOfferPayments";
 import { privateHeaders, tokuCsrf } from "./tokuRouter";
 import { TokuError, canonicalOrigin, runtimeGate } from "./services/toku/adapter";
@@ -51,11 +51,14 @@ export function registerFinalOfferRouter() {
         ...offer, ...(offer.snapshot?.taxInclusiveTotal ? { guidedCurrent: guidedOfferCurrent(q, c, offer) } : {}),
       }));
       const sentOffer = offers.find(o => o.acceptedAt && !o.supersededAt);
+      const routeCities = await routeCityReview(db, c.quote).catch(() => ({
+        pickup: { issue: "unavailable" }, destination: { issue: "unavailable" },
+      }));
       res.json({ quoteReviewVersion: q.quoteReviewVersion, sourcingRequired: q.sourcingRequired, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
         callSummary: q.finalReview?.callSummary || null,
-        routeCities: await routeCityReview(db, c.quote).catch(() => ({
-          pickup: { issue: "unavailable" }, destination: { issue: "unavailable" },
-        })),
+        requestedSchedule: requestedAgreementSchedule(q,
+          "timezone" in routeCities.pickup ? routeCities.pickup.timezone : ""),
+        routeCities,
         routeAddresses: { fromAddress: q.fromAddress, toAddress: q.toAddress },
         appointmentSetup: await (async () => {
           try {
