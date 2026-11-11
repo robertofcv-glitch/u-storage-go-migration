@@ -21,6 +21,7 @@ import { inferOriginCity } from "@shared/inferOriginCity";
 import { getStorageMoveContext } from "@shared/storageMoveContext";
 import { ReviewCallSummary } from "./ReviewCallSummary";
 import { RouteAddressSummary } from "./RouteAddressSummary";
+import { reviewRouteEndpoints } from "@shared/reviewRouteEndpoints";
 import { CommercialActionGuidance, CommercialFieldError, type CommercialBlocker } from "./CommercialActionGuidance";
 import { estimateStatusText, latestSavedEstimate, type EstimateRange, type EstimateApplicability } from "@shared/estimateEvidence";
 
@@ -36,7 +37,7 @@ type FinalOffer = {
   deactivationEvidence?: string | null;
 };
 type ReviewPayload = {
-  routeAddresses?: { fromAddress: string; toAddress: string };
+  routeAddresses?: { fromAddress: string; toAddress: string; endpoints?: ReturnType<typeof reviewRouteEndpoints> };
   routeCities?: { pickup: { cityId?: string; city?: string; timezone?: string; issue?: string }; destination: { cityId?: string; city?: string; timezone?: string; issue?: string } };
   availability?: "setup_required";
   readOnly?: boolean;
@@ -140,6 +141,8 @@ type FinalQuoteReviewProps = {
   quoteId: string; lang: Lang; canPrepare: boolean; linkedService?: boolean; guidedStep?: GuidedStepId;
   blocker?: CommercialBlocker;
   onOpenFinance?: () => void;
+  onAdjustAddresses?: () => void;
+  addressDisabled?: boolean;
   routeContext?: {
     fromAddress?: string | null; toAddress?: string | null;
     serviceMode?: string | null; storageMoveType?: string | null; storageBranchId?: string | null;
@@ -150,7 +153,7 @@ type FinalQuoteReviewProps = {
 export function FinalQuoteReview(props: FinalQuoteReviewProps) {
   return <QuoteReview key={props.quoteId} {...props} />;
 }
-function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false, guidedStep, onOpenFinance, routeContext }: FinalQuoteReviewProps) {
+function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false, guidedStep, onOpenFinance, routeContext, onAdjustAddresses, addressDisabled }: FinalQuoteReviewProps) {
   const queryClient = useQueryClient();
   const reviewKey = [`/api/admin/quotes/${quoteId}/final-review`];
   const offersKey = [`/api/admin/quotes/${quoteId}/final-offers`];
@@ -215,6 +218,15 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     (storageContext?.direction === "into_storage" ? storageContext.branch?.address : "") || routeContext?.toAddress || "";
   const routeContextKey = `${originRouteAddress}|${destinationRouteAddress}|${routeContext?.storageBranchId || ""}|${routeContext?.storageMoveType || ""}`;
   const previousRouteContext = useRef(routeContextKey);
+  const ownAddressSaveVersion = useRef<number | null>(null);
+  useEffect(() => {
+    const saved = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.quoteId === quoteId) ownAddressSaveVersion.current = detail.version;
+    };
+    document.addEventListener("review-addresses-saved", saved);
+    return () => document.removeEventListener("review-addresses-saved", saved);
+  }, [quoteId]);
   const inferenceCities = (cityQuery.data || []).filter(city => city.isActive &&
     typeof city.timezone === "string" && isValidTimezone(city.timezone));
   const inferredOriginCity = !originCityId && !review.data?.routeCities?.pickup.issue
@@ -345,6 +357,20 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     ...(review.data?.preparationDraft || {}), originCityId, destinationCityId, serviceTimezone,
   } : null;
   const versionConflict = !!review.data && savedVersion.current !== null && review.data.quoteReviewVersion !== savedVersion.current;
+  // An independently saved address correction may advance the version while
+  // access notes are being drafted. Rebase only if saved details did not change.
+  useEffect(() => {
+    if (guidedStep !== "route" || !review.data || !versionConflict ||
+      ownAddressSaveVersion.current !== review.data.quoteReviewVersion ||
+      JSON.stringify({ ...blankDetails, ...review.data.details }) !== JSON.stringify(savedDetails.current) ||
+      details.agreedHours !== savedDetails.current.agreedHours ||
+      details.specialRequirements !== savedDetails.current.specialRequirements) return;
+    savedVersion.current = review.data.quoteReviewVersion;
+    ownAddressSaveVersion.current = null;
+    setOriginCityId(String(review.data.preparationDraft?.originCityId || review.data.routeCities?.pickup.cityId || ""));
+    setDestinationCityId(String(review.data.preparationDraft?.destinationCityId || review.data.routeCities?.destination.cityId || ""));
+    setVersionEpoch(epoch => epoch + 1);
+  }, [review.data, guidedStep, versionConflict]);
 
   useEffect(() => {
     if (!preparationHydrationPending.current) return;
@@ -752,13 +778,13 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           contactMissing && { message: tx(lang, "Falta nombre, correo válido o teléfono guardado. Completa el contacto, pulsa Revisar cambios y después Actualizar datos.", "A saved name, valid email or phone is missing. Complete the contact, choose Review changes, then Update details.") },
           inventoryMissing && { message: tx(lang, "Guarda al menos un artículo con nombre y cantidad válida antes de confirmar el inventario.", "Save at least one named item with a valid quantity before confirming inventory.") },
           scopeMissing && { message: tx(lang, "Guarda los requisitos especiales o indica que no hay; resuelve cualquier adicional no disponible antes de confirmar.", "Save special requirements or explicitly state none; resolve any unavailable add-ons before confirming.") },
-          routeMissing && { message: tx(lang, "Falta una dirección guardada. Usa Editar ruta para completarla.", "A saved address is missing. Use Edit route to complete it.") },
+          routeMissing && { message: tx(lang, "Falta una dirección guardada. Usa Ajustar direcciones para completarla.", "A saved address is missing. Use Adjust addresses to complete it.") },
           cityUnavailable && { message: tx(lang, "No se pudo verificar la configuración de ciudades. Reintenta la carga; las direcciones no faltan.", "City configuration cannot be verified. Retry loading; this is not a missing address.") },
         ]} /></div>}
         <label data-testid={`guided-confirmation-${step}`} className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ${checked ? "border-[#b6cbbd] bg-[#edf7f1] text-[#28513b]" : "border-[#d9d0df] bg-white text-[#4e2069]"}`}>
         <input type="checkbox" aria-label={label} aria-busy={saveReview.isPending}
           aria-describedby={!checked ? `confirmation-reason-${quoteId}-${step}` : undefined}
-          checked={checked && !dirty && !versionConflict && !saveReview.isPending}
+          checked={checked && (!dirty || step === "route" && !routeCityChanged) && !versionConflict && !saveReview.isPending}
           disabled={!canPrepare || versionConflict || dirty || saveReview.isPending || !!contactMissing || !!inventoryMissing || !!scopeMissing || !!routeMissing || !!cityUnavailable || checked}
           onChange={() => {
             if (saveReview.isPending) return;
@@ -790,6 +816,13 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       </section>}
       {guidedStep === "route" && <section className="space-y-3">
         <RouteAddressSummary lang={lang}
+          onAdjustAddresses={onAdjustAddresses} addressDisabled={addressDisabled}
+          originWarehouse={data.routeAddresses?.endpoints?.from.branch?.name ||
+            (data.routeAddresses?.endpoints?.from.branchId ? tx(lang, "Sucursal no disponible", "Branch unavailable") :
+              data.routeAddresses?.endpoints?.from.unspecified ? tx(lang, "Sucursal no especificada", "Branch not specified") : null)}
+          destinationWarehouse={data.routeAddresses?.endpoints?.to.branch?.name ||
+            (data.routeAddresses?.endpoints?.to.branchId ? tx(lang, "Sucursal no disponible", "Branch unavailable") :
+              data.routeAddresses?.endpoints?.to.unspecified ? tx(lang, "Sucursal no especificada", "Branch not specified") : null)}
           fromAddress={data.routeAddresses?.fromAddress || originRouteAddress || ""}
           toAddress={data.routeAddresses?.toAddress || destinationRouteAddress || ""}
           originAccess={details.originAccess} destinationAccess={details.destinationAccess}

@@ -113,7 +113,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
         }
         state.quoteReviewVersion++;
         if (body.details.originAccess !== state.details.originAccess || body.details.destinationAccess !== state.details.destinationAccess)
-          state.checklist.route = false;
+          state.checklist.scope = false;
         if (body.preparationDraft && ["originCityId", "destinationCityId"].some(key =>
           body.preparationDraft[key] !== state.preparationDraft[key]))
           state.checklist.route = false;
@@ -266,8 +266,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.getByRole("button", { name: "Save changes", exact: true }).click();
     await page.getByRole("button", { name: "Save changes", exact: true }).waitFor({ state: "hidden" });
     assert.equal(patches.at(-1).guidedStep, undefined, "saving details is not confirmation");
-     assert.equal(await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).isChecked(), false);
-     await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).click();
+     assert.equal(await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).isChecked(), true);
      await page.waitForFunction(() => (document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
     await open("inventory");
     await Promise.all([

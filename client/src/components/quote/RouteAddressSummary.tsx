@@ -8,8 +8,10 @@ type RouteAddressSummaryProps = {
   lang: "es" | "en";
   fromAddress: string;
   toAddress: string;
-  storageName?: string;
-  storageAddress?: string;
+  originWarehouse?: string | null;
+  destinationWarehouse?: string | null;
+  onAdjustAddresses?: () => void;
+  addressDisabled?: boolean;
   originAccess: string;
   destinationAccess: string;
   disabled: boolean;
@@ -25,7 +27,9 @@ const copy = {
     access: "Notas de acceso",
     originAccess: "Acceso en origen",
     destinationAccess: "Acceso en destino",
-    edit: "Editar accesos",
+    edit: "Editar notas",
+    adjust: "Ajustar direcciones",
+    guidance: "Por ejemplo: distancia de estacionamiento o carga a la puerta, elevadores, escaleras, pisos y otras condiciones de acceso.",
     cancel: "Cancelar",
     noNotes: "Sin notas de acceso",
     editLabel: "Editar notas de acceso de origen y destino",
@@ -38,7 +42,9 @@ const copy = {
     access: "Access notes",
     originAccess: "Origin access",
     destinationAccess: "Destination access",
-    edit: "Edit access",
+    edit: "Edit notes",
+    adjust: "Adjust addresses",
+    guidance: "For example: distance from parking or loading to the door, elevators, stairs, floor levels and other access conditions.",
     cancel: "Cancel",
     noNotes: "No access notes",
     editLabel: "Edit origin and destination access notes",
@@ -50,8 +56,10 @@ export function RouteAddressSummary({
   lang,
   fromAddress,
   toAddress,
-  storageName,
-  storageAddress,
+  originWarehouse,
+  destinationWarehouse,
+  onAdjustAddresses,
+  addressDisabled,
   originAccess,
   destinationAccess,
   disabled,
@@ -68,7 +76,6 @@ export function RouteAddressSummary({
     return () => document.removeEventListener("commercial-reveal-step", reveal);
   }, []);
   const text = copy[lang];
-  const hasStorage = Boolean(storageName?.trim() || storageAddress?.trim());
 
   const closeEditor = () => {
     onCancelAccess();
@@ -77,34 +84,31 @@ export function RouteAddressSummary({
 
   return (
     <section aria-label={lang === "es" ? "Resumen de ruta" : "Route summary"} className="space-y-3">
+      {onAdjustAddresses && <div className="flex justify-end">
+        <Button type="button" variant="outline" size="sm" disabled={addressDisabled || disabled} onClick={onAdjustAddresses}>
+          <PencilLine aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />{text.adjust}
+        </Button>
+      </div>}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <div className="min-w-0 rounded-md border border-border/70 bg-muted/30 px-3 py-2.5">
+        <div data-testid="review-origin-summary" className="min-w-0 rounded-md border border-border/70 bg-muted/30 px-3 py-2.5">
           <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             <MapPin aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
             <span>{text.origin}</span>
           </div>
+          {originWarehouse && <p className="mb-1 break-words text-sm font-semibold"><Warehouse aria-hidden="true" className="mr-1 inline h-4 w-4" />U-Storage · {originWarehouse}</p>}
           <p className="break-words text-sm leading-5 text-foreground">{fromAddress || "—"}</p>
         </div>
 
-        <div className="min-w-0 rounded-md border border-border/70 bg-muted/30 px-3 py-2.5">
+        <div data-testid="review-destination-summary" className="min-w-0 rounded-md border border-border/70 bg-muted/30 px-3 py-2.5">
           <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             <MapPin aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
             <span>{text.destination}</span>
           </div>
+          {destinationWarehouse && <p className="mb-1 break-words text-sm font-semibold"><Warehouse aria-hidden="true" className="mr-1 inline h-4 w-4" />U-Storage · {destinationWarehouse}</p>}
           <p className="break-words text-sm leading-5 text-foreground">{toAddress || "—"}</p>
         </div>
       </div>
 
-      {hasStorage && (
-        <div className="flex min-w-0 items-start gap-2 rounded-md border border-border/70 px-3 py-2.5">
-          <Warehouse aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-          <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{text.storage}</p>
-            {storageName?.trim() && <p className="mt-1 break-words text-sm font-medium text-foreground">{storageName}</p>}
-            {storageAddress?.trim() && <p className="break-words text-sm leading-5 text-muted-foreground">{storageAddress}</p>}
-          </div>
-        </div>
-      )}
 
       <div className="border-t border-border/60 pt-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -138,6 +142,7 @@ export function RouteAddressSummary({
           )}
         </div>
 
+        {editing && <p id="route-access-guidance" className="mt-2 text-xs text-muted-foreground">{text.guidance}</p>}
         {editing ? (
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="min-w-0 space-y-1.5">
@@ -145,6 +150,7 @@ export function RouteAddressSummary({
               <Textarea
                 id="route-origin-access"
                 aria-label={text.originAccess}
+                aria-describedby="route-access-guidance"
                 value={originAccess}
                 onChange={event => onAccessChange("originAccess", event.target.value)}
                 disabled={disabled}
@@ -157,6 +163,7 @@ export function RouteAddressSummary({
               <Textarea
                 id="route-destination-access"
                 aria-label={text.destinationAccess}
+                aria-describedby="route-access-guidance"
                 value={destinationAccess}
                 onChange={event => onAccessChange("destinationAccess", event.target.value)}
                 disabled={disabled}

@@ -58,6 +58,7 @@ interface AddressAutocompleteProps {
   disabled?: boolean;
   countries?: string[];
   "data-testid"?: string;
+  "aria-label"?: string;
 }
 
 export function AddressAutocomplete({
@@ -79,6 +80,7 @@ export function AddressAutocomplete({
   disabled = false,
   countries = DEFAULT_COUNTRIES,
   "data-testid": testId,
+  "aria-label": ariaLabel,
 }: AddressAutocompleteProps) {
   const { i18n } = useTranslation();
   const isSpanish = i18n.language === "es";
@@ -229,9 +231,9 @@ export function AddressAutocomplete({
     setBranches([]);
     setShowSuggestions(false);
     internallySelectedValueRef.current = newValue;
+    if (selectedBranch) onClearSelection?.();
     onChange(newValue);
     onLocationSelect?.(null);
-    if (selectedBranch) onClearSelection?.();
     setSelectedIndex(-1);
 
     if (debounceRef.current) {
@@ -408,6 +410,7 @@ export function AddressAutocomplete({
           disabled={disabled}
           className={cn("pl-9 pr-9", className)}
           data-testid={testId}
+          aria-label={ariaLabel}
           autoComplete="off"
         />
         {isLoading && (

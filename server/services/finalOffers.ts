@@ -73,11 +73,14 @@ async function context(tx: any, q: any, frozen?: any) {
       ...(cityScoped ? { appointmentCities: reviewedCities } : {}),
       ...(modern ? { ...pick("storageExistingAreaM2", "storageExistingHeightM", "storageContractStatus", "storageRentalIntent"),
         endpointIdentities: q.finalReview?.endpointIdentities } : {}),
-      originAccess: details.originAccess, destinationAccess: details.destinationAccess },
+       ...((frozen?.fingerprintVersion ?? q.finalReview?.fingerprintVersion ?? 1) < 5
+         ? { originAccess: details.originAccess, destinationAccess: details.destinationAccess } : {}) },
     timing: { ...pick("moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "preferredMoveDates", "blockedMoveDates"), agreedHours: details.agreedHours, ...(cityScoped ? { appointmentCities: reviewedCities } : {}) },
     contact: { ...pick("contactName", "contactEmail", "contactPhone"),
       ...(modern && !(frozen ? frozen.contactDataOnly : q.finalReview?.contactDataOnly) ? { contactOutcome: q.finalReview?.contactOutcome } : {}) },
     scope: { ...pick("needsInsurance", "needsPacking", "needsUnpacking", "needsBox", "clientNotes"), specialRequirements: details.specialRequirements, services: sv, addOns: ao,
+       ...((frozen?.fingerprintVersion ?? q.finalReview?.fingerprintVersion ?? 1) >= 5
+         ? { originAccess: details.originAccess, destinationAccess: details.destinationAccess } : {}),
       ...(ancillary.selected.length ? { ancillary: ancillary.selected } : {}) },
   };
   const pricing = hash({ inventory: groups.inventory, route: groups.route, timing: groups.timing, scope: groups.scope });
@@ -219,7 +222,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       (body.preparationDraft as any)[key] !== (q.finalReview?.preparationDraft?.[key] ?? undefined));
     const newEvidence = materialDetails.length > 0 || body.guidedStep || body.validate.length > 0 || citiesChanged;
     const finalReview = { ...q.finalReview, fingerprintVersion: newEvidence
-      ? Math.max(selectedCities?.originCityId && selectedCities?.destinationCityId ? 3 : 2, q.finalReview?.fingerprintVersion || 1)
+      ? Math.max(5, q.finalReview?.fingerprintVersion || 1)
       : q.finalReview?.fingerprintVersion || 1, details,
       // Legacy clients cannot overwrite independently recorded call evidence.
       ...(!q.finalReview?.callSummary && body.contactOutcome !== undefined ? { contactOutcome: body.contactOutcome } : {}),
@@ -244,6 +247,16 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       if (!c.estimateEvidence?.applicability.range) c.calculated = false;
     }
     const checks = { ...finalReview.checks };
+    // Upgrading address acknowledgement must not make access-note edits appear
+    // to be address changes. Frozen offers keep their original hash contract.
+    if ((q.finalReview?.fingerprintVersion || 1) < 5 && finalReview.fingerprintVersion >= 5) {
+      const prior = await context(tx, q);
+      if (!citiesChanged && prior.checklist.route && checks.route)
+        checks.route = { ...checks.route, fingerprint: c.fingerprints.route };
+      if (!materialDetails.some(key => ["originAccess", "destinationAccess", "specialRequirements"].includes(key)) &&
+        prior.checklist.scope && checks.scope)
+        checks.scope = { ...checks.scope, fingerprint: c.fingerprints.scope };
+    }
     const reviewer = await tx.query.users.findFirst({ where: eq(users.id, actorId) });
     const actorName = reviewer?.fullName || reviewer?.email || null;
     const validation = body.guidedStep === "contact" ? ["contact"] :

@@ -22,6 +22,8 @@ import { reviewInventoryConversation } from "./services/reviewInventoryConversat
 import { meteredQuoteBudget, sendQuoteBudgetError } from "./services/quoteAbuseBudgets";
 import { customerQuoteAdjustments } from "./services/customerQuoteAdjustments";
 import { saveReviewCall } from "./services/finalOffers";
+import { reviewRouteEndpoints } from "@shared/reviewRouteEndpoints";
+import { storage } from "./storage";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
@@ -59,7 +61,9 @@ export function registerFinalOfferRouter() {
         requestedSchedule: requestedAgreementSchedule(q,
           "timezone" in routeCities.pickup ? routeCities.pickup.timezone : ""),
         routeCities,
-        routeAddresses: { fromAddress: q.fromAddress, toAddress: q.toAddress },
+        routeAddresses: { fromAddress: q.fromAddress, toAddress: q.toAddress,
+          endpoints: reviewRouteEndpoints(q, (await storage.getUstorageBranches().catch(() => []))
+            .map(branch => ({ ...branch, address: branch.address || "", googlePlaceId: branch.googlePlaceId || "" }))) },
         appointmentSetup: await (async () => {
           try {
             const draft = q.finalReview?.preparationDraft;

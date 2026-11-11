@@ -46,6 +46,7 @@ import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, type QuoteStage 
 import { GuidedReviewSteps, type GuidedStep, type GuidedStepId } from "@/components/quote/GuidedReviewSteps";
 import { CommercialActionGuidance } from "./CommercialActionGuidance";
 import { estimateStatusText, type EstimateApplicability } from "@shared/estimateEvidence";
+import { reviewRouteEndpoints } from "@shared/reviewRouteEndpoints";
 
 type Props = {
   quoteId: string;
@@ -172,6 +173,7 @@ function PaidHandoffSummary({ data, lang, onService, onRetry, retrying, retryErr
 }
 
 export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory = [], activeTab = "stage", onNavigate }: Props) {
+  const savedEndpoints = reviewRouteEndpoints(quote || {});
   const { user, sessionData } = useAuth();
   const principal = sessionData?.isImpersonated ? sessionData.operatorAccess : user;
   const canContinue = canContinueAssistedQuote(principal?.effectivePermissions || [],
@@ -194,9 +196,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const [intake, setIntake] = useState(() => ({
     contactName: quote?.contactName || "", contactEmail: quote?.contactEmail || "", contactPhone: quote?.contactPhone || "",
     fromAddress: quote?.fromAddress || "", toAddress: quote?.toAddress || "", moveDate: quote?.moveDate?.slice(0, 10) || "",
-    fromPlaceId: quote?.finalReview?.endpointIdentities?.fromPlaceId || "", toPlaceId: quote?.finalReview?.endpointIdentities?.toPlaceId || "",
-    fromBranchId: quote?.finalReview?.endpointIdentities?.fromBranchId || (quote?.storageMoveType === "out_of_storage" ? quote?.storageBranchId || "" : ""),
-    toBranchId: quote?.finalReview?.endpointIdentities?.toBranchId || (quote?.storageMoveType === "into_storage" ? quote?.storageBranchId || "" : ""),
+    fromPlaceId: savedEndpoints.from.placeId || "", toPlaceId: savedEndpoints.to.placeId || "",
+    fromBranchId: savedEndpoints.from.branchId || "", toBranchId: savedEndpoints.to.branchId || "",
     storageExistingAreaM2: quote?.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote?.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM),
     storageSizeLabel: quote?.storageSizeLabel || "", storageSizeM2: quote?.storageSizeM2 == null ? "" : String(quote.storageSizeM2),
     storageContractStatus: quote?.storageContractStatus || "", storageRentalIntent: quote?.storageRentalIntent || "",
@@ -350,7 +351,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     }
     ownSavedVersion.current = null;
     draftReviewVersion.current = quote.quoteReviewVersion || 0;
-     setIntake({ contactName: quote.contactName || "", contactEmail: quote.contactEmail || "", contactPhone: quote.contactPhone || "", fromAddress: quote.fromAddress || "", toAddress: quote.toAddress || "", moveDate: quote.moveDate?.slice(0, 10) || "", fromPlaceId: quote.finalReview?.endpointIdentities?.fromPlaceId || "", toPlaceId: quote.finalReview?.endpointIdentities?.toPlaceId || "", fromBranchId: quote.finalReview?.endpointIdentities?.fromBranchId || (quote.storageMoveType === "out_of_storage" ? quote.storageBranchId || "" : ""), toBranchId: quote.finalReview?.endpointIdentities?.toBranchId || (quote.storageMoveType === "into_storage" ? quote.storageBranchId || "" : ""), storageExistingAreaM2: quote.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM), storageSizeLabel: quote.storageSizeLabel || "", storageSizeM2: quote.storageSizeM2 == null ? "" : String(quote.storageSizeM2), storageContractStatus: quote.storageContractStatus || "", storageRentalIntent: quote.storageRentalIntent || "", moveAvailabilityStart: quote.moveAvailabilityStart || "", moveAvailabilityEnd: quote.moveAvailabilityEnd || "", preferredMoveDates: quote.preferredMoveDates?.join(", ") || "", blockedMoveDates: quote.blockedMoveDates?.join(", ") || "", homeSize: quote.homeSize || "", storageOption: quote.storageOption || "", clientNotes: quote.clientNotes || "", needsInsurance: !!quote.needsInsurance, needsPacking: !!quote.needsPacking, needsUnpacking: !!quote.needsUnpacking, needsBox: !!quote.needsBox });
+     setIntake({ contactName: quote.contactName || "", contactEmail: quote.contactEmail || "", contactPhone: quote.contactPhone || "", fromAddress: quote.fromAddress || "", toAddress: quote.toAddress || "", moveDate: quote.moveDate?.slice(0, 10) || "", fromPlaceId: savedEndpoints.from.placeId || "", toPlaceId: savedEndpoints.to.placeId || "", fromBranchId: savedEndpoints.from.branchId || "", toBranchId: savedEndpoints.to.branchId || "", storageExistingAreaM2: quote.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM), storageSizeLabel: quote.storageSizeLabel || "", storageSizeM2: quote.storageSizeM2 == null ? "" : String(quote.storageSizeM2), storageContractStatus: quote.storageContractStatus || "", storageRentalIntent: quote.storageRentalIntent || "", moveAvailabilityStart: quote.moveAvailabilityStart || "", moveAvailabilityEnd: quote.moveAvailabilityEnd || "", preferredMoveDates: quote.preferredMoveDates?.join(", ") || "", blockedMoveDates: quote.blockedMoveDates?.join(", ") || "", homeSize: quote.homeSize || "", storageOption: quote.storageOption || "", clientNotes: quote.clientNotes || "", needsInsurance: !!quote.needsInsurance, needsPacking: !!quote.needsPacking, needsUnpacking: !!quote.needsUnpacking, needsBox: !!quote.needsBox });
     setInventoryDraft(quote.inventoryItems || []);
     setSelectedAddOnIds(restoreAncillaryIds(quote, reviewCatalogItems.length ? reviewCatalogItems : ancillarySummarySelections(quote)));
     setSelectedAddOnQuantities(snapshotAddOnQuantities(quote));
@@ -429,6 +430,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       return response.json();
     },
     onSuccess: (result) => {
+      if (workspaceEditorMode === "route") document.dispatchEvent(new CustomEvent("review-addresses-saved",
+        { detail: { quoteId, version: result.quote?.quoteReviewVersion } }));
       workspaceDirty.current = false;
       ownSavedVersion.current = result.quote?.quoteReviewVersion ?? null;
       setWorkspaceConflict(false);
@@ -559,9 +562,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const changedFields = Object.entries(intake).filter(([key, value]) => value !== ({
      contactName: quote?.contactName || "", contactEmail: quote?.contactEmail || "", contactPhone: quote?.contactPhone || "",
      fromAddress: quote?.fromAddress || "", toAddress: quote?.toAddress || "", moveDate: quote?.moveDate?.slice(0, 10) || "",
-     fromPlaceId: quote?.finalReview?.endpointIdentities?.fromPlaceId || "", toPlaceId: quote?.finalReview?.endpointIdentities?.toPlaceId || "",
-     fromBranchId: quote?.finalReview?.endpointIdentities?.fromBranchId || (quote?.storageMoveType === "out_of_storage" ? quote?.storageBranchId || "" : ""),
-     toBranchId: quote?.finalReview?.endpointIdentities?.toBranchId || (quote?.storageMoveType === "into_storage" ? quote?.storageBranchId || "" : ""),
+     fromPlaceId: savedEndpoints.from.placeId || "", toPlaceId: savedEndpoints.to.placeId || "",
+     fromBranchId: savedEndpoints.from.branchId || "", toBranchId: savedEndpoints.to.branchId || "",
      storageExistingAreaM2: quote?.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote?.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM),
       storageSizeLabel: quote?.storageSizeLabel || "", storageSizeM2: quote?.storageSizeM2 == null ? "" : String(quote.storageSizeM2),
      storageContractStatus: quote?.storageContractStatus || "", storageRentalIntent: quote?.storageRentalIntent || "",
@@ -585,9 +587,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     setIntake({
        contactName: quote.contactName || "", contactEmail: quote.contactEmail || "", contactPhone: quote.contactPhone || "",
        fromAddress: quote.fromAddress || "", toAddress: quote.toAddress || "", moveDate: quote.moveDate?.slice(0, 10) || "",
-       fromPlaceId: quote.finalReview?.endpointIdentities?.fromPlaceId || "", toPlaceId: quote.finalReview?.endpointIdentities?.toPlaceId || "",
-       fromBranchId: quote.finalReview?.endpointIdentities?.fromBranchId || (quote.storageMoveType === "out_of_storage" ? quote.storageBranchId || "" : ""),
-       toBranchId: quote.finalReview?.endpointIdentities?.toBranchId || (quote.storageMoveType === "into_storage" ? quote.storageBranchId || "" : ""),
+       fromPlaceId: savedEndpoints.from.placeId || "", toPlaceId: savedEndpoints.to.placeId || "",
+       fromBranchId: savedEndpoints.from.branchId || "", toBranchId: savedEndpoints.to.branchId || "",
        storageExistingAreaM2: quote.storageExistingAreaM2 == null ? "" : String(quote.storageExistingAreaM2), storageExistingHeightM: quote.storageExistingHeightM == null ? "" : String(quote.storageExistingHeightM),
         storageSizeLabel: quote.storageSizeLabel || "", storageSizeM2: quote.storageSizeM2 == null ? "" : String(quote.storageSizeM2),
        storageContractStatus: quote.storageContractStatus || "", storageRentalIntent: quote.storageRentalIntent || "",
@@ -839,15 +840,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               <FinalQuoteReview key={`${quoteId}:contact`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="contact" />
             </div>;
             if (stepId === "route") return <div className="space-y-4">
-              {storagePresent && <div className="rounded-lg border border-[#d9d0df] bg-[#f7f1f8] p-3">
-                <p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Bodega", "Storage")}</p>
-                <p className="mt-1 font-medium">{quote?.storageBranchName || quote?.storageOption || t(lang, "Sucursal no especificada", "Branch not specified")}</p>
-                <p className="text-xs">{quote?.storageBranchAddress || "—"} · {quote?.storageSizeLabel || (quote?.storageSizeM2 != null ? `${quote.storageSizeM2} m²` : t(lang, "Tamaño pendiente", "Size not specified"))}</p>
-              </div>}
-              <Button variant="outline" disabled={!editable || workspaceConflict} onClick={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("route"); setWorkspaceOpen(true); }}>
-                <Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar ruta", "Edit route")}
-              </Button>
               <FinalQuoteReview key={`${quoteId}:route`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="route"
+                addressDisabled={!editable || workspaceConflict}
+                onAdjustAddresses={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("route"); setWorkspaceOpen(true); }}
                 routeContext={{ fromAddress: quote?.fromAddress, toAddress: quote?.toAddress, serviceMode: quote?.serviceMode,
                   storageMoveType: quote?.storageMoveType, storageBranchId: quote?.storageBranchId,
                   storageBranchBrand: quote?.storageBranchBrand, storageBranchName: quote?.storageBranchName,
@@ -1020,7 +1015,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
        <Dialog open={workspaceOpen} onOpenChange={open => { if (!open) resetWorkspaceDraft(); setWorkspaceOpen(open); }}>
          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
            <DialogHeader><DialogTitle>{workspaceEditorMode === "route"
-             ? t(lang, "Editar ruta y bodega", "Edit route and storage")
+             ? t(lang, "Ajustar direcciones", "Adjust addresses")
              : workspaceEditorMode === "services" ? t(lang, "Revisar servicios y adicionales", "Review services and add-ons")
                : t(lang, "Editar intake de la cotización", "Edit quote intake")}</DialogTitle>
              <DialogDescription>{workspaceEditorMode === "route"
@@ -1033,16 +1028,24 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
              : workspace.data?.lockReason || t(lang, "Los datos están bloqueados por la etapa actual.", "Fields are locked at the current lifecycle stage.")}</div>}
             {showWorkspaceRoute && <fieldset disabled={!editable} className="grid gap-3 sm:grid-cols-2">
              <div><Label>{t(lang, "Origen", "Origin")}</Label><AddressAutocomplete value={intake.fromAddress} allowBranchSelection
-               selectedBranch={officialBranches.data?.branches?.find(branch => branch.id === intake.fromBranchId) || null}
+               aria-label={t(lang, "Dirección de origen", "Origin address")}
+               coverageEndpoint="from" contextAddress={intake.toAddress} contextPlaceId={intake.toPlaceId} contextBranchId={intake.toBranchId}
+               selectedBranch={officialBranches.data?.branches?.find(branch => branch.id === intake.fromBranchId) ||
+                 (savedEndpoints.from.branch?.id === intake.fromBranchId ? { ...savedEndpoints.from.branch, lat: savedEndpoints.from.branch.lat ?? "", lng: savedEndpoints.from.branch.lng ?? "" } : null)}
                onChange={(value, placeId) => setIntake(v => ({ ...v, fromAddress: value, fromPlaceId: placeId || (value === v.fromAddress ? v.fromPlaceId : ""), fromBranchId: value === v.fromAddress ? v.fromBranchId : "", ...(value !== v.fromAddress ? emptyBranchDetails : {}) }))}
-               onClearSelection={() => setIntake(v => ({ ...v, fromBranchId: "", fromPlaceId: "", ...emptyBranchDetails }))}
+               onClearSelection={() => setIntake(v => ({ ...v, fromAddress: "", fromBranchId: "", fromPlaceId: "", ...emptyBranchDetails }))}
+               onSelect={() => setIntake(v => ({ ...v, fromBranchId: "", ...emptyBranchDetails }))}
                onBranchSelect={branch => setIntake(v => ({ ...v, ...(branch.id !== v.fromBranchId ? emptyBranchDetails : {}), fromAddress: branch.address, fromPlaceId: branch.googlePlaceId, fromBranchId: branch.id, storageContractStatus: "existing", storageRentalIntent: "no_reservation" }))}
                placeholder={t(lang, "Buscar dirección o sucursal oficial", "Search address or official branch")} data-testid="review-origin" />
                {intake.fromPlaceId && <p className="mt-1 break-all text-[10px] text-muted-foreground">{t(lang, "Identidad oficial", "Official identity")}: {intake.fromPlaceId}</p>}</div>
              <div><Label>{t(lang, "Destino", "Destination")}</Label><AddressAutocomplete value={intake.toAddress} allowBranchSelection
-               selectedBranch={officialBranches.data?.branches?.find(branch => branch.id === intake.toBranchId) || null}
+               aria-label={t(lang, "Dirección de destino", "Destination address")}
+               coverageEndpoint="to" contextAddress={intake.fromAddress} contextPlaceId={intake.fromPlaceId} contextBranchId={intake.fromBranchId}
+               selectedBranch={officialBranches.data?.branches?.find(branch => branch.id === intake.toBranchId) ||
+                 (savedEndpoints.to.branch?.id === intake.toBranchId ? { ...savedEndpoints.to.branch, lat: savedEndpoints.to.branch.lat ?? "", lng: savedEndpoints.to.branch.lng ?? "" } : null)}
                onChange={(value, placeId) => setIntake(v => ({ ...v, toAddress: value, toPlaceId: placeId || (value === v.toAddress ? v.toPlaceId : ""), toBranchId: value === v.toAddress ? v.toBranchId : "", ...(value !== v.toAddress ? emptyBranchDetails : {}) }))}
-               onClearSelection={() => setIntake(v => ({ ...v, toBranchId: "", toPlaceId: "", ...emptyBranchDetails }))}
+               onClearSelection={() => setIntake(v => ({ ...v, toAddress: "", toBranchId: "", toPlaceId: "", ...emptyBranchDetails }))}
+               onSelect={() => setIntake(v => ({ ...v, toBranchId: "", ...emptyBranchDetails }))}
                onBranchSelect={branch => setIntake(v => ({ ...v, ...(branch.id !== v.toBranchId ? emptyBranchDetails : {}), toAddress: branch.address, toPlaceId: branch.googlePlaceId, toBranchId: branch.id }))}
                placeholder={t(lang, "Buscar dirección o sucursal oficial", "Search address or official branch")} data-testid="review-destination" />
                {intake.toPlaceId && <p className="mt-1 break-all text-[10px] text-muted-foreground">{t(lang, "Identidad oficial", "Official identity")}: {intake.toPlaceId}</p>}</div>

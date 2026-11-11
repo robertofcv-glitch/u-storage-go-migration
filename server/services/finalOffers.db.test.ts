@@ -413,9 +413,18 @@ test("saved addresses confirm without access prose, while city and operational a
   await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion,
     details: { ...blankAccess, originAccess: "Loading access note" }, validate: [] }, f.actor);
   q = await reload(); c = await finalReviewContext(db, q);
-  assert.equal(c.checklist.route, false);
+   assert.equal(c.checklist.route, true, "access notes do not change saved address confirmation");
   assert.equal(c.checklist.contact, true);
   assert.equal(q.finalReview!.details.destinationAccess, "");
+   const routeCheck = q.finalReview!.checks.route;
+   const applicability = c.estimateEvidence?.applicability;
+   await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion,
+     details: { ...blankAccess, originAccess: "Loading access note", destinationAccess: "25 m from parking; floor 3, elevator" },
+     validate: [] }, f.actor);
+   q = await reload(); c = await finalReviewContext(db, q);
+   assert.deepEqual(q.finalReview!.checks.route, routeCheck);
+   assert.deepEqual(c.estimateEvidence?.applicability, applicability, "notes do not change preliminary route/inventory applicability");
+   assert.equal(c.checklist.route, true);
   const before = c.fingerprints;
   await db.update(quotes).set({ fromAddress: "A genuinely changed saved address" }).where(eq(quotes.id, q.id));
   assert.notEqual((await finalReviewContext(db, await reload())).fingerprints.route, before.route);
@@ -723,7 +732,7 @@ test("exact maneuver agreements must reconcile to the base once and retain taxes
   assert.equal(offer.snapshot?.taxes, "160.00");
   assert.equal(offer.snapshot?.fees, "0.00");
   assert.equal(offer.snapshot?.pricingAgreement.maneuverAdjustment, "100");
-  assert.equal(offer.snapshot?.fingerprintVersion, 3);
+  assert.equal(offer.snapshot?.fingerprintVersion, 5);
 });
 
 test("a final service instant cannot bypass blocked dates or the customer's saved window", async () => {

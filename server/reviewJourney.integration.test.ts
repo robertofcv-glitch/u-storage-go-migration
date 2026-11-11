@@ -170,7 +170,7 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     await ok(await request(`${base}/review-workspace`, "PATCH", { expectedReviewVersion: current.quoteReviewVersion,
       inventoryItems: [{ id: chair.id, itemName: "Silla", quantity: 4, room: "living", category: "chairs", notes: "Customer wording" }] }));
     current = await reload();
-    assert.equal(current.finalReview.fingerprintVersion, 3, "inventory saves retain configured-city review authority");
+    assert.equal(current.finalReview.fingerprintVersion, 5, "inventory saves retain independent address and access-note review authority");
     assert.equal(current.finalReview.inventoryLoad.totalUnits, 4);
     assert.equal((await review()).calculationState, "stale");
     assert.ok((await review()).estimateHistory.staleChanges.includes("inventory"));

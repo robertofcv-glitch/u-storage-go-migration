@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm";
 import { db } from "../db";
 import { quotes, inventoryItems } from "@shared/schema";
 import { cityAppointmentFixture } from "./cityTimeFixture";
+import { reviewAddressScenarios } from "./reviewAddressScenarios";
 
 /** Real rendered workspace → authenticated routes → isolated PostgreSQL, outbound paused. */
 export async function renderedRouteReview(app: any, server: any, actorId: string) {
@@ -83,7 +84,7 @@ export async function renderedRouteReview(app: any, server: any, actorId: string
     await openStep("route");
     assert.ok(await page.getByLabel("Addresses confirmed", { exact: true }).isChecked());
     const before = await read();
-    await page.getByRole("button", { name: "Edit route", exact: true }).click();
+    await page.getByRole("button", { name: "Adjust addresses", exact: true }).click();
     const dialog = page.getByRole("dialog");
     assert.equal(await dialog.getByTestId("review-origin").inputValue(), before.fromAddress);
     assert.equal(await dialog.getByTestId("review-destination").inputValue(), before.toAddress);
@@ -91,7 +92,7 @@ export async function renderedRouteReview(app: any, server: any, actorId: string
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     assert.equal((await read()).fromAddress, before.fromAddress);
     assert.deepEqual((await read()).finalReview!.checks, before.finalReview!.checks);
-    await page.getByRole("button", { name: "Edit route", exact: true }).click();
+    await page.getByRole("button", { name: "Adjust addresses", exact: true }).click();
     await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal((await read()).moveDate?.toISOString(), before.moveDate?.toISOString(),
@@ -109,13 +110,20 @@ export async function renderedRouteReview(app: any, server: any, actorId: string
     await page.getByRole("button", { name: "Save changes", exact: true }).click();
     await page.getByRole("alert").filter({ hasText: "Your edits are preserved" }).waitFor();
     assert.equal(await page.getByLabel("Origin access", { exact: true }).inputValue(), "Retained note about loading access");
-    assert.equal(await page.getByLabel("Addresses confirmed", { exact: true }).isChecked(), false, "failed edits cannot look confirmed");
+    assert.equal(await page.getByLabel("Addresses confirmed", { exact: true }).isChecked(), true, "failed note edits do not change saved address confirmation");
     await context.unroute(endpoint);
     await page.getByRole("button", { name: "Save changes", exact: true }).click();
     await page.getByRole("button", { name: "Save changes", exact: true }).waitFor({ state: "hidden" });
-    assert.equal(await page.getByLabel("Addresses confirmed", { exact: true }).isChecked(), false);
+    await openStep("route");
+    await page.waitForFunction(() => (document.querySelector('input[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
+    assert.equal(await page.getByLabel("Addresses confirmed", { exact: true }).isChecked(), true, "note-only saves retain address confirmation");
     q = await read();
     assert.ok(q.finalReview!.checks.contact && q.finalReview!.checks.inventory);
+    // Remove acknowledgement explicitly to exercise failed and pending
+    // confirmation responses below, rather than treating notes as route edits.
+    await db.update(quotes).set({ finalReview: { ...q.finalReview, checks: { ...q.finalReview!.checks, route: null } } })
+      .where(eq(quotes.id, q.id));
+    await page.reload(); await openStep("route");
     await context.route(endpoint, route => route.request().method() === "PATCH"
       ? route.fulfill({ status: 403, json: { message: "Synthetic permission denied" } }) : route.continue());
     await page.getByLabel("Addresses confirmed", { exact: true }).click();
@@ -138,7 +146,7 @@ export async function renderedRouteReview(app: any, server: any, actorId: string
     await page.reload(); await openStep("route");
     await page.getByText("Retained note about loading access", { exact: true }).waitFor();
     assert.ok(await page.getByLabel("Addresses confirmed", { exact: true }).isChecked());
-    await page.getByRole("button", { name: "Edit route", exact: true }).click();
+    await page.getByRole("button", { name: "Adjust addresses", exact: true }).click();
     await dialog.getByTestId("review-origin").fill("Saved pickup without a configured city");
     await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
@@ -167,6 +175,7 @@ export async function renderedRouteReview(app: any, server: any, actorId: string
     assert.equal(await page.getByLabel("Addresses confirmed", { exact: true }).isChecked(), false);
     await page.reload(); await openStep("route"); await confirm("Addresses confirmed");
     await openStep("route");
+    await reviewAddressScenarios(page, context, inserted.id, openStep);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.evaluate(() => { document.documentElement.style.zoom = "1.25"; });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
