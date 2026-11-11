@@ -1,5 +1,9 @@
 # Bidding and direct fallback
 
+See [End-to-end availability](end-to-end-availability-assessment.md) for the shared
+three-route contract, schedule distinctions and missing manual deferred-sourcing
+handoff. That approval does not bypass bidding selection or acceptance.
+
 ## Staged schema viewing
 
 Historical invitation/bid reads do not require the independently staged round,

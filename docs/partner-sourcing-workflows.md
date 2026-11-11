@@ -1,5 +1,11 @@
 # Partner sourcing workflow and implementation handoff
 
+**Latest three-route assessment:** [End-to-end availability](end-to-end-availability-assessment.md)
+distinguishes current implementation from the approved, not-yet-implemented
+manual deferred-sourcing route. Its manual appointment/send-before-Mover exception
+supersedes this document's two-route-only assumptions, not direct/bidding guards,
+accepted obligations or release controls. No activation is authorized.
+
 Status: **reviewable specification only; not implemented behavior or activation approval**.
 Reconciled against repository source and queued contracts on 2026-10-24.
 No schema, permission grant, partner account, invitation, payment, reservation,

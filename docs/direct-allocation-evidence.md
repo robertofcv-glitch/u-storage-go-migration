@@ -1,5 +1,10 @@
 # Direct allocation integration
 
+For the shared manual/direct/bidding contract and current limitations, see
+[End-to-end availability](end-to-end-availability-assessment.md). The accepted-source
+offer gate described here remains current direct behavior; approved manual
+send-before-Mover is a separate downstream exception, not implemented by this path.
+
 This implementation does not activate production. Apply the reviewed additive
 `migrations/0064_direct_sourcing.sql` only through the approved release process.
 The three new tables are excluded from clean-launch imports.

@@ -8,6 +8,20 @@ one partner identity eligible for either or both. Launch starts with internal
 fleet and first external partners through direct allocation. Later bidding does
 not replace allocation or introduce a separate service/reservation system.
 
+The owner also approved a manual route: authorized Commercial staff can agree an
+exact appointment and send the customer offer before selecting a Mover. This is
+explicit audited deferred sourcing, not fabricated acceptance or secured fleet.
+It supersedes the two-route-only assumption, not direct/bidding acceptance rules.
+
+**Why:** The owner explicitly approved send-before-Mover without requiring
+optional partner setup for a clean manual journey.
+
+**How to apply:** Keep ordinary review, financial and immutable-offer safeguards.
+Optional participation/launch setup must not block manual by itself, but unreadable
+existing obligations must block affected changes; absent schema is not proof of
+no commitment. Resolve sent/paid deferred sourcing through protected Operations,
+not ordinary Review-only selection. See the end-to-end availability assessment.
+
 Unreviewed existing partners must remain setup-needed for new sourcing, not
 silently activated. Changing participation must preserve historical bids,
 accepted assignments and paid services for deliberate resolution. Internal
