@@ -14,6 +14,7 @@ import { canManageCommunicationSettings } from "@shared/communicationAccess";
 import { Link } from "wouter";
 import { NewConversationDialog } from "./NewConversationDialog";
 import { EMAIL_INBOX_API, InboxDetail, InboxMessage, InboxScope, InboxStaff, InboxTicket, InboxTicketPage, inboxScopeKey, inboxScopedUrl, jsonRequest, MailboxStatus } from "./types";
+import "./email-inbox.css";
 
 type EnvironmentFilter = "all" | "production" | "development" | "unclassified";
 
@@ -122,12 +123,12 @@ function InboxWorkspace({ scope, scopeKey, embedded }: { scope?: InboxScope; sco
   const tickets = status?.storeReady ? ticketsQuery.data?.tickets ?? [] : [];
   const queryFailure = statusQuery.isError || ticketsQuery.isError;
 
-  return <section className="min-w-0 space-y-4 break-words [overflow-wrap:anywhere]" aria-label={es ? "Bandeja unificada de correo" : "Unified email inbox"}>
+  return <section className="email-inbox-scope min-w-0 space-y-4 break-words [overflow-wrap:anywhere]" aria-label={es ? "Bandeja unificada de correo" : "Unified email inbox"}>
     <div className="workspace-hero !rounded-xl !px-5 !py-5">
-      <div className="relative z-[1] flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      <div className="inbox-hero-content relative z-[1] flex flex-col justify-between gap-4">
         <div>
           <p className="workspace-kicker !text-orange-200">{es ? "ATENCIÓN AL CLIENTE · CORREO" : "CUSTOMER CARE · EMAIL"}</p>
-          <h2 className="mt-1 text-2xl font-semibold text-white">{es ? "Conversaciones de correo" : "Email conversations"}</h2>
+          <h2 className="mt-1 text-2xl font-semibold text-white">{es ? "Bandeja unificada" : "Unified inbox"}</h2>
           <p className="mt-1 max-w-xl text-sm text-white/75">{es ? "Respuestas, asignaciones y notas privadas en un mismo hilo." : "Replies, assignments, and private notes in one thread."}</p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -136,7 +137,7 @@ function InboxWorkspace({ scope, scopeKey, embedded }: { scope?: InboxScope; sco
         </div>
       </div>
     </div>
-    {customerScoped && <p className="text-sm text-muted-foreground">{es ? "Incluye otras cotizaciones del cliente. Los mensajes nuevos se vinculan al cliente, no a esta cotización. Los vínculos se administran explícitamente en la bandeja general." : "Includes the customer's other quotes. New messages link to the customer, not this quote. Manage explicit links in the general inbox."}</p>}
+    {customerScoped && <p className="text-sm leading-5 text-muted-foreground">{es ? "Alcance de todo el cliente: incluye conversaciones de sus otras cotizaciones; no se limita a la cotización abierta. Los mensajes nuevos se vinculan al cliente." : "Customer-wide view: includes conversations across this customer's other quotes, not only the quote currently open. New messages link to the customer."}</p>}
     {customerScoped && status?.storeReady && (recipientsQuery.isError || (recipientsQuery.isSuccess && !recipientsQuery.data.to.length)) && <p role="status" className="text-sm text-amber-900">{es ? "No se pudo verificar un correo autorizado del cliente. Revisa el perfil y los vínculos en la bandeja general." : "No authorized customer email could be verified. Review the profile and links in the general inbox."}</p>}
 
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
@@ -153,7 +154,7 @@ function InboxWorkspace({ scope, scopeKey, embedded }: { scope?: InboxScope; sco
     {actionError && <div role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4 shrink-0" /><span>{actionError}</span><button className="ml-auto" onClick={() => setActionError("")} aria-label="Dismiss"><X className="h-4 w-4" /></button></div>}
 
     {status?.storeReady && <Card className="overflow-hidden">
-      <CardContent className="grid min-h-[620px] min-w-0 grid-cols-1 p-0 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <CardContent className={selectedId ? "inbox-layout inbox-layout-selected grid min-h-[620px] min-w-0 grid-cols-1 p-0" : "inbox-layout grid min-h-[620px] min-w-0 grid-cols-1 p-0"}>
         <InboxTicketList
           tickets={tickets}
           page={ticketsQuery.data}
@@ -196,7 +197,7 @@ function InboxWorkspace({ scope, scopeKey, embedded }: { scope?: InboxScope; sco
           onError={reportError}
           es={es}
           locale={locale}
-        /> : <main className="hidden min-w-0 flex-col items-center justify-center p-8 text-center lg:flex">
+        /> : <main className="inbox-empty-state hidden min-w-0 flex-col items-center justify-center p-8 text-center">
           <Mail className="h-10 w-10 text-primary/35" />
           <h3 className="mt-3 font-semibold">{es ? "Todo listo para atender" : "Ready for the next reply"}</h3>
           <p className="mt-1 max-w-sm text-sm text-muted-foreground">{es ? "Elige una conversación para revisar o responder." : "Select a conversation to review or reply."}</p>

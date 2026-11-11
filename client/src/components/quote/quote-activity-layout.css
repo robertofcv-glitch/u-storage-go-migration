@@ -1,0 +1,18 @@
+.quote-activity-workspace {
+  container: quote-activity / inline-size;
+  overflow-wrap: anywhere;
+}
+
+.quote-activity-working-area {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+/* Reserve most of the width for reading and composing customer conversations. */
+@container quote-activity (min-width: 72rem) {
+  .quote-activity-working-area {
+    grid-template-columns: minmax(17rem, 0.32fr) minmax(0, 0.68fr);
+  }
+}

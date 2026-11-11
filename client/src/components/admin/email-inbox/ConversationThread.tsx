@@ -230,18 +230,21 @@ export function ConversationThread(props: Props) {
     ? ({ open: "Abierta", pending: "Pendiente", resolved: "Resuelta" }[value] || value)
     : value.charAt(0).toUpperCase() + value.slice(1);
 
-  if (isLoading) return <main className="flex min-h-[620px] min-w-0 flex-col p-4"><div className="workspace-skeleton h-12 animate-pulse" /><div className="workspace-skeleton mt-4 h-32 animate-pulse" /><div className="workspace-skeleton mt-4 h-24 animate-pulse" /></main>;
-  if (isError || !detail) return <main className="m-auto p-8 text-center"><AlertCircle className="mx-auto h-8 w-8 text-destructive" /><p className="mt-2">{es ? "No se pudo abrir el hilo." : "Could not open this thread."}</p><Button className="mt-3" variant="outline" onClick={refetchDetail}>{es ? "Reintentar" : "Retry"}</Button></main>;
+  const backButton = <Button variant="ghost" size="icon" onClick={onBack} aria-label={es ? "Volver a la lista" : "Back to list"}><ArrowLeft className="h-4 w-4" /></Button>;
+  if (isLoading) return <main className="inbox-thread flex min-h-[620px] min-w-0 flex-col p-4">{backButton}<div className="workspace-skeleton h-12 animate-pulse" /><div className="workspace-skeleton mt-4 h-32 animate-pulse" /><div className="workspace-skeleton mt-4 h-24 animate-pulse" /></main>;
+  if (isError || !detail) return <main className="inbox-thread m-auto min-w-0 p-4 text-center">{backButton}<AlertCircle className="mx-auto h-8 w-8 text-destructive" /><p className="mt-2">{es ? "No se pudo abrir el hilo." : "Could not open this thread."}</p><Button className="mt-3" variant="outline" onClick={refetchDetail}>{es ? "Reintentar" : "Retry"}</Button></main>;
 
-  return <main className="flex min-h-[620px] min-w-0 flex-col">
-    <div className="flex flex-wrap items-center gap-2 border-b p-3 sm:p-4">
-      <Button className="lg:hidden" variant="ghost" size="icon" onClick={onBack} aria-label={es ? "Volver a la lista" : "Back to list"}><ArrowLeft className="h-4 w-4" /></Button>
-      <div className="min-w-0 flex-1"><h3 className="truncate font-semibold">{detail.ticket.subject || (es ? "(Sin asunto)" : "(No subject)")}</h3><p className="truncate text-xs text-muted-foreground">{detail.ticket.participants.join(", ")}</p></div>
-      <Select platformAction="action:communications_inbox:manage" disabled={capabilities?.status === false} value={detail.ticket.status} onValueChange={(value) => ticketPatch.mutate({ patch: { status: value } })}><SelectTrigger className="h-9 w-32"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="open">{statusLabel("open")}</SelectItem><SelectItem value="pending">{statusLabel("pending")}</SelectItem><SelectItem value="resolved">{statusLabel("resolved")}</SelectItem></SelectContent></Select>
-      <Select platformAction="action:communications_inbox:manage" disabled={capabilities?.assignment === false} value={detail.ticket.assignedTo || "unassigned"} onValueChange={(value) => ticketPatch.mutate({ patch: { assignedTo: value === "unassigned" ? null : value } })}><SelectTrigger className="h-9 w-40"><SelectValue placeholder={es ? "Asignar personal" : "Assign staff"} /></SelectTrigger><SelectContent><SelectItem value="unassigned">{es ? "Sin asignar" : "Unassigned"}</SelectItem>{staff.map((member) => <SelectItem key={member.id} value={member.id}>{member.name}</SelectItem>)}</SelectContent></Select>
-      <Button platformAction="action:communications_inbox:manage" variant={detail.ticket.humanTakeover ? "default" : "outline"} size="sm" disabled={ticketPatch.isPending || capabilities?.status === false} onClick={() => ticketPatch.mutate({ patch: { humanTakeover: !detail.ticket.humanTakeover } })}>{detail.ticket.humanTakeover ? <CheckCircle2 className="mr-2 h-4 w-4" /> : <UserRound className="mr-2 h-4 w-4" />}{detail.ticket.humanTakeover ? (es ? "Control humano" : "Human takeover") : (es ? "Tomar control" : "Take over")}</Button>
+  return <main className="inbox-thread flex min-h-[620px] min-w-0 flex-col">
+    <div className="inbox-thread-header flex flex-wrap items-center gap-2 border-b p-3">
+      {backButton}
+      <div className="min-w-[min(100%,12rem)] flex-1"><h3 className="break-words font-semibold">{detail.ticket.subject || (es ? "(Sin asunto)" : "(No subject)")}</h3><p className="break-words text-xs text-muted-foreground">{detail.ticket.participants.join(", ")}</p></div>
+      <div className="inbox-thread-controls flex max-w-full flex-wrap gap-2">
+        <Select platformAction="action:communications_inbox:manage" disabled={capabilities?.status === false} value={detail.ticket.status} onValueChange={(value) => ticketPatch.mutate({ patch: { status: value } })}><SelectTrigger className="h-9 w-[min(8rem,100%)]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="open">{statusLabel("open")}</SelectItem><SelectItem value="pending">{statusLabel("pending")}</SelectItem><SelectItem value="resolved">{statusLabel("resolved")}</SelectItem></SelectContent></Select>
+        <Select platformAction="action:communications_inbox:manage" disabled={capabilities?.assignment === false} value={detail.ticket.assignedTo || "unassigned"} onValueChange={(value) => ticketPatch.mutate({ patch: { assignedTo: value === "unassigned" ? null : value } })}><SelectTrigger className="h-9 w-[min(10rem,100%)]"><SelectValue placeholder={es ? "Asignar personal" : "Assign staff"} /></SelectTrigger><SelectContent><SelectItem value="unassigned">{es ? "Sin asignar" : "Unassigned"}</SelectItem>{staff.map((member) => <SelectItem key={member.id} value={member.id}>{member.name}</SelectItem>)}</SelectContent></Select>
+        <Button platformAction="action:communications_inbox:manage" variant={detail.ticket.humanTakeover ? "default" : "outline"} size="sm" disabled={ticketPatch.isPending || capabilities?.status === false} onClick={() => ticketPatch.mutate({ patch: { humanTakeover: !detail.ticket.humanTakeover } })}>{detail.ticket.humanTakeover ? <CheckCircle2 className="mr-2 h-4 w-4" /> : <UserRound className="mr-2 h-4 w-4" />}{detail.ticket.humanTakeover ? (es ? "Control humano" : "Human takeover") : (es ? "Tomar control" : "Take over")}</Button>
+      </div>
     </div>
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b bg-card px-4 py-2 text-xs">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-card px-3 py-2 text-xs">
       {customerAssociation
         ? <span><span className="text-muted-foreground">{es ? "Cliente asociado" : "Known customer"}:</span> {customerAssociation.name || customerAssociation.email || (es ? "Cliente" : "Customer")}{customerAssociation.name && customerAssociation.email ? ` · ${customerAssociation.email}` : ""}</span>
         : <span className="font-medium text-amber-900">{canLinkContact
@@ -252,7 +255,7 @@ export function ConversationThread(props: Props) {
         : detail.ticket.quoteId && <span className="text-muted-foreground">{es ? "Cotización vinculada" : "Quote linked"} · {es ? "detalles no disponibles" : "details unavailable"}</span>}
       <span className="min-w-0 truncate text-muted-foreground">{es ? "Participantes" : "Participants"}: {detail.ticket.participants.join(", ") || "—"}</span>
     </div>
-    {hasUnclassifiedMessages && <div className="flex flex-col gap-3 border-b border-amber-700/15 bg-amber-700/[.045] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+    {hasUnclassifiedMessages && <div className="flex flex-wrap items-start justify-between gap-3 border-b border-amber-700/15 bg-amber-700/[.045] px-3 py-3">
       <div className="text-xs">
         <p className="font-semibold text-amber-950">{es ? "Hay mensajes sin origen clasificado" : "Some messages have no classified origin"}</p>
         <p className="mt-0.5 text-amber-950/80">{es ? "La clasificación solo se aplica a mensajes desconocidos; los orígenes ya identificados no se modifican." : "Classification applies only to unknown messages; known message origins are never rewritten."}</p>
@@ -264,7 +267,7 @@ export function ConversationThread(props: Props) {
           onClick={() => ticketPatch.mutate({ patch: { environment: "development" } })}>{es ? "Clasificar como desarrollo" : "Classify as development"}</Button>
       </div>
     </div>}
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/35 px-4 py-2 text-[11px] text-muted-foreground">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/35 px-3 py-2 text-[11px] text-muted-foreground">
       <span className="inline-flex items-center gap-1"><AtSign className="h-3 w-3" />{es ? "De" : "From"}: {status?.from || "hola-go@u-storagelogistics.com"}</span>
       <span>{es ? "Responder a" : "Reply-To"}: {status?.replyTo || "hola-go@u-storagelogistics.com"}</span>
       {linkEnvironment && <span className="rounded bg-muted px-1.5 py-0.5">{es ? `Vínculo originado en ${linkEnvironment}` : `Link source: ${linkEnvironment}`}</span>}
@@ -280,7 +283,7 @@ export function ConversationThread(props: Props) {
     </div>}
     {(quoteLinkError || contactLinkError) && <div role="alert" className="flex items-center gap-2 border-b bg-destructive/5 px-4 py-2 text-xs text-destructive"><AlertCircle className="h-3.5 w-3.5" />{quoteLinkError || contactLinkError}</div>}
 
-    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto bg-[hsl(var(--background)/.55)] p-4 sm:p-6">
+    <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto bg-[hsl(var(--background)/.55)] p-3 sm:p-4">
       {timeline.length === 0 ? <div className="py-10 text-center text-sm text-muted-foreground">{es ? "Este hilo todavía no tiene mensajes." : "This thread has no messages yet."}</div> : timeline.map(({ kind, item }) => kind === "note"
         ? <article key={`note-${item.id}`} className="mx-auto max-w-2xl rounded-lg border border-amber-700/20 bg-amber-700/[.06] p-4">
           <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-900"><LockKeyhole className="h-3.5 w-3.5" />{es ? "Nota privada · no se envía" : "Private note · never sent"}</div>
@@ -306,7 +309,7 @@ export function ConversationThread(props: Props) {
           {item.direction === "outbound" && ["pending", "sending", "accepted", "review", "failed", "cancelled"].includes(item.state) && <p className="mt-2 text-[11px] text-muted-foreground">{item.state === "accepted" ? (es ? "Gmail aceptó el mensaje para procesamiento; esto no confirma entrega ni lectura." : "Gmail accepted the message for processing; this does not confirm delivery or read.") : (es ? "Estado de operación: no representa entrega al cliente." : "Operational state only; this is not proof of customer delivery.")}</p>}
         </article>)}
     </div>
-    <div className="space-y-3 border-t bg-card p-3 sm:p-4">
+    <div className="min-w-0 space-y-3 border-t bg-card p-3">
       <Tabs value={mode} onValueChange={(value) => setMode(value as "reply" | "replyAll")}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <TabsList className="h-9"><TabsTrigger value="reply">{es ? "Responder" : "Reply"}</TabsTrigger><TabsTrigger value="replyAll">{es ? "Responder a todos" : "Reply all"}</TabsTrigger></TabsList>
@@ -341,7 +344,7 @@ export function ConversationThread(props: Props) {
       </div>
       <div className="rounded-lg border border-amber-700/20 bg-amber-700/[.04] p-3">
         <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-900"><LockKeyhole className="h-3.5 w-3.5" />{es ? "Nota privada · nunca se envía" : "Private note · never sent"}</div>
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="flex min-w-0 flex-col gap-2">
           <Textarea disabled={capabilities?.privateNotes === false} value={noteBody} onChange={(event) => setNoteBody(event.target.value)} rows={2} placeholder={es ? "Añade contexto solo para el equipo" : "Add context for staff only"} />
           <Button platformAction="action:communications_inbox:manage" className="sm:self-end" variant="outline" disabled={!noteBody.trim() || addNote.isPending || capabilities?.privateNotes === false} onClick={() => addNote.mutate()}>{addNote.isPending ? (es ? "Guardando..." : "Saving...") : (es ? "Añadir nota" : "Add note")}</Button>
         </div>

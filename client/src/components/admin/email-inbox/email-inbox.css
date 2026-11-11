@@ -1,0 +1,57 @@
+.email-inbox-scope {
+  container-name: unified-inbox;
+  container-type: inline-size;
+}
+
+.email-inbox-scope .inbox-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.inbox-ticket-list {
+  min-width: 0;
+  border-right: 0;
+}
+
+.email-inbox-scope .inbox-ticket-list-selected,
+.email-inbox-scope .inbox-empty-state {
+  display: none;
+}
+
+.inbox-thread {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.inbox-thread-controls {
+  min-width: 0;
+}
+
+.inbox-thread-controls > * {
+  max-width: 100%;
+}
+
+@container unified-inbox (min-width: 42rem) {
+  .email-inbox-scope .inbox-hero-content {
+    flex-direction: row;
+    align-items: center;
+  }
+}
+
+@container unified-inbox (min-width: 54rem) {
+  .email-inbox-scope .inbox-layout {
+    grid-template-columns: minmax(17rem, 21rem) minmax(0, 1fr);
+  }
+
+  .inbox-ticket-list {
+    border-right: 1px solid hsl(var(--border));
+  }
+
+  .email-inbox-scope .inbox-ticket-list-selected {
+    display: flex;
+  }
+
+  .email-inbox-scope .inbox-empty-state {
+    display: flex;
+  }
+}

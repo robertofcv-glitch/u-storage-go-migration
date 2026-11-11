@@ -56,7 +56,6 @@ import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { deletionReturnPath } from "@/lib/adminDeletion";
 import { AdminLeadOrigin } from "@/components/quote/AdminLeadOrigin";
-import { OpportunityTimeline } from "@/components/quote/OpportunityTimeline";
 import { QuoteActivityWorkspace } from "@/components/quote/QuoteActivityWorkspace";
 import { AncillarySelectionSummary } from "@/components/quote/AncillarySelectionSummary";
 import { QuoteViewingBoundary } from "@/components/quote/QuoteViewingBoundary";
@@ -1901,10 +1900,9 @@ function ManagedQuoteDetails() {
           id="quote-workspace-activity"
           role="tabpanel"
           aria-hidden={quoteWorkspaceTab !== "activity"}
-          className={`${quoteWorkspaceTab === "activity" ? "grid" : "hidden"} gap-4 lg:grid-cols-2`}
+          className={`${quoteWorkspaceTab === "activity" ? "block" : "hidden"} min-w-0`}
         >
-          {quoteId && <OpportunityTimeline quoteId={quoteId} lang={lang} active={quoteWorkspaceTab === "activity"} />}
-          {quoteId && <QuoteActivityWorkspace quoteId={quoteId} lang={lang} active={quoteWorkspaceTab === "activity"} onNavigateToStage={() => setQuoteWorkspaceTab("stage")} />}
+          {quoteId && <QuoteActivityWorkspace quoteId={quoteId} lang={lang} active={quoteWorkspaceTab === "activity"} onNavigateToStage={() => setQuoteWorkspaceTab("stage")} documents={
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -1960,6 +1958,7 @@ function ManagedQuoteDetails() {
               )}
             </CardContent>
           </Card>
+          } />}
         </div>
 
         {quoteWorkspaceTab === "details" && <>

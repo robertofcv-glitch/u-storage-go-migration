@@ -44,7 +44,7 @@ export function InboxTicketList(props: Props) {
   const statusLabel = (value: string) => es
     ? ({ open: "Abierta", pending: "Pendiente", resolved: "Resuelta" }[value] || value)
     : value.charAt(0).toUpperCase() + value.slice(1);
-  return <aside className={cn("flex min-h-0 min-w-0 flex-col border-r", selectedId && "hidden lg:flex")}>
+  return <aside className={cn("inbox-ticket-list flex min-h-0 min-w-0 flex-col border-r", selectedId && "inbox-ticket-list-selected")}>
     <div className="space-y-3 border-b p-3">
       <div className="flex items-center justify-between"><h3 className="font-semibold">{es ? "Conversaciones" : "Conversations"}</h3><Button variant="ghost" size="icon" onClick={props.onRefresh} aria-label={es ? "Actualizar bandeja" : "Refresh inbox"}><RefreshCw className="h-4 w-4" /></Button></div>
       <div className="relative"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" placeholder={es ? "Buscar asunto o participante" : "Search subject or participant"} value={query} onChange={(event) => props.onQuery(event.target.value)} /></div>

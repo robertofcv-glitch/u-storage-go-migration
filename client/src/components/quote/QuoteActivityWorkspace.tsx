@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { enUS, es } from "date-fns/locale";
-import { AlertTriangle, CalendarClock, Check, CircleHelp, History, Mail, Plus, RefreshCw, RotateCcw, ShieldCheck, Undo2 } from "lucide-react";
+import { AlertTriangle, CalendarClock, Check, CircleHelp, Mail, Plus, RefreshCw, RotateCcw, ShieldCheck, Undo2 } from "lucide-react";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { canReadCommunicationInbox } from "@shared/communicationAccess";
 import { EmailInbox } from "@/components/admin/email-inbox/EmailInbox";
+import { OpportunityTimeline } from "@/components/quote/OpportunityTimeline";
+import "./quote-activity-layout.css";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -71,6 +73,7 @@ interface Props {
   lang: Lang;
   active: boolean;
   onNavigateToStage: () => void;
+  documents?: ReactNode;
 }
 
 const presets: Array<{ value: ActivityType; es: string; en: string; classification: Classification }> = [
@@ -248,7 +251,7 @@ export function QuoteActivityWorkspace(props: Props) {
   return <ActivityWorkspace key={`${props.quoteId}:${JSON.stringify(identity.data)}`} {...props} />;
 }
 
-function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage }: Props) {
+function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, documents }: Props) {
   const es = lang === "es";
   const queryClient = useQueryClient();
   const identity = useCurrentIdentity();
@@ -351,21 +354,22 @@ function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage }: Props) 
   };
 
   return (
-    <div className="col-span-full min-w-0 space-y-4">
-      <Card className="min-w-0 border-[#4e2069]/15 bg-[#fffdfa] shadow-sm">
-        <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
+    <div className="quote-activity-workspace col-span-full min-w-0 space-y-4">
+      <div className="quote-activity-working-area" data-testid="activity-working-area">
+      <Card className="min-w-0 self-start border-[#4e2069]/15 bg-[#fffdfa] shadow-sm" data-testid="activity-recording">
+        <CardHeader className="gap-3">
           <div className="min-w-0">
-            <CardTitle className="flex items-center gap-2 text-base sm:text-lg"><History className="h-5 w-5 text-[#714e79]" />{es ? "Actividad registrada" : "Recorded activity"}</CardTitle>
+            <CardTitle className="flex items-center gap-2 text-base sm:text-lg"><Plus className="h-5 w-5 shrink-0 text-[#714e79]" />{es ? "Registrar actividad" : "Record activity"}</CardTitle>
             <CardDescription className="mt-1 max-w-2xl leading-relaxed">
-              {es ? "Evidencia comercial y de atención vinculada a esta cotización. Las notas no envían mensajes ni cambian etapas o políticas de seguimiento." : "Commercial and care evidence linked to this quote. Notes do not send messages or change stages or follow-up policy."}
+              {es ? "Registra llamadas, mensajes externos u otros hechos de esta cotización." : "Record calls, external messages, or other events for this quote."}
             </CardDescription>
           </div>
           {data?.canManage && <Button onClick={openNew} className="shrink-0"><Plus className="mr-2 h-4 w-4" />{es ? "Registrar actividad" : "Record activity"}</Button>}
         </CardHeader>
         <CardContent>
           <div className="mb-4 flex items-start gap-2 rounded-lg border border-[#d8c99e] bg-[#faf5e5] px-3 py-2.5 text-sm text-[#65572f]">
-            <CircleHelp className="mt-0.5 h-4 w-4 shrink-0" />
-            <p>{es ? "Los registros de llamadas o mensajes externos son evidencia manual: no son envíos de Ruku Move, no avanzan etapas ni satisfacen por sí solos una política de seguimiento." : "Calls or external-message records are manual evidence: they are not Ruku Move sends, do not advance stages, and do not by themselves satisfy follow-up policy."}</p>
+              <CircleHelp className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>{es ? "Un registro manual no envía correos ni WhatsApp, no cambia etapas ni acredita por sí solo el seguimiento. Para enviar un correo, usa la bandeja." : "A manual record does not send email or WhatsApp, change stages, or qualify as follow-up by itself. To send email, use the inbox."}</p>
           </div>
           {activityQuery.isLoading ? <div aria-label={es ? "Cargando actividad" : "Loading activity"} className="space-y-4 py-2">
             {[0, 1, 2].map((item) => <div key={item} className="flex gap-3"><div className="h-8 w-8 animate-pulse rounded-full bg-[#e9e1e8]" /><div className="flex-1 space-y-2"><div className="h-4 w-2/5 animate-pulse rounded bg-[#e9e1e8]" /><div className="h-3 w-4/5 animate-pulse rounded bg-[#f0eaef]" /></div></div>)}
@@ -374,6 +378,37 @@ function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage }: Props) 
             <Button className="mt-3" variant="outline" size="sm" onClick={() => void activityQuery.refetch()}>{es ? "Reintentar" : "Retry"}</Button>
           </div> : <>
             {!data?.canManage && <div className="mb-3 rounded-lg border border-[#d9ced9] bg-[#faf7f8] px-3 py-2 text-sm text-[#625765]"><ShieldCheck className="mr-2 inline h-4 w-4" />{es ? "Vista de solo lectura: tu acceso actual no permite registrar cambios." : "Read-only view: your current access does not allow recording changes."}</div>}
+            {data?.canManage && <div className="border-t border-[#e8e0e8] pt-4">
+              <p className="text-sm text-[#625765]">{es ? "Las decisiones comerciales se realizan en el espacio de etapa y revisión." : "Make commercial decisions in the stage and review workspace."}</p>
+              <Button type="button" variant="outline" size="sm" className="mt-2 h-auto whitespace-normal text-left" onClick={onNavigateToStage}><Check className="mr-2 h-4 w-4 shrink-0" />{es ? "Abrir etapa" : "Open stage"}</Button>
+            </div>}
+          </>}
+        </CardContent>
+      </Card>
+
+      <section aria-label={es ? "Conversaciones del cliente" : "Customer conversations"} className="min-w-0" data-testid="activity-inbox">
+        {activityQuery.isLoading || identity.isLoading ? <div className="workspace-skeleton h-52 animate-pulse rounded-xl" /> : activityQuery.isError ? <p role="alert">{es ? "No se pudo verificar el cliente; la bandeja no se abrirá." : "The customer could not be verified; the inbox will not open."}</p> : !data?.customerId ? <Card className="border-dashed border-[#cfc3d1] bg-[#faf7f8]">
+          <CardContent className="flex min-h-48 flex-col items-center justify-center px-5 py-8 text-center">
+            <Mail className="h-8 w-8 text-[#745c7b]" />
+            <h2 className="mt-3 font-semibold text-[#443747]">{es ? "No hay un cliente vinculado" : "No linked customer"}</h2>
+            <p className="mt-1 max-w-lg text-sm text-[#776a79]">{es ? "No encontramos una identidad de cliente canónica para esta cotización. No se mostrarán conversaciones generales." : "A canonical customer identity could not be resolved for this quote. General conversations will not be shown."}</p>
+          </CardContent>
+        </Card> : identity.isError || !inboxAllowed ? <Card className="border-[#d9ced9] bg-[#faf7f8]">
+          <CardContent className="flex min-h-40 items-start gap-3 p-5 text-sm text-[#625765]">
+            <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#745c7b]" />
+            <div><h2 className="font-semibold text-[#443747]">{es ? "Acceso a conversaciones no disponible" : "Conversation access unavailable"}</h2><p className="mt-1">{es ? "Tu acceso actual no permite leer la bandeja de comunicaciones." : "Your current access does not allow reading the communications inbox."}</p></div>
+          </CardContent>
+        </Card> : <div className="min-w-0" key={`${quoteId}:${data.customerId}:${JSON.stringify(identity.data)}`}>
+          <EmailInbox scope={{ customerContextQuoteId: quoteId, customerId: data.customerId }} embedded active={active} />
+        </div>}
+      </section>
+      </div>
+
+      {documents && <section className="min-w-0" data-testid="activity-documents">{documents}</section>}
+
+      <details className="min-w-0 rounded-xl border bg-card p-4" data-testid="activity-manual-history">
+        <summary className="cursor-pointer font-semibold">{es ? "Gestionar registros manuales" : "Manage manual records"} ({rows.length})</summary>
+        <p className="my-3 text-sm text-muted-foreground">{es ? "Consulta, corrige o anula registros sin eliminar la evidencia original. El historial completo está abajo." : "Review, correct, or void records without deleting original evidence. Full history is below."}</p>
             {rows.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center rounded-xl border border-dashed border-[#d9ced9] bg-[#faf7f8] px-5 py-7 text-center">
               <CalendarClock className="h-8 w-8 text-[#745c7b]" />
               <p className="mt-3 font-semibold text-[#443747]">{es ? "Aún no hay registros manuales" : "No manual records yet"}</p>
@@ -404,29 +439,9 @@ function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage }: Props) 
                 </li>;
               })}
             </ol>}
-            {data?.canManage && <div className="mt-5 border-t border-[#e8e0e8] pt-4">
-              <p className="text-sm text-[#625765]">{es ? "¿La actividad requiere una decisión comercial formal?" : "Does this activity require a formal commercial decision?"}</p>
-              <Button type="button" variant="outline" size="sm" className="mt-2" onClick={onNavigateToStage}><Check className="mr-2 h-4 w-4" />{es ? "Ir al espacio de etapa y revisión" : "Open stage & review workspace"}</Button>
-            </div>}
-          </>}
-        </CardContent>
-      </Card>
-
-      <section aria-label={es ? "Conversaciones del cliente" : "Customer conversations"} className="min-w-0">
-        {activityQuery.isLoading || identity.isLoading ? <div className="workspace-skeleton h-52 animate-pulse rounded-xl" /> : activityQuery.isError ? <p role="alert">{es ? "No se pudo verificar el cliente; la bandeja no se abrirá." : "The customer could not be verified; the inbox will not open."}</p> : !data?.customerId ? <Card className="border-dashed border-[#cfc3d1] bg-[#faf7f8]">
-          <CardContent className="flex min-h-48 flex-col items-center justify-center px-5 py-8 text-center">
-            <Mail className="h-8 w-8 text-[#745c7b]" />
-            <h2 className="mt-3 font-semibold text-[#443747]">{es ? "No hay un cliente vinculado" : "No linked customer"}</h2>
-            <p className="mt-1 max-w-lg text-sm text-[#776a79]">{es ? "No encontramos una identidad de cliente canónica para esta cotización. La bandeja queda sin alcance; no se mostrarán conversaciones generales." : "A canonical customer identity could not be resolved for this quote. The inbox remains unscoped; general conversations will not be shown."}</p>
-          </CardContent>
-        </Card> : identity.isError || !inboxAllowed ? <Card className="border-[#d9ced9] bg-[#faf7f8]">
-          <CardContent className="flex min-h-40 items-start gap-3 p-5 text-sm text-[#625765]">
-            <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#745c7b]" />
-            <div><h2 className="font-semibold text-[#443747]">{es ? "Acceso a conversaciones no disponible" : "Conversation access unavailable"}</h2><p className="mt-1">{es ? "Tu permiso actual permite ver la actividad autorizada de esta cotización, pero no leer la bandeja de comunicaciones." : "Your current access permits viewing this quote's authorized activity, but not reading the communications inbox."}</p></div>
-          </CardContent>
-        </Card> : <div className="min-w-0" key={`${quoteId}:${data.customerId}:${JSON.stringify(identity.data)}`}>
-          <EmailInbox scope={{ customerContextQuoteId: quoteId, customerId: data.customerId }} embedded active={active} />
-        </div>}
+      </details>
+      <section className="min-w-0" data-testid="activity-final-timeline">
+        <OpportunityTimeline quoteId={quoteId} lang={lang} active={active} />
       </section>
 
       <Dialog open={dialogOpen} onOpenChange={(open) => { if (!postActivity.isPending) setDialogOpen(open); }}>
