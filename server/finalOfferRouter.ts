@@ -11,7 +11,7 @@ import { quoteCancellations, quotePriceAdjustments } from "@shared/schema";
 import { reviewEstimateHistory, requestedAgreementSchedule } from "@shared/reviewPreparation";
 import { offerPayment, outgoingOffer, outgoingPdf, paymentReadiness } from "./services/finalOfferPayments";
 import { privateHeaders, tokuCsrf } from "./tokuRouter";
-import { TokuError, canonicalOrigin, runtimeGate } from "./services/toku/adapter";
+import { TokuError } from "./services/toku/adapter";
 import { mailboxStatus } from "./services/supportMailboxControl";
 import { finalOfferShare } from "@shared/finalOfferDelivery";
 import { configuredAppointmentCity } from "./services/cityAppointments";
@@ -22,6 +22,7 @@ import { reviewInventoryConversation } from "./services/reviewInventoryConversat
 import { meteredQuoteBudget, sendQuoteBudgetError } from "./services/quoteAbuseBudgets";
 import { customerQuoteAdjustments } from "./services/customerQuoteAdjustments";
 import { saveReviewCall } from "./services/finalOffers";
+import { finalOfferDashboardUrl } from "./services/finalOffers";
 import { reviewRouteEndpoints } from "@shared/reviewRouteEndpoints";
 import { storage } from "./storage";
 import { requireQuoteViewing } from "./quoteViewingAccess";
@@ -166,9 +167,9 @@ export function registerFinalOfferRouter() {
       const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
       if (!q) throw new FinalOfferError("Quote not found", 404);
       const { offer, state } = await assertFinalOfferCurrent(db, q, req.params.offerId);
-      if (!(await paymentReadiness(db, offer, state)).ready || state.deactivationEvidence)
+      if (!(await paymentReadiness(db, offer, state)).dispatchReady || state.deactivationEvidence)
         throw new FinalOfferError("Payment request is not ready");
-      res.json(finalOfferShare(outgoingOffer(offer, state), canonicalOrigin(), "es"));
+      res.json(finalOfferShare(outgoingOffer(offer, state), new URL(finalOfferDashboardUrl(q.id)).origin, "es"));
     } catch (e) { errors(res, e); }
   });
   r.get("/admin/quotes/:quoteId/final-offers/:offerId/email-preview", ...admin, async (req, res) => {
@@ -178,10 +179,10 @@ export function registerFinalOfferRouter() {
       const { offer, state } = await assertFinalOfferCurrent(db, q, req.params.offerId);
       const readiness = await paymentReadiness(db, offer, state);
       const outgoing = outgoingOffer(offer, state);
-      if (!readiness.ready) outgoing.paymentRequest = { ...outgoing.paymentRequest, hostedUrl: undefined };
+      if (!readiness.dispatchReady) throw new FinalOfferError("Resuelve el bloqueo del enlace existente antes de enviar; no se sustituye por un envío sin enlace.");
       res.json({ html: finalOfferMessage(outgoing, "es"), subject: finalOfferSubject(outgoing),
         recipient: offer.snapshot.quote.contactEmail, version: offer.version, language: "es",
-        paymentLinkPending: !readiness.ready, dispatchReady: readiness.ready });
+        paymentLinkPending: !outgoing.paymentRequest?.hostedUrl, dispatchReady: readiness.dispatchReady });
     } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/final-offers/:offerId/send", ...admin, async (req, res) => {

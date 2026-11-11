@@ -631,6 +631,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
         ...(!guided && ancillaryItems.length ? { baseSubtotal: exactBaseSubtotal, addOnAmounts: {} } : {}),
         ...((guided ? savedText("paymentProvider", "existing") : paymentProvider) !== "toku" &&
           !(guided ? savedText("hostedUrl", "") : hostedUrl).trim()
+          && (guided ? savedText("paymentAuthorization", "") : paymentAuthorization).trim()
           ? { paymentAuthorization: guided ? savedText("paymentAuthorization", "") : paymentAuthorization } : {}),
         ...((guided ? savedText("linkVerification", "") : linkVerification).trim()
           ? { linkVerification: (guided ? savedText("linkVerification", "") : linkVerification).trim() } : {}),
@@ -789,9 +790,9 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   const canCreate = canPrepare && !linkedService && !sourcingBlocksOffer && !data?.missing?.includes("general_call_summary") && data?.calculated && allValidated &&
     (guidedPreparationMode ? guidedTotalValid && guidedEvidenceCurrent : totalMatches) && !preparationDirty && !reviewChangesDirty && !versionConflict &&
     adjustmentValid && agreementEvidenceValid && agreementBaseValid && Number(exactBaseSubtotal) >= 0 &&
-    terms.trim().length > 0 && termsConfirmed && policyVersion.trim().length > 0 && paymentInstructions.trim().length > 0 &&
+    terms.trim().length > 0 && exclusions.trim().length > 0 && termsConfirmed && policyVersion.trim().length > 0 &&
      (guidedPreparationMode || deadline) && agreedServiceStart && serviceTimezoneValid && guidedScheduleValid && originCityId && destinationCityId && isValidTimezone(destinationZone) && (guidedPreparationMode || deadlineOverrideComplete) && accessValid && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
-    (paymentProvider === "toku" ? currency === "MXN" : hostedUrl.trim() ? !!linkVerification.trim() : paymentAuthorization.trim().length >= 10) &&
+    (paymentProvider === "toku" ? currency === "MXN" : hostedUrl.trim() ? linkVerification.trim().length >= 10 : !paymentInstructions.trim() || paymentAuthorization.trim().length >= 10) &&
     ancillaryCurrenciesMatch &&
     !ancillaryUnavailableNeedsReconfirmation &&
      (guidedPreparationMode ? guidedTotalValid : hasAncillaryItems
@@ -817,8 +818,10 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     (!agreedServiceStart || !serviceTimezoneValid || !guidedScheduleValid) && { message: tx(lang, "Completa una fecha y hora válidas del servicio.", "Complete a valid service date and time."), step: "price", fieldId: "guided-service-start" },
     (guidedPreparationMode ? !guidedTotalValid : !totalMatches) && { message: tx(lang, "Revisa el importe, desglose y moneda.", "Review the amount, breakdown and currency."), step: "price", fieldId: "guided-service-amount" },
     (!adjustmentValid || !agreementEvidenceValid || !agreementBaseValid) && { message: tx(lang, "Completa la justificación del precio y su evidencia.", "Complete the pricing explanation and evidence."), step: "price", fieldId: "guided-price-reason" },
-    (!terms.trim() || !termsConfirmed || !policyVersion.trim() || !paymentInstructions.trim()) && { message: tx(lang, "Confirma los términos, política e instrucciones aprobados en Finanzas.", "Confirm approved terms, policy and instructions in Finance.") },
-    (paymentProvider === "toku" ? currency !== "MXN" : hostedUrl.trim() ? !linkVerification.trim() : paymentAuthorization.trim().length < 10) && { message: tx(lang, "Completa la autorización o verificación del método de pago en Finanzas.", "Complete payment-method authorization or verification in Finance.") },
+    !terms.trim() && { message: tx(lang, "Guarda los términos contractuales aprobados en Detalles completos.", "Save approved contractual terms in Full details.") },
+    !exclusions.trim() && { message: tx(lang, "Guarda las exclusiones aprobadas o indica expresamente que no hay en Detalles completos.", "Save approved exclusions or explicitly state none in Full details.") },
+    (!termsConfirmed || !policyVersion.trim()) && { message: tx(lang, "Confirma los términos y la versión de política vigente en Detalles completos.", "Confirm terms and the current policy version in Full details.") },
+    (paymentProvider === "toku" ? currency !== "MXN" : hostedUrl.trim() ? linkVerification.trim().length < 10 : !!paymentInstructions.trim() && paymentAuthorization.trim().length < 10) && { message: tx(lang, "Verifica los datos de pago suministrados o retíralos para enviar sin enlace. No se requiere configurar pagos.", "Verify supplied payment details or remove them to send without a link. Payment setup is not required.") },
     (!guidedPreparationMode && (!deadline || !deadlineOverrideComplete)) && { message: tx(lang, "Completa la vigencia y la evidencia de excepción si corresponde.", "Complete the deadline and exception evidence when applicable.") },
     (!ancillaryCurrenciesMatch || ancillaryUnavailableNeedsReconfirmation || (!guidedPreparationMode && hasAncillaryItems && !ancillarySubtotalCurrent)) && { message: tx(lang, "Revisa y guarda adicionales, cantidades y moneda.", "Review and save add-ons, quantities and currency."), step: "inventory" },
     unresolved && { message: tx(lang, "El envío está pendiente o sin resolver. Concílialo; no vuelvas a enviar.", "Delivery is pending or unresolved. Reconcile it; do not resend.") },
@@ -860,10 +863,6 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   if (!data) return <Card className="border-[#e6b4ac] bg-[#fff8f6]"><CardContent className="flex items-center justify-between gap-3 p-5"><p role="alert" className="text-sm text-[#8e352c]">{tx(lang, "La revisión final no devolvió datos verificables.", "Final review returned no verifiable data.")}</p><Button variant="outline" onClick={() => review.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{tx(lang, "Reintentar", "Retry")}</Button></CardContent></Card>;
 
   if (guidedStep) {
-    const paymentSetupReady = paymentProvider === "toku" ? currency === "MXN"
-      : hostedUrl.trim() ? !!linkVerification.trim() : paymentAuthorization.trim().length >= 10;
-    const defaultsReady = !!data.standardDefaults?.terms?.trim() && !!data.standardDefaults?.paymentInstructions?.trim()
-      && !!data.standardDefaults?.policyVersion?.trim() && termsConfirmed && paymentSetupReady;
     const requestedSchedule = data.requestedSchedule;
     const requestedWindow = requestedSchedule?.availabilityStart || requestedSchedule?.availabilityEnd
       ? `${requestedSchedule.availabilityStart || "—"} – ${requestedSchedule.availabilityEnd || "—"}`
@@ -1087,11 +1086,6 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       {guidedStep === "price" && <section className="space-y-4">
         <header><h3 className="font-semibold text-[#24152e]">{tx(lang, "Precio final y horario", "Final price and schedule")}</h3>
           <p className="text-xs text-[#6d6075]">{tx(lang, "Captura una sola vez el total final que pagará el cliente. Impuestos y adicionales configurados ya están incluidos; no se suman por segunda vez.", "Enter the final amount the customer will pay exactly once. Taxes and configured add-ons are already included; nothing is added on top.")}</p></header>
-        {!defaultsReady && <div role="alert" data-testid="guided-defaults-missing" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-          <p className="font-semibold">{tx(lang, "El acuerdo de precio puede confirmarse sin Finanzas; preparar la oferta requiere configuración aprobada.", "The price agreement can be confirmed without Finance; offer preparation still requires approved settings.")}</p>
-          <p className="mt-1 text-xs">{tx(lang, "No se inventan términos, política ni instrucciones de pago. Completa los valores y la autorización de pago en Finanzas antes de preparar la propuesta.", "No terms, policy, or payment instructions are invented. Complete approved values and payment authorization in Finance before preparing the offer.")}</p>
-          {onOpenFinance && <Button className="mt-3" variant="outline" size="sm" onClick={onOpenFinance}>{tx(lang, "Configurar en Finanzas", "Configure in Finance")}</Button>}
-        </div>}
         <RequestedScheduleContext schedule={requestedSchedule} lang={lang} />
         {data.guidedPriceEvidence ? <div className={`space-y-3 rounded-xl border p-4 ${guidedEvidenceCurrent ? "border-[#b6cbbd] bg-[#edf7f1]" : "border-amber-300 bg-amber-50"}`} data-testid="guided-agreement-confirmed">
           <p className={`flex items-center gap-2 text-sm font-semibold ${guidedEvidenceCurrent ? "text-[#28513b]" : "text-amber-950"}`}>

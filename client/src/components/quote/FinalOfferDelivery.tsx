@@ -1,5 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -7,9 +7,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useCommercialActionSlot } from "@/components/quote/CommercialActionSlot";
 import { Eye, RefreshCw } from "lucide-react";
 
-export type PaymentReadiness = { state: string; ready: boolean; operationId?: string; safeError?: string };
+export type PaymentReadiness = { state: string; ready: boolean; dispatchReady?: boolean; operationId?: string; safeError?: string };
 export type DeliveryReadiness = { email: { ready: boolean; reason: string }; whatsapp: { ready: boolean; reason: string } };
 const stateLabels: Record<string, [string, string]> = {
+  no_link: ["Sin enlace · se proporcionará por separado", "No link · will be provided separately"],
   awaiting_request: ["Pendiente de solicitar enlace", "Payment link not requested"],
   simulation_blocked: ["Simulación / proveedor bloqueado · sin enlace pagable", "Simulation / provider blocked · no payable link"],
   approval_required: ["Requiere aprobación de Finanzas", "Finance approval required"],
@@ -36,6 +37,11 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
   const sendTriggerRef = useRef<HTMLButtonElement>(null);
   const actionSlot = useCommercialActionSlot();
   const ready = offer.paymentReadiness as PaymentReadiness | undefined;
+  const dispatchReady = ready?.dispatchReady ?? ready?.ready;
+  useEffect(() => {
+    setHandoff(null);
+    setEmailPreview(null);
+  }, [offer.id, offer.paymentRequest?.hostedUrl, ready?.ready, ready?.dispatchReady]);
   const expired = new Date(offer.deadline) <= new Date();
   const locked = !!offer.supersededAt || !!offer.deactivationEvidence || expired;
   const safeActionError = (value: unknown) => {
@@ -76,21 +82,24 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
   });
   const unresolved = ["sending", "review"].includes(offer.deliveryState);
   const sendButton = <Button ref={sendTriggerRef} size="sm" className="w-full sm:w-auto"
-    disabled={!canPrepare || locked || !ready?.ready || !delivery?.email.ready || action.isPending || unresolved || !!offer.acceptedAt}
+    disabled={!canPrepare || locked || !dispatchReady || !delivery?.email.ready || action.isPending || unresolved || !!offer.acceptedAt}
     onClick={() => { setSendConfirmationOpen(true); }}>{action.isPending ? (es ? "Procesando…" : "Processing…") : es ? "Enviar correo" : "Send email"}</Button>;
   return <div className="space-y-3 border-t pt-3">
     {actionSlot && createPortal(sendButton, actionSlot)}
     <h4 className="font-semibold">{es ? "Enviar cotización" : "Send quote"}</h4>
-    <p className="text-xs">{es ? "1. Preparar versión → 2. Obtener aprobación y enlace → 3. Vincular y revisar PDF → 4. Elegir canal y enviar" :
-      "1. Prepare revision → 2. Obtain approval and link → 3. Bind and preview PDF → 4. Choose channel and send"}</p>
+    <p className="text-xs">{es ? "Prepara y revisa el PDF; después elige el canal y envía expresamente. El enlace es opcional: si no está vinculado y aprobado, se proporcionará por separado. Solicitar o vincular un enlace es una acción independiente." :
+      "Prepare and review the PDF, then choose the channel and explicitly send. A payment link is optional and will otherwise be provided separately. Requesting or binding a link is a separate action."}</p>
     <p role="status" className="text-sm">{stateLabels[ready?.state || "existing"]?.[es ? 0 : 1] || ready?.state}
       {ready?.safeError ? ` · ${ready.safeError}` : ""}</p>
+    {!offer.paymentRequest?.hostedUrl && dispatchReady && <p className="text-sm">{es
+      ? "El enlace de pago se proporcionará por separado. Enviar esta cotización no acredita pago ni confirma el servicio."
+      : "The payment link will be provided separately. Sending this quotation is not proof of payment or service confirmation."}</p>}
     <Button size="sm" variant="outline" disabled={previewEmail.isPending} onClick={() => previewEmail.mutate()}>
       {previewEmail.isPending ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />}
       {es ? "Revisar correo" : "Review email"}
     </Button>
     {previewEmail.error && <p role="alert" className="text-sm text-[#8e352c]">{safeActionError(previewEmail.error)}</p>}
-    {offer.paymentRequest?.method === "toku_pending" && !ready?.ready && <div className="flex flex-wrap gap-2">
+    {offer.paymentRequest?.method === "toku_pending" && !ready?.ready && !offer.acceptedAt && !offer.deliveryState?.match(/sending|review/) && <div className="flex flex-wrap gap-2">
       <Button variant="outline" size="sm" disabled={!canPrepare || locked || action.isPending || ready?.state !== "awaiting_request"}
         onClick={() => action.mutate("request")}>{es ? "Solicitar enlace" : "Request link"}</Button>
       <Button size="sm" disabled={!canPrepare || locked || action.isPending || ready?.state !== "ready_to_bind"}
@@ -116,7 +125,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       <p className="text-xs text-amber-900">{es ? "El proveedor WhatsApp no tiene aprobación verificable de remitente/plantilla. Copiar o abrir no envía desde la aplicación ni cambia a Enviada." :
         "WhatsApp sender/template approval is unverified. Copying or opening does not send through the application or mark the offer Sent."}</p>
       <Button size="sm" disabled>{es ? "Envío no habilitado" : "Send unavailable"}</Button>
-      <Button variant="outline" size="sm" disabled={locked || !ready?.ready || sharing.isPending} onClick={() => sharing.mutate()}>{es ? "Preparar mensaje manual" : "Prepare manual message"}</Button>
+      <Button variant="outline" size="sm" disabled={locked || !dispatchReady || sharing.isPending} onClick={() => sharing.mutate()}>{es ? "Preparar mensaje manual" : "Prepare manual message"}</Button>
       {handoff && <div className="space-y-2"><pre className="whitespace-pre-wrap rounded border p-3 text-xs">{handoff.message}</pre>
         <Button variant="outline" size="sm" onClick={async () => {
           try { await navigator.clipboard.writeText(handoff.message); setNotice(es ? "Mensaje copiado · no enviado" : "Message copied · not sent"); }
@@ -174,7 +183,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
           {(action.error as Error & { supportReference?: string }).supportReference && <span className="block text-xs">{es ? "Referencia de soporte" : "Support reference"}: {(action.error as Error & { supportReference?: string }).supportReference}</span>}
         </p>}
         <DialogFooter><Button variant="outline" disabled={action.isPending} onClick={() => setSendConfirmationOpen(false)}>{es ? "Cancelar" : "Cancel"}</Button>
-          <Button data-testid="confirm-offer-send" disabled={!canPrepare || locked || !ready?.ready || !delivery?.email.ready || action.isPending || unresolved || !!offer.acceptedAt}
+          <Button data-testid="confirm-offer-send" disabled={!canPrepare || locked || !dispatchReady || !delivery?.email.ready || action.isPending || unresolved || !!offer.acceptedAt}
             onClick={() => { if (sendLock.current || action.isPending) return; sendLock.current = true; action.mutate("send", { onSettled: () => { sendLock.current = false; } }); }}>
             {action.isPending ? (es ? "Enviando…" : "Sending…") : (es ? "Confirmar y enviar" : "Confirm and send")}
           </Button></DialogFooter>

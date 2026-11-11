@@ -29,7 +29,7 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
     for (const lang of ["es", "en"]) {
       const page = await browser.newPage({ viewport: lang === "es" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
       const offer: any = { id: "offer", version: 3, deadline: new Date(Date.now() + 86400000).toISOString(),
-        paymentRequest: { method: "toku_pending" }, paymentReadiness: { state: "awaiting_request", ready: false },
+        paymentRequest: { method: "toku_pending" }, paymentReadiness: { state: "awaiting_request", ready: false, dispatchReady: true },
         deliveryState: "prepared", emailReady: true, snapshot: { quote: { contactEmail: "fixture@example.test" } } };
       let requests = 0, binds = 0, sends = 0, shares = 0;
       await page.route("**/fixture-state", route => route.fulfill({ json: offer }));
@@ -60,7 +60,13 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       const bind = page.getByRole("button", { name: lang === "es" ? "Vincular enlace" : "Bind link", exact: true });
       const send = page.getByRole("button", { name: lang === "es" ? "Enviar correo" : "Send email", exact: true });
       await request.waitFor();
-      assert.equal(await send.isDisabled(), true);
+      assert.equal(await send.isDisabled(), false, "optional payment link does not block explicit quotation sending");
+      await send.click();
+      const noLinkConfirmation = page.getByTestId("offer-send-confirmation");
+      await noLinkConfirmation.waitFor();
+      assert.equal(await noLinkConfirmation.getByTestId("confirm-offer-send").isEnabled(), true);
+      assert.equal(sends, 0, "no-link delivery also requires explicit confirmation");
+      await noLinkConfirmation.getByRole("button", { name: lang === "es" ? "Cancelar" : "Cancel", exact: true }).click();
       await request.click();
       await page.getByRole("status").filter({ hasText: lang === "es" ? "Finanzas" : "Finance" }).waitFor();
       assert.equal(await request.isDisabled(), true);

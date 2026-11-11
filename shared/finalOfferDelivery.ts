@@ -1,4 +1,7 @@
 import { formatAmount } from "./numberPresentation";
+export const separatePaymentLinkText = (language: "es" | "en") => language === "es"
+  ? "El enlace de pago se proporcionará por separado. Esta cotización no acredita pago ni confirma el servicio."
+  : "The payment link will be provided separately. This quotation is not proof of payment or service confirmation.";
 /** Mexico is the platform's default country; reject ambiguous foreign local numbers. */
 export function whatsappRecipient(raw: string): string | null {
   const text = raw.trim().replace(/^whatsapp:/i, "");
@@ -20,7 +23,7 @@ ${es ? "Vence" : "Expires"}: ${new Date(o.deadline).toISOString()}
 ${o.snapshot.quote.fromAddress || "—"} → ${o.snapshot.quote.toAddress || "—"}
 ${es ? "Servicio" : "Service"}: ${o.snapshot.agreedServiceStart || "—"} · ${o.snapshot.serviceTimezone || "—"}
 ${es ? "Cotización y PDF (requiere acceso del cliente)" : "Quote and PDF (customer sign-in required)"}: ${quoteUrl}
-${o.paymentRequest.hostedUrl ? `${es ? "Pago" : "Payment"}: ${o.paymentRequest.hostedUrl}` : ""}`;
+${o.paymentRequest.hostedUrl ? `${es ? "Pago" : "Payment"}: ${o.paymentRequest.hostedUrl}` : separatePaymentLinkText(language)}`;
   return { message, recipient, waUrl: recipient ? `https://wa.me/${recipient}?text=${encodeURIComponent(message)}` : null,
     state: "manual_handoff", sentByApplication: false };
 }

@@ -102,3 +102,4 @@
 - [Commercial button wording](commercial-button-wording.md) — explicit actions, maximum three words; keep explanations outside buttons.
 - [Route address review](route-address-review-intent.md) — confirm saved addresses without re-entry or invented access prose; city and operational authority remain separate.
 - [Metered read retries](metered-read-retry.md) — error-only queries can refetch on key switching; explicit failures preserve manual-retry authority.
+- [No-link quotation policy](no-link-quotation-policy.md) — quotation sending is independent of collection setup; real contract requirements and existing link holds remain mandatory.

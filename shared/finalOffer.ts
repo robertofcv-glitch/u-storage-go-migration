@@ -29,7 +29,7 @@ export const finalOfferInput = z.object({
   }).strict().optional(),
   addOnAmounts: z.record(z.string(), money).optional(),
   terms: text, exclusions: text, policyVersion: text,
-  paymentInstructions: text,
+  paymentInstructions: z.string().trim().max(10000).default(""),
   paymentProvider: z.enum(["existing", "toku"]).default("existing"),
   paymentAuthorization: z.string().trim().min(10).max(4000).optional(),
   hostedUrl: z.string().url().max(2000).optional(),
@@ -52,12 +52,15 @@ export const finalOfferInput = z.object({
   if (total <= 0n || total !== moneyMinor(v.subtotal)! + moneyMinor(v.taxes)! + moneyMinor(v.fees)!)
     ctx.addIssue({ code: "custom", message: "Total must equal subtotal plus taxes plus fees and be positive" });
   if (v.hostedUrl) {
-    const url = new URL(v.hostedUrl);
-    if (url.protocol !== "https:" || url.username || url.password ||
+    let url: URL | undefined;
+    try { url = new URL(v.hostedUrl); } catch { /* Report supplied malformed URLs as field validation, never a server error. */ }
+    if (!url || url.protocol !== "https:" || url.username || url.password ||
         !url.hostname.includes(".") || /(^|\.)localhost$|\.local$|\.test$|^[\d.]+$|:/.test(url.hostname) ||
         !v.linkVerification)
-      ctx.addIssue({ code: "custom", message: "Hosted link requires public HTTPS and documented verification of recipient, amount, currency and expiry" });
-  } else if (v.paymentProvider !== "toku" && !v.paymentAuthorization) ctx.addIssue({ code: "custom", message: "Document authorization of the existing payment method and its usable instructions" });
+      ctx.addIssue({ code: "custom", path: ["hostedUrl"], message: "Hosted link requires public HTTPS and documented verification of recipient, amount, currency and expiry" });
+  }
+  if (v.paymentInstructions && !v.hostedUrl && v.paymentProvider !== "toku" && !v.paymentAuthorization)
+    ctx.addIssue({ code: "custom", path: ["paymentAuthorization"], message: "Document authorization for supplied payment instructions, or omit them to send the payment link separately" });
   if (v.paymentProvider === "toku" && (v.currency !== "MXN" || v.hostedUrl))
     ctx.addIssue({ code: "custom", message: "Managed Toku requires MXN and a link bound after preparation" });
 });

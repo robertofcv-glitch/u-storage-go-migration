@@ -633,6 +633,7 @@ test("agreement confirmation persists atomically without Finance, retires on edi
   await assert.rejects(confirm(draft, q.quoteReviewVersion - 1), /changed/);
   assert.deepEqual((await reload()).finalReview.guidedPriceEvidence, firstEvidence);
   const payload = () => input(q, { guided: true, amount: draft.amount, subtotal: draft.amount,
+    paymentInstructions: "", paymentAuthorization: undefined,
     baseSubtotal: draft.baseSubtotal, taxes: "0", fees: "0",
     pricingAgreement: { baseAmount: draft.baseAmount, maneuverAdjustment: "0", reason: draft.pricingReason },
     agreedServiceStart: resolveLocalTime(draft.agreedServiceStart, draft.serviceTimezone).toISOString(),
@@ -640,7 +641,7 @@ test("agreement confirmation persists atomically without Finance, retires on edi
   await assert.rejects(prepareFinalOffer(q.id, payload(), f.actor), /approved|aprobados|Save the current/i);
   // Approved sending settings are not invented by agreement confirmation.
   const complete = { ...draft, terms: approved.terms, exclusions: approved.exclusions,
-    paymentInstructions: approved.paymentInstructions, paymentAuthorization: approved.paymentAuthorization,
+    paymentInstructions: "", paymentAuthorization: "",
     policyVersion: approved.policyVersion, termsConfirmed: true, paymentProvider: "existing" };
   await confirm(complete);
   q = await reload();
@@ -1297,7 +1298,7 @@ test("prepared snapshots contain exact total, scope, timing, expiry and quote-sc
   try {
     const { text } = await parser.getText();
     for (const expected of ["1,160.00 MXN", "160.00 MXN", "Sofa <special>", "No crane", details.agreedHours,
-      "America/Mexico_City", localInput(o.deadline!, "America/Mexico_City").slice(11), "100%", "approved-commercial-v1", "bank transfer"]) assert.ok(text.includes(expected), expected);
+      "America/Mexico_City", localInput(o.deadline!, "America/Mexico_City").slice(11), "100%", "approved-commercial-v1", "provided separately"]) assert.ok(text.includes(expected), expected);
   } finally { await parser.destroy(); }
   assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id))).length, 0);
   await assert.rejects(db.update(quoteOfferRevisions).set({ amount: "1.00" }).where(eq(quoteOfferRevisions.id, o.id)), rejectDb(/append-only/));
@@ -1546,7 +1547,8 @@ test("managed request/binding races preserve one debt, immutable terms and origi
   const f = await managedFixture();
   const original = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, f.o.id) }))!;
   let sent = 0;
-  await assert.rejects(sendFinalOffer(f.q.id, f.o.id, f.actor, "es", (async () => { sent++; return acceptedTransport(); }) as any), /Bind a ready/);
+  assert.equal((await paymentReadiness(db, f.o, original)).dispatchReady, true,
+    "an unbound pending request does not require a payment link to send the quotation");
   await Promise.all([1, 2, 3].map(() => offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "request")));
   assert.equal((await db.select().from(tokuLinks).where(eq(tokuLinks.offerRevisionId, f.o.id))).length, 1);
   await assert.rejects(offerPayment(f.q.id, f.o.id, f.actor, f.o.version + 1, "bind"), /Reload/);
@@ -1562,6 +1564,22 @@ test("managed request/binding races preserve one debt, immutable terms and origi
   assert.equal(bound.pdfEs, original.pdfEs);
   assert.notEqual(outgoingPdf(bound, "es"), original.pdfEs);
   assert.equal(bound.paymentBinding!.pdfEsHash, hashPayload(outgoingPdf(bound, "es")));
+  const { finalOfferShare } = await import("@shared/finalOfferDelivery");
+  assert.ok(finalOfferShare(outgoingOffer(f.o, bound), "https://payments.example.test", "es").message
+    .includes(bound.paymentBinding!.paymentRequest.hostedUrl));
+  const { PDFParse } = await import("pdf-parse");
+  const boundParser = new PDFParse({ data: Buffer.from(outgoingPdf(bound, "es"), "base64") });
+  try {
+    assert.ok((await boundParser.getText()).text.replace(/\s/g, "").includes(bound.paymentBinding!.paymentRequest.hostedUrl),
+      "PDF line wrapping does not change the exact bound URL");
+  } finally { await boundParser.destroy(); }
+  for (const changed of [{ ...f.o, amount: "1.00" }, { ...f.o, version: f.o.version + 1 },
+    { ...f.o, snapshot: { ...f.o.snapshot, terms: "Changed after binding" } }]) {
+    const readiness = await paymentReadiness(db, changed, bound);
+    assert.equal(readiness.ready, false);
+    assert.equal(readiness.dispatchReady, false, "a mismatched bound link must not become a no-link send");
+  }
+  assert.equal((await paymentReadiness(db, f.o, { ...bound, deactivationEvidence: "Explicit collection hold" })).dispatchReady, false);
   assert.deepEqual((await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, f.o.id) }))!.snapshot, f.o.snapshot);
   await assert.rejects(db.update(quoteFinalOfferStates).set({ paymentBinding: { ...bound.paymentBinding, linkId: "replacement" } })
     .where(eq(quoteFinalOfferStates.offerRevisionId, f.o.id)), rejectDb(/immutable/i));
@@ -1626,7 +1644,7 @@ test("binding validates all exact financial/customer terms and rejects a changed
   await assert.rejects(offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "bind"), /Binding is closed/);
 }));
 
-test("migration creates durable simulation only, cannot bind, send or expose a usable payment URL", async () => managedEnvironment(async () => {
+test("migration creates durable simulation only; a quotation can send without exposing a usable payment URL", async () => managedEnvironment(async () => {
   const f = await managedFixture();
   assert.equal(f.link.dryRun, true);
   let calls = 0;
@@ -1634,12 +1652,159 @@ test("migration creates durable simulation only, cannot bind, send or expose a u
   assert.equal((await deliverOperation(f.op.id, api as any)).state, "blocked");
   await assert.rejects(approveOperation(f.op.id, f.actor, f.op.payloadHash, "Synthetic approval request"), /outbound_blocked/);
   await assert.rejects(offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "bind"), /simulation/);
-  await assert.rejects(sendFinalOffer(f.q.id, f.o.id, f.actor, "es", (async () => { calls++; return acceptedTransport(); }) as any), /Bind a ready/);
+  await sendFinalOffer(f.q.id, f.o.id, f.actor, "es", (async (_to: string, _subject: string, html: string) => {
+    assert.match(html, /El enlace de pago se proporcionará por separado/);
+    assert.doesNotMatch(html, /Abrir enlace de pago/);
+    return acceptedTransport();
+  }) as any);
   const rows = await finalOfferRows(db, f.q.id);
   assert.equal(rows[0].paymentRequest.hostedUrl, undefined);
   assert.equal(rows[0].paymentReadiness.state, "simulation_blocked");
   assert.equal(calls, 0);
 }, "migration"));
+
+test("no-link quotation freezes its PDF and send evidence, advances only to sent, and never requests a provider debt", async () => {
+  const f = await fixture();
+  const q = await ready(f);
+  const payload = input(q, { paymentInstructions: "", paymentAuthorization: undefined });
+  assert.equal(finalOfferInput.safeParse(payload).success, true);
+  for (const patch of [{ terms: "" }, { exclusions: "" }, { policyVersion: "" },
+    { hostedUrl: "not-a-url" }, { hostedUrl: "http://unsafe.example.com", linkVerification: "Documented evidence" },
+    { paymentInstructions: "Cuenta no autorizada" }])
+    assert.equal(finalOfferInput.safeParse({ ...payload, ...patch }).success, false);
+  const o = await prepareFinalOffer(q.id, payload, f.actor);
+  assert.equal(o.paymentRequest!.method, "no_link");
+  const before = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }))!;
+  assert.deepEqual(await paymentReadiness(db, o, before), { state: "no_link", ready: false, dispatchReady: true });
+  const captured: any[] = [];
+  const transport = (async (...args: any[]) => { captured.push(args); return acceptedTransport(); }) as any;
+  await sendFinalOffer(q.id, o.id, f.actor, "es", transport);
+  await sendFinalOffer(q.id, o.id, f.actor, "es", transport);
+  assert.equal(captured.length, 1);
+  assert.match(captured[0][2], /El enlace de pago se proporcionará por separado/);
+  assert.doesNotMatch(captured[0][2], /Abrir enlace de pago|Cuenta no autorizada/);
+  assert.equal(captured[0][3].data, before.pdfEs);
+  const { PDFParse } = await import("pdf-parse");
+  const parser = new PDFParse({ data: Buffer.from(before.pdfEs, "base64") });
+  try {
+    assert.match((await parser.getText()).text, /El enlace de pago se proporcionará por separado/);
+  } finally { await parser.destroy(); }
+  const after = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }))!;
+  assert.ok(after.acceptedAt);
+  assert.equal(after.pdfEs, before.pdfEs);
+  assert.equal(after.sendKey, before.sendKey);
+  assert.equal(after.paymentBinding, null);
+  const sent = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.equal(sent.commercialStage, "sent");
+  assert.equal(sent.commercialConfirmedAt, null);
+  assert.equal((await db.select().from(tokuLinks).where(eq(tokuLinks.offerRevisionId, o.id))).length, 0);
+  assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id))).length, 0);
+  const finance = await (await import("./quoteFinance")).getQuoteFinance(q.id, f.actor);
+  assert.equal(finance.payable, false);
+  assert.equal(finance.paymentLinkIncluded, false);
+  assert.equal(finance.confirmation.eligible, false, "sending does not establish payment or acknowledgment");
+  const app = express();
+  app.use((req, _res, next) => { (req as any).clerkLocalUserId = req.get("x-fixture-user"); next(); });
+  app.use("/api", registerFinalOfferRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
+  try {
+    const adminGet = (suffix: string) => fetch(`${base}/admin/quotes/${q.id}/final-offers/${o.id}/${suffix}`,
+      { headers: { "x-fixture-user": f.actor } });
+    const shared = await adminGet("share");
+    assert.equal(shared.status, 200, "sharing uses the approved app origin, not payment-provider configuration");
+    assert.match((await shared.json()).message, /El enlace de pago se proporcionará por separado/);
+    const preview = await adminGet("email-preview");
+    assert.equal(preview.status, 200);
+    const body = await preview.json();
+    assert.equal(body.paymentLinkPending, true);
+    assert.equal(body.dispatchReady, true);
+    assert.equal(body.html, captured[0][2]);
+    const clientHeaders = { "x-fixture-user": f.customer };
+    const customer = await fetch(`${base}/client/quotes/${q.id}/final-offer`, { headers: clientHeaders });
+    assert.equal(customer.status, 200);
+    const customerOffer = (await customer.json()).offer;
+    assert.equal(customerOffer.payable, false);
+    assert.equal(customerOffer.paymentRequest.hostedUrl, undefined);
+    const checkout = await fetch(`${base}/client/quotes/${q.id}/final-offers/${o.id}/checkout`, { headers: clientHeaders, redirect: "manual" });
+    assert.equal(checkout.status, 409);
+    assert.equal(checkout.headers.get("location"), null);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test("missing provider setup permits an honest no-link send and later readiness never binds or resends historical artifacts", async () => managedEnvironment(async () => {
+  const f = await fixture(); const q = await ready(f);
+  const o = await prepareFinalOffer(q.id, input(q, { paymentProvider: "toku", paymentInstructions: "", paymentAuthorization: undefined }), f.actor);
+  delete process.env.TOKU_API_KEY;
+  const original = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }))!;
+  const readiness = await paymentReadiness(db, o, original);
+  assert.equal(readiness.ready, false);
+  assert.equal(readiness.dispatchReady, true);
+  let sends = 0;
+  const transport = (async () => { sends++; return acceptedTransport(); }) as any;
+  await sendFinalOffer(q.id, o.id, f.actor, "es", transport);
+  process.env.TOKU_API_KEY = "synthetic-key";
+  await assert.rejects(offerPayment(q.id, o.id, f.actor, o.version, "request"), /Binding is closed/);
+  await assert.rejects(offerPayment(q.id, o.id, f.actor, o.version, "bind"), /Binding is closed/);
+  await sendFinalOffer(q.id, o.id, f.actor, "es", transport);
+  assert.equal(sends, 1);
+  const retained = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }))!;
+  assert.equal(retained.pdfEs, original.pdfEs);
+  assert.equal(retained.paymentBinding, null);
+  assert.equal((await db.select().from(tokuLinks).where(eq(tokuLinks.offerRevisionId, o.id))).length, 0);
+}));
+
+test("binding racing an explicit send cannot swap the chosen link or PDF, and later readiness never resends", async () => managedEnvironment(async () => {
+  const f = await managedFixture();
+  await approveOperation(f.op.id, f.actor, f.op.payloadHash, "Approved exact synthetic race operation");
+  await deliverOperation(f.op.id, syntheticProvider({ calls: 0 }) as any);
+  const captured: any[] = [];
+  const transport = (async (...args: any[]) => { captured.push(args); return acceptedTransport(); }) as any;
+  const [send, bind] = await Promise.allSettled([
+    sendFinalOffer(f.q.id, f.o.id, f.actor, "es", transport),
+    offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "bind"),
+  ]);
+  assert.equal(send.status, "fulfilled");
+  if (bind.status === "rejected") assert.match(bind.reason.message, /Binding is closed/);
+  const s = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, f.o.id) }))!;
+  assert.equal(captured.length, 1);
+  assert.equal(captured[0][3].data, outgoingPdf(s, "es"));
+  if (s.paymentBinding) assert.ok(captured[0][2].includes(s.paymentBinding.paymentRequest.hostedUrl));
+  else {
+    assert.match(captured[0][2], /El enlace de pago se proporcionará por separado/);
+    assert.doesNotMatch(captured[0][2], /Abrir enlace de pago/);
+    await assert.rejects(offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "bind"), /Binding is closed/);
+  }
+  await sendFinalOffer(f.q.id, f.o.id, f.actor, "es", transport);
+  assert.equal(captured.length, 1);
+  assert.equal((await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, f.o.id) }))!.pdfEs, s.pdfEs);
+}));
+
+test("pending or rejected unbound links are optional, but explicit collection holds cannot degrade to a no-link send", async () => managedEnvironment(async () => {
+  const f = await managedFixture();
+  const s = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, f.o.id) }))!;
+  for (const state of ["approval_required", "pending", "failed", "accepted"]) {
+    await db.update(tokuOperations).set({ state }).where(eq(tokuOperations.id, f.op.id));
+    assert.equal((await paymentReadiness(db, f.o, s)).dispatchReady, true, state);
+    assert.equal((await paymentReadiness(db, f.o, s)).ready, false, state);
+  }
+  for (const state of ["review", "sending"]) {
+    await db.update(tokuOperations).set({ state }).where(eq(tokuOperations.id, f.op.id));
+    assert.equal((await paymentReadiness(db, f.o, s)).dispatchReady, false, state);
+  }
+  await db.update(tokuOperations).set({ state: "failed" }).where(eq(tokuOperations.id, f.op.id));
+  const disclosed = { query: {
+    tokuLinks: { findFirst: async () => ({ ...f.link, status: "open", delivery: "email" }) },
+    tokuOperations: { findFirst: async () => ({ ...f.op, state: "failed" }) },
+  } };
+  assert.equal((await paymentReadiness(disclosed, f.o, s)).dispatchReady, false, "provider-disclosed links cannot silently become no-link sends");
+  assert.equal((await paymentReadiness(db, f.o, { ...s, deactivationEvidence: "Explicit hold" })).dispatchReady, false);
+  for (const status of ["expired", "cancelled", "blocked", "partial", "completed", "paid"]) {
+    await db.update(tokuLinks).set({ status }).where(eq(tokuLinks.id, f.link.id));
+    assert.equal((await paymentReadiness(db, f.o, s)).dispatchReady, false, status);
+  }
+}));
 
 test("ambiguous/refused link creation never recreates a debt; local accepted evidence recovers without provider calls", async () => managedEnvironment(async () => {
   for (const code of ["ambiguous", "provider_rejected"]) {

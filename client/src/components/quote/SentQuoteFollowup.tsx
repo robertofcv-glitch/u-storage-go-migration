@@ -21,6 +21,7 @@ type Finance = {
   offer?: { id: string; amount: string; currency: string; deadline?: string | null; version?: number | null; snapshot?: Record<string, unknown> | null } | null;
   deadline?: string | null; timezone?: string; received?: string; verified?: string; balance?: string;
   payable?: boolean; paymentRequestStatus?: string; providerReversals?: boolean; additionalFundsReviewRequired?: boolean;
+  paymentLinkIncluded?: boolean;
   confirmation?: SettlementData["finance"]["confirmation"];
   exceptions?: Array<{ id: string; status?: string; exception?: string; amount?: string; currency?: string; reference?: string }>;
   receipts?: Array<{ id: string; source?: string; status?: string; amount?: string; currency?: string; reference?: string; evidenceReference?: string; effectiveAt?: string; createdAt?: string; providerManaged?: boolean }>;
@@ -321,6 +322,9 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance }: {
     <CardContent className="space-y-5 p-4 sm:p-5">
       {error && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{error}</div>}
       <SentQuoteSettlement key={quoteId} quoteId={quoteId} lang={lang} data={data} refresh={refresh} />
+      {currentOffer && data.finance.paymentLinkIncluded === false && <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+        {tx(lang, "Esta revisión se envió sin enlace de pago. El correo y PDF originales se conservan. Para incluir un enlace después, usa la reapertura controlada y prepara una nueva revisión autorizada; vincularlo a este envío histórico no está permitido. No se enviará nada automáticamente.", "This revision was sent without a payment link. The original email and PDF are retained. Use controlled reopening and prepare an authorized new revision to include a link later; binding to this historical send is not supported. Nothing is sent automatically.")}
+      </p>}
       <section className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg bg-[#f7f1f8] px-3 py-2 text-xs text-[#514657]" aria-label={tx(lang, "Resumen financiero", "Finance summary")}>
         <span>{tx(lang, "Vencimiento", "Deadline")}: <b className={expired ? "text-[#8e352c]" : "text-[#351d3d]"}>{date(deadline)}</b> · {data.finance.timezone || "UTC"}</span>
         <span>{tx(lang, "Recibido", "Received")}: <b>{received}</b></span>

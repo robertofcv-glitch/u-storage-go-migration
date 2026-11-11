@@ -1,4 +1,5 @@
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
+import { separatePaymentLinkText } from "@shared/finalOfferDelivery";
 import { formatQuantity, formatAmount } from "@shared/numberPresentation";
 import PDFDocument from "pdfkit";
 import { EMAIL_LOGO_PATH } from "./services/emailPresentation";
@@ -111,12 +112,10 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     line(es ? "Confirmación" : "Confirmation", es
       ? "Se requiere pago verificado del 100% del total en la moneda cotizada. Aceptación y comprobantes no confirman el servicio."
       : "Verified payment of 100% of the total in the quoted currency is required. Acceptance and receipt uploads do not confirm the service.");
-    line(es ? "Instrucciones de pago" : "Payment instructions", offer.paymentRequest.instructions);
+    line(es ? "Pago" : "Payment", offer.paymentRequest.hostedUrl ? offer.paymentRequest.instructions : separatePaymentLinkText(language));
     if (offer.paymentRequest.hostedUrl) line(es ? "Enlace de pago de esta revisión" : "This revision's payment link", offer.paymentRequest.hostedUrl);
-    if (offer.paymentRequest.method === "toku_pending")
-      line(es ? "Pago pendiente" : "Payment pending", es ? "Preparación sin enlace vinculado. No enviada ni pagable." : "Preparation without a bound link. Not sent or payable.");
     line(es ? "Teléfono U-Storage Go" : "U-Storage Go phone", PLATFORM_PHONE);
-    doc.text(offer.paymentRequest.method === "toku_bound"
+    if (offer.paymentRequest.hostedUrl) doc.text(offer.paymentRequest.method === "toku_bound"
       ? es ? "Verifica versión, importe y vigencia. La plataforma comprueba la disponibilidad del enlace antes de continuar al proveedor."
         : "Check revision, amount and expiry. The platform checks link availability before continuing to the provider."
       : es ? "Verifica versión, importe y vigencia antes de pagar. Un enlace externo no es controlado por esta aplicación."

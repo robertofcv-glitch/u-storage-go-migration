@@ -19,4 +19,8 @@ test("manual WhatsApp uses Mexico/E.164 normalization and never infers sending",
   assert.ok(result.message.includes("/dashboard/quotes/quote-id"));
   assert.equal(new URL(result.waUrl!).searchParams.get("text"), result.message);
   assert.equal(finalOfferShare({ ...o, snapshot: { ...o.snapshot, quote: { contactPhone: "bad" } } }, "https://payments.example.test", "en").waUrl, null);
+  const noLink = finalOfferShare({ ...o, paymentRequest: { method: "no_link" } }, "https://payments.example.test", "es");
+  assert.match(noLink.message, /El enlace de pago se proporcionará por separado/);
+  assert.doesNotMatch(noLink.message, /Pago:|undefined|confirmed|pagada/);
+  assert.equal(noLink.sentByApplication, false);
 });

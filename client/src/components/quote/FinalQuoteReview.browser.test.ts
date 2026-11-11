@@ -48,6 +48,7 @@ test("final review saves and rehydrates the server preparation draft without loc
   let selectedRoute: "direct" | "bidding" | null = null;
   let commitmentStatus = "pending";
   let internalConfirmation: { note: string; confirmedAt: string; actorId: string; companyId: string; authorityBasis: string } | null = null;
+  let calculated = false;
   await context.route("**/api/scheduling/cities", route => route.fulfill({ json: [
     { id: "origin", name: "Tijuana", timezone: "America/Tijuana", isActive: true },
     { id: "destination", name: "Cancún", timezone: "America/Cancun", isActive: true },
@@ -94,7 +95,7 @@ test("final review saves and rehydrates the server preparation draft without loc
     if (url.pathname.endsWith("/final-review")) return route.fulfill({ json: {
       quoteReviewVersion: 4, details: { originAccess: "Ground floor, elevator, parking", destinationAccess: "Floor 2, elevator, parking" },
       contactOutcome: "", checklist: {}, missing: ["inventory", "route", "timing", "contact", "scope", "pricing"],
-      calculated: false, offers: [], preparationDraft: draft,
+      calculated, offers: [], preparationDraft: draft,
       estimateHistory: { original: { low: "1000", high: "1500", currency: "MXN" }, previous: null, current: { low: "1300", high: "1700", currency: "MXN" }, staleChanges: [] },
     } });
     return route.fulfill({ json: {} });
@@ -170,8 +171,10 @@ test("final review saves and rehydrates the server preparation draft without loc
     await page.waitForFunction(() => (document.querySelector("#final-offer-terms") as HTMLTextAreaElement | null)?.value === "Confirmed revised scope by phone");
     draft = { ...draft, originCityId: "origin", destinationCityId: "destination",
       serviceTimezone: "America/Tijuana", agreedServiceStart: "2030-07-16T09:00" };
+    calculated = true;
     await page.goto(`${base}?guidedContract=1&lang=en`, { waitUntil: "domcontentloaded" });
-    await page.getByTestId("guided-defaults-missing").waitFor();
+    assert.equal(await page.getByTestId("guided-defaults-missing").count(), 0,
+      "payment/contract setup warnings belong to preview and send, not price/date");
     await page.waitForFunction(() => (document.querySelector("#guided-service-amount") as HTMLInputElement | null)?.value === "1935.00");
     assert.equal(await page.getByLabel("Taxes", { exact: true }).count(), 0, "guided price has no separate tax input");
     assert.equal(await page.getByLabel("Fees", { exact: true }).count(), 0, "guided price has no separate fee input");

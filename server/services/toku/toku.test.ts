@@ -45,7 +45,8 @@ test.before(async () => {
   [admin, sales, client] = await db.insert(users).values([
     { email: "toku-admin@example.test", userType: "admin" }, { email: "toku-sales@example.test", userType: "admin" }, { email: "toku-client@example.test", userType: "client" },
   ]).returning();
-  await db.insert(userRoles).values([{ userId: admin.id, role: "admin" }, { userId: sales.id, role: "ventas" }, { userId: client.id, role: "client" }]);
+  await db.insert(userRoles).values([{ userId: admin.id, role: "admin" }, { userId: admin.id, role: "super_admin" },
+    { userId: sales.id, role: "ventas" }, { userId: client.id, role: "client" }]);
   await db.insert(adminPermissions).values({ userId: admin.id, isSuperAdmin: true });
 });
 test.after(async () => {

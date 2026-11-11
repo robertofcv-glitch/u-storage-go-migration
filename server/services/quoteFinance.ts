@@ -495,7 +495,10 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
   const canAmend = active && q.commercialStage === "confirmed" && !!q.commercialConfirmedAt && !cancellation && !adjustments.pending &&
     await additionalChargeAuthority(actorId);
   const canManageAdjustments = active && await additionalChargeAuthority(actorId);
-  return { offer: o, adjustments, canAmend, canManageAdjustments, quoteReviewVersion: q.quoteReviewVersion,
+  const paymentLinkIncluded = !!(state?.paymentBinding as any)?.paymentRequest?.hostedUrl || !!o?.paymentRequest?.hostedUrl;
+  const paymentLinkReady = o && state && paymentLinkIncluded
+    ? (await (await import("./finalOfferPayments")).paymentReadiness(db, o, state)).ready : false;
+  return { offer: o, paymentLinkIncluded, adjustments, canAmend, canManageAdjustments, quoteReviewVersion: q.quoteReviewVersion,
     confirmation: { confirmed: q.commercialStage === "confirmed", eligible: q.commercialStage === "sent" && !confirmationBlock, blocker: confirmationBlock },
     commercialStage: q.commercialStage, deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || (o?.snapshot as any)?.serviceTimezone || null,
     canCancel: q.commercialStage === "confirmed" && !!q.commercialConfirmedAt &&
@@ -516,6 +519,7 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
     refundProviderManaged: providerManaged, providerReversals: providerReversals.length > 0,
     refundNotice: "Cancellation and super-admin approval are required. Manual execution requires external bank evidence. Managed-provider refunds must use their existing authorized workspace.",
     payable: q.commercialStage === "sent" && !!w && now >= w.sentAt && now < w.expiresAt && !cancellation &&
+      paymentLinkReady &&
       ["application_only", "external_unverified"].includes(w.deactivationStatus),
     paymentRequestStatus: w?.deactivationStatus || "missing_send_or_timing",
     received: decimalMoney(totals.received), verified: decimalMoney(totals.verified), balance: decimalMoney(totals.balance),

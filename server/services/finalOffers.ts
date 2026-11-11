@@ -1,4 +1,5 @@
 import { loadEditorial, editorialText } from "./communicationEditorial";
+import { separatePaymentLinkText } from "@shared/finalOfferDelivery";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import { db, inQuoteCommercialTransaction } from "../db";
@@ -126,11 +127,9 @@ export async function finalReviewContext(tx: any, q: any) { return context(tx, q
 export function guidedStandardDefaults(q: any) {
   const d = q.finalReview?.preparationDraft;
   if (!d?.termsConfirmed || !d.terms?.trim() || !d.exclusions?.trim() ||
-      !d.paymentInstructions?.trim() || d.policyVersion !== COMMERCIAL_POLICY.version ||
-      !(d.paymentProvider === "toku" || d.hostedUrl && d.linkVerification?.trim().length >= 10 ||
-        d.paymentAuthorization?.trim().length >= 10)) return null;
+      d.policyVersion !== COMMERCIAL_POLICY.version) return null;
   return Object.fromEntries(["terms", "exclusions", "paymentInstructions", "policyVersion", "paymentProvider",
-    "paymentAuthorization", "hostedUrl", "linkVerification"].map(key => [key, d[key] || ""]));
+    "paymentAuthorization", "hostedUrl", "linkVerification"].map(key => [key, d[key] || (key === "paymentProvider" ? "existing" : "")]));
 }
 export function currentGuidedPriceEvidence(q: any, c: Awaited<ReturnType<typeof context>>) {
   const evidence = q.finalReview?.guidedPriceEvidence;
@@ -490,7 +489,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       const defaults = guidedStandardDefaults(q);
       if (!defaults || Object.keys(defaults).some(key => (b as any)[key] !== defaults[key] &&
           !((b as any)[key] === undefined && defaults[key] === "")))
-        fail("La revisión debe conservar los términos e instrucciones de pago aprobados.");
+        fail("Confirma los términos y exclusiones aprobados y la versión de política vigente en Detalles completos antes de preparar. Los datos de pago suministrados deben conservar su autorización.");
       if (moneyMinor(b.taxes) !== 0n || moneyMinor(b.fees) !== 0n ||
           moneyMinor(b.pricingAgreement?.maneuverAdjustment || "0") !== 0n ||
           moneyMinor(b.baseSubtotal ?? b.subtotal) !== moneyMinor(draft.baseSubtotal) ||
@@ -623,7 +622,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       contactDataOnly: q.finalReview?.contactDataOnly === true,
       fingerprintVersion: q.finalReview?.fingerprintVersion || 1, fingerprints: c.fingerprints }));
     const paymentRequest = { id: randomUUID(), quoteId, amount: b.amount, currency: b.currency,
-      method: b.paymentProvider === "toku" ? "toku_pending" : b.hostedUrl ? "hosted_link" : "authorized_existing",
+      method: b.paymentProvider === "toku" ? "toku_pending" : b.hostedUrl ? "hosted_link" : b.paymentInstructions ? "authorized_existing" : "no_link",
       preparationHash, authorization: b.paymentAuthorization,
       instructions: b.paymentInstructions, hostedUrl: b.hostedUrl, linkVerification: b.linkVerification,
       enforcement: "application_only", expiry: b.deadline.toISOString() };
@@ -701,7 +700,7 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
   if (es) {
     requireSpanish(o.snapshot.terms, "términos");
     requireSpanish(o.snapshot.exclusions, "exclusiones");
-    requireSpanish(o.paymentRequest.instructions, "instrucciones de pago");
+    if (o.paymentRequest.hostedUrl && o.paymentRequest.instructions) requireSpanish(o.paymentRequest.instructions, "instrucciones de pago");
   }
   const quote = o.snapshot.quote || {};
   const scopeUnits = Array.isArray(o.snapshot.inventory)
@@ -748,7 +747,7 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
     <h2 style="margin:0 0 6px;color:#4E2069;font-size:17px">${es ? "Exclusiones" : "Exclusions"}</h2>
     <p style="margin:0 0 18px">${nl(o.snapshot.exclusions)}</p>
     <p style="margin:0 0 12px">${es ? "El pago verificado del 100% en la moneda cotizada es necesario para confirmar. Responder con aceptación o enviar un comprobante no confirma el servicio." : "Verified payment of 100% in the quoted currency is required to confirm. Replying with acceptance or sending a receipt does not confirm the service."}</p>
-    <p style="margin:0 0 12px">${nl(o.paymentRequest.instructions)}</p>
+    <p style="margin:0 0 12px">${nl(o.paymentRequest.hostedUrl ? o.paymentRequest.instructions : separatePaymentLinkText(language))}</p>
     ${o.paymentRequest.hostedUrl ? `<p style="margin:0 0 18px">${emailButton(o.paymentRequest.hostedUrl, es ? "Abrir enlace de pago" : "Open payment link")}</p>` : ""}
     ${guided ? `<p>${emailButton(o.snapshot.customerDashboardUrl, es ? "Abrir mi cotización" : "Open my quote")}</p><p style="font-size:13px">${es ? "Requiere iniciar sesión como cliente autorizado. Contacto de esta revisión" : "Authorized customer sign-in required. This revision's contact"}: ${escape(quote.contactName)} · ${escape(quote.contactEmail)} · ${escape(quote.contactPhone)}</p>` : ""}
     <p style="margin:0 0 12px">${es ? "Responde a este correo para dejar constancia de tu aceptación de esta revisión; la aceptación no sustituye el pago verificado." : "Reply to this email to record your acceptance of this revision; acceptance does not replace verified payment."}</p>
@@ -838,7 +837,7 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
     if (s.deliveryLanguage) assertFrozenSpanish(s.deliveryLanguage);
     const {revalidateQuoteCoverage}=await import("./serviceCoverage");
     await revalidateQuoteCoverage(q,tx);
-    if (!(await paymentReadiness(tx, o, s)).ready) fail("Bind a ready approved payment link before sending");
+    if (!(await paymentReadiness(tx, o, s)).dispatchReady) fail("Bind a ready approved payment link before sending: resolve the existing collection hold");
     if (s.deliveryLanguage && s.deliveryLanguage !== language) fail("Retry must keep the original dispatch language and payload");
     if (["sending", "review"].includes(s.deliveryState)) fail("Send outcome unresolved; reconcile with the provider before retrying");
     await audit(tx, q, actorId, "quote.final_offer_send_attempt", { offerRevisionId: offerId, recipientHash: hash(o.snapshot!.quote.contactEmail) });
@@ -852,7 +851,7 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
       const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
       const {revalidateQuoteCoverage}=await import("./serviceCoverage");
       await revalidateQuoteCoverage(q,tx);
-      if (!(await paymentReadiness(tx, o, s)).ready) fail("Payment link is no longer ready");
+      if (!(await paymentReadiness(tx, o, s)).dispatchReady || s.deactivationEvidence) fail("Payment link is no longer ready");
       const html = finalOfferMessage(outgoingOffer(o, s), language);
       const evidence = await transport(o.snapshot!.quote.contactEmail, finalOfferSubject(o),
         html, { filename: `Cotizacion_final_v${o.version}.pdf`, mimeType: "application/pdf", data: outgoingPdf(s, language) },

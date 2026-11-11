@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { migrationModeEnabled } from "../migrationSafety";
 import { db, pool } from "../db";
-import { quoteFinalOfferStates, tokuLinks, tokuOperations, sourcingCommitments } from "@shared/schema";
+import { quoteFinalOfferStates, tokuLinks, tokuOperations } from "@shared/schema";
 import { minor } from "@shared/toku";
 import { FinalOfferError, assertFinalOfferCurrent, lockFinalQuote } from "./finalOffers";
 import { commercialEvidence, setAuditActor } from "./quoteLifecycle";
@@ -87,14 +87,11 @@ export async function offerPayment(quoteId: string, offerId: string, actorId: st
 }
 
 export async function paymentReadiness(tx: any, o: any, s: any) {
-  if (o.snapshot?.sourcingCommitmentId && !outgoingOffer(o, s).paymentRequest?.hostedUrl) {
-    const source = await tx.query.sourcingCommitments.findFirst({ where: eq(sourcingCommitments.id, o.snapshot.sourcingCommitmentId) });
-    if (source?.method === "bidding" && !["toku_pending", "toku_bound"].includes(o.paymentRequest?.method))
-      return { state: "payment_link_required", ready: false };
+  if (!["toku_pending", "toku_bound"].includes(o.paymentRequest?.method)) {
+    const held = !!s.deactivationEvidence || !!o.paymentRequest?.hostedUrl && migrationModeEnabled();
+    return { state: held ? "simulation_blocked" : !o.paymentRequest?.hostedUrl ? "no_link" : "existing",
+      ready: !held && o.paymentRequest?.method !== "no_link", dispatchReady: !held };
   }
-  if (!["toku_pending", "toku_bound"].includes(o.paymentRequest?.method))
-    return o.paymentRequest?.hostedUrl && migrationModeEnabled() ?
-      { state: "simulation_blocked", ready: false } : { state: "existing", ready: true };
   const link = await tx.query.tokuLinks.findFirst({ where: eq(tokuLinks.offerRevisionId, o.id) });
   const op = link && await tx.query.tokuOperations.findFirst({ where: and(eq(tokuOperations.linkId, link.id), eq(tokuOperations.kind, "create")) });
   let targetValid = false;
@@ -102,14 +99,26 @@ export async function paymentReadiness(tx: any, o: any, s: any) {
     try { providerHostedUrl(link); targetValid = s.paymentBinding?.paymentRequest?.hostedUrl === canonicalOrigin() + "/pay/toku/" + link.token; }
     catch { /* A changed provider/origin allowlist closes access; never repair frozen URLs. */ }
   }
-  const ready = !!s.paymentBinding && !!link && !link.dryRun && !runtimeGate() &&
+  let bindingValid = false;
+  if (link && s.paymentBinding) {
+    try {
+      verifyBindingTerms(o, link);
+      bindingValid = s.paymentBinding.offerVersion === o.version &&
+        s.paymentBinding.snapshotHash === hashPayload(o.snapshot);
+    } catch { /* Exact revision/customer/amount drift is a collection hold. */ }
+  }
+  const ready = bindingValid && !s.deactivationEvidence && !!s.paymentBinding && !!link && !link.dryRun && !runtimeGate() &&
     link.accountId === process.env.TOKU_ACCOUNT_ID && s.paymentBinding.linkId === link.id &&
     s.paymentBinding.operationId === op?.id && s.paymentBinding.operationHash === op?.payloadHash &&
-    op?.state === "accepted" && op?.approvedHash === op?.payloadHash &&
+    op?.state === "accepted" && !!op.approvedAt && !!op.approvedBy && !!op.approvalEvidence && op?.approvedHash === op?.payloadHash &&
     link.status === "open" && link.expiresAt > new Date() && !!link.providerSessionId && targetValid;
   return { state: runtimeGate() || link?.dryRun ? "simulation_blocked" :
     ready ? "bound" : s.paymentBinding ? "unavailable" : op?.state === "accepted" ? "ready_to_bind" : op?.state || "awaiting_request",
-    ready, linkId: link?.id, operationId: op?.id, safeError: op?.safeError };
+    ready, dispatchReady: !s.deactivationEvidence && (ready ||
+      !s.paymentBinding && o.paymentRequest?.method !== "toku_bound" && !o.paymentRequest?.hostedUrl &&
+      (!link || link.delivery === "copy" && ["simulation_pending", "approval_required", "open"].includes(link.status)) &&
+      !["review", "sending"].includes(op?.state)),
+    linkId: link?.id, operationId: op?.id, safeError: op?.safeError };
 }
 
 export function outgoingOffer(o: any, s: any) {

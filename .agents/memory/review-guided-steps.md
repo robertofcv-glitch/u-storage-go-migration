@@ -131,7 +131,7 @@ rounding adjustment or missing commercial approval to make it fit.
 additions exactly once.
 
 **How to apply:** Compare the reconciled service component to a service-only
-preliminary range. Missing approved Finance terms or payment authorization blocks
-the preparation/sending action that needs them, not a valid price/date agreement
-save. Agreement editing is deliberate and requires reconfirmation, even when the
-same values are retained.
+preliminary range. Approved contractual terms remain required at preparation,
+not at price/date agreement save. Payment setup is optional for quotation sending;
+see [No-link quotation policy](no-link-quotation-policy.md). Agreement editing is
+deliberate and requires reconfirmation, even when the same values are retained.
