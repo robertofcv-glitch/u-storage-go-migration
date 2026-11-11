@@ -10,6 +10,7 @@ import type { Request } from "express";
 import { cityGeneralPricingSchema, cityTruckPricingSchema } from "@shared/cityPricing";
 import { and, eq, sql } from "drizzle-orm";
 import { safeWebsiteView } from "@shared/websiteAnalytics";
+import { logEvent } from "./privateLogging";
 
 // node:test sets NODE_TEST_CONTEXT in workers, including direct tsx --test runs.
 // Never let a test silently inherit the restored application's database.
@@ -46,6 +47,14 @@ export const pool = new Pool({
   connectionTimeoutMillis: 10_000,
   statement_timeout: 15_000,
   ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}),
+});
+// pg emits 'error' when an idle connection is reset. Without a listener,
+// EventEmitter turns that recoverable pool event into an uncaught exception and
+// terminates the whole server, interrupting unrelated authentication requests.
+// pg removes the broken idle client itself; never log its raw error or retry
+// an in-flight query here.
+pool.on("error", error => {
+  logEvent("database.pool_idle_error", { error }, "warn");
 });
 // Attach request identity to a transaction, not to a pooled session. Never put
 // request data/credentials in SQL text or leave identity on a reused connection.

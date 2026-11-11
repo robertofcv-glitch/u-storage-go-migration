@@ -11,7 +11,7 @@ import { assistedWriteStages } from "./services/assistedWriteDiagnostics";
 
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
-type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
+type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" | "database.pool_idle_error" |
   "blog.action_failed" | "blog.view_count_failed" | "website.collection_failed" |
   "pricing.configuration_write_failed" | "quote.contact_failed" |
   "lead_report.failed" |
