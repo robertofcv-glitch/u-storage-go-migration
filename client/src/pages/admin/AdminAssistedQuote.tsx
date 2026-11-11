@@ -162,8 +162,8 @@ function AssistedQuoteFlow() {
       }
       if (caught.code === "ASSISTED_INVENTORY_REQUIRED") {
         const message = isSpanish
-          ? "La cotización sigue como borrador. Regresa a Inventario, agrega al menos un artículo con cantidad válida y envía esta misma cotización."
-          : "The quote is still a draft. Return to Inventory, add at least one item with a valid quantity, and submit this same quote.";
+          ? "Agrega al menos un artículo al inventario para poder enviar la precotización. Cada cantidad debe ser un número entero mayor que cero. Tu borrador se conserva; vuelve a Inventario y envía esta misma precotización."
+          : "Add at least one item to the inventory to submit the preliminary quote. Each quantity must be a positive whole number. Your draft is retained; return to Inventory and submit this same preliminary quote.";
         setError(message);
         toast({ variant: "destructive", title: isSpanish ? "Completa el inventario" : "Complete inventory", description: message });
         return;

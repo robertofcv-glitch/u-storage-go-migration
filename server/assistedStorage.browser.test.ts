@@ -132,8 +132,8 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       await next.click();
       await next.click();
       await page.getByText(language === "es"
-        ? "Agrega al menos un artículo al inventario y usa cantidades enteras mayores que cero antes de continuar."
-        : "Add at least one inventory item and use positive whole-number quantities before continuing.", { exact: true }).waitFor();
+        ? "Agrega al menos un artículo al inventario para continuar con la precotización. Cada cantidad debe ser un número entero mayor que cero."
+        : "Add at least one item to the inventory to continue with the preliminary quote. Each quantity must be a positive whole number.", { exact: true }).waitFor();
       assert.equal(await page.locator("#storage-contract-existing").count(), 0, "empty inventory stays on its step");
       assert.equal(submitted, null, "an empty draft cannot submit");
       draft = { ...draft, inventoryItems: originalInventory };

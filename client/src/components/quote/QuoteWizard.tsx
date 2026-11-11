@@ -1278,8 +1278,8 @@ export function QuoteWizard({
       if (!stillCurrent() || !isValid) return;
       if (!validSubmissionInventory(latestInventory.current)) {
         setShowStepWarning(isSpanish
-          ? "Agrega al menos un artículo al inventario y usa cantidades enteras mayores que cero antes de continuar."
-          : "Add at least one inventory item and use positive whole-number quantities before continuing.");
+          ? "Agrega al menos un artículo al inventario para continuar con la precotización. Cada cantidad debe ser un número entero mayor que cero."
+          : "Add at least one item to the inventory to continue with the preliminary quote. Each quantity must be a positive whole number.");
         return;
       }
       setInventoryVolumeEstimate(null);
@@ -1529,8 +1529,8 @@ export function QuoteWizard({
     if (step < totalSteps) { await advanceOnce(); return; }
     if (!validSubmissionInventory(latestInventory.current)) {
       setShowStepWarning(isSpanish
-        ? "Completa el inventario antes de enviar: agrega al menos un artículo con una cantidad entera mayor que cero."
-        : "Complete inventory before submitting: add at least one item with a positive whole-number quantity.");
+        ? "Agrega al menos un artículo al inventario para poder enviar la precotización. Cada cantidad debe ser un número entero mayor que cero."
+        : "Add at least one item to the inventory to submit the preliminary quote. Each quantity must be a positive whole number.");
       setStep(stepOrder.indexOf("inventory") + 1);
       return;
     }
