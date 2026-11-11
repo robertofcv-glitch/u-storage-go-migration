@@ -7,6 +7,8 @@ import { execFileSync } from "node:child_process";
 import express from "express";
 import { createServer as createHttpServer } from "node:http";
 import { chromium } from "playwright";
+import { estimateInventoryLoad } from "../../../../shared/inventoryLoad";
+import type { ReviewInventorySource } from "../../../../shared/reviewInventorySummary";
 
 test("final review saves and rehydrates the server preparation draft without local persistence", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "final-review-draft-browser-"));
@@ -180,6 +182,82 @@ test("final review saves and rehydrates the server preparation draft without loc
     assert.ok(await page.getByRole("button", { name: "Confirm agreement", exact: true }).isEnabled(),
       "a valid price agreement can be confirmed even when approved Finance defaults are absent");
     assert.deepEqual(runtimeErrors, []);
+    // Saved quote props refresh independently of historical estimates and of the
+    // confirmation endpoint. Exercise both destination types in the rendered UI.
+    const branch = (id: string) => ({ id, brand: "U-Storage", name: id,
+      address: `${id} address`, googlePlaceId: `${id}-place` });
+    const inventory = (quantity = 5): ReviewInventorySource => {
+      const inventoryItems = [{ itemName: "Chair", quantity, category: "chairs" }];
+      return { inventoryItems, inventoryLoad: estimateInventoryLoad(inventoryItems,
+        [{ key: "chairs", avgWeightKg: 20, avgVolumeM3: 1 }]) };
+    };
+    let savedQuote: ReviewInventorySource = {};
+    await context.route("**/api/admin/quotes/review-draft-fixture", route => route.fulfill({ json: savedQuote }));
+    const refreshQuote = async (quote: ReviewInventorySource) => {
+      savedQuote = quote;
+      await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === "/api/admin/quotes/review-draft-fixture"),
+        page.getByRole("button", { name: "Refresh saved quote", exact: true }).click(),
+      ]);
+    };
+    for (const lang of ["es", "en"]) {
+      const pending = lang === "es" ? "Pendiente" : "Pending";
+      const partial = lang === "es" ? /parcial/i : /partial/i;
+      savedQuote = inventory();
+      await page.goto(`${base}?inventorySummary=1&guidedStep=inventory&lang=${lang}`);
+      const metric = (name: string) => page.getByTestId(`review-inventory-${name}`);
+      await page.waitForFunction(() => document.querySelector('[data-testid="review-inventory-articles"] dd')?.textContent === "5");
+      assert.equal(await metric("weight").locator("dd").innerText(), "100");
+      assert.equal(await metric("volume").locator("dd").innerText(), "5");
+      assert.equal(await metric("fit").count(), 0, "ordinary moves have no storage fit claim");
+      for (const selected of [false, true]) {
+        for (const [quantity, reason] of [[5, "within"], [9, "near_capacity"], [11, "above_capacity"]] as const) {
+          await refreshQuote({ ...inventory(quantity), serviceMode: "branch_connected", storageMoveType: "into_storage",
+            storageBranchSnapshot: branch("destination"), storageContractStatus: selected ? "needs_unit" : "existing",
+            storageExistingAreaM2: 5, storageExistingHeightM: 2,
+            storageSelectedUnitSnapshot: selected ? { usableSizeM2: 5, capacityM3: 10, branchGooglePlaceId: "destination-place", code: "D1", fit: "recommended" } : null });
+          await page.waitForFunction(expected => document.querySelector('[data-testid="review-inventory-fit"]')?.getAttribute("data-reason") === expected, reason);
+          assert.match(await metric("fit").innerText(), /10 m³/);
+          assert.match(await metric("fit").innerText(), lang === "es" ? /no una garantía/ : /not a fit guarantee/);
+        }
+      }
+      await refreshQuote({ ...savedQuote, storageBranchSnapshot: branch("changed") });
+      await page.waitForFunction(() => document.querySelector('[data-testid="review-inventory-fit"]')?.getAttribute("data-reason") === "missing_area");
+      const partialInventory = inventory();
+      partialInventory.inventoryItems!.push({ itemName: "Unmeasured", quantity: 3, category: "unknown" });
+      partialInventory.inventoryLoad = estimateInventoryLoad(partialInventory.inventoryItems!,
+        [{ key: "chairs", avgWeightKg: 20, avgVolumeM3: 1 }]);
+      await refreshQuote({ ...partialInventory, serviceMode: "branch_connected", storageMoveType: "out_of_storage",
+        storageContractStatus: "existing", storageExistingAreaM2: 5, storageExistingHeightM: 2,
+        storageBranchSnapshot: { ...branch("origin"), transfer: {
+          origin: branch("origin"), destination: branch("destination"), originAreaM2: 999, originHeightM: 99,
+        } } });
+      await page.waitForFunction(() => document.querySelector('[data-testid="review-inventory-articles"] dd')?.textContent === "8");
+      assert.match(await metric("volume").innerText(), partial);
+      assert.match(await metric("weight").innerText(), partial);
+      assert.equal(await metric("fit").getAttribute("data-reason"), "missing_inventory");
+      assert.match(await metric("fit").innerText(), /destination/);
+      assert.doesNotMatch(await metric("fit").innerText(), /999|origin/);
+      await refreshQuote({ ...savedQuote, storageBranchSnapshot: branch("origin") });
+      await metric("fit").waitFor({ state: "hidden" });
+      await refreshQuote({ inventoryItems: [] });
+      await page.waitForFunction(() => document.querySelector('[data-testid="review-inventory-articles"] dd')?.textContent === "0");
+      assert.equal(await metric("volume").locator("dd").innerText(), pending);
+      await refreshQuote({});
+      await page.waitForFunction(expected => document.querySelector('[data-testid="review-inventory-articles"] dd')?.textContent === expected, pending);
+      await refreshQuote({ ...inventory(1200), inventoryLoad: inventory(5).inventoryLoad });
+      await page.waitForFunction(() => document.querySelector('[data-testid="review-inventory-articles"] dd')?.textContent === "1,200");
+      assert.equal(await metric("weight").locator("dd").innerText(), pending, "stale load is not current evidence");
+      await page.setViewportSize({ width: 320, height: 800 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      for (const name of ["articles", "weight", "volume"]) {
+        assert.ok(await metric(name).evaluate(el => {
+          const rect = el.getBoundingClientRect();
+          return rect.x >= 0 && rect.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+        }), `${name} remains readable at 320px`);
+      }
+    }
+    await page.setViewportSize({ width: 430, height: 900 });
     for (const timezoneId of ["UTC", "Asia/Tokyo", "America/Los_Angeles"]) {
       for (const lang of ["es", "en"]) {
         const viewer = await browser.newContext({ timezoneId });

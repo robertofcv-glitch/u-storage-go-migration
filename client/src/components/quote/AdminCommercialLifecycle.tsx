@@ -871,7 +871,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                 <Button variant="outline" onClick={openInventory} disabled={!editable && !canReopenInventory}><Package className="mr-2 h-4 w-4" />{t(lang, "Editar inventario", "Edit inventory")}</Button>
                 <Button variant="outline" onClick={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("services"); setWorkspaceOpen(true); }} disabled={!editable || workspaceConflict}><Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar adicionales", "Edit add-ons")}</Button>
               </div>
-              <FinalQuoteReview key={`${quoteId}:inventory`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="inventory" />
+              <FinalQuoteReview key={`${quoteId}:inventory`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="inventory" inventoryContext={quote} />
             </div>;
             if (stepId === "estimate") return <FinalQuoteReview key={`${quoteId}:estimate`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="estimate" />;
             if (stepId === "allocation") return quote?.workflowMode === "dispatch"

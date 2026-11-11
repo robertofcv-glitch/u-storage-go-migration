@@ -24,6 +24,8 @@ import { RouteAddressSummary } from "./RouteAddressSummary";
 import { reviewRouteEndpoints } from "@shared/reviewRouteEndpoints";
 import { CommercialActionGuidance, CommercialFieldError, type CommercialBlocker } from "./CommercialActionGuidance";
 import { estimateStatusText, latestSavedEstimate, type EstimateRange, type EstimateApplicability } from "@shared/estimateEvidence";
+import { ReviewInventorySummary } from "./ReviewInventorySummary";
+import type { ReviewInventorySource } from "@shared/reviewInventorySummary";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
@@ -139,6 +141,7 @@ async function request<T>(url: string, method = "GET", body?: unknown): Promise<
 
 type FinalQuoteReviewProps = {
   quoteId: string; lang: Lang; canPrepare: boolean; linkedService?: boolean; guidedStep?: GuidedStepId;
+  inventoryContext?: ReviewInventorySource;
   blocker?: CommercialBlocker;
   onOpenFinance?: () => void;
   onAdjustAddresses?: () => void;
@@ -153,7 +156,7 @@ type FinalQuoteReviewProps = {
 export function FinalQuoteReview(props: FinalQuoteReviewProps) {
   return <QuoteReview key={props.quoteId} {...props} />;
 }
-function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false, guidedStep, onOpenFinance, routeContext, onAdjustAddresses, addressDisabled }: FinalQuoteReviewProps) {
+function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false, guidedStep, inventoryContext, onOpenFinance, routeContext, onAdjustAddresses, addressDisabled }: FinalQuoteReviewProps) {
   const queryClient = useQueryClient();
   const reviewKey = [`/api/admin/quotes/${quoteId}/final-review`];
   const offersKey = [`/api/admin/quotes/${quoteId}/final-offers`];
@@ -781,6 +784,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           routeMissing && { message: tx(lang, "Falta una dirección guardada. Usa Ajustar direcciones para completarla.", "A saved address is missing. Use Adjust addresses to complete it.") },
           cityUnavailable && { message: tx(lang, "No se pudo verificar la configuración de ciudades. Reintenta la carga; las direcciones no faltan.", "City configuration cannot be verified. Retry loading; this is not a missing address.") },
         ]} /></div>}
+        {step === "inventory" && <ReviewInventorySummary quote={inventoryContext} lang={lang} />}
         <label data-testid={`guided-confirmation-${step}`} className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ${checked ? "border-[#b6cbbd] bg-[#edf7f1] text-[#28513b]" : "border-[#d9d0df] bg-white text-[#4e2069]"}`}>
         <input type="checkbox" aria-label={label} aria-busy={saveReview.isPending}
           aria-describedby={!checked ? `confirmation-reason-${quoteId}-${step}` : undefined}

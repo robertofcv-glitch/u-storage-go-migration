@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
 import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
 import { AppointmentSummary } from "@/components/quote/AppointmentSummary";
@@ -9,9 +9,21 @@ import { useState } from "react";
 import { MoveDatePreferences } from "./MoveDatePreferences";
 import type { GuidedStepId } from "./GuidedReviewSteps";
 import { ReviewCallSummary } from "./ReviewCallSummary";
+import type { ReviewInventorySource } from "@shared/reviewInventorySummary";
 import "@/index.css";
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+function InventorySummaryReview({ lang }: { lang: "es" | "en" }) {
+  const queryKey = ["/api/admin/quotes/review-draft-fixture"];
+  const quote = useQuery<ReviewInventorySource>({ queryKey,
+    queryFn: async () => (await fetch(queryKey[0])).json() });
+  return <>
+    <button onClick={() => client.invalidateQueries({ queryKey })}>Refresh saved quote</button>
+    <FinalQuoteReview quoteId="review-draft-fixture" lang={lang} canPrepare
+      guidedStep="inventory" inventoryContext={quote.data} />
+  </>;
+}
 
 export function FinalQuoteReviewBrowserFixture() {
   const lang = new URLSearchParams(window.location.search).get("lang") === "es" ? "es" : "en";
@@ -33,14 +45,14 @@ export function FinalQuoteReviewBrowserFixture() {
   return <QueryClientProvider client={client}>
     <main className="mx-auto max-w-5xl p-4">
       {guidedStep && <ReviewCallSummary quoteId="review-draft-fixture" lang={lang} editable={!params.has("readOnly")} />}
-      <FinalQuoteReview quoteId="review-draft-fixture" lang={lang} canPrepare={!params.has("readOnly")}
+      {params.has("inventorySummary") ? <InventorySummaryReview lang={lang} /> : <FinalQuoteReview quoteId="review-draft-fixture" lang={lang} canPrepare={!params.has("readOnly")}
         {...(guidedStep ? {
           guidedStep,
           routeContext: {
             fromAddress: params.get("fromAddress"),
             toAddress: params.get("toAddress"),
           },
-        } : {})} />
+        } : {})} />}
       {params.has("multipleSections") && (["route", "inventory", "price"] as const).map(step =>
         <FinalQuoteReview key={step} quoteId="review-draft-fixture" lang={lang}
           canPrepare={!params.has("readOnly")} guidedStep={step} />)}

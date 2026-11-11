@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import express from "express";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
+import { estimateInventoryLoad } from "../shared/inventoryLoad";
 
 test("actual review workspace keeps Clara and list drafts synchronized across save, retry, reload and quote changes", { timeout: 180000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "review-journey-browser-"));
@@ -49,6 +50,11 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     estimatedCost: "1000", estimatedCostHigh: "2000", estimatedCurrency: "MXN", quoteServices: [], quoteAddOns: [],
     inventoryItems: [{ id: `${id}-chair`, itemName: id === "review-one" ? "Chair" : "Other quote chair", quantity: 2, room: "living", category: "chairs", notes: "Keep customer notes" }],
   }]));
+  const categories = [{ key: "chairs", avgWeightKg: 20, avgVolumeM3: 1 }];
+  for (const q of Object.values(quotes)) {
+    q.inventoryLoad = estimateInventoryLoad(q.inventoryItems, categories);
+    q.customerEstimate = { totalItems: 999, totalWeightKg: 9999, totalVolumeM3: 999 };
+  }
   const contactSaves: any[] = [];
   const reviewStates: Record<string, any> = {};
   let contactConflict = true;
@@ -86,6 +92,7 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
         const b = route.request().postDataJSON(); saves.push(b);
         if (conflict) return route.fulfill({ status: 409, json: { message: "Quote changed while the workspace was open" } });
         q.inventoryItems = b.inventoryItems.map((item: any, index: number) => ({ ...item, id: item.id || `saved-${index}` }));
+        q.inventoryLoad = estimateInventoryLoad(q.inventoryItems, categories);
         q.quoteReviewVersion++; q.updatedAt = new Date().toISOString();
         q.estimatedCost = q.estimatedCostHigh = null;
         return route.fulfill({ json: { quote: q } });
@@ -139,15 +146,15 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
      await page.waitForFunction(() => document.querySelector('[data-testid="guided-step-contact"]')?.getAttribute("aria-expanded") === "true");
      assert.match(await page.getByTestId("guided-review-progress").innerText(), /^0 of 7$/);
     await page.getByLabel("Contact email", { exact: true }).fill("corrected@example.test");
-    await page.getByRole("button", { name: "Review changes", exact: true }).click();
+    await page.getByRole("button", { name: "Save changes", exact: true }).click();
     await page.getByText("Q-CLOSED", { exact: true }).waitFor();
     assert.equal(contactSaves.length, 0, "preview never writes contacts");
-    await page.getByRole("button", { name: "Update details", exact: true }).click();
-    await page.getByText("The review expired, records changed", { exact: false }).waitFor();
-    await page.getByRole("button", { name: "Review changes", exact: true }).click();
-    await page.getByRole("button", { name: "Update details", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm save", exact: true }).click();
+    await page.getByText("The confirmation expired, records changed", { exact: false }).waitFor();
+    await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm save", exact: true }).click();
     await page.waitForFunction(() => (document.querySelector('[id="review-email-review-one"]') as HTMLInputElement)?.value === "corrected@example.test");
-    await page.getByRole("button", { name: "Review changes", exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Save changes", exact: true }).waitFor({ state: "visible" });
     assert.equal(contactSaves.length, 2);
     await mkdir("generated-artifacts", { recursive: true });
     await page.screenshot({ path: "generated-artifacts/guided-review-desktop.png", animations: "disabled" });
@@ -163,6 +170,20 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
         "inventory must be opened explicitly after contact is confirmed");
       assert.match(await page.getByTestId("guided-review-progress").innerText(), /^1 of 7$/,
         "opening inventory does not complete its confirmation");
+       assert.equal(await page.getByTestId("review-inventory-articles").locator("dd").innerText(), "2");
+       assert.equal(await page.getByTestId("review-inventory-weight").locator("dd").innerText(), "40");
+       assert.equal(await page.getByTestId("review-inventory-volume").locator("dd").innerText(), "2");
+       assert.ok(await page.getByTestId("review-inventory-summary").evaluate(el => {
+         const confirmation = document.querySelector('[aria-label="Inventory confirmed"]')!;
+         return confirmation.closest("label")?.previousElementSibling === el
+           && el.getBoundingClientRect().bottom <= confirmation.getBoundingClientRect().top;
+       }), "summary appears immediately before inventory confirmation");
+       assert.ok(await page.getByTestId("review-inventory-summary").evaluate(el =>
+         [...el.querySelectorAll("dl > div")].every(metric => {
+           const rect = metric.getBoundingClientRect();
+           return rect.x >= 0 && rect.right <= innerWidth && metric.scrollWidth <= metric.clientWidth;
+         })), "all three metrics are readable on mobile");
+       await page.getByTestId("review-inventory-summary").screenshot({ path: "generated-artifacts/review-inventory-summary-mobile.png" });
       await page.getByLabel("Inventory confirmed", { exact: true }).click();
       await page.waitForFunction(() => document.querySelector('[data-testid="guided-review-progress"]')?.textContent?.includes("2 of 7"));
       assert.equal(await page.getByLabel("Inventory confirmed", { exact: true }).isChecked(), true,
@@ -198,6 +219,9 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     await page.getByTestId("input-chat-message").fill("slow question");
     await page.getByTestId("button-send-message").click();
     await page.waitForFunction(() => (document.querySelector('[data-testid="input-chat-message"]') as HTMLTextAreaElement)?.disabled);
+    // Child typing state is propagated to the parent in an effect.
+    await page.waitForFunction(() => [...document.querySelectorAll("button")]
+      .some(button => button.textContent === "Save inventory" && button.disabled));
     assert.equal(await dialog.getByRole("button", { name: "Save inventory", exact: true }).isDisabled(), true);
     assert.equal(await page.getByTestId("button-increase-quantity-review-one-chair").count(), 0);
     release!(); delay = false;
@@ -210,6 +234,14 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     assert.equal(saves[0].inventoryItems.length, 1);
     assert.equal(saves[0].inventoryItems[0].quantity, 3);
     assert.equal(saves[0].inventoryItems[0].notes, "Keep customer notes");
+    // The real save invalidates the quote; reopening the visited step must show
+    // saved values without a page reload or an estimate recalculation.
+    await page.getByRole("button", { name: "Show stage", exact: true }).click();
+    if (await page.getByTestId("guided-step-inventory").getAttribute("aria-expanded") !== "true")
+      await page.getByTestId("guided-step-inventory").click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="review-inventory-articles"] dd')?.textContent === "3");
+    assert.equal(await page.getByTestId("review-inventory-weight").locator("dd").innerText(), "60");
+    assert.equal(await page.getByTestId("review-inventory-volume").locator("dd").innerText(), "3");
     await page.reload();
     await page.getByRole("button", { name: "Show details", exact: true }).click();
     await page.getByRole("button", { name: "Edit inventory", exact: true }).click();
