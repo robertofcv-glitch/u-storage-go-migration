@@ -365,6 +365,8 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     const contactConfirmation = page.getByRole("checkbox", { name: "Contact confirmed", exact: true });
     await contactConfirmation.waitFor();
     assert.equal(await contactConfirmation.isDisabled(), true, "missing saved contact must not submit a doomed confirmation");
+    assert.match(await page.getByTestId("guided-review-content-contact").innerText(), /choose Save changes and confirm the save/);
+    assert.doesNotMatch(await page.getByTestId("guided-review-content-contact").innerText(), /Review changes|Update details/);
     await page.getByText("A saved name, valid email or phone is missing.", { exact: false }).waitFor();
     state.missing = state.missing.filter((item: string) => item !== "contact");
     await open("contact");

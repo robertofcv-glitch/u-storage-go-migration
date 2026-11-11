@@ -775,7 +775,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           !canPrepare && commonBlockers[0], versionConflict && commonBlockers[1],
           dirty && { message: tx(lang, "Guarda los cambios antes de confirmar.", "Save changes before confirming.") },
           saveReview.isPending && { message: tx(lang, "Guardado pendiente. Espera el resultado.", "Save pending. Wait for the result.") },
-          contactMissing && { message: tx(lang, "Falta nombre, correo válido o teléfono guardado. Completa el contacto, pulsa Revisar cambios y después Actualizar datos.", "A saved name, valid email or phone is missing. Complete the contact, choose Review changes, then Update details.") },
+          contactMissing && { message: tx(lang, "Falta nombre, correo válido o teléfono guardado. Completa el contacto, pulsa Guardar cambios y confirma el guardado. Después valida Cliente.", "A saved name, valid email or phone is missing. Complete the contact, choose Save changes and confirm the save. Then validate Customer.") },
           inventoryMissing && { message: tx(lang, "Guarda al menos un artículo con nombre y cantidad válida antes de confirmar el inventario.", "Save at least one named item with a valid quantity before confirming inventory.") },
           scopeMissing && { message: tx(lang, "Guarda los requisitos especiales o indica que no hay; resuelve cualquier adicional no disponible antes de confirmar.", "Save special requirements or explicitly state none; resolve any unavailable add-ons before confirming.") },
           routeMissing && { message: tx(lang, "Falta una dirección guardada. Usa Ajustar direcciones para completarla.", "A saved address is missing. Use Adjust addresses to complete it.") },

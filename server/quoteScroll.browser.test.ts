@@ -65,6 +65,16 @@ test("quote columns and table scroll independently of the toolbar", { timeout: 9
           height: innerHeight,
           scrollHeight: scroller.scrollHeight,
           scrollTop: scrollY,
+          scrollingElement: document.scrollingElement?.tagName,
+          bodyHeight: document.body.scrollHeight,
+          overflowing: [...document.body.querySelectorAll<HTMLElement>("*")]
+            .filter(element => getComputedStyle(element).position !== "fixed" && element.getBoundingClientRect().bottom + scrollY > innerHeight + 8)
+            .slice(0, 15).map(element => ({
+              tag: element.tagName, class: element.className,
+              bottom: element.getBoundingClientRect().bottom + scrollY,
+              height: element.getBoundingClientRect().height,
+            })),
+          main: document.querySelector("main")!.getBoundingClientRect().toJSON(),
         };
       });
       assert.ok(documentGeometry.scrollHeight <= height + 1 && documentGeometry.scrollTop <= 1,

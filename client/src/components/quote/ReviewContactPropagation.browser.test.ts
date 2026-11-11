@@ -27,9 +27,13 @@ test("contact review and save remain distinct, localized, accessible and retryab
     for (const lang of ["es", "en"]) {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
       let previewCount = 0, saveCount = 0, fail = false, conflict = false, disconnected = false;
+      let saveFail = false, saveDisconnected = false, malformedSave = false, expiry = 600000;
+      let releasePreview: (() => void) | undefined, releaseSave: (() => void) | undefined;
+      let previewGate: Promise<void> | undefined, saveGate: Promise<void> | undefined;
       let entryMode = false, entryFail = true;
+      let contactValidated = true, reviewReads = 0;
       let savedContact = { contactName: "Synthetic customer", contactEmail: "synthetic@example.test", contactPhone: "5551112233" };
-      await page.route("**/api/**", route => {
+      await page.route("**/api/**", async route => {
         const pathname = new URL(route.request().url()).pathname;
         if (pathname.endsWith("/commercial")) {
           if (route.request().method() === "GET") return route.fulfill({ json: { stage: entryMode ? "submitted_new" : "under_review", version: 1, ownerId: null } });
@@ -39,28 +43,42 @@ test("contact review and save remain distinct, localized, accessible and retryab
           entryMode = false;
           return route.fulfill({ json: { id: "contact-fixture", commercialStage: "under_review", commercialVersion: 2, followUpOwnerId: "synthetic-admin", owner: null } });
         }
+        if (pathname.endsWith("/final-review")) {
+          reviewReads++;
+          return route.fulfill({ json: { contactValidated } });
+        }
         if (route.request().method() === "GET") return route.fulfill({ json: savedContact });
         const after = route.request().postDataJSON();
         if (pathname.endsWith("/preview")) {
           previewCount++;
+          await previewGate;
           if (disconnected) return route.abort("failed");
           if (fail) return route.fulfill({ status: 503, json: { message: "Customer contact propagation is unavailable" } });
-          return route.fulfill({ json: { token: "a".repeat(64), expiresAt: Date.now() + 600000, customer: { id: "synthetic", name: "Synthetic customer" }, affected: [], protected: [],
-            before: { contactName: "Synthetic customer" }, after } });
+          return route.fulfill({ json: { token: "a".repeat(64), expiresAt: Date.now() + expiry, customer: { id: "synthetic", name: "Synthetic customer" },
+            affected: [{ id: "open-synthetic", quoteNumber: "OPEN-001", stage: "under_review" }],
+            protected: [{ id: "protected-synthetic", quoteNumber: "CLOSED-001", stage: "lost", reason: "Closed lifecycle record" }],
+            before: savedContact, after } });
         }
         if (pathname.endsWith("/save")) {
           saveCount++;
+          await saveGate;
+          if (saveDisconnected) return route.abort("failed");
+          if (saveFail) return route.fulfill({ status: 503, json: { message: "synthetic unavailable" } });
+          if (malformedSave) return route.fulfill({ json: {} });
           if (conflict) return route.fulfill({ status: 409, json: { message: "Records changed" } });
           assert.equal(after.token, "a".repeat(64));
           assert.ok(after.expiresAt > Date.now());
           savedContact = { contactName: after.contactName, contactEmail: after.contactEmail, contactPhone: after.contactPhone };
+          contactValidated = false;
           return route.fulfill({ json: { saved: true } });
         }
         return route.fulfill({ json: {} });
       });
       await page.goto(`http://127.0.0.1:${address.port}/?lang=${lang}`);
-      const review = page.getByRole("button", { name: lang === "es" ? "Revisar cambios" : "Review changes", exact: true });
-      const save = page.getByRole("button", { name: lang === "es" ? "Actualizar datos" : "Update details", exact: true });
+      const review = page.getByRole("button", { name: lang === "es" ? "Guardar cambios" : "Save changes", exact: true });
+      const dialog = page.getByRole("alertdialog", { name: lang === "es" ? "Confirmar guardado" : "Confirm save" });
+      const save = dialog.getByRole("button", { name: lang === "es" ? "Confirmar guardado" : "Confirm save", exact: true });
+      const cancel = dialog.getByRole("button", { name: lang === "es" ? "Cancelar" : "Cancel", exact: true });
       await review.waitFor(); assert.equal(await review.isDisabled(), true);
       const name = page.locator("#review-name-contact-fixture"), email = page.locator("#review-email-contact-fixture");
       await name.fill("");
@@ -73,6 +91,13 @@ test("contact review and save remain distinct, localized, accessible and retryab
       await review.click();
       assert.equal(await email.getAttribute("aria-invalid"), "true");
       await email.fill("corrected@example.test");
+       const phone = page.locator("#review-phone-contact-fixture");
+       await phone.fill("123");
+       await review.click();
+       assert.equal(await phone.getAttribute("aria-invalid"), "true");
+       assert.equal(await phone.evaluate(el => el === document.activeElement), true);
+       assert.equal(previewCount, 0);
+       await phone.fill("5551112233");
       fail = true;
       await review.click();
       await page.getByRole("alert").waitFor();
@@ -87,9 +112,48 @@ test("contact review and save remain distinct, localized, accessible and retryab
       assert.equal(await name.getAttribute("aria-invalid"), "false");
       assert.equal(await name.inputValue(), "Corrected synthetic");
       disconnected = false;
+       previewGate = new Promise(resolve => { releasePreview = resolve; });
+       const beforeCheck = previewCount;
+       await review.evaluate(el => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
+       await page.waitForFunction(() => document.querySelector("#contact-state-contact-fixture")?.textContent?.match(/Comprobando|Checking/));
+       assert.equal(previewCount, beforeCheck + 1, "duplicate save entry clicks only request one impact check");
+       assert.equal(await name.isDisabled(), true);
+       releasePreview!(); previewGate = undefined;
+       await dialog.waitFor();
+       assert.match(await dialog.innerText(), /OPEN-001/);
+       assert.match(await dialog.innerText(), /CLOSED-001/);
+       assert.match(await dialog.innerText(), /Corrected synthetic/);
+       assert.equal(await cancel.evaluate(el => el === document.activeElement), true, "safe cancel gets initial keyboard focus");
+       assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+       await cancel.click();
+       await dialog.waitFor({ state: "hidden" });
+       assert.equal(saveCount, 0, "cancelling never saves");
+       assert.equal(await name.inputValue(), "Corrected synthetic");
+       assert.equal(await review.evaluate(el => el === document.activeElement), true);
       await review.click(); await save.waitFor();
       assert.equal(saveCount, 0, "preview never saves");
-      await name.fill("Edited after preview"); assert.equal(await save.count(), 0);
+       await page.keyboard.press("Escape");
+       await dialog.waitFor({ state: "hidden" });
+       await name.fill("Edited after preview"); assert.equal(await save.count(), 0);
+       await review.click(); await dialog.waitFor();
+       const beforeRefresh = previewCount;
+       savedContact = { ...savedContact, contactName: "Changed by another staff member" };
+       await page.evaluate(() => document.dispatchEvent(new Event("fixture-contact-refresh")));
+       await dialog.waitFor({ state: "hidden" });
+       assert.equal(await name.inputValue(), "Edited after preview", "server refresh retains local edits");
+       assert.equal(await page.getByTestId("contact-pending").innerText(), "true");
+       assert.match(await page.getByTestId("review-contact-propagation").innerText(), lang === "es" ? /datos actuales cambiaron/ : /current details changed/);
+       assert.equal(saveCount, 0, "record refresh retires old confirmation");
+       expiry = 500;
+       await review.click(); await dialog.waitFor();
+       assert.equal(previewCount, beforeRefresh + 1);
+       await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+       assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), "dialog fits at enlarged text size");
+       await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+       await dialog.waitFor({ state: "hidden" });
+       assert.match(await page.getByTestId("review-contact-propagation").innerText(), lang === "es" ? /confirmación venció/ : /confirmation expired/);
+       assert.equal(saveCount, 0, "expired evidence never saves");
+       expiry = 600000;
       await review.click(); await save.waitFor();
       conflict = true;
       await save.click(); await page.getByRole("alert").waitFor();
@@ -97,13 +161,43 @@ test("contact review and save remain distinct, localized, accessible and retryab
       const countAfterConflict = previewCount;
       assert.equal(await name.inputValue(), "Edited after preview");
       conflict = false;
-      await review.click(); await save.waitFor();
+       await review.click(); await save.waitFor();
+       const readsBeforeSave = reviewReads;
       assert.equal(previewCount, countAfterConflict + 1, "conflict needs explicit fresh review");
-      await save.focus(); await page.keyboard.press("Enter");
+       saveFail = true;
+       await save.click(); await page.getByRole("alert").waitFor();
+       assert.equal(await save.count(), 0, "failed saves discard confirmation authority");
+       assert.equal(await name.inputValue(), "Edited after preview");
+       assert.doesNotMatch(await page.getByTestId("review-contact-propagation").innerText(), /Cambios guardados|Changes saved/);
+       saveFail = false;
+       for (const mode of ["network", "malformed"]) {
+         saveDisconnected = mode === "network"; malformedSave = mode === "malformed";
+         await review.click(); await save.waitFor(); await save.click();
+         await page.getByRole("alert").waitFor();
+         assert.match(await page.getByRole("alert").innerText(), lang === "es" ? /No fue posible confirmar/ : /Could not confirm/);
+         assert.equal(await save.count(), 0);
+         assert.equal(await name.inputValue(), "Edited after preview");
+       }
+       saveDisconnected = false; malformedSave = false;
+       await review.click(); await save.waitFor();
+       const beforeSave = saveCount;
+       saveGate = new Promise(resolve => { releaseSave = resolve; });
+       await save.focus(); await page.keyboard.press("Enter");
+       await page.waitForFunction(() => document.querySelector('[role="alertdialog"] button:last-child')?.textContent?.match(/Guardando|Saving/));
+       await dialog.getByRole("button").last().evaluate(el => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
+       assert.equal(saveCount, beforeSave + 1, "duplicate confirmations never overlap saves");
+       assert.equal(await cancel.isDisabled(), true);
+       await page.keyboard.press("Escape");
+       assert.equal(await dialog.isVisible(), true, "pending save cannot be dismissed as cancellation");
+       releaseSave!(); saveGate = undefined;
       await page.waitForFunction(() => document.querySelector('#contact-state-contact-fixture')?.textContent?.includes("sin cambios pendientes") ||
         document.querySelector('#contact-state-contact-fixture')?.textContent?.includes("no pending changes"));
       assert.equal(await review.isDisabled(), true);
-      assert.equal(saveCount, 2);
+       assert.equal(saveCount, beforeSave + 1);
+       assert.ok(reviewReads > readsBeforeSave, "confirmed save refreshes dependent review state");
+       assert.equal(await page.getByTestId("contact-validated").innerText(), "false", "saving never validates Cliente automatically");
+       assert.equal(await page.getByTestId("contact-pending").innerText(), "false");
+       assert.match(await page.getByTestId("review-contact-propagation").innerText(), lang === "es" ? /Cambios guardados/ : /Changes saved/);
       await page.reload();
       await review.waitFor();
       assert.equal(await name.inputValue(), "Edited after preview");
@@ -117,21 +211,21 @@ test("contact review and save remain distinct, localized, accessible and retryab
       entryMode = true;
       await page.goto(`http://127.0.0.1:${address.port}/?lang=${lang}&entry`);
       await page.getByRole("button", { name: lang === "es" ? "Pasar a Revisión" : "Move to review", exact: true }).click();
-      const dialog = page.getByTestId("nueva-claim-dialog");
+       const entryDialog = page.getByTestId("nueva-claim-dialog");
       const confirm = page.getByTestId("confirm-nueva-claim");
       assert.equal(await confirm.isDisabled(), true);
-      const reason = dialog.locator("textarea");
+       const reason = entryDialog.locator("textarea");
       assert.equal(await reason.getAttribute("aria-invalid"), "true");
-      await dialog.getByRole("button", { name: lang === "es" ? "Ir al requisito" : "Go to requirement", exact: true }).click();
+       await entryDialog.getByRole("button", { name: lang === "es" ? "Ir al requisito" : "Go to requirement", exact: true }).click();
       assert.equal(await reason.evaluate(el => el === document.activeElement), true);
       await reason.fill("Synthetic review entry reason");
       await confirm.click();
-      await dialog.getByRole("alert").waitFor();
+       await entryDialog.getByRole("alert").waitFor();
       assert.equal(await reason.inputValue(), "Synthetic review entry reason");
       assert.equal(await reason.getAttribute("aria-invalid"), "false", "service failures never mark a valid reason");
       entryFail = false;
       await confirm.click();
-      await dialog.waitFor({ state: "hidden" });
+       await entryDialog.waitFor({ state: "hidden" });
       await page.close();
     }
   } finally {

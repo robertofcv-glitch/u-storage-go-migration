@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ArrowRight, Check, RefreshCw, UserRound } from "lucide-react";
+import { AlertCircle, RefreshCw, Save, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CommercialFieldError } from "./CommercialActionGuidance";
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from "@/components/ui/alert-dialog";
 
 type Lang = "es" | "en";
 type Contact = { contactName?: string | null; contactEmail?: string | null; contactPhone?: string | null };
@@ -36,23 +37,33 @@ function ContactEditor({ quoteId, contact, lang, editable, onPendingChange, comp
   const [fields, setFields] = useState<Record<string, string>>({});
   const [savedContact, setSavedContact] = useState(contact);
   const requestVersion = useRef(0);
+  const operation = useRef(false);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const previousContact = useRef(contact);
   const onPendingChangeRef = useRef(onPendingChange);
   onPendingChangeRef.current = onPendingChange;
 
   useEffect(() => {
-    setDraft({ name: contact.contactName || "", email: contact.contactEmail || "", phone: contact.contactPhone || "" });
+    const previous = previousContact.current;
+    previousContact.current = contact;
+    if (previous.contactName === contact.contactName && previous.contactEmail === contact.contactEmail && previous.contactPhone === contact.contactPhone) return;
+    setDraft(current => {
+      const dirty = current.name.trim() !== (previous.contactName || "").trim() || current.email.trim() !== (previous.contactEmail || "").trim() || current.phone.trim() !== (previous.contactPhone || "").trim();
+      return dirty ? current : { name: contact.contactName || "", email: contact.contactEmail || "", phone: contact.contactPhone || "" };
+    });
     setPreview(null);
-    setNotice("");
+    if (contact.contactName !== savedContact.contactName || contact.contactEmail !== savedContact.contactEmail || contact.contactPhone !== savedContact.contactPhone) setNotice(tr("Los datos actuales cambiaron. Tus ediciones se conservan; pulsa Guardar cambios para confirmar de nuevo.", "The current details changed. Your edits are preserved; choose Save changes for a fresh confirmation."));
     setFields({});
     setSavedContact(contact);
     ++requestVersion.current;
   }, [quoteId, contact.contactName, contact.contactEmail, contact.contactPhone]);
+  useEffect(() => { if (!editable) { ++requestVersion.current; setPreview(null); } }, [editable]);
 
   const payload = () => ({ contactName: draft.name.trim(), contactEmail: draft.email.trim(), contactPhone: draft.phone.trim() });
   const request = async (path: "preview" | "save", body: Record<string, unknown>) => {
     const uncertainResult = () => new Error(path === "save"
       ? tr("No fue posible confirmar si se guardó. Tus cambios se conservan; verifica los datos actuales antes de reintentar.", "Could not confirm whether the changes were saved. Your edits are preserved; check the current data before retrying.")
-      : tr("No se pudo revisar el impacto. No se guardó nada y tus cambios se conservan. Reintenta la revisión.", "Could not review the impact. Nothing was saved and your edits are preserved. Retry the review."));
+      : tr("No se pudo comprobar el impacto. No se guardó nada y tus cambios se conservan. Pulsa Guardar cambios para reintentar.", "Could not check the impact. Nothing was saved and your edits are preserved. Choose Save changes to retry."));
     let response: Response;
     try {
       response = await fetch(`/api/admin/quotes/${quoteId}/review-contact/${path}`, {
@@ -65,13 +76,14 @@ function ContactEditor({ quoteId, contact, lang, editable, onPendingChange, comp
       const message = response.status === 400
         ? tr("Revisa los datos indicados. No se guardó nada.", "Check the indicated values. Nothing was saved.")
         : response.status === 409
-        ? tr("La revisión venció, los registros cambiaron o hay otra identidad con estos datos. No se guardó nada. Revisa el impacto de nuevo; si continúa, solicita resolver el conflicto.", "The review expired, records changed, or another identity uses these details. Nothing was saved. Review the impact again; if it continues, request conflict resolution.")
+        ? tr("La confirmación venció, los registros cambiaron o hay otra identidad con estos datos. No se guardó nada. Pulsa Guardar cambios para confirmar de nuevo; si continúa, solicita resolver el conflicto.", "The confirmation expired, records changed, or another identity uses these details. Nothing was saved. Choose Save changes for a fresh confirmation; if it continues, request conflict resolution.")
         : response.status === 401 || response.status === 403
         ? tr("No tienes autorización vigente. No se guardó nada. Verifica tu acceso antes de reintentar.", "Your authorization is not current. Nothing was saved. Check your access before retrying.")
-        : tr("El servicio de contacto no está disponible. No se guardó nada y tus cambios se conservan. Vuelve a revisar los cambios para reintentar.", "The contact service is unavailable. Nothing was saved and your edits are preserved. Review the changes again to retry.");
+        : path === "save" ? uncertainResult().message
+        : tr("El servicio de contacto no está disponible. No se guardó nada y tus cambios se conservan. Pulsa Guardar cambios para reintentar.", "The contact service is unavailable. Nothing was saved and your edits are preserved. Choose Save changes to retry.");
       throw Object.assign(new Error(message), { status: response.status, fields: result?.fields, supportReference: result?.supportReference });
     }
-    if (!result || (path === "preview" && (typeof result.token !== "string" || !result.token || !Number.isFinite(result.expiresAt) || !Array.isArray(result.affected) || !Array.isArray(result.protected)))) throw uncertainResult();
+    if (!result || (path === "save" && result.saved !== true) || (path === "preview" && (typeof result.token !== "string" || !result.token || !Number.isFinite(result.expiresAt) || !Array.isArray(result.affected) || !Array.isArray(result.protected)))) throw uncertainResult();
     return result;
   };
   const makePreview = useMutation({
@@ -82,17 +94,24 @@ function ContactEditor({ quoteId, contact, lang, editable, onPendingChange, comp
     },
     onSuccess: ({ result, version }) => { if (version === requestVersion.current) { setPreview(result); setNotice(""); } },
     onError: error => mapFields(error),
+    onSettled: () => { operation.current = false; },
   });
   const save = useMutation({
     mutationFn: () => {
-      if (!preview?.token) throw new Error(tr("Vuelve a generar la vista previa antes de guardar.", "Generate a fresh preview before saving."));
-      return request("save", { ...payload(), token: preview.token, expiresAt: preview.expiresAt });
+      if (!editable || !preview?.token || preview.expiresAt <= Date.now()) throw new Error(tr("La confirmación venció. Pulsa Guardar cambios para confirmar de nuevo.", "The confirmation expired. Choose Save changes for a fresh confirmation."));
+      const version = requestVersion.current;
+      const submitted = payload();
+      return request("save", { ...submitted, token: preview.token, expiresAt: preview.expiresAt }).then(() => ({ submitted, version }));
     },
-    onSuccess: async () => {
+    onSuccess: async ({ submitted, version }) => {
       setPreview(null);
-      setSavedContact(payload());
-      setNotice(tr("Contacto actualizado. Las ofertas preparadas y sus destinatarios congelados no se modifican.", "Contact updated. Prepared offers and their frozen recipients are unchanged."));
-      await Promise.all([
+      if (version !== requestVersion.current) {
+        setNotice(tr("El contacto cambió durante el guardado. Verifica los datos actuales antes de reintentar.", "The contact changed while saving. Check the current data before retrying."));
+      } else {
+        setSavedContact(submitted);
+        setNotice(tr("Cambios guardados. Las ofertas preparadas y sus destinatarios congelados no se modifican.", "Changes saved. Prepared offers and their frozen recipients are unchanged."));
+      }
+      await Promise.allSettled([
         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] }),
         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
@@ -100,10 +119,9 @@ function ContactEditor({ quoteId, contact, lang, editable, onPendingChange, comp
     },
     onError: async error => {
       mapFields(error);
-      if ((error as Error & { status?: number }).status === 409) {
-        setPreview(null);
-      }
+      setPreview(null);
     },
+    onSettled: () => { operation.current = false; },
   });
   const changed = draft.name.trim() !== (savedContact.contactName || "").trim() || draft.email.trim() !== (savedContact.contactEmail || "").trim() || draft.phone.trim() !== (savedContact.contactPhone || "").trim();
   useEffect(() => { onPendingChangeRef.current?.(changed); }, [changed, quoteId]);
@@ -137,6 +155,7 @@ function ContactEditor({ quoteId, contact, lang, editable, onPendingChange, comp
     makePreview.reset(); save.reset();
   };
   const reviewChanges = () => {
+    if (operation.current || !editable || !changed) return;
     makePreview.reset(); save.reset(); setPreview(null); setNotice("");
     const invalid: Record<string, string> = {};
     if (!draft.name.trim() || draft.name.trim().length > 300) invalid.name = fieldMessage("name");
@@ -145,20 +164,21 @@ function ContactEditor({ quoteId, contact, lang, editable, onPendingChange, comp
     setFields(invalid);
     const first = Object.keys(invalid)[0];
     if (first) { document.getElementById(`review-${first}-${quoteId}`)?.focus(); return; }
+    operation.current = true;
     makePreview.mutate();
   };
   useEffect(() => {
-    if (!preview) return;
-    const timer = setTimeout(() => { setPreview(null); setNotice(tr("La revisión venció. Revisa los cambios de nuevo; no se guardó nada.", "The review expired. Review the changes again; nothing was saved.")); }, Math.max(0, preview.expiresAt - Date.now()));
+    if (!preview || save.isPending) return;
+    const timer = setTimeout(() => { setPreview(null); setNotice(tr("La confirmación venció. Pulsa Guardar cambios para confirmar de nuevo; no se guardó nada.", "The confirmation expired. Choose Save changes for a fresh confirmation; nothing was saved.")); }, Math.max(0, preview.expiresAt - Date.now()));
     return () => clearTimeout(timer);
-  }, [preview, lang]);
+  }, [preview, lang, save.isPending]);
 
-  return <section className={`min-w-0 rounded-xl border border-[#d9d0df] bg-[#fffdfa] ${compact ? "p-3" : "p-4"}`} aria-label={tr("Cliente", "Customer")} data-testid="review-contact-propagation">
+  return <AlertDialog open={!!preview} onOpenChange={open => { if (!open && !operation.current) setPreview(null); }}><section className={`min-w-0 rounded-xl border border-[#d9d0df] bg-[#fffdfa] ${compact ? "p-3" : "p-4"}`} aria-label={tr("Cliente", "Customer")} data-testid="review-contact-propagation">
     {!compact && <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="flex items-start gap-3"><span className="rounded-lg bg-[#f7f1f8] p-2 text-[#4e2069]"><UserRound className="h-4 w-4" /></span>
         <div><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#ff6c00]">{tr("01 · Cliente", "01 · Customer")}</p>
           <h3 className="mt-0.5 font-semibold text-[#24152e]">{tr("Contacto comercial", "Commercial contact")}</h3>
-          <p className="mt-1 max-w-2xl text-xs text-[#6d6075]">{tr("Vista previa de cotizaciones abiertas vinculadas a la misma identidad. El acceso y correo de autenticación no se modifican.", "Preview open quotes linked to this same customer identity. Sign-in access and authentication email are not changed.")}</p>
+          <p className="mt-1 max-w-2xl text-xs text-[#6d6075]">{tr("Guarda el contacto de este cliente y sus cotizaciones abiertas elegibles. El acceso y correo de autenticación no se modifican.", "Save this customer's contact and eligible open quotes. Sign-in access and authentication email are not changed.")}</p>
         </div>
       </div>
       {!editable && <span className="rounded-full border px-2 py-1 text-xs text-[#6d6075]">{tr("Solo lectura", "Read only")}</span>}
@@ -173,37 +193,52 @@ function ContactEditor({ quoteId, contact, lang, editable, onPendingChange, comp
       </div>)}
     </div>
     <div className="mt-3 flex flex-wrap items-center gap-2">
-      <Button size="sm" variant="outline" aria-describedby={`contact-state-${quoteId}`} disabled={!editable || !changed || busy} onClick={reviewChanges}>
-        {makePreview.isPending ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
-        {tr("Revisar cambios", "Review changes")}
+      <Button ref={saveButton} size="sm" aria-describedby={`contact-state-${quoteId}`} disabled={!editable || !changed || busy} onClick={reviewChanges}>
+        {busy ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+        {makePreview.isPending ? tr("Comprobando…", "Checking…") : save.isPending ? tr("Guardando…", "Saving…") : tr("Guardar cambios", "Save changes")}
       </Button>
-      {preview && <Button size="sm" disabled={!editable || busy} onClick={() => { save.reset(); makePreview.reset(); save.mutate(); }}>{save.isPending ? tr("Guardando…", "Saving…") : tr("Actualizar datos", "Update details")}</Button>}
-      {notice && <p role="status" className="text-xs text-[#1e6b50]"><Check className="mr-1 inline h-3.5 w-3.5" />{notice}</p>}
+      {notice && <p role="status" className="text-xs text-[#6d6075]">{notice}</p>}
     </div>
     <p id={`contact-state-${quoteId}`} role="status" className="mt-2 text-sm text-[#6d6075]">{!editable ? tr("Solo lectura. Verifica permisos y etapa.", "Read only. Check permissions and stage.")
-      : busy ? tr("Operación pendiente. Espera el resultado.", "Operation pending. Wait for the result.")
+      : makePreview.isPending ? tr("Comprobando el impacto. Aún no se guarda nada.", "Checking the impact. Nothing has been saved yet.")
+      : save.isPending ? tr("Guardando cambios. Espera el resultado.", "Saving changes. Wait for the result.")
       : !changed ? tr("Datos guardados · sin cambios pendientes.", "Saved details · no pending changes.")
-      : preview ? tr("Impacto revisado. Actualizar datos guarda los cambios.", "Impact reviewed. Update details saves the changes.")
-      : tr("Cambios sin guardar. Revisa el impacto antes de actualizar.", "Unsaved changes. Review the impact before updating.")}</p>
-    <p className="mt-2 text-xs text-[#6d6075]">{tr("Antes de guardar, revisa el contacto y las cotizaciones vinculadas que se actualizarán. La vista previa no guarda cambios.", "Before saving, review the contact and linked quotes that will be updated. Previewing does not save changes.")}</p>
-    {preview && <div className="mt-4 grid gap-3 lg:grid-cols-2">
-      <div className="rounded-lg border border-[#c8dfd1] bg-[#f3f8f4] p-3">
+      : preview ? tr("Confirma el guardado en el diálogo.", "Confirm the save in the dialog.")
+      : tr("Cambios sin guardar. Pulsa Guardar cambios para continuar.", "Unsaved changes. Choose Save changes to continue.")}</p>
+    <p className="mt-2 text-xs text-[#6d6075]">{tr("Guardar cambios abre una confirmación del contacto y las cotizaciones afectadas; abrirla no guarda nada. Después, valida Cliente por separado.", "Save changes opens a confirmation of the contact and affected quotes; opening it saves nothing. Then validate Customer separately.")}</p>
+    {preview && <AlertDialogContent className="min-w-0 sm:max-w-2xl" onEscapeKeyDown={event => { if (operation.current) event.preventDefault(); }}
+      onCloseAutoFocus={event => { event.preventDefault(); const first = Object.keys(fields).find(key => fields[key]); (first ? document.getElementById(`review-${first}-${quoteId}`) : saveButton.current?.disabled ? document.getElementById(`review-name-${quoteId}`) : saveButton.current)?.focus(); }}>
+      <AlertDialogHeader className="min-w-0 break-words">
+        <AlertDialogTitle>{tr("Confirmar guardado", "Confirm save")}</AlertDialogTitle>
+        <AlertDialogDescription>{tr("Revisa los cambios y su alcance. Solo Confirmar guardado actualiza los datos; cancelar conserva tus ediciones sin guardarlas.", "Review the changes and their impact. Only Confirm save updates the data; cancel keeps your edits without saving them.")}</AlertDialogDescription>
+      </AlertDialogHeader>
+      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+      <div className="min-w-0 break-words rounded-lg border border-[#c8dfd1] bg-[#f3f8f4] p-3">
         <p className="text-xs font-bold uppercase tracking-wide text-[#355b43]">{tr("Se actualizarán", "Will be updated")} · {preview.affected.length}</p>
         {preview.affected.length ? <ul className="mt-2 divide-y divide-[#dce9df]">{preview.affected.map(row => <li key={row.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span className="font-medium">{row.quoteNumber || row.id}</span><span className="text-xs text-[#52715d]">{row.stage.replaceAll("_", " ")}</span></li>)}</ul> : <p className="mt-2 text-sm">{tr("No hay otras cotizaciones abiertas vinculadas.", "No other linked open quotes.")}</p>}
       </div>
-      <div className="rounded-lg border border-[#ead8bf] bg-[#fffaf1] p-3">
+      <div className="min-w-0 rounded-lg border border-[#ead8bf] bg-[#fffaf1] p-3">
         <p className="text-xs font-bold uppercase tracking-wide text-[#745321]">{tr("Protegidas · sin cambios", "Protected · unchanged")} · {preview.protected.length}</p>
-         {preview.protected.length ? <ul className="mt-2 divide-y divide-[#efe2cc]">{preview.protected.map(row => <li key={row.id} className="py-2 text-sm"><div className="flex justify-between gap-2"><span className="font-medium">{row.quoteNumber || row.id}</span><span className="text-xs">{row.stage.replaceAll("_", " ")}</span></div><p className="mt-1 text-xs text-[#745321]">{protectedReason(row.reason)}</p></li>)}</ul> : <p className="mt-2 text-sm">{tr("Ninguna", "None")}</p>}
+          {preview.protected.length ? <ul className="mt-2 divide-y divide-[#efe2cc]">{preview.protected.map(row => <li key={row.id} className="break-words py-2 text-sm"><div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{row.quoteNumber || row.id}</span><span className="text-xs">{row.stage.replaceAll("_", " ")}</span></div><p className="mt-1 text-xs text-[#745321]">{protectedReason(row.reason)}</p></li>)}</ul> : <p className="mt-2 text-sm">{tr("Ninguna", "None")}</p>}
       </div>
-      <div className="grid gap-2 rounded-lg border border-[#d9d0df] bg-white p-3 sm:grid-cols-2 lg:col-span-2">
+      <div className="grid min-w-0 gap-2 rounded-lg border border-[#d9d0df] bg-white p-3 sm:col-span-2 sm:grid-cols-2">
         {[{ title: tr("Contacto actual", "Current contact"), value: preview.before }, { title: tr("Después de guardar", "After saving"), value: preview.after }].map(item => <div key={item.title} className="min-w-0">
           <p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{item.title}</p>
           <p className="mt-1 break-words text-sm font-medium text-[#24152e]">{item.value?.contactName || "—"}</p>
           <p className="break-all text-xs text-[#6d6075]">{item.value?.contactEmail || "—"} · {item.value?.contactPhone || "—"}</p>
         </div>)}
       </div>
-      <p className="text-xs text-[#6d6075] lg:col-span-2">{tr("El guardado aplica solo a la identidad vinculada y a registros elegibles; no fusiona identidades por correo o teléfono.", "Saving applies only to the linked identity and eligible records; identities are never merged by email or phone.")}</p>
-    </div>}
+      <p className="text-xs text-[#6d6075] sm:col-span-2">{tr("El guardado aplica solo a la identidad vinculada y a registros elegibles; no fusiona identidades por correo o teléfono. Las ofertas y sus destinatarios congelados, el acceso y correo de autenticación no cambian.", "Saving applies only to the linked identity and eligible records; identities are never merged by email or phone. Frozen offers and recipients, sign-in access and authentication email remain unchanged.")}</p>
+      </div>
+      <AlertDialogFooter className="min-w-0">
+        <AlertDialogCancel className="h-auto min-h-9 min-w-0 whitespace-normal" disabled={save.isPending}>{tr("Cancelar", "Cancel")}</AlertDialogCancel>
+        <Button className="h-auto min-h-9 min-w-0 whitespace-normal" disabled={!editable || busy} onClick={() => {
+          if (operation.current) return;
+          operation.current = true;
+          save.reset(); makePreview.reset(); save.mutate();
+        }}>{save.isPending ? tr("Guardando…", "Saving…") : tr("Confirmar guardado", "Confirm save")}</Button>
+      </AlertDialogFooter>
+    </AlertDialogContent>}
     {error && <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-[#8e352c]"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><span>{(error as Error).message} {(error as Error & { supportReference?: string }).supportReference && <span className="block text-xs">{tr("Referencia", "Reference")}: {(error as Error & { supportReference?: string }).supportReference}</span>}</span></p>}
-  </section>;
+  </section></AlertDialog>;
 }

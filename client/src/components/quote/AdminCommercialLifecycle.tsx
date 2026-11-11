@@ -827,7 +827,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
           {(stepId: GuidedStepId) => {
             const canReview = offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending && !contactEditsPending;
             const reviewBlocker = contactEditsPending
-              ? { message: t(lang, "Hay datos del cliente sin guardar. Revisa el impacto y actualízalos.", "Customer details have unsaved changes. Review the impact and update them."), step: "contact" as const }
+              ? { message: t(lang, "Hay datos del cliente sin guardar. Pulsa Guardar cambios y confirma el guardado; después valida Cliente.", "Customer details have unsaved changes. Choose Save changes and confirm the save; then validate Customer."), step: "contact" as const }
               : workspaceConflict ? { message: t(lang, "La revisión cambió. Resuelve el conflicto sin sobrescribir otra versión.", "The review changed. Resolve the conflict without overwriting another version.") }
               : reviewMutation.isPending ? { message: t(lang, "Hay un guardado pendiente. Espera el resultado.", "A save is pending. Wait for the result.") }
               : changedFields.length > 0 ? { message: t(lang, "Guarda los cambios de detalles antes de confirmar.", "Save the detail edits before confirming.") }
