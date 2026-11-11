@@ -34,6 +34,17 @@ Prefer an isolated test database for database-writing integration tests; the res
 
 **How to apply:** Inspect tests for database writes before running them. Use isolation or transaction rollback where supported, and compare retained clean setup against its approved fingerprints before initialization.
 
+For preparation regressions, model an already-prepared preview with an omitted
+prerequisite, then reconnect and prepare again while preserving existing records.
+Fresh ORM exports alone are insufficient evidence of restart readiness.
+
+**Why:** The exported test schema contained the commercial-contact table while
+the running isolated preview did not, hiding a real contact-save setup failure.
+
+**How to apply:** Exercise the explicitly marker-verified local preparation path,
+including wrong-target refusal and preserved values, instead of making startup
+perform general schema synchronization.
+
 Use a fresh local PostgreSQL cluster with separate databases for independently run test files rather than schema-only isolation or cleanup inside the staged customer database.
 
 **Why:** Application services manage their own pooled connections and shared sequences; quote eligibility tests also mutate singleton settings and catalog entries. Row cleanup alone does not undo these side effects, and schema-only isolation can miss explicitly scoped objects.

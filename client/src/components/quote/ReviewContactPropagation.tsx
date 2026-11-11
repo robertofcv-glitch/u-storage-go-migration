@@ -73,7 +73,10 @@ function ContactEditor({ quoteId, contact, lang, editable, onPendingChange, comp
     } catch { throw uncertainResult(); }
     const result = await response.json().catch(() => null);
     if (!response.ok) {
-      const message = response.status === 400
+      const setupRequired = response.status === 503 && result?.code === "CONTACT_SETUP_REQUIRED";
+      const message = setupRequired
+        ? tr("Falta la preparación técnica del servicio de contacto. No se guardó nada y tus ediciones se conservan. Solicita completar la configuración de este entorno y después pulsa Guardar cambios para reintentar.", "The contact service needs technical setup. Nothing was saved and your edits are preserved. Ask for this environment's setup to be completed, then choose Save changes to retry.")
+        : response.status === 400
         ? tr("Revisa los datos indicados. No se guardó nada.", "Check the indicated values. Nothing was saved.")
         : response.status === 409
         ? tr("La confirmación venció, los registros cambiaron o hay otra identidad con estos datos. No se guardó nada. Pulsa Guardar cambios para confirmar de nuevo; si continúa, solicita resolver el conflicto.", "The confirmation expired, records changed, or another identity uses these details. Nothing was saved. Choose Save changes for a fresh confirmation; if it continues, request conflict resolution.")
@@ -81,7 +84,7 @@ function ContactEditor({ quoteId, contact, lang, editable, onPendingChange, comp
         ? tr("No tienes autorización vigente. No se guardó nada. Verifica tu acceso antes de reintentar.", "Your authorization is not current. Nothing was saved. Check your access before retrying.")
         : path === "save" ? uncertainResult().message
         : tr("El servicio de contacto no está disponible. No se guardó nada y tus cambios se conservan. Pulsa Guardar cambios para reintentar.", "The contact service is unavailable. Nothing was saved and your edits are preserved. Choose Save changes to retry.");
-      throw Object.assign(new Error(message), { status: response.status, fields: result?.fields, supportReference: result?.supportReference });
+      throw Object.assign(new Error(message), { status: response.status, fields: response.status === 400 ? result?.fields : undefined, supportReference: result?.supportReference });
     }
     if (!result || (path === "save" && result.saved !== true) || (path === "preview" && (typeof result.token !== "string" || !result.token || !Number.isFinite(result.expiresAt) || !Array.isArray(result.affected) || !Array.isArray(result.protected)))) throw uncertainResult();
     return result;

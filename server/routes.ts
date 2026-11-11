@@ -5509,7 +5509,9 @@ export async function registerRoutes(
             : status === 404 ? "CONTACT_NOT_FOUND" : "CONTACT_UNAVAILABLE",
           fields: error instanceof z.ZodError ? [...new Set(error.issues.map(issue => issue.path[0])
             .filter(field => ["contactName", "contactEmail", "contactPhone"].includes(String(field))))] : undefined,
-          message: status >= 500 ? "Customer contact propagation is unavailable; no changes were saved"
+          message: error?.code === "CONTACT_SETUP_REQUIRED"
+            ? "Contact service technical setup is required in this environment; no changes were saved"
+            : status >= 500 ? "Customer contact propagation is unavailable; no changes were saved"
             : "Contact update could not be completed",
           supportReference,
         });

@@ -27,6 +27,12 @@ function Fixture() {
   return <main className="p-4">
   <output data-testid="contact-pending">{String(pending)}</output>
   <output data-testid="contact-validated">{String(review.data?.contactValidated)}</output>
+  <button data-testid="approve-contact" disabled={pending || review.data?.contactValidated}
+    onClick={async () => {
+      await fetch("/api/admin/quotes/contact-fixture/final-review", { method: "PATCH",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ guidedStep: "contact", validate: ["contact"] }) });
+      await client.invalidateQueries({ queryKey: ["/api/admin/quotes/contact-fixture/final-review"] });
+    }}>{lang === "es" ? "Confirmar Cliente" : "Confirm Customer"}</button>
   <GuidedReviewSteps lang={lang} resetKey="contact-fixture" steps={ids.map(id => ({ id, complete: false }))}>
     {id => id === "contact" ? <ReviewContactPropagation quoteId="contact-fixture"
       contact={contact.data}

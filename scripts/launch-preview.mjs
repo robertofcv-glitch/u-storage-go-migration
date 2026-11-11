@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import pg from "pg";
 import { initializeSetup } from "./initialize-fresh-launch.mjs";
 import { readPreviewDiscardApproval, previewDiscardOperation } from "./lib/preview-discard-approval.mjs";
+import { preparePreviewCommercialContacts } from "./lib/preview-commercial-contacts.mjs";
 
 // A durable local rehearsal database, not the workspace/source or production
 // database. The source DATABASE_URL is never written or copied into a file.
@@ -51,6 +52,9 @@ try {
   await verification.connect();
   const marker = (await verification.query("SELECT manifest_digest FROM fresh_launch_state WHERE key='setup-imported'")).rows[0];
   if (marker?.manifest_digest !== bundle.manifestDigest) throw new Error("Prepared target marker mismatch");
+  // Repair only the reviewed commercial-contact prerequisite on the proven
+  // loopback target, on both fresh preparation and restart, without backfill.
+  await preparePreviewCommercialContacts(verification, bundle);
   // Additive submit-first schema, on this explicitly loopback rehearsal target
   // only. Source and production migrations remain approval-gated.
   await verification.query(await readFile("migrations/0017_guest_quote_submissions.sql", "utf8"));

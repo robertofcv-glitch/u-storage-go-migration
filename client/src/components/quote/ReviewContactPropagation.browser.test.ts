@@ -27,7 +27,7 @@ test("contact review and save remain distinct, localized, accessible and retryab
     for (const lang of ["es", "en"]) {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
       let previewCount = 0, saveCount = 0, fail = false, conflict = false, disconnected = false;
-      let saveFail = false, saveDisconnected = false, malformedSave = false, expiry = 600000;
+      let setupMissing = false, saveFail = false, saveDisconnected = false, malformedSave = false, expiry = 600000;
       let releasePreview: (() => void) | undefined, releaseSave: (() => void) | undefined;
       let previewGate: Promise<void> | undefined, saveGate: Promise<void> | undefined;
       let entryMode = false, entryFail = true;
@@ -44,6 +44,11 @@ test("contact review and save remain distinct, localized, accessible and retryab
           return route.fulfill({ json: { id: "contact-fixture", commercialStage: "under_review", commercialVersion: 2, followUpOwnerId: "synthetic-admin", owner: null } });
         }
         if (pathname.endsWith("/final-review")) {
+          if (route.request().method() === "PATCH") {
+            assert.equal(route.request().postDataJSON().guidedStep, "contact");
+            contactValidated = true;
+            return route.fulfill({ json: { saved: true } });
+          }
           reviewReads++;
           return route.fulfill({ json: { contactValidated } });
         }
@@ -52,6 +57,8 @@ test("contact review and save remain distinct, localized, accessible and retryab
         if (pathname.endsWith("/preview")) {
           previewCount++;
           await previewGate;
+          if (setupMissing) return route.fulfill({ status: 503, json: { code: "CONTACT_SETUP_REQUIRED",
+            supportReference: "synthetic-setup-reference", fields: ["contactEmail"] } });
           if (disconnected) return route.abort("failed");
           if (fail) return route.fulfill({ status: 503, json: { message: "Customer contact propagation is unavailable" } });
           return route.fulfill({ json: { token: "a".repeat(64), expiresAt: Date.now() + expiry, customer: { id: "synthetic", name: "Synthetic customer" },
@@ -62,6 +69,7 @@ test("contact review and save remain distinct, localized, accessible and retryab
         if (pathname.endsWith("/save")) {
           saveCount++;
           await saveGate;
+          if (setupMissing) return route.fulfill({ status: 503, json: { code: "CONTACT_SETUP_REQUIRED", supportReference: "synthetic-setup-reference" } });
           if (saveDisconnected) return route.abort("failed");
           if (saveFail) return route.fulfill({ status: 503, json: { message: "synthetic unavailable" } });
           if (malformedSave) return route.fulfill({ json: {} });
@@ -98,6 +106,19 @@ test("contact review and save remain distinct, localized, accessible and retryab
        assert.equal(await phone.evaluate(el => el === document.activeElement), true);
        assert.equal(previewCount, 0);
        await phone.fill("5551112233");
+      setupMissing = true;
+      await review.click();
+      await page.getByRole("alert").waitFor();
+      assert.match(await page.getByRole("alert").innerText(), lang === "es" ? /preparación técnica/ : /technical setup/);
+      assert.match(await page.getByRole("alert").innerText(), /synthetic-setup-reference/);
+      assert.equal(await email.getAttribute("aria-invalid"), "false", "setup errors cannot mark contact fields invalid");
+      assert.equal(await name.inputValue(), "Corrected synthetic");
+      assert.equal(await dialog.count(), 0);
+      const setupRequests = previewCount;
+      await page.waitForTimeout(250);
+      assert.equal(previewCount, setupRequests, "setup recovery is deliberately retried, never automatic");
+      assert.equal(saveCount, 0);
+      setupMissing = false;
       fail = true;
       await review.click();
       await page.getByRole("alert").waitFor();
@@ -170,6 +191,13 @@ test("contact review and save remain distinct, localized, accessible and retryab
        assert.equal(await name.inputValue(), "Edited after preview");
        assert.doesNotMatch(await page.getByTestId("review-contact-propagation").innerText(), /Cambios guardados|Changes saved/);
        saveFail = false;
+       await review.click(); await save.waitFor();
+       setupMissing = true;
+       await save.click(); await page.getByRole("alert").waitFor();
+       assert.match(await page.getByRole("alert").innerText(), lang === "es" ? /preparación técnica/ : /technical setup/);
+       assert.equal(await save.count(), 0);
+       assert.equal(await name.inputValue(), "Edited after preview");
+       setupMissing = false;
        for (const mode of ["network", "malformed"]) {
          saveDisconnected = mode === "network"; malformedSave = mode === "malformed";
          await review.click(); await save.waitFor(); await save.click();
@@ -202,6 +230,11 @@ test("contact review and save remain distinct, localized, accessible and retryab
       await review.waitFor();
       assert.equal(await name.inputValue(), "Edited after preview");
       assert.equal(await review.isDisabled(), true, "reload shows saved contact without suggesting an update");
+      assert.equal(await page.getByTestId("contact-validated").innerText(), "false");
+      await page.getByTestId("approve-contact").click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="contact-validated"]')?.textContent === "true");
+      await page.reload(); await review.waitFor();
+      assert.equal(await page.getByTestId("contact-validated").innerText(), "true", "independent approval survives reload");
       await page.getByTestId("guided-step-delivery").click();
       await page.getByRole("button", { name: lang === "es" ? "Ir al requisito" : "Go to requirement" }).click();
       assert.equal(await page.getByTestId("guided-step-contact").getAttribute("aria-expanded"), "true");

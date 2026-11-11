@@ -55,7 +55,9 @@ async function collisions(tx: any, id: string, after: z.infer<typeof reviewConta
 }
 async function snapshot(tx: any, quoteId: string, actorId: string, after: z.infer<typeof reviewContactInput>) {
   await requireSourcingStaffAuthority(tx, actorId);
-  const readiness = await tx.execute(sql`select to_regclass('public.customer_commercial_contacts') is not null as ready`);
+  const readiness = await tx.execute(sql`select count(*) = 7 as ready from information_schema.columns
+    where table_schema = 'public' and table_name = 'customer_commercial_contacts'
+    and column_name in ('user_id', 'contact_name', 'contact_email', 'contact_phone', 'version', 'updated_at', 'updated_by')`);
   if (!readiness.rows[0]?.ready) throw Object.assign(new Error("Commercial contact schema is not ready"), {
     status: 503, code: "CONTACT_SETUP_REQUIRED",
   });

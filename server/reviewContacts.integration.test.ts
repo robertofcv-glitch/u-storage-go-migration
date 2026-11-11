@@ -36,8 +36,9 @@ test("guided review contact preview propagates by durable identity only and prot
   const server = createServer(app); await registerRoutes(server, app);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
-  const request = (path: string, body?: unknown, actor = "root") => fetch(`http://127.0.0.1:${address.port}${path}`, {
-    method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", ...(actor ? { "x-fixture-actor": actor } : {}) },
+    const request = (path: string, body?: unknown, actor = "root", method = body ? "POST" : "GET") => fetch(`http://127.0.0.1:${address.port}${path}`, {
+    method, headers: { "Content-Type": "application/json", Origin: `http://127.0.0.1:${address.port}`,
+      ...(actor ? { "x-fixture-actor": actor } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const ok = async (r: Response) => { assert.ok(r.ok, await r.clone().text()); return r.json(); };
@@ -80,13 +81,20 @@ test("guided review contact preview propagates by durable identity only and prot
     const after = { contactName: "Corrected commercial name", contactEmail: "commercial-only@example.test", contactPhone: "5552223344" };
     assert.equal((await request(`${base}/preview`, after, "")).status, 401);
     assert.equal((await request(`${base}/preview`, after, "customer")).status, 403);
-    // Deployment parity: schema export provisioned this table but the restored
-    // development database had never received the additive migration.
+    // Schema export masks omissions from a previously prepared preview.
     await pool.query("ALTER TABLE customer_commercial_contacts RENAME TO fixture_contacts_before_rollout");
     const unavailable = await request(`${base}/preview`, after);
     assert.equal(unavailable.status, 503);
-    assert.equal((await unavailable.json()).code, "CONTACT_SETUP_REQUIRED");
+    const setupFailure = await unavailable.json();
+    assert.equal(setupFailure.code, "CONTACT_SETUP_REQUIRED");
+    assert.match(setupFailure.message, /technical setup/);
+    assert.equal(setupFailure.fields, undefined);
+    assert.ok(setupFailure.supportReference);
+    assert.equal((await request(`${base}/save`, { ...after, token: "a".repeat(64), expiresAt: Date.now() + 60000 })).status, 503);
     await pool.query(await readFile("migrations/0078_customer_commercial_contacts.sql", "utf8"));
+    await pool.query("ALTER TABLE customer_commercial_contacts RENAME COLUMN updated_by TO fixture_updated_by");
+    assert.equal((await (await request(`${base}/preview`, after)).json()).code, "CONTACT_SETUP_REQUIRED");
+    await pool.query("ALTER TABLE customer_commercial_contacts RENAME COLUMN fixture_updated_by TO updated_by");
     const badInput = await request(`${base}/preview`, { ...after, contactPhone: "bad" });
     assert.equal(badInput.status, 400);
     assert.deepEqual((await badInput.json()).fields, ["contactPhone"]);
@@ -133,6 +141,18 @@ test("guided review contact preview propagates by durable identity only and prot
       { ...concurrentChange, token: concurrentPreview.token, expiresAt: concurrentPreview.expiresAt })));
     assert.deepEqual(concurrentSaves.map(response => response.status).sort(), [200, 409],
       "only one save of the same approved preview may commit");
+    const { quote: reloaded } = await ok(await request(`/api/admin/quotes/${source.id}`));
+    assert.equal(reloaded.contactName, concurrentChange.contactName, "HTTP reload reads the persisted correction");
+    assert.equal(reloaded.finalReview.checks.contact, undefined, "saving does not approve Cliente");
+    const approval = await request(`/api/admin/quotes/${source.id}/final-review`, {
+      expectedReviewVersion: reloaded.quoteReviewVersion,
+      details: { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" },
+      validate: ["contact"], guidedStep: "contact",
+    }, "root", "PATCH");
+    await ok(approval);
+    const { quote: approved } = await ok(await request(`/api/admin/quotes/${source.id}`));
+    assert.equal(approved.finalReview.checks.contact.actorId, root.id, "Cliente is approved independently");
+    assert.equal(approved.contactEmail, after.contactEmail);
     const [other] = await db.insert(users).values({ fullName: "Other identity", email: "collision@example.test", phone: "5553334455" }).returning();
     assert.equal((await request(`${base}/preview`, { ...after, contactEmail: other.email })).status, 409);
     assert.equal((await request(`${base}/preview`, { ...after, contactPhone: other.phone })).status, 409);
