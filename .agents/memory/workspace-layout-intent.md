@@ -49,6 +49,18 @@ whose controls disappear when browsing long quote lists.
 introductory text. Keep controls reachable on phones, short windows and zoomed
 layouts, where safe document scrolling may be necessary.
 
+Overflow clipping alone does not prove a bounded board has no document scroll.
+Absolutely positioned screen-reader labels can escape static scroll ancestors
+when their containing block is the document.
+
+**Why:** A board with correctly sized panels still created several screens of
+blank page scrolling from accessibility labels in off-screen quote cards.
+
+**How to apply:** Keep positioned descendants scoped to the relevant scrolling
+region, without removing accessible labels or globally disabling page scrolling.
+Browser regressions must attempt actual document scrolling, reach the last card
+by keyboard, and use standards-mode HTML like the real application.
+
 The owner rejected the reduced-height Cotizaciones results and repeated that
 the top controls must be substantially compressed so list/Kanban reach the
 bottom of the available page, not stop in a small panel.

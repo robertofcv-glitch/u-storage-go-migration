@@ -18,7 +18,7 @@ test("quote columns and table scroll independently of the toolbar", { timeout: 9
     server: { middlewareMode: true, hmr: false }, appType: "custom",
   });
   app.get("/admin/dashboard/quotes", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
-    `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/quoteScrollBrowser.tsx")}"></script></body></html>`)));
+    `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/quoteScrollBrowser.tsx")}"></script></body></html>`)));
   app.use(vite.middlewares);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
@@ -50,9 +50,25 @@ test("quote columns and table scroll independently of the toolbar", { timeout: 9
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`http://127.0.0.1:${address.port}/admin/dashboard/quotes`);
     await page.locator(".sales-kanban-cards").first().waitFor();
-    for (const width of [1440, 1024, 390]) {
-      await page.setViewportSize({ width, height: 900 });
+    for (const { width, height } of [
+      { width: 1440, height: 900 },
+      { width: 1024, height: 768 },
+      { width: 1024, height: 600 },
+      { width: 390, height: 900 },
+    ]) {
+      await page.setViewportSize({ width, height });
       await page.waitForTimeout(100);
+      const documentGeometry = await page.evaluate(() => {
+        const scroller = document.scrollingElement!;
+        window.scrollTo(0, scroller.scrollHeight);
+        return {
+          height: innerHeight,
+          scrollHeight: scroller.scrollHeight,
+          scrollTop: scrollY,
+        };
+      });
+      assert.ok(documentGeometry.scrollHeight <= height + 1 && documentGeometry.scrollTop <= 1,
+        `${width}x${height}: no page scroll below the board: ${JSON.stringify(documentGeometry)}`);
       const result = await page.evaluate(() => {
         const columns = [...document.querySelectorAll<HTMLElement>(".sales-kanban-cards")];
         const heading = document.querySelector(".sales-kanban-column header")!;
@@ -72,7 +88,15 @@ test("quote columns and table scroll independently of the toolbar", { timeout: 9
       }));
       assert.ok(geometry.bottom >= geometry.viewport - 24 && geometry.bottom <= geometry.viewport,
         `${width}: results reach bottom of viewport: ${JSON.stringify(geometry)}`);
-      assert.ok(geometry.height >= 430, `${width}: results get most of the viewport`);
+      assert.ok(geometry.height >= height * 0.45, `${width}: results get most of the viewport`);
+      // Hidden date labels remain available to assistive technology, but
+      // focusing the final card must scroll its column, not the document.
+      const populatedColumn = page.locator(".sales-kanban-cards").nth(1);
+      await populatedColumn.getByRole("button", { name: "Abrir", exact: true }).last().focus();
+      assert.ok(await populatedColumn.evaluate(element => element.scrollTop > 0),
+        `${width}: the final card remains reachable`);
+      assert.equal(await page.evaluate(() => scrollY), 0, `${width}: card focus does not move the page`);
+      assert.ok(await populatedColumn.locator(".sr-only").count() > 0, "date context remains accessible");
       await mkdir("generated-artifacts", { recursive: true });
       await page.screenshot({ path: `generated-artifacts/quotes-board-layout-${width}.png` });
     }
@@ -94,6 +118,10 @@ test("quote columns and table scroll independently of the toolbar", { timeout: 9
     });
     assert.ok(Math.abs(headerPosition.header - headerPosition.container) <= 2,
       `table headings stay at the top, not midway through rows: ${JSON.stringify(headerPosition)}`);
+    assert.ok(await page.evaluate(() => {
+      window.scrollTo(0, document.scrollingElement!.scrollHeight);
+      return scrollY === 0;
+    }), "switching to the list does not leave a blank page scroll range");
     await page.screenshot({ path: "generated-artifacts/quotes-list-layout.png" });
     assert.deepEqual(errors, []);
   } finally {

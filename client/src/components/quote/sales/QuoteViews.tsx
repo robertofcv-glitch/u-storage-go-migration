@@ -275,8 +275,10 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
                   {rows.length}
                 </span>
               </header>
+              {/* Keep absolutely positioned accessibility labels inside this
+                  scroller; otherwise they can extend the document below the board. */}
               <div
-                className="sales-kanban-cards flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-y-contain p-2.5 [&>*]:shrink-0"
+                className="sales-kanban-cards relative flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-y-contain p-2.5 [&>*]:shrink-0"
                 tabIndex={0}
                 role="region"
                 aria-labelledby={`sales-column-${stage}`}
