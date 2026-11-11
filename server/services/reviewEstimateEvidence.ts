@@ -4,6 +4,7 @@ import { estimateApplicability, estimateInputs, latestSavedEstimate, savedEstima
 import { createHash } from "node:crypto";
 import { canonical } from "@shared/finalOffer";
 import { customerEstimateFromCalculation } from "./customerEstimate";
+import { validSubmissionInventory } from "@shared/quoteSubmission";
 
 /** Earliest linked evidence only. Never replace incomplete original history with a later calculation. */
 export async function reviewEstimateEvidence(tx: any, q: any, items: any[]) {
@@ -35,7 +36,7 @@ export async function reviewEstimateEvidence(tx: any, q: any, items: any[]) {
     applicability.evidenceId = null;
     applicability.changes = ["origin"];
   }
-  return { original,
+  return { original, inventoryEligible: validSubmissionInventory(items),
     displayed: latestSavedEstimate(original, q.finalReview?.calculation,
       { low: q.estimatedCost, high: q.estimatedCostHigh, currency: q.estimatedCurrency }),
     applicability };

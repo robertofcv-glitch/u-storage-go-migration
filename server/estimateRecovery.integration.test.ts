@@ -69,6 +69,15 @@ test("estimate admission fails closed, classifies infrastructure and recovers wi
       cookie ||= response.headers.get("set-cookie")?.split(";")[0] || "";
       return response;
     };
+    const invalidInventory = [[], [null], [{ name: "Chair" }], ...[null, 0, -1, 1.5, "2"].map(quantity => [{ name: "Chair", quantity }])];
+    for (const items of invalidInventory) {
+      const rejected = await send({ ...input, items } as any);
+      assert.equal(rejected.status, 400);
+      const problem = await rejected.json();
+      assert.equal(problem.code, "ESTIMATE_INVENTORY_REQUIRED");
+      assert.match(problem.message, /Add items.*positive whole number/);
+      assert.equal(routeCalls, 0, "Invalid inventory cannot spend route-provider capacity");
+    }
     await pool.query("ALTER TABLE quote_abuse_budgets RENAME TO isolated_ledger_saved");
     assert.equal(await inspectQuoteBudgetReadiness(), false);
     const unavailable = await send();
@@ -120,6 +129,17 @@ test("estimate admission fails closed, classifies infrastructure and recovers wi
     const calls = routeCalls;
     assert.equal((await send()).status, 200);
     assert.equal(routeCalls, calls, "Exact authorized replay uses verified evidence only");
+    const emptyReplay = await send({ ...input, items: [] });
+    assert.equal(emptyReplay.status, 400);
+    assert.equal((await emptyReplay.json()).estimatedCost, undefined);
+    assert.equal(routeCalls, calls, "Empty input cannot reuse a previously valid estimate");
+    const spanishInvalid = await send({ ...input, items: [] }, "es");
+    assert.match((await spanishInvalid.json()).message, /Agrega artículos al inventario para calcular la precotización/);
+    const invalidLoad = await send({ ...input, items: [{ name: "Chair", quantity: 1, estimatedWeightKg: -1, estimatedVolumeM3: -1 }] } as any);
+    assert.equal(invalidLoad.status, 400);
+    const invalidLoadBody = await invalidLoad.json();
+    assert.equal(invalidLoadBody.code, "ESTIMATE_LOAD_UNAVAILABLE");
+    assert.equal(invalidLoadBody.truckRecommendation, undefined, "Missing load cannot fall back to the largest truck");
     // Changed input cannot receive the prior successful cached route.
     providerBody = { routes: [{ distanceMeters: 10, duration: "bad" }] };
     const malformed = await send({ ...input, fromAddress: "Synthetic changed origin" });

@@ -321,6 +321,10 @@ export async function recalculateReviewedQuoteEstimate(input: {
     if (evidence.hasFundsOrUncertainty || evidence.hasSentCommitment || evidence.hasOutcomeEvidence ||
       await retainedReviewOfferLocked(tx, quote))
       throw new ServiceOperationError("Existing commitments remain protected; review ownership does not authorize recalculation", 409);
+    const items = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
+    const savedInputs = estimateInputs(quote, items);
+    if (!savedInputs)
+      throw new ServiceOperationError("Valid saved origin, destination and inventory are required before recalculating.", 409);
     const lastCalculation = quote.finalReview?.calculation;
     if (lastCalculation?.requestVersion === input.expectedReviewVersion && lastCalculation.actorId === input.actorId && !lastCalculation.invalidatedAt &&
       quote.quoteReviewVersion === input.expectedReviewVersion + 1 && lastCalculation.outcome === "succeeded") {
@@ -335,11 +339,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
     } catch {
       throw new ServiceOperationError("City configuration could not be verified. Retry or review Settings → Cities.", 503);
     }
-    const items = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
     const savedEvidence = await reviewEstimateEvidence(tx, quote, items);
-    const savedInputs = estimateInputs(quote, items);
-    if (!savedInputs)
-      throw new ServiceOperationError("Valid saved origin, destination and inventory are required before recalculating.", 409);
     let originCity: Awaited<ReturnType<typeof configuredAppointmentCity>>;
     try {
       originCity = await configuredAppointmentCity(tx, quote.finalReview?.preparationDraft?.originCityId);
@@ -470,11 +470,12 @@ export async function recalculateReviewedQuoteEstimate(input: {
         const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
         if (!quote) return null;
         const saved = quote.finalReview?.calculation;
+        const currentItems = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
         // A lost COMMIT acknowledgment is not a failed calculation. Reuse only
         // a persisted successful result for this exact request/current version.
         if (saved?.requestVersion === input.expectedReviewVersion && saved.actorId === input.actorId &&
           quote.quoteReviewVersion === input.expectedReviewVersion + 1 &&
-          saved.outcome === "succeeded" && !saved.invalidatedAt)
+          saved.outcome === "succeeded" && !saved.invalidatedAt && estimateInputs(quote, currentItems))
           return { quote, estimate: saved.result as { low: number; high: number; currency: string }, replayed: true };
         if (quote.quoteReviewVersion === input.expectedReviewVersion && quote.commercialStage === "under_review") {
           await setAuditActor(tx, input.actorId, "requested_refresh_failed");

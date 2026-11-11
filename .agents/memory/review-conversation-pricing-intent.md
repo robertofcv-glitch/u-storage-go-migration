@@ -30,6 +30,18 @@ from today's request, generate unsolicited estimates or fabricate calculation ev
 Every new deliberate action must read configured city pricing and record independent
 input, actor and pricing evidence; duplicate transport retries must not recalculate.
 
+Inventory eligibility is not measurement completeness. An empty inventory or invalid
+quantity cannot authorize a preliminary range, resources or approval, but incomplete
+dimension coverage must not newly disqualify otherwise valid items. Incomplete drafts
+remain saveable; historical ranges and frozen contractual offers remain evidence.
+
+**Why:** The owner requires inventory before estimating without introducing new
+dimension requirements, changing tariffs or deleting historical commercial evidence.
+
+**How to apply:** Keep current mutable estimates separate from historical calculations
+and contractual prices. Correcting inventory enables deliberate calculation, not
+automatic repricing or replacement requests.
+
 Completing review does not authorize substitute truck prices when applicable
 city pricing is missing.
 

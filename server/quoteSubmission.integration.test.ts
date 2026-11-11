@@ -78,6 +78,21 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
     return { id: quote.id as string, input };
   }
   try {
+    await t.test("invalid draft inventory stays resumable without automatic pricing or replacement", async () => {
+      const input = fields(undefined, "invalid-inventory@example.test");
+      input.inventoryItems[0].quantity = -1;
+      const saved = await draft(input);
+      const before = (await storage.getQuote(saved.id))!;
+      assert.equal(before.isPartial, true);
+      assert.equal(before.estimatedCost, null, "Draft saving must not calculate invalid inventory");
+      assert.equal((await request(`/api/quotes/${saved.id}/submit`, input)).status, 422);
+      assert.deepEqual(await storage.getQuote(saved.id), before);
+      input.inventoryItems[0].quantity = 3;
+      const corrected = await request("/api/quotes/partial", { ...input, id: saved.id });
+      assert.equal(corrected.status, 200);
+      assert.equal((await corrected.json()).quote.id, saved.id);
+      assert.ok((await storage.getQuote(saved.id))!.estimatedCost);
+    });
     await t.test("base capture, resume and submission work before the optional origin rollout", async () => {
       const first = makeAcquisitionTouch({ capturedAt: Date.now(), landingPage: "/",
         utmSource: "google", utmMedium: "cpc", utmCampaign: "first" })!;
@@ -206,9 +221,9 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
         const [receipt] = await db.select().from(preQuoteNotifications).where(eq(preQuoteNotifications.id, `pre-quote:${saved.id}:email`));
         const payload = receipt.payload as any;
         assert.equal(payload.to, input.contactEmail);
-        assert.equal(payload.language, language);
+        assert.equal(payload.language, "es", "Sending language is independent of capture language");
         for (const value of [input.contactPhone, input.contactEmail, "Synthetic chair × 3", "2035-02-02", input.clientNotes,
-          language === "es" ? "Servicio solicitado" : "Requested service"])
+          "Servicio solicitado"])
           assert.ok(payload.text.includes(value), value);
         assert.doesNotMatch(JSON.stringify(payload), /PRIVATE|987654|UNSAVED/);
         await db.update(quotes).set({ clientNotes: "LATER EDIT", contactPhone: "999" }).where(eq(quotes.id, saved.id));
@@ -349,7 +364,7 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
         assert.equal((await request(`/api/quotes/${guest.id}${suffix}`)).status, 401);
       }
       assert.equal((await request(`/api/inventory/${guest.id}`)).status, 401);
-      assert.equal((await request("/api/quotes/calculate-estimate", { quoteId: guest.id, quoteSessionId: guest.input.quoteSessionId, items: [] })).status, 403);
+      assert.equal((await request("/api/quotes/calculate-estimate", { quoteId: guest.id, quoteSessionId: guest.input.quoteSessionId, items: [{ name: "Chair", quantity: 1 }] })).status, 403);
       assert.equal((await request("/api/quote-access/claim", { reference, email: provider.owner.email })).status, 401);
       assert.equal((await request("/api/quote-access/claim", { reference, email: provider.owner.email }, "unverified")).status, 403);
       const denied = await request("/api/quote-access/claim", { reference, email: provider.other.email }, "other");
@@ -488,7 +503,7 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
          assert.equal(response.status, 200, await response.clone().text());
          const [receipt] = await db.select().from(preQuoteNotifications).where(eq(preQuoteNotifications.id, `pre-quote:${saved.id}:email`));
          const payload = receipt.payload as any;
-         assert.match(payload.text, language === "es" ? /Cajas \(Caja chica × 4\)/ : /Boxes \(Small box × 4\)/);
+         assert.match(payload.text, /Cajas \(Caja chica × 4\)/, "Outbound receipts remain Spanish regardless of interface language");
          assert.doesNotMatch(JSON.stringify(payload), /PRIVATE|9876|unitPrice|fixedAmount/);
        }
      });

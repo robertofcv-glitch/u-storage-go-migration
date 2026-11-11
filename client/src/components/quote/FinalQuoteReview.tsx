@@ -30,6 +30,7 @@ import { estimateStatusText, latestSavedEstimate, type EstimateRange, type Estim
 import { UsgIcon } from "@/components/brand/UsgIcon";
 import { RequestedScheduleContext } from "./RequestedScheduleContext";
 import { useManualSourcing, manualSourcingKey } from "./ManualSourcingPanel";
+import { inventoryEstimateCopy, validSubmissionInventory } from "@shared/quoteSubmission";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
@@ -72,6 +73,7 @@ type ReviewPayload = {
     preferredDates?: string[]; blockedDates?: string[]; timezone?: string | null; proposedLocal?: string | null;
   } | null;
   calculationState?: "fresh" | "stale" | "unknown";
+  estimateInventoryEligible?: boolean;
   estimateApplicability?: EstimateApplicability;
   displayedEstimate?: (EstimateRange & { at: string | null; source: string; metrics?: EstimateMetrics }) | null;
   lastCalculation?: {
@@ -341,7 +343,9 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     ? Number(guidedAncillaryBreakdown.serviceAmount)
     : !guidedAncillaryItems.length && validDecimal(amount) ? Number(amount) : NaN;
   const guidedTotal = validDecimal(amount) ? Number(amount) : NaN;
-  const applicableRange = review.data?.estimateApplicability
+  const inventoryIneligible = review.data?.estimateInventoryEligible === false ||
+    (inventoryContext?.inventoryItems !== undefined && !validSubmissionInventory(inventoryContext.inventoryItems));
+  const applicableRange = inventoryIneligible ? null : review.data?.estimateApplicability
     ? review.data.estimateApplicability.range
     : review.data?.estimateHistory?.current ?? review.data?.lastCalculation?.result ?? null;
   const displayedRange = review.data?.displayedEstimate !== undefined ? review.data.displayedEstimate
@@ -698,7 +702,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     const value = keys.map(key => calculationSummary[key]).find(candidate => candidate !== undefined && candidate !== null && candidate !== "");
     return value === undefined ? tx(lang, "Desconocido", "Unknown") : String(value);
   };
-  const estimateMetrics = displayedRange?.metrics;
+  const estimateMetrics = inventoryIneligible ? undefined : displayedRange?.metrics;
   const customerMetrics = [
     ...(estimateMetrics?.truckBreakdown?.length
       ? estimateMetrics.truckBreakdown.filter(item => typeof item?.name === "string" && item.name.trim() &&
@@ -771,7 +775,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   const savedOriginCity = cityQuery.data?.find(city => city.id === savedOriginCityId);
   const guidedOriginReady = localRoute || guidedOriginSaved && !!savedOriginCity?.isActive &&
     isValidTimezone(savedOriginCity.timezone || "") && !data?.routeCities?.pickup.issue;
-  const guidedEstimateReady = guidedOriginReady &&
+  const guidedEstimateReady = !inventoryIneligible && guidedOriginReady &&
     !data?.missing?.some(item => item === "inventory" || item.startsWith("route:"));
   const hasDeadlineOverride = !!deadlineOverrideReason.trim() || !!deadlineOverrideEvidence.trim();
   const deadlineOverrideComplete = !hasDeadlineOverride || (!!deadlineOverrideReason.trim() && !!deadlineOverrideEvidence.trim());
@@ -1023,13 +1027,14 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       {guidedStep === "estimate" && <section className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Último rango", "Latest range")}</h3>
-            <p role="status" className="mt-1 text-xs text-[#6d6075]">{data.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : data.calculationState === "fresh"
+            <p role="status" className="mt-1 text-xs text-[#6d6075]">{inventoryIneligible ? inventoryEstimateCopy[lang] : data.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : data.calculationState === "fresh"
               ? tx(lang, "El cálculo corresponde al alcance guardado vigente.", "Calculation matches the current saved scope.")
               : tx(lang, "Recalcula después de guardar inventario, ruta y alcance.", "Recalculate after saving inventory, route, and scope.")}</p></div>
-          <Badge variant="outline">{data.calculationState === "fresh" ? tx(lang, "Vigente", "Current") : tx(lang, "Pendiente", "Pending")}</Badge>
+          <Badge variant="outline">{!inventoryIneligible && data.calculationState === "fresh" ? tx(lang, "Vigente", "Current") : tx(lang, "Pendiente", "Pending")}</Badge>
         </div>
+        {inventoryIneligible && <p role="status">{inventoryEstimateCopy[lang]}</p>}
         <div className="space-y-2 rounded-lg bg-[#f7f1f8] p-4">
-          <p className="text-xs text-[#6d6075]">{tx(lang, "Último rango guardado", "Latest saved range")}</p>
+          <p className="text-xs text-[#6d6075]">{inventoryIneligible ? tx(lang, "Rango histórico · no aplicable al inventario actual", "Historical range · not applicable to current inventory") : tx(lang, "Último rango guardado", "Latest saved range")}</p>
            <p data-testid="applicable-estimate-range" className="text-lg font-semibold text-[#4e2069]">{displayedRange
              ? `${money(String(displayedRange.low), displayedRange.currency)} – ${money(String(displayedRange.high), displayedRange.currency)}`
             : tx(lang, "Sin rango disponible", "No range available")}</p>
@@ -1059,8 +1064,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           <label className="flex cursor-pointer items-start gap-3 text-sm font-medium text-[#24152e]">
             <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[#4e2069]"
               aria-label={tx(lang, "Estimación confirmada", "Estimate confirmed")}
-              checked={data.checklist?.pricing === true}
-              disabled={!canPrepare || linkedService || data.readOnly ||
+              checked={!inventoryIneligible && data.checklist?.pricing === true}
+              disabled={inventoryIneligible || !canPrepare || linkedService || data.readOnly ||
                 recalculate.isPending || reviewSavePending || review.isFetching || review.isError ||
                 !data.checklist?.pricing && (!data.calculated || !data.estimateApplicability?.range) || estimateConfirmation.isPending}
               onChange={event => {
@@ -1360,6 +1365,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
         </div>
       </section>
       <section className="grid gap-2 rounded-xl border border-[#d9d0df] bg-white p-4 sm:grid-cols-3" aria-label={tx(lang, "Historial de estimación", "Estimate history")}>
+        {inventoryIneligible && <p role="status" className="sm:col-span-3">{inventoryEstimateCopy[lang]} {tx(lang, "Los rangos guardados son históricos, no aplicables al inventario actual.", "Saved ranges are historical, not applicable to current inventory.")}</p>}
         <p className="sm:col-span-3 text-sm" role="status">{tx(lang, "Rango preliminar", "Preliminary range")}: {data.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : data.calculationState === "fresh"
           ? tx(lang, "Calculado con el inventario vigente", "Calculated using current inventory")
           : data.calculationState === "stale" ? tx(lang, "Desactualizado; revisa los cambios y recalcula", "Stale; review changes and recalculate")
@@ -1424,11 +1430,11 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
         <p role="status" className="text-xs text-[#6d6075]">{preparationDirty ? tx(lang, "Hay preparación sin guardar. La oferta no se habilita hasta guardar y confirmar que la revisión siga vigente.", "Preparation has unsaved changes. Offer creation stays locked until saved and the review remains current.") : tx(lang, "Revisión y preparación guardadas en el servidor.", "Review and preparation are saved on the server.")}</p>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {groups.map(group => {
-            const checked = !!data?.checklist?.[group.key];
+            const checked = !!data?.checklist?.[group.key] && (group.key !== "pricing" || !inventoryIneligible);
             return <label key={group.key} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${checked ? "border-[#a8cbbb] bg-[#f0f7f2] text-[#28513b]" : "border-[#e5dfe8] bg-white text-[#514657]"}`}>
               <input type="checkbox" disabled={!canPrepare || linkedService || data.readOnly || reviewSavePending || review.isFetching ||
                 estimateConfirmation.isPending || recalculate.isPending ||
-                group.key === "pricing" && !checked && !data.estimateApplicability?.range}
+                group.key === "pricing" && (inventoryIneligible || !checked && !data.estimateApplicability?.range)}
                 checked={checked} onChange={event => group.key === "pricing"
                   ? estimateConfirmation.mutate(event.target.checked)
                   : sectionConfirmation.mutate({ key: group.key, checked: event.target.checked })} />

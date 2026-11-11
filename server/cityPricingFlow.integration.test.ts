@@ -97,6 +97,8 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
     const [assisted] = await db.insert(quotes).values({ isPartial: true, quoteSessionId: "qs_pricing_assisted",
       fromAddress: origin, toAddress: "Destino de prueba", homeSize: "medium", serviceMode: "general_point_to_point",
       createdByAdminId: admin.id, quoteOrigin: "assisted", userId: admin.id }).returning();
+     await db.insert(inventoryItems).values({ quoteId: assisted.id, itemName: items[0].name,
+       quantity: 1, category: "chairs", room: "sala" });
     const estimateInput = (quote: typeof guest) => ({ items, quoteId: quote.id, quoteSessionId: quote.quoteSessionId,
       fromAddress: origin, toAddress: quote.toAddress, originCity: origin, originCountry: "MX" });
     const metroOrigin = "Calle 7, Agrícola Pantitlán, Ciudad Nezahualcóyotl, Méx., México";
@@ -202,6 +204,14 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
         await panel.getByText("Estimación IA", { exact: true }).waitFor();
         assert.match(await panel.innerText(), new RegExp(String(after.estimatedCost.low).replace(/(\d)(?=(\d{3})+$)/g, "$1,")));
       }
+       // A retained mutable range must stop appearing as current after inventory removal.
+       await db.delete(inventoryItems).where(eq(inventoryItems.quoteId, assisted.id));
+       await page.reload();
+       const emptyPanel = page.getByTestId(`saved-details-${assisted.id}`);
+       await emptyPanel.getByText("Agrega artículos al inventario para calcular la precotización.", { exact: true }).waitFor();
+       assert.equal((await emptyPanel.innerText()).includes(amount), false);
+       assert.equal(Number((await storage.getQuote(assisted.id))!.estimatedCost), after.estimatedCost.low,
+         "Display eligibility does not delete or reprice the retained calculation");
       assert.deepEqual(errors, []);
     } finally {
       await browser.close(); await vite.close(); await rm(directory, { recursive: true, force: true });

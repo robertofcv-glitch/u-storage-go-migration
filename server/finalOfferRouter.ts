@@ -119,6 +119,7 @@ export function registerFinalOfferRouter() {
         guidedPriceEvidence: currentGuidedPriceEvidence(q, c),
         standardDefaults: guidedStandardDefaults(q),
         calculationState: c.calculated ? "fresh" : q.finalReview?.calculation?.outcome === "succeeded" ? "stale" : "unknown",
+         estimateInventoryEligible: c.estimateEvidence?.inventoryEligible,
          estimateApplicability: c.estimateEvidence?.applicability,
          displayedEstimate: c.estimateEvidence?.displayed,
         lastCalculation: q.finalReview?.calculation || null,

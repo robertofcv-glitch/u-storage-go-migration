@@ -6,6 +6,15 @@ const q = { fromAddress: "Pickup", toAddress: "Destination" };
 const items = [{ id: "old", itemName: "Sofa", quantity: 2, category: "furniture", room: "Living", notes: null }];
 const inputs = estimateInputs(q, items)!;
 const original = { low: 100, high: 200, currency: "MXN", inputs, evidenceId: "original" };
+test("ineligible current inventory cannot approve a historical range; dimensions are optional", () => {
+  for (const inventory of [[], [{ itemName: "Chair", quantity: "2" }], ...[null, 0, -1, 0.5, NaN, Infinity].map(quantity => [{ itemName: "Chair", quantity }])]) {
+    const current = estimateInputs(q, inventory);
+    assert.equal(current, null);
+    assert.equal(estimateApplicability(current, original, null).range, null);
+    assert.deepEqual(latestSavedEstimate(original, null)?.low, original.low, "Historical evidence is retained");
+  }
+  assert.ok(estimateInputs(q, [{ itemName: "Unmeasured chair", quantity: 1 }]));
+});
 test("approval requires explicit reviewer evidence bound to the exact eligible result and inputs", () => {
   const applicability = estimateApplicability(inputs, original, null);
   const check = { manualEstimateApproval: true, actorId: "reviewer", at: "2030-01-01T00:00:00Z",

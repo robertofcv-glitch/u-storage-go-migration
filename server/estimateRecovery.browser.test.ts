@@ -46,13 +46,18 @@ test("inventory estimate rejection keeps bilingual drafts and recovers on retry 
           generalMovesEnabled: true, branchMovesEnabled: true, intoStorageEnabled: true, outOfStorageEnabled: true,
         } });
         if (p === "/api/coverage/check") return route.fulfill({ json: { ok: true, enabled: false, revision: 0 } });
-        if (p === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready: true } });
+        if (p === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices().map(service => ({
+          ...service, pricingMode: "fixed", fixedAmount: "10.00",
+        })), ready: true } });
         if (p === "/api/clara/config") return route.fulfill({ json: { active: false } });
         if (p === "/api/inventory-categories") return route.fulfill({ json: [
           { id: "chairs", key: "chairs", labelEn: "Chairs", labelEs: "Sillas", icon: "Armchair", isActive: true, sortOrder: 1 },
         ] });
         if (p === "/api/inventory-rooms") return route.fulfill({ json: [
           { id: "living", key: "living", labelEn: "Living room", labelEs: "Sala", icon: "Sofa", isActive: true, sortOrder: 1 },
+        ] });
+        if (p === "/api/inventory-catalog") return route.fulfill({ json: [
+          { key: "chair", nameEn: "Chair", nameEs: "Silla", categoryKey: "chairs", roomKey: "living" },
         ] });
         if (p === "/api/quotes/storage-recommendation") return route.fulfill({ json: { recommendation: null } });
         if (p === "/api/quotes/calculate-estimate") {
@@ -115,7 +120,10 @@ test("inventory estimate rejection keeps bilingual drafts and recovers on retry 
         // Every failure can recover using the same mounted draft and inventory.
         reply = { status: 200, json: healthy };
         await next.click();
-        await page.getByRole("checkbox").first().waitFor();
+        await page.getByRole("checkbox").first().waitFor().catch(async error => {
+          console.error("Estimate correction failed", { body: await page.locator("body").innerText(), errors, requests: requests.slice(-2), writes: writes.slice(-2) });
+          throw error;
+        });
         assert.equal(await alert.count(), 0);
         await page.getByTestId("button-back").click();
       }
@@ -132,6 +140,49 @@ test("inventory estimate rejection keeps bilingual drafts and recovers on retry 
       await next.click();
       await page.getByRole("checkbox").first().waitFor();
       assert.equal(requests.at(-1).items[0].quantity, 3, "Retry recalculates current inventory, not the in-flight snapshot");
+      await next.click();
+      await page.getByTestId("text-estimated-cost").waitFor();
+      await page.getByTestId("button-back").click();
+      await page.getByTestId("button-back").click();
+      await page.getByTestId("tab-room-all").click();
+      await page.getByTestId("btn-remove-chair").click();
+      await page.getByTestId("inventory-estimate-required").waitFor();
+      assert.equal(await page.getByTestId("text-estimated-cost").count(), 0);
+      const beforeEmpty = requests.length;
+      await next.click();
+      assert.equal(requests.length, beforeEmpty, "Removing the last item prevents calculation");
+      // Contact-step saving still retains this incomplete draft under its existing ID.
+      await page.getByTestId("button-back").click();
+      await next.click();
+      await page.waitForFunction(() => {
+        const draft = JSON.parse(sessionStorage.getItem("ruku_quote_draft_qs_synthetic_estimate_browser") || "{}");
+        return draft.inventoryItems?.length === 0;
+      });
+      await page.getByTestId("tab-room-living").click();
+      await page.getByTestId("btn-plus-chairs").click();
+      await next.click();
+      await page.getByRole("checkbox").first().waitFor();
+      await page.getByTestId("button-back").click();
+      await page.getByTestId("tab-room-all").click();
+      // A response for the removed final item must not restore price or resources.
+      reply = { status: 200, json: healthy, gate: new Promise<void>(resolve => { release = resolve; }) };
+      const pendingRemoval = page.waitForRequest("**/api/quotes/calculate-estimate");
+      await next.click(); await pendingRemoval;
+      await page.locator('[data-testid^="btn-remove-"]').click();
+      release();
+      await alert.waitFor();
+      await page.getByTestId("inventory-estimate-required").waitFor();
+      assert.equal(await page.getByTestId("text-estimated-cost").count(), 0);
+      assert.equal(await page.getByTestId("button-submit-quote").count(), 0);
+      reply = { status: 200, json: healthy };
+      await page.getByTestId("tab-room-living").click();
+      await page.getByTestId("btn-plus-chairs").click();
+      await next.click();
+      await page.getByRole("checkbox").first().waitFor();
+      await next.click();
+      await page.getByTestId("text-estimated-cost").waitFor();
+      assert.equal(requests.at(-1).items[0].quantity, 1);
+      assert.equal(requests.at(-1).fromAddress, "Synthetic origin");
       assert.ok(writes.every(write => write.quoteSessionId === "qs_synthetic_estimate_browser"));
       assert.ok(requests.every(request => request.quoteId === "synthetic-estimate-draft"));
       assert.deepEqual(errors, []);

@@ -3,6 +3,7 @@ import { formatQuantity } from "@shared/numberPresentation";
 import { BiddingReadNotice } from "@/components/quote/BiddingReadNotice";
 import { sendWithIntent } from "@/lib/outboundIntent";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { inventoryEstimateCopy, validSubmissionInventory } from "@shared/quoteSubmission";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -431,6 +432,7 @@ function ManagedQuoteDetails() {
     .map((p) => ({ id: p.id, companyName: p.companyName || p.user?.fullName || 'Unknown' }));
 
   const quote = (quoteLoadError ? undefined : quoteData && 'quote' in quoteData ? quoteData.quote : quoteData) as QuoteDetails | undefined;
+  const preliminaryInventoryEligible = validSubmissionInventory(quote?.inventoryItems);
   const verifiedReview = useQuery<{
     preparationDraft?: { amount?: string; currency?: string };
     offers?: Array<{ amount: string; currency: string; version: number; acceptedAt?: string | null; supersededAt?: string | null; snapshot?: unknown }>;
@@ -451,12 +453,12 @@ function ManagedQuoteDetails() {
   const verifiedPriceKind = verifiedReview.isError ? (lang === "es" ? "Precio sin verificar" : "Price unverified")
     : sentPrice ? (lang === "es" ? `Oferta enviada v${sentPrice.version}` : `Sent offer v${sentPrice.version}`)
       : hasSavedPrice ? (lang === "es" ? "Borrador guardado" : "Saved draft")
-        : quote?.estimatedCost ? (lang === "es" ? "Estimación" : "Estimate")
+        : preliminaryInventoryEligible && quote?.estimatedCost ? (lang === "es" ? "Estimación" : "Estimate")
           : (lang === "es" ? "Precio final" : "Final price");
   const verifiedPriceAmount = verifiedReview.isError ? "—"
     : sentPrice ? `${formatQuantity(sentPrice.amount, lang)} ${sentPrice.currency}`
       : hasSavedPrice ? `${formatQuantity(savedPrice.amount, lang)} ${savedPrice.currency}`
-        : quote?.estimatedCost ? `${formatQuantity(quote.estimatedCost, lang)}${quote.estimatedCostHigh ? ` – ${formatQuantity(quote.estimatedCostHigh, lang)}` : ""} ${quote.estimatedCurrency || "—"}`
+        : preliminaryInventoryEligible && quote?.estimatedCost ? `${formatQuantity(quote.estimatedCost, lang)}${quote.estimatedCostHigh ? ` – ${formatQuantity(quote.estimatedCostHigh, lang)}` : ""} ${quote.estimatedCurrency || "—"}`
           : (lang === "es" ? "Pendiente" : "Pending");
   const verifiedPriceLabel = `${verifiedPriceKind}: ${verifiedPriceAmount}`;
   const sourcingHeader = verifiedManual.isSuccess && verifiedManual.data.route === "manual"
@@ -662,7 +664,7 @@ function ManagedQuoteDetails() {
           moverProfileIds,
           dueAt,
           message,
-          quotedAmount: quote?.suggestedPrice || quote?.estimatedCost 
+          quotedAmount: quote?.suggestedPrice || (preliminaryInventoryEligible ? quote?.estimatedCost : undefined)
         }),
       });
       if (!res.ok) throw new Error('Failed to send invitations');
@@ -1151,9 +1153,9 @@ function ManagedQuoteDetails() {
               <div className="flex justify-between items-center">
                 <span className="text-sm text-muted-foreground">{lang === 'es' ? 'Estimación IA' : 'AI Estimate'}</span>
                 <span className="font-medium">
-                  {quote.estimatedCost 
+                  {validSubmissionInventory(quote.inventoryItems) && quote.estimatedCost
                     ? `$${formatQuantity(quote.estimatedCost, lang)} - $${formatQuantity(quote.estimatedCostHigh || quote.estimatedCost, lang)} ${quote.estimatedCurrency || 'MXN'}`
-                    : '-'}
+                    : validSubmissionInventory(quote.inventoryItems) ? "-" : inventoryEstimateCopy[lang]}
                 </span>
               </div>
               <Separator />
@@ -1727,7 +1729,9 @@ function ManagedQuoteDetails() {
                       <div>
                         <Label>{lang === 'es' ? 'Precio Sugerido' : 'Suggested Price'}</Label>
                         <p className="text-lg font-semibold text-foreground">
-                          ${formatQuantity(quote.suggestedPrice || quote.estimatedCost, lang)} {quote.estimatedCurrency || 'MXN'}
+                          {quote.suggestedPrice || preliminaryInventoryEligible
+                            ? `$${formatQuantity(quote.suggestedPrice || quote.estimatedCost, lang)} ${quote.estimatedCurrency || 'MXN'}`
+                            : inventoryEstimateCopy[lang]}
                         </p>
                         <p className="text-sm text-muted-foreground">
                           {lang === 'es' 

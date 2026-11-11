@@ -34,9 +34,14 @@ export function quoteVerificationErrorCopy(error: unknown, language: "es" | "en"
   return codes.some(code => /rate|too_many/.test(code)) ? copy.throttled : copy.codeError;
 }
 
-export function validSubmissionInventory(inventory: Array<{ quantity: number | null }>): boolean {
-  return inventory.length > 0 &&
-    inventory.every(item => Number.isInteger(item.quantity) && (item.quantity ?? 0) > 0);
+export const inventoryEstimateCopy = {
+  es: "Agrega artículos al inventario para calcular la precotización.",
+  en: "Add items to the inventory to calculate the preliminary quote.",
+};
+
+export function validSubmissionInventory(inventory: unknown): boolean {
+  return Array.isArray(inventory) && inventory.length > 0 &&
+    inventory.every(item => item && Number.isSafeInteger(item.quantity) && item.quantity > 0);
 }
 
 /** Validate persisted state, not browser claims about wizard completion. */

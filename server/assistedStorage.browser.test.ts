@@ -51,6 +51,7 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
       let recommendationState = "success";
       let coverageMode = "disabled";
       const recommendations: any[] = [];
+      let calculationRequests = 0;
       let draft: Record<string, any> = {
         fromAddress: "Fixture origin address", toAddress: branch.address,
         moveAvailabilityStart: "2035-11-20", moveAvailabilityEnd: "2035-11-20",
@@ -99,12 +100,12 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
           branchId: branch.id, coverage: "partial", status: available ? "reported" : "unavailable",
           options: available ? reportedOptions : [],
         } });
-        if (pathname === "/api/quotes/calculate-estimate") return route.fulfill({ json: {
+        if (pathname === "/api/quotes/calculate-estimate") { calculationRequests++; return route.fulfill({ json: {
           distanceSource: "google_maps", distanceKm: 5, durationMinutes: 15,
           trafficDepartureTime: "2035-11-20T08:00:00-06:00", trafficTimeZone: "America/Mexico_City",
           estimatedCost: { low: 1000, high: 1500, currency: "MXN" },
           truckRecommendation: { totalVolumeM3: volume, totalWeightKg: 20, recommendedTruck: "Fixture", truckCount: 1, includedMovers: 2, estimatedHours: 1 },
-        } });
+        } }); }
         if (pathname.startsWith("/api/admin/assisted-quotes/drafts/") || pathname === "/api/quotes/partial") {
           const body = request.postDataJSON();
           writes.push(body);
@@ -136,6 +137,21 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
         : "Add at least one item to the inventory to continue with the preliminary quote. Each quantity must be a positive whole number.", { exact: true }).waitFor();
       assert.equal(await page.locator("#storage-contract-existing").count(), 0, "empty inventory stays on its step");
       assert.equal(submitted, null, "an empty draft cannot submit");
+      for (const assistedSurface of [true, false]) {
+        assisted = assistedSurface;
+        for (const inventoryItems of [[], ...[0, -1, 0.5, null].map(quantity => [{ ...originalInventory[0], quantity }])]) {
+          draft = { ...draft, inventoryItems, estimatedCost: 98765, estimatedCostHigh: 99999 };
+          const before = calculationRequests;
+          await page.goto(`http://127.0.0.1:${address.port}/__assisted-storage`);
+          await next.click();
+          await page.getByTestId("inventory-estimate-required").waitFor();
+          assert.equal(await page.getByTestId("text-estimated-cost").count(), 0, "Restored bad inventory never restores a price");
+          await next.click();
+          assert.equal(calculationRequests, before, "Invalid inventory never calls the calculator");
+          assert.equal(submitted, null);
+        }
+      }
+      assisted = true;
       draft = { ...draft, inventoryItems: originalInventory };
       coverageMode="outside";
       await page.goto(`http://127.0.0.1:${address.port}/__assisted-storage`);

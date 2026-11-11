@@ -1,4 +1,5 @@
 import { canonical } from "./finalOffer";
+import { validSubmissionInventory } from "./quoteSubmission";
 
 export type EstimateRange = { low: string | number; high: string | number; currency: string };
 export type EstimateMetrics = {
@@ -41,7 +42,7 @@ export type EstimateInputs = {
 const text = (v: unknown) => String(v ?? "").normalize("NFC").trim().replace(/\s+/g, " ");
 /** Only actual calculation inputs; record identity/order and commercial decisions are not inputs. */
 export function estimateInputs(q: any, items: any[]): EstimateInputs | null {
-  if (!text(q.fromAddress) || !text(q.toAddress) || !Array.isArray(items) || !items.length) return null;
+  if (!text(q.fromAddress) || !text(q.toAddress) || !validSubmissionInventory(items)) return null;
   const identities = q.finalReview?.endpointIdentities || q;
   const inventory = new Map<string, Record<string, string | number>>();
   for (const item of items) {

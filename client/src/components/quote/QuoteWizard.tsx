@@ -27,7 +27,7 @@ import { checkCoverage, type CoverageResult } from "@/components/coverage/covera
 import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
 import { CoverageCommercialContact } from "@/components/coverage/CoverageCommercialContact";
 import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
-import { validSubmissionInventory } from "@shared/quoteSubmission";
+import { inventoryEstimateCopy, validSubmissionInventory } from "@shared/quoteSubmission";
 import { storageRentalIntentForQuote } from "@shared/storageRentalIntent";
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { ExistingStorageAssessment } from "./ExistingStorageAssessment";
@@ -243,7 +243,20 @@ export function QuoteWizard({
   const [inventoryItems, setInventoryItems] = useState<Array<{id: string; name: string; room: string; category: string; quantity: number}>>([]);
   const latestInventory = useRef(inventoryItems);
   latestInventory.current = inventoryItems;
-  const [estimatedCost, setEstimatedCost] = useState<{low: number; high: number; currency: string} | null>(null);
+  const inventoryEligible = validSubmissionInventory(inventoryItems);
+  const inventoryRevision = useRef({ signature: "", version: 0 });
+  const inventoryKey = JSON.stringify(inventoryItems);
+  if (inventoryRevision.current.signature !== inventoryKey) {
+    inventoryRevision.current = { signature: inventoryKey, version: inventoryRevision.current.version + 1 };
+  }
+  const [savedEstimatedCost, setEstimatedCost] = useState<{low: number; high: number; currency: string} | null>(null);
+  const estimatedCost = inventoryEligible ? savedEstimatedCost : null;
+  useEffect(() => {
+    setEstimatedCost(null);
+    setTruckRecommendation(null);
+    setDrivingRoute(null);
+    setInventoryVolumeEstimate(null);
+  }, [inventoryKey]);
   const [drivingRoute, setDrivingRoute] = useState<{
     distanceKm: number; durationMinutes: number; departureTime: string; timeZone: string;
   } | null>(null);
@@ -755,9 +768,9 @@ export function QuoteWizard({
       name: item.name || item.itemName,
       room: item.room || "unassigned",
       category: item.category || "other",
-      quantity: item.quantity || 1,
+      quantity: item.quantity,
     })));
-    if (initialDraftData.estimatedCost) {
+    if (validSubmissionInventory(initialDraftData.inventoryItems) && initialDraftData.estimatedCost) {
       setEstimatedCost({
         low: Number(initialDraftData.estimatedCost),
         high: Number(initialDraftData.estimatedCostHigh || initialDraftData.estimatedCost),
@@ -1284,10 +1297,12 @@ export function QuoteWizard({
       }
       setInventoryVolumeEstimate(null);
       const requestedInventory = JSON.stringify(inventoryItems);
+      const requestedRevision = inventoryRevision.current.version;
       const requestedFrom = form.getValues('fromAddress');
       const requestedTo = form.getValues('toAddress');
       let acceptedEstimate: any = null;
-      const inputsStillCurrent = () => JSON.stringify(latestInventory.current) === requestedInventory &&
+      const inputsStillCurrent = () => validSubmissionInventory(latestInventory.current) &&
+        inventoryRevision.current.version === requestedRevision && JSON.stringify(latestInventory.current) === requestedInventory &&
         form.getValues('fromAddress') === requestedFrom && form.getValues('toAddress') === requestedTo;
       const rejectChangedInputs = () => {
         setDrivingRoute(null);
@@ -2215,6 +2230,7 @@ export function QuoteWizard({
                     <div className="quote-inventory-layout">
                       {/* Visual Inventory Picker - full width on mobile, 60% on desktop */}
                       <div className="quote-inventory-catalog min-w-0 bg-white rounded-xl border border-slate-200 p-3 sm:p-4 overflow-hidden">
+                        {!inventoryEligible && <p role="status" data-testid="inventory-estimate-required" className="mb-3 text-sm">{inventoryEstimateCopy[isSpanish ? "es" : "en"]}</p>}
                         <Suspense fallback={<p role="status">{isSpanish ? "Cargando inventario…" : "Loading inventory…"}</p>}><VisualInventoryPicker
                           items={inventoryItems}
                           onItemsChange={setInventoryItems}
@@ -2246,15 +2262,10 @@ export function QuoteWizard({
                               form.setValue(flag, known.some(item => item.legacyFlag === flag && next.ids.includes(item.id)), { shouldDirty: true });
                             }
                           }}
-                          onComplete={(items, cost) => {
+                          onComplete={(items) => {
                             setInventoryItems(items);
-                            if (cost) setEstimatedCost(cost);
                           }} 
                           onItemsChange={(items) => setInventoryItems(items)}
-                          onEstimateChange={(cost, truck) => {
-                            if (cost) setEstimatedCost(cost);
-                            if (truck) setTruckRecommendation(truck);
-                          }}
                           externalItems={inventoryItems}
                           originCity={form.getValues('fromAddress')}
                           originCountry="MX"

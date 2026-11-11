@@ -195,7 +195,7 @@ import { accountNameParts } from "@shared/accountNames";
 import { prospectAdminMetadata, prospectIntakeContext } from "./services/clientProspects";
 import { previewReviewContact, saveReviewContact } from "./services/reviewContacts";
 import { commercialCustomerContacts } from "./services/customerCommercialContact";
-import { validQuoteSubmission, validSubmissionInventory, quoteContactEmailSchema } from "@shared/quoteSubmission";
+import { inventoryEstimateCopy, validQuoteSubmission, validSubmissionInventory, quoteContactEmailSchema } from "@shared/quoteSubmission";
 import { guestQuoteSubmissions } from "@shared/schema";
 import { meteredQuoteBudget, boundedQuoteAi, sendQuoteBudgetError, reuseQuoteCalculation, inspectQuoteBudgetReadiness } from "./services/quoteAbuseBudgets";
 import { internalQuoteScope } from "./services/internalQuoteScope";
@@ -2725,7 +2725,7 @@ export async function registerRoutes(
           
           // CRITICAL: Recalculate estimate on server-side to ensure data integrity
           // This overrides any AI-provided estimates with authoritative server calculation
-          if (inventoryItems.length > 0) {
+          if (validSubmissionInventory(inventoryItems)) {
             try {
               // Get location-based pricing
               const pricing = await storage.getResolvedPricing(fromAddress || quote?.fromAddress, 'MX');
@@ -3040,7 +3040,16 @@ export async function registerRoutes(
   });
 
   // Calculate estimate based on inventory items (dual weight + volume estimation)
-  app.post("/api/quotes/calculate-estimate", meteredQuoteBudget("calculation"), async (req: Request, res: Response) => {
+  app.post("/api/quotes/calculate-estimate", (req, res, next) => {
+    if (!validSubmissionInventory(req.body?.items)) {
+      const language = req.acceptsLanguages("es", "en") === "en" ? "en" : "es";
+      return res.status(400).json({ code: "ESTIMATE_INVENTORY_REQUIRED", fields: ["items"],
+        message: `${inventoryEstimateCopy[language]} ${language === "es"
+          ? "Cada cantidad debe ser un número entero mayor que cero."
+          : "Each quantity must be a positive whole number."}` });
+    }
+    next();
+  }, meteredQuoteBudget("calculation"), async (req: Request, res: Response) => {
     try {
       const { items, originCity, originCountry, quoteSessionId, fromAddress, toAddress, quoteId } = req.body;
       
@@ -3129,6 +3138,14 @@ export async function registerRoutes(
         const qty = item.quantity || 1;
         totalWeight += weight * qty;
         totalVolume += volume * qty;
+      }
+
+      if (!Number.isFinite(totalWeight) || !Number.isFinite(totalVolume) ||
+          totalWeight < 0 || totalVolume < 0 || (totalWeight === 0 && totalVolume === 0)) {
+        return res.status(400).json({ code: "ESTIMATE_LOAD_UNAVAILABLE", fields: ["items"],
+          message: req.acceptsLanguages("es", "en") === "en"
+            ? "Inventory load could not be determined. Check the items and calculate again."
+            : "No pudimos determinar la carga del inventario. Revisa los artículos y vuelve a calcular." });
       }
 
       // Sort trucks by capacity ascending
@@ -6275,6 +6292,9 @@ export async function registerRoutes(
 
       // Get inventory items
       const items = await storage.getInventoryByQuote(id);
+      if (!validSubmissionInventory(items)) return res.status(400).json({
+        code: "ESTIMATE_INVENTORY_REQUIRED", message: inventoryEstimateCopy.es, fields: ["items"],
+      });
       
       // Get location-based pricing (extract city from address if possible)
       const originCity = quote.fromAddress || undefined;
@@ -8658,7 +8678,7 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
       let realTruckRecommendation = null;
       let realEstimatedCost = null;
       
-      if (finalInventory.length > 0) {
+      if (validSubmissionInventory(finalInventory)) {
         try {
           // Get category data for weight/volume calculations
           const categoryWeights: Record<string, {weight: number, volume: number}> = {};

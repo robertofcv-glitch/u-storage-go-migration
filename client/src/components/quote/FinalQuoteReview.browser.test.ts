@@ -48,8 +48,8 @@ test("final review saves and rehydrates the server preparation draft without loc
   let selectedRoute: "direct" | "bidding" | null = null;
   let localCityEvidence = false;
   let commitmentStatus = "pending";
-  let internalConfirmation: { note: string; confirmedAt: string; actorId: string; companyId: string; authorityBasis: string } | null = null;
   let calculated = false;
+  let internalConfirmation: { note: string; confirmedAt: string; actorId: string; companyId: string; authorityBasis: string } | null = null;
   await context.route("**/api/scheduling/cities", route => route.fulfill({ json: [
     { id: "origin", name: "Tijuana", timezone: "America/Tijuana", isActive: true },
     { id: "destination", name: "Cancún", timezone: "America/Cancun", isActive: true },
@@ -192,6 +192,8 @@ test("final review saves and rehydrates the server preparation draft without loc
     await page.getByLabel("Explain the service price outside the range").waitFor();
     assert.match(await page.getByTestId("guided-tax-inclusive-total").innerText(), /1,900\.00 MXN/);
     await page.locator("#guided-service-amount").fill("1600.00");
+    await page.waitForFunction(() => [...document.querySelectorAll("button")]
+      .some(button => button.textContent?.trim() === "Confirm agreement" && !button.disabled));
     assert.ok(await page.getByRole("button", { name: "Confirm agreement", exact: true }).isEnabled(),
       "a valid price agreement can be confirmed even when approved Finance defaults are absent");
     assert.deepEqual(runtimeErrors, []);
@@ -271,6 +273,30 @@ test("final review saves and rehydrates the server preparation draft without loc
       }
     }
     await page.setViewportSize({ width: 430, height: 900 });
+    let estimateEligible = false;
+    await page.route("**/api/admin/quotes/review-draft-fixture/final-review", route => route.fulfill({ json: {
+      quoteReviewVersion: 4, details: {}, contactOutcome: "", checklist: { pricing: true },
+      missing: [], calculated: true, offers: [], calculationState: "fresh",
+      estimateInventoryEligible: estimateEligible,
+      estimateApplicability: { state: "recalculated_current", range: { low: 1000, high: 1500, currency: "MXN" }, changes: [], evidenceId: "synthetic" },
+      displayedEstimate: { low: 1000, high: 1500, currency: "MXN", source: "calculation", at: null,
+        metrics: { recommendedTruck: "Synthetic truck", truckCount: 1, includedMovers: 2, estimatedHours: 3 } },
+    } }));
+    for (const lang of ["es", "en"]) {
+      estimateEligible = false;
+      await page.goto(`${base}?guidedStep=estimate&lang=${lang}`);
+      await page.getByText(lang === "es" ? "Rango histórico · no aplicable al inventario actual" : "Historical range · not applicable to current inventory", { exact: true }).waitFor();
+      assert.match(await page.getByTestId("applicable-estimate-range").innerText(), /1,000/);
+      assert.equal(await page.getByTestId("estimate-customer-metrics").count(), 0);
+      const confirmation = page.getByRole("checkbox", { name: lang === "es" ? "Estimación confirmada" : "Estimate confirmed", exact: true });
+      assert.equal(await confirmation.isChecked(), false, "An old approval is not shown as current without inventory");
+      assert.equal(await confirmation.isDisabled(), true);
+      estimateEligible = true;
+      await page.reload();
+      await page.getByTestId("estimate-customer-metrics").waitFor();
+      assert.equal(await confirmation.isChecked(), true);
+    }
+    await page.unroute("**/api/admin/quotes/review-draft-fixture/final-review");
     for (const timezoneId of ["UTC", "Asia/Tokyo", "America/Los_Angeles"]) {
       for (const lang of ["es", "en"]) {
         const viewer = await browser.newContext({ timezoneId });
