@@ -9,12 +9,16 @@ const client = new QueryClient({ defaultOptions: { queries: { retry: false, refe
 void i18n.changeLanguage("en");
 function Fixture() {
   const [id, setId] = useState(new URLSearchParams(location.search).get("quoteId") || "review-one");
-  const [tab, setTab] = useState<"stage" | "details">("stage");
+  const [tab, setTab] = useState<"stage" | "details" | "finance">("stage");
   const q = useQuery({ queryKey: [`/api/admin/quotes/${id}`],
     queryFn: async () => (await fetch(`/api/admin/quotes/${id}`)).json() });
+  const warmReview = new URLSearchParams(location.search).has("warmReview");
+  const review = useQuery({ queryKey: [`/api/admin/quotes/${id}/final-review`], enabled: warmReview,
+    queryFn: async () => (await fetch(`/api/admin/quotes/${id}/final-review`)).json() });
   return <main><button onClick={() => setId(id === "review-one" ? "review-two" : "review-one")}>Switch quote</button>
     <button onClick={() => setTab("details")}>Show details</button>
     <button onClick={() => setTab("stage")}>Show stage</button>
-    {q.data && <AdminCommercialLifecycle key={id} quoteId={id} quote={q.data.quote || q.data} lang="en" activeTab={tab} />}</main>;
+    <button onClick={() => setTab("finance")}>Show finance</button>
+    {q.data && (!warmReview || review.isSuccess) && <AdminCommercialLifecycle key={id} quoteId={id} quote={q.data.quote || q.data} lang="en" activeTab={tab} />}</main>;
 }
 createRoot(document.getElementById("root")!).render(<QueryClientProvider client={client}><Fixture /></QueryClientProvider>);

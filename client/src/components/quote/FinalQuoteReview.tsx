@@ -152,6 +152,8 @@ type FinalQuoteReviewProps = {
   quoteId: string; lang: Lang; canPrepare: boolean; linkedService?: boolean; guidedStep?: GuidedStepId;
   inventoryContext?: ReviewInventorySource;
   blocker?: CommercialBlocker;
+  preparationBlocker?: CommercialBlocker;
+  contactEditsPending?: boolean;
   onOpenFinance?: () => void;
   onAdjustAddresses?: () => void;
   addressDisabled?: boolean;
@@ -168,7 +170,7 @@ type FinalQuoteReviewProps = {
 export function FinalQuoteReview(props: FinalQuoteReviewProps) {
   return <QuoteReview key={props.quoteId} {...props} />;
 }
-function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false, guidedStep, inventoryContext, onOpenFinance, routeContext, onAdjustAddresses, addressDisabled }: FinalQuoteReviewProps) {
+function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, contactEditsPending = false, linkedService = false, guidedStep, inventoryContext, onOpenFinance, routeContext, onAdjustAddresses, addressDisabled }: FinalQuoteReviewProps) {
   const queryClient = useQueryClient();
   const manual = useManualSourcing(quoteId);
   const [scheduleDifferenceReason, setScheduleDifferenceReason] = useState("");
@@ -383,7 +385,12 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   const [hydrationEpoch, setHydrationEpoch] = useState(0);
   const preparationHydrationPending = useRef(false);
   const localPreparation = canonical(preparationDraft);
-  const preparationEdited = hydratedPreparation !== null && localPreparation !== hydratedPreparation;
+  // Only sections that actually expose preparation editors can own these
+  // drafts. Late city/timezone hydration in Customer, Inventory or Estimate
+  // must not manufacture a conflict after a sibling saves.
+  const ownsPreparationEditor = !guidedStep || guidedPreparationMode ||
+    guidedStep === "route" && (originCityExplicitlyReviewed || destinationCityExplicitlyReviewed);
+  const preparationEdited = ownsPreparationEditor && hydratedPreparation !== null && localPreparation !== hydratedPreparation;
   const reviewChangesDirty = JSON.stringify(details) !== JSON.stringify(savedDetails.current)
     || contactOutcome !== savedContactOutcome.current || validate.length > 0;
   const routeCityChanged = guidedStep === "route" &&
@@ -530,6 +537,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     onError: async error => { handleActionError(error); await refresh(); },
   });
   const editAgreement = useMutation({
+    mutationKey: reviewMutationKey,
     mutationFn: () => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
       agreementAction: "edit",
       expectedReviewVersion: savedVersion.current ?? review.data?.quoteReviewVersion ?? 0,
@@ -545,6 +553,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     onError: error => { handleActionError(error); void review.refetch(); },
   });
   const recalculate = useMutation({
+    mutationKey: ["recalculate-review", quoteId],
     mutationFn: () => request(`/api/admin/quotes/${quoteId}/review-workspace/recalculate`, "POST", {
       expectedReviewVersion: review.data?.quoteReviewVersion ?? 0,
     }),
@@ -567,6 +576,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     },
   });
   const estimateConfirmation = useMutation({
+    mutationKey: reviewMutationKey,
     mutationFn: (estimateConfirmed: boolean) => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
       estimateConfirmed,
       expectedReviewVersion: review.data?.quoteReviewVersion ?? 0,
@@ -797,7 +807,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   const guidedTotalValid = Number.isFinite(guidedTotal) && guidedTotal > 0 && validDecimal(amount) &&
     !!applicableRange && currency === estimateCurrency &&
     ancillaryCurrenciesMatch && !ancillaryUnavailableNeedsReconfirmation && (!hasAncillaryItems || !!guidedAncillaryBreakdown);
-  const canCreate = canPrepare && !linkedService && !sourcingBlocksOffer && !data?.missing?.includes("general_call_summary") && data?.calculated && allValidated &&
+  const canCreate = canPrepare && !preparationBlocker && !linkedService && !sourcingBlocksOffer && !data?.missing?.includes("general_call_summary") && data?.calculated && allValidated &&
     (guidedPreparationMode ? guidedTotalValid && guidedEvidenceCurrent : totalMatches) && !preparationDirty && !reviewChangesDirty && !versionConflict &&
     adjustmentValid && agreementEvidenceValid && agreementBaseValid && Number(exactBaseSubtotal) >= 0 &&
     terms.trim().length > 0 && exclusions.trim().length > 0 && termsConfirmed && policyVersion.trim().length > 0 &&
@@ -816,6 +826,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   ];
   const preparationBlockers: Array<CommercialBlocker | false> = [
     ...commonBlockers,
+    preparationBlocker || false,
     ...groups.filter(group => !data?.checklist?.[group.key]).map(group => ({
       message: tx(lang, `Falta confirmar: ${group.es}.`, `Confirmation required: ${group.en}.`),
       step: ({ contact: "contact", route: "route", inventory: "inventory", scope: "inventory", pricing: "estimate", timing: "price" } as const)[group.key],
@@ -910,6 +921,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           dirty && { message: tx(lang, "Guarda los cambios antes de confirmar.", "Save changes before confirming.") },
           saveReview.isPending && { message: tx(lang, "Guardado pendiente. Espera el resultado.", "Save pending. Wait for the result.") },
           contactMissing && { message: tx(lang, "Falta nombre, correo válido o teléfono guardado. Completa el contacto, pulsa Guardar cambios y confirma el guardado. Después valida Cliente.", "A saved name, valid email or phone is missing. Complete the contact, choose Save changes and confirm the save. Then validate Customer.") },
+          step === "contact" && contactEditsPending && { message: tx(lang, "Guarda los cambios del cliente antes de confirmar Cliente.", "Save customer changes before confirming Customer."), step: "contact" },
           inventoryMissing && { message: tx(lang, "Guarda al menos un artículo con nombre y cantidad válida antes de confirmar el inventario.", "Save at least one named item with a valid quantity before confirming inventory.") },
           scopeMissing && { message: tx(lang, "Guarda los requisitos especiales o indica que no hay; resuelve cualquier adicional no disponible antes de confirmar.", "Save special requirements or explicitly state none; resolve any unavailable add-ons before confirming.") },
           routeMissing && { message: tx(lang, "Falta una dirección guardada. Usa Ajustar direcciones para completarla.", "A saved address is missing. Use Adjust addresses to complete it.") },
@@ -921,7 +933,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           aria-describedby={!checked ? `confirmation-reason-${quoteId}-${step}` : undefined}
           checked={checked}
           disabled={!canPrepare || linkedService || data.readOnly || versionConflict || reviewSavePending ||
-            !checked && (dirty || !!contactMissing || !!inventoryMissing || !!scopeMissing || !!routeMissing || !!cityUnavailable)}
+            !checked && (dirty || step === "contact" && contactEditsPending || !!contactMissing || !!inventoryMissing || !!scopeMissing || !!routeMissing || !!cityUnavailable)}
           onChange={event => {
             if (saveReview.isPending) return;
             setActionError(""); setValidate([]);
@@ -1272,7 +1284,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => previewPdf(currentOffer)}><Download className="mr-2 h-4 w-4" />{tx(lang, "Ver PDF", "View PDF")}</Button>
           </div>
-          <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && !sourcingBlocksOffer}
+          <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && allValidated && !preparationBlocker && !sourcingBlocksOffer}
             delivery={data.delivery} refresh={refresh} onError={setActionError} />
         </>}
       </section>}
@@ -1433,7 +1445,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
             const checked = !!data?.checklist?.[group.key] && (group.key !== "pricing" || !inventoryIneligible);
             return <label key={group.key} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${checked ? "border-[#a8cbbb] bg-[#f0f7f2] text-[#28513b]" : "border-[#e5dfe8] bg-white text-[#514657]"}`}>
               <input type="checkbox" disabled={!canPrepare || linkedService || data.readOnly || reviewSavePending || review.isFetching ||
-                estimateConfirmation.isPending || recalculate.isPending ||
+                estimateConfirmation.isPending || recalculate.isPending || group.key === "contact" && !checked && contactEditsPending ||
                 group.key === "pricing" && (inventoryIneligible || !checked && !data.estimateApplicability?.range)}
                 checked={checked} onChange={event => group.key === "pricing"
                   ? estimateConfirmation.mutate(event.target.checked)
@@ -1575,7 +1587,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           <Button variant="outline" size="sm" disabled={activeOfferStale} onClick={() => previewPdf(currentOffer)}><Download className="mr-2 h-4 w-4" />{tx(lang, "Vista previa PDF", "Preview PDF")}</Button>
           {!activeOfferStale && currentOffer.paymentRequest?.hostedUrl && <a className="inline-flex h-9 items-center rounded-md border px-3 text-sm font-medium" href={currentOffer.paymentRequest.hostedUrl} target="_blank" rel="noreferrer"><ExternalLink className="mr-2 h-4 w-4" />{tx(lang, "Abrir liga de pago", "Open payment link")}</a>}
         </div>
-        <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && !activeOfferStale && !sourcingBlocksOffer}
+        <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && allValidated && !preparationBlocker && !activeOfferStale && !sourcingBlocksOffer}
           delivery={data?.delivery} refresh={refresh} onError={setActionError} />
         {unresolved && <p className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><ShieldAlert className="h-4 w-4 shrink-0" />{tx(lang, "El estado del envío es incierto. No vuelvas a enviar; reconcilia el estado antes de continuar.", "Delivery is uncertain. Do not resend; reconcile the state before continuing.")}</p>}
         {unresolved && <><p className="text-xs text-[#6d6075]">{tx(lang, "Consulta si el proveedor aceptó el envío. Esta acción no reenvía la cotización.", "Check whether the provider accepted the send. This action does not resend the quote.")}</p><Button variant="outline" size="sm" disabled={reconcile.isPending} onClick={() => reconcile.mutate(currentOffer.id)}>{tx(lang, "Consultar aceptación", "Check acceptance")}</Button></>}

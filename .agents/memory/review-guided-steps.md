@@ -99,6 +99,19 @@ still mounted and an initially empty preparation. Adopt newer server evidence
 for untouched forms, preserve real local edits, and never treat suggestions as
 confirmed commercial evidence.
 
+Section independence must hold through the real parent container, not only
+inside individual controls. Shared contact/workspace draft conflicts belong to
+their own editors and aggregate offer readiness; saved-snapshot sibling actions
+keep their own version checks. A section that exposes no preparation editor
+cannot acquire a dirty preparation merely from delayed city/timezone hydration.
+
+**Why:** Parent-wide gates defeated independent child controls, and late
+hydration created false conflicts in untouched mounted sections.
+
+**How to apply:** Exercise the actual parent with dirty and failed contact
+edits, preserved sibling drafts and real in-flight write exclusions. Keep the
+aggregate preparation/sending boundary separate from action eligibility.
+
 Every required saved-city prerequisite needs a reachable save action even if
 the addresses were previously confirmed.
 

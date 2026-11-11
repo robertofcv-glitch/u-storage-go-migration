@@ -5,7 +5,7 @@ import { formatAppointment, formatCalendarDate } from "@shared/cityTime";
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { useEffect, useRef, useState } from "react";
 import { ancillaryBreakdown, ancillarySummarySelections, canonicalAncillaryIds, restoreAncillaryIds } from "@shared/ancillaryServices";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 import { quoteMoveHref } from "@shared/adminWorkspaces";
 import { serviceReference } from "@shared/serviceIdentity";
@@ -191,7 +191,16 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const [coverageFailure,setCoverageFailure]=useState<CoverageResult|null>(null);
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [inventoryChatBusy, setInventoryChatBusy] = useState(false);
-  const [contactEditsPending, setContactEditsPending] = useState(false);
+  // Editors currently live in mutually exclusive layouts. Track each source
+  // independently so a newly mounted pristine editor can never clear another
+  // editor's pending evidence if the layout changes.
+  const [contactEditorPending, setContactEditorPending] = useState<Record<string, boolean>>({});
+  const contactEditsPending = ["legacy", "guided"].some(editor => contactEditorPending[`${quoteId}:${editor}`]);
+  const reportContactPending = (editor: "legacy" | "guided", pending: boolean) =>
+    setContactEditorPending(current => ({ ...current, [`${quoteId}:${editor}`]: pending }));
+  const contactSavePending = useIsMutating({ mutationKey: ["save-review-contact", quoteId] }) > 0;
+  const reviewWritePending = useIsMutating({ mutationKey: ["save-final-review", quoteId] }) > 0;
+  const calculationPending = useIsMutating({ mutationKey: ["recalculate-review", quoteId] }) > 0;
   const [reopenInventoryOpen, setReopenInventoryOpen] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [workspaceReason, setWorkspaceReason] = useState("");
@@ -249,7 +258,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   });
   const selectedBranchId = intake.fromBranchId || intake.toBranchId;
   useEffect(() => { setMoveOutDisclosureOpen(false); }, [selectedBranchId, quoteId]);
-  useEffect(() => { setContactEditsPending(false); }, [quoteId]);
+  useEffect(() => { setContactEditorPending({}); }, [quoteId]);
   const branchSizes = useReportedStorageSizes(selectedBranchId || null,
     workspaceOpen && (intake.storageContractStatus === "existing" || !!intake.fromBranchId));
   // Operational truck requirements are not a fresh inventory measurement.
@@ -462,6 +471,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     },
   });
   const recalculateMutation = useMutation({
+    mutationKey: ["recalculate-review", quoteId],
     mutationFn: async () => {
       const saved = changedFields.length ? await reviewMutation.mutateAsync() : null;
       return call(`/api/admin/quotes/${quoteId}/review-workspace/recalculate`, {
@@ -744,7 +754,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             {commercialVerified && commercialStage === "submitted_new" && <NuevaIntake quoteId={quoteId} quote={quote} lang={lang} />}
             {commercialStage === "under_review" && <ReviewContactPropagation key={quoteId} quoteId={quoteId}
               contact={{ contactName: quote?.contactName || quote?.user?.fullName, contactEmail: quote?.contactEmail || quote?.user?.email, contactPhone: quote?.contactPhone || quote?.user?.phone }}
-              lang={lang} editable={editable && !workspaceConflict} onPendingChange={setContactEditsPending} />}
+              lang={lang} editable={editable && !reviewWritePending && !calculationPending && !reviewMutation.isPending} onPendingChange={pending => reportContactPending("legacy", pending)} />}
             {commercialStage === "under_review" && contactEditsPending && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">{t(lang, "Guarda los cambios de contacto antes de preparar la oferta.", "Save contact changes before preparing the offer.")}</p>}
             {commercialStage === "under_review" && <div className="rounded-xl border border-[#d9d0df] bg-white p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -832,19 +842,25 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
           <ReviewCallSummary quoteId={quoteId} lang={lang} editable={offerAllowed && !service.data?.id} />}
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <GuidedReviewSteps lang={lang} steps={guidedReviewSteps} resetKey={quoteId}>
           {(stepId: GuidedStepId) => {
-            const canReview = offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending && !contactEditsPending;
-            const reviewBlocker = contactEditsPending
+            // Saved-snapshot actions do not consume sibling editors or their
+            // stale draft tokens. Actual writes still serialize across sections.
+            const contactAction = stepId === "contact";
+            const aggregateAction = stepId === "delivery";
+            const editorBlocked = aggregateAction && contactEditsPending ||
+              aggregateAction && (workspaceConflict || changedFields.length > 0);
+            const canReview = offerAllowed && !reviewMutation.isPending && !calculationPending && !reviewWritePending && !contactSavePending && !editorBlocked;
+            const reviewBlocker = (contactAction || aggregateAction) && contactEditsPending
               ? { message: t(lang, "Hay datos del cliente sin guardar. Pulsa Guardar cambios y confirma el guardado; después valida Cliente.", "Customer details have unsaved changes. Choose Save changes and confirm the save; then validate Customer."), step: "contact" as const }
-              : workspaceConflict ? { message: t(lang, "La revisión cambió. Resuelve el conflicto sin sobrescribir otra versión.", "The review changed. Resolve the conflict without overwriting another version.") }
-              : reviewMutation.isPending ? { message: t(lang, "Hay un guardado pendiente. Espera el resultado.", "A save is pending. Wait for the result.") }
-              : changedFields.length > 0 ? { message: t(lang, "Guarda los cambios de detalles antes de confirmar.", "Save the detail edits before confirming.") }
+              : aggregateAction && workspaceConflict ? { message: t(lang, "La revisión cambió. Resuelve el conflicto sin sobrescribir otra versión.", "The review changed. Resolve the conflict without overwriting another version.") }
+              : reviewMutation.isPending || calculationPending || reviewWritePending || contactSavePending ? { message: t(lang, "Hay un guardado pendiente. Espera el resultado.", "A save is pending. Wait for the result.") }
+              : aggregateAction && changedFields.length > 0 ? { message: t(lang, "Guarda los cambios de detalles antes de confirmar.", "Save the detail edits before confirming.") }
               : { message: t(lang, "La acción no está autorizada en el estado actual.", "This action is not authorized in the current state.") };
             if (stepId === "contact") return <div className="space-y-4">
               <ReviewContactPropagation key={quoteId} quoteId={quoteId}
                 contact={{ contactName: quote?.contactName || quote?.user?.fullName, contactEmail: quote?.contactEmail || quote?.user?.email, contactPhone: quote?.contactPhone || quote?.user?.phone }}
-                lang={lang} editable={editable && !workspaceConflict} onPendingChange={setContactEditsPending} compact />
+                lang={lang} editable={editable && !reviewWritePending && !calculationPending && !reviewMutation.isPending} onPendingChange={pending => reportContactPending("guided", pending)} compact />
               {contactEditsPending && <p role="status" className="text-sm text-amber-900">{t(lang, "Revisa el impacto y actualiza los datos antes de confirmar Cliente.", "Review the impact and update the details before confirming Customer.")}</p>}
-              <FinalQuoteReview key={`${quoteId}:contact`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="contact" />
+              <FinalQuoteReview key={`${quoteId}:contact`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} contactEditsPending={contactEditsPending} linkedService={!!service.data?.id} guidedStep="contact" />
             </div>;
             if (stepId === "route") return <div className="space-y-4">
               <FinalQuoteReview key={`${quoteId}:route`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="route"
@@ -885,7 +901,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             </div>;
             if (stepId === "estimate") return <FinalQuoteReview key={`${quoteId}:estimate`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="estimate" />;
             if (stepId === "allocation") return quote?.workflowMode === "dispatch"
-              ? <QuoteSourcingPanel key={`guided:${quoteId}:${editable}`} quoteId={quoteId} lang={lang} editable={editable && !workspaceConflict} />
+              ? <QuoteSourcingPanel key={`guided:${quoteId}:${editable}`} quoteId={quoteId} lang={lang} editable={editable && !reviewMutation.isPending && !reviewWritePending && !calculationPending && !contactSavePending} />
               : <p className="text-sm text-[#6d6075]">{t(lang, "Esta cotización no requiere asignación de mudancero en esta etapa.", "This quote does not require mover allocation at this stage.")}</p>;
             if (stepId === "price") return <FinalQuoteReview key={`${quoteId}:price`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="price" onOpenFinance={() => onNavigate?.("finance")} />;
             return <FinalQuoteReview key={`${quoteId}:delivery`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="delivery" />;
@@ -1016,7 +1032,12 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
           <div><p className="font-semibold text-[#24152e]">{t(lang, "Configuración y controles avanzados de oferta", "Advanced offer preparation & controls")}</p>
             <p className="mt-1 text-sm text-[#514657]">{t(lang, "Guarda aquí términos, exclusiones, política y método de pago aprobados. La oferta guiada toma los valores confirmados de esta revisión; no se inventa texto estándar.", "Save approved terms, exclusions, policy, and payment setup here. Guided preparation uses approved values from this review; no standard text is invented.")}</p></div>
           <FinalQuoteReview key={`finance-preparation:${quoteId}`} quoteId={quoteId} lang={lang}
-            canPrepare={offerAllowed && !workspaceConflict && changedFields.length === 0 && !reviewMutation.isPending && !contactEditsPending}
+            canPrepare={offerAllowed && !reviewMutation.isPending && !calculationPending && !reviewWritePending && !contactSavePending}
+            contactEditsPending={contactEditsPending}
+            preparationBlocker={contactEditsPending
+              ? { message: t(lang, "Guarda los cambios de contacto antes de preparar o enviar.", "Save contact changes before preparing or sending."), step: "contact" }
+              : workspaceConflict || changedFields.length > 0
+              ? { message: t(lang, "Resuelve los cambios pendientes antes de preparar o enviar.", "Resolve pending edits before preparing or sending.") } : undefined}
             linkedService={!!service.data?.id} />
         </div>}
         <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />

@@ -100,6 +100,7 @@ function ContactEditor({ quoteId, contact, lang, editable, onPendingChange, comp
     onSettled: () => { operation.current = false; },
   });
   const save = useMutation({
+    mutationKey: ["save-review-contact", quoteId],
     mutationFn: () => {
       if (!editable || !preview?.token || preview.expiresAt <= Date.now()) throw new Error(tr("La confirmación venció. Pulsa Guardar cambios para confirmar de nuevo.", "The confirmation expired. Choose Save changes for a fresh confirmation."));
       const version = requestVersion.current;
@@ -128,6 +129,7 @@ function ContactEditor({ quoteId, contact, lang, editable, onPendingChange, comp
   });
   const changed = draft.name.trim() !== (savedContact.contactName || "").trim() || draft.email.trim() !== (savedContact.contactEmail || "").trim() || draft.phone.trim() !== (savedContact.contactPhone || "").trim();
   useEffect(() => { onPendingChangeRef.current?.(changed); }, [changed, quoteId]);
+  useEffect(() => () => { onPendingChangeRef.current?.(false); }, []);
   const busy = makePreview.isPending || save.isPending;
   const error = save.error || makePreview.error;
   const protectedReason = (reason: string) => {

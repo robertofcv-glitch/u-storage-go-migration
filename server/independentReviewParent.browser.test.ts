@@ -1,0 +1,277 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import express from "express";
+import { createServer } from "node:http";
+import { chromium } from "playwright";
+
+test("real review parent isolates dirty and failed contact edits from saved-evidence actions", { timeout: 180000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "independent-review-parent-"));
+  const app = express(), server = createServer(app);
+  const vite = await (await import("vite")).createServer({
+    configFile: false, root: process.cwd(), cacheDir: path.join(directory, "vite-cache"),
+    plugins: [{ name: "review-parent-identity", enforce: "pre",
+      resolveId(source) { if (source === "@/hooks/useAuth" || source.endsWith("/hooks/useAuth")) return "\0review-parent-identity"; },
+      load(id) {
+        if (id !== "\0review-parent-identity") return;
+        return `const user={id:"reviewer",effectivePermissions:["module:quotes","action:quotes:manage"]};
+          export const useAuth=()=>({user,sessionData:{user,isImpersonated:false}});
+          export const useCurrentIdentity=()=>({data:{user},error:null,sessionId:"fixture"});`;
+      },
+    }, (await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
+    css: { postcss: { plugins: [] } },
+    resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
+    server: { middlewareMode: true, hmr: { server }, fs: { strict: false } }, appType: "custom",
+  });
+  app.get("/", async (_req, res) => res.type("html").send(await vite.transformIndexHtml("/", `<html><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("client/src/components/quote/ReviewJourney.browser.fixture.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
+    headless: true, args: ["--no-sandbox"] });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const quote = {
+    id: "review-one", commercialStage: "under_review", workflowStatus: "under_review", workflowMode: "dispatch",
+    quoteReviewVersion: 0, updatedAt: "2030-01-01T00:00:00Z",
+    fromAddress: "Uno 100, Ciudad de México, México", toAddress: "Dos 200, Ciudad de México, México",
+    contactName: "Saved Customer", contactEmail: "saved@example.test", contactPhone: "5550000000",
+    inventoryItems: [{ id: "chair", itemName: "Chair", quantity: 2, category: "chairs" }],
+    quoteServices: [], quoteAddOns: [], estimatedCost: "1000", estimatedCostHigh: "2000", estimatedCurrency: "MXN",
+  };
+  const state: any = {
+    details: { originAccess: "Piso 1, elevador sí, estacionamiento disponible, acceso libre",
+      destinationAccess: "Piso 0, elevador no, estacionamiento disponible, acceso libre",
+      agreedHours: "3 hours", specialRequirements: "None" },
+    checklist: {}, checkEvidence: {}, missing: [], offers: [], calculated: false,
+    routeCities: { classification: "local",
+      pickup: { cityId: "cdmx", city: "Ciudad de México", timezone: "America/Mexico_City" },
+      destination: { cityId: "cdmx", city: "Ciudad de México", timezone: "America/Mexico_City" } },
+    preparationDraft: {}, callSummary: { text: "Saved call summary" },
+  };
+  const commands: Array<{ path: string; body: any }> = [];
+  let failPreview = false, conflictApproval = false, pauseContactSave = false;
+  let releaseContactSave: (() => void) | undefined;
+  const advance = () => { quote.quoteReviewVersion++; quote.updatedAt = new Date(Date.now() + quote.quoteReviewVersion).toISOString(); };
+  await context.route("**/api/**", async route => {
+    const request = route.request(), p = new URL(request.url()).pathname;
+    const body = request.method() === "GET" ? null : request.postDataJSON();
+    if (body) commands.push({ path: p, body });
+    if (p === "/api/scheduling/cities") return route.fulfill({ json: [
+      { id: "cdmx", name: "Ciudad de México", timezone: "America/Mexico_City", isActive: true },
+    ] });
+    if (p === "/api/admin/quotes/review-one") return route.fulfill({ json: quote });
+    if (p.endsWith("/commercial")) return route.fulfill({ json: { stage: "under_review" } });
+    if (p.startsWith("/api/admin/services")) return route.fulfill({ json: [] });
+    if (p.endsWith("/review-workspace")) return route.fulfill({ json: { editable: true } });
+    if (p.endsWith("/sourcing")) return route.fulfill({ json: { required: false, readiness: [] } });
+    if (p.endsWith("/manual-sourcing")) return route.fulfill({ json: { ready: true, route: null, editable: true } });
+    if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { addOns: [], retainedSelections: [] } });
+    if (p.endsWith("/attachments")) return route.fulfill({ json: { attachments: [] } });
+    if (p === "/api/ustorage/branches") return route.fulfill({ json: { branches: [] } });
+    if (p.endsWith("/review-contact/preview")) {
+      if (failPreview) return route.fulfill({ status: 503, json: { code: "CONTACT_SETUP_REQUIRED" } });
+      return route.fulfill({ json: { token: "fixture-token", expiresAt: Date.now() + 600000,
+        customer: { id: "customer", name: quote.contactName }, affected: [], protected: [],
+        before: quote, after: body } });
+    }
+    if (p.endsWith("/review-contact/save")) {
+      if (pauseContactSave) await new Promise<void>(resolve => { releaseContactSave = resolve; });
+      return route.fulfill({ status: 409, json: { message: "Contact changed" } });
+    }
+    if (p.endsWith("/review-workspace/recalculate")) {
+      assert.deepEqual(body, { expectedReviewVersion: quote.quoteReviewVersion });
+      advance(); state.calculated = true;
+      state.estimateApplicability = { state: "recalculated_current", changes: [], evidenceId: "saved-range",
+        range: { low: 1000, high: 2000, currency: "MXN" } };
+      return route.fulfill({ json: { quote } });
+    }
+    if (p.endsWith("/final-review")) {
+      if (body) {
+        assert.equal(body.expectedReviewVersion, quote.quoteReviewVersion);
+        if (conflictApproval) {
+          conflictApproval = false; advance();
+          return route.fulfill({ status: 409, json: { message: "Review changed" } });
+        }
+        if (body.withdraw) assert.deepEqual(Object.keys(body).sort(), ["expectedReviewVersion", "withdraw"]);
+        else assert.deepEqual(body.details, state.details, "sibling commands use saved details");
+        assert.equal("contactOutcome" in body, false);
+        advance();
+        if (body.withdraw) state.checklist[body.withdraw] = false;
+        else if (typeof body.estimateConfirmed === "boolean") state.checklist.pricing = body.estimateConfirmed;
+        else {
+          const keys = body.guidedStep === "inventory" ? ["inventory", "scope"] :
+            body.guidedStep === "price" ? ["timing"] : body.guidedStep ? [body.guidedStep] : body.validate;
+          for (const key of keys) state.checklist[key] = true;
+          if (body.preparationDraft) state.preparationDraft = body.preparationDraft;
+          if (body.guidedStep === "price") state.guidedPriceEvidence = {
+            id: "agreement", reviewVersion: quote.quoteReviewVersion, amount: body.preparationDraft.amount,
+            currency: body.preparationDraft.currency, appointmentInstant: "2035-07-16T15:00:00Z",
+          };
+        }
+        return route.fulfill({ json: { quoteReviewVersion: quote.quoteReviewVersion } });
+      }
+      return route.fulfill({ json: { ...state, quoteReviewVersion: quote.quoteReviewVersion } });
+    }
+    return route.fulfill({ json: [] });
+  });
+  const open = async (step: string) => {
+    const button = page.getByTestId(`guided-step-${step}`);
+    if (await button.getAttribute("aria-expanded") !== "true") await button.click();
+  };
+  const contactInput = page.locator("#review-email-review-one");
+  const checked = async (label: string) => {
+    await page.waitForFunction(name => (document.querySelector(`[aria-label="${name}"]`) as HTMLInputElement)?.checked, label);
+  };
+  try {
+    const base = `http://127.0.0.1:${address.port}`;
+    await page.goto(base, { waitUntil: "domcontentloaded", timeout: 60000 });
+    await contactInput.fill("unsaved@example.test");
+    assert.equal(await page.getByLabel("Contact confirmed", { exact: true }).isDisabled(), true);
+    // Inventory first; never visit or approve Customer or Route first.
+    await open("inventory");
+    await page.getByLabel("Inventory confirmed", { exact: true }).click();
+    await checked("Inventory confirmed");
+    assert.equal(quote.contactEmail, "saved@example.test");
+    assert.equal(await contactInput.inputValue(), "unsaved@example.test");
+    // A failed preview must not turn into a blocker in Route.
+    await open("contact"); failPreview = true;
+    await page.getByTestId("review-contact-propagation").getByRole("button", { name: "Save changes", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "technical setup" }).waitFor();
+    await open("route");
+    assert.equal(await page.getByRole("button", { name: "Save cities", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("combobox", { name: "Origin city", exact: true }).count(), 0);
+    assert.equal(await page.getByText("Customer details have unsaved changes", { exact: false }).filter({ visible: true }).count(), 0);
+    await page.getByLabel("Addresses confirmed", { exact: true }).click();
+    await checked("Addresses confirmed");
+    // Keep real notes in a mounted sibling editor across calculation and price.
+    await page.getByRole("button", { name: "Edit origin and destination access notes", exact: true }).click();
+    await page.getByLabel("Origin access", { exact: true }).fill("Unsaved access note");
+    await open("inventory");
+    await page.getByRole("button", { name: "Edit inventory", exact: true }).click();
+    await page.getByTestId("button-increase-quantity-chair").click();
+    await page.keyboard.press("Escape");
+    await open("estimate");
+    await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
+    await page.getByTestId("guided-review-content-estimate").getByText("Recalculated range matches saved addresses and inventory.", { exact: true }).waitFor();
+    assert.equal(state.checklist.contact, undefined);
+    assert.equal(await contactInput.inputValue(), "unsaved@example.test");
+    await open("price");
+    await page.locator("#guided-service-amount").fill("1500.00");
+    await page.locator("#guided-service-start").fill("2035-07-16T09:00");
+    await page.getByRole("button", { name: "Confirm agreement", exact: true }).click();
+    await page.getByTestId("guided-agreement-confirmed").waitFor();
+    assert.equal(state.preparationDraft.amount, "1500.00");
+    assert.equal(quote.inventoryItems[0].quantity, 2, "calculation and price never submit the parent inventory draft");
+    await open("inventory");
+    await page.getByRole("button", { name: "Edit inventory", exact: true }).click();
+    assert.match(await page.getByTestId("inventory-item-chair").innerText(), /x3/);
+    assert.equal(await page.getByRole("button", { name: "Save inventory", exact: true }).isDisabled(), true,
+      "the unsaved parent draft retains its stale-version protection after sibling writes");
+    await page.keyboard.press("Escape");
+    await open("route");
+    assert.equal(await page.getByLabel("Origin access", { exact: true }).inputValue(), "Unsaved access note");
+    await open("inventory");
+    conflictApproval = true;
+    await page.getByLabel("Inventory confirmed", { exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "version no longer permits" }).waitFor();
+    assert.equal(await page.getByLabel("Inventory confirmed", { exact: true }).isChecked(), true);
+    assert.equal(await contactInput.inputValue(), "unsaved@example.test");
+    await open("delivery");
+    assert.equal(await page.getByTestId("guided-prepare-offer").isDisabled(), true);
+    await page.getByText("Customer details have unsaved changes", { exact: false }).filter({ visible: true }).waitFor();
+    // Reload keeps saved approvals/agreement; it never persists unsaved contacts.
+    await page.reload();
+    await contactInput.waitFor();
+    assert.equal(await contactInput.inputValue(), "saved@example.test");
+    await open("route"); await checked("Addresses confirmed");
+    await open("inventory"); await checked("Inventory confirmed");
+    await open("price"); await page.getByTestId("guided-agreement-confirmed").waitFor();
+    // Reverse order after reload, with a contact save actually in flight.
+    await open("contact");
+    await contactInput.fill("still-unsaved@example.test");
+    failPreview = false; pauseContactSave = true;
+    await page.getByTestId("review-contact-propagation").getByRole("button", { name: "Save changes", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm save", exact: true }).click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.disabled);
+    releaseContactSave!(); pauseContactSave = false;
+    await page.getByText("The confirmation expired, records changed", { exact: false }).waitFor();
+    await open("route");
+    await page.getByLabel("Addresses confirmed", { exact: true }).click();
+    await page.waitForFunction(() => !(document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
+    await page.getByLabel("Addresses confirmed", { exact: true }).click();
+    await checked("Addresses confirmed");
+    // Advanced entry point retains contact edits without blanket disabling.
+    state.checklist.contact = true;
+    state.checklist.pricing = true;
+    state.offers = [{ id: "prepared", version: 1, amount: "1500.00", currency: "MXN",
+      deadline: "2035-07-15T15:00:00Z", guidedCurrent: true, deliveryState: "prepared",
+      paymentReadiness: { state: "existing", ready: true, dispatchReady: true },
+      snapshot: { quote: { contactEmail: "saved@example.test" }, serviceTimezone: "America/Mexico_City" } }];
+    state.delivery = { email: { ready: true }, whatsapp: { ready: false } };
+    await page.getByRole("button", { name: "Show finance", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "Send email", exact: true }).isDisabled(), true,
+      "even a prepared offer with all approvals cannot send while contact edits remain");
+    await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
+    await page.waitForFunction(() => Array.from(document.querySelectorAll("#quote-workspace-finance button"))
+      .some(button => button.textContent?.trim() === "Recalculate range" && !(button as HTMLButtonElement).disabled));
+    assert.equal(await page.getByRole("checkbox", { name: "Contact confirmed", exact: true }).isDisabled(), false,
+      "withdrawing saved authority does not require saving contact edits");
+    const routeCheck = page.getByRole("checkbox", { name: "Route & access", exact: true });
+    await routeCheck.click();
+    await page.waitForFunction(() => !Array.from(document.querySelectorAll("label")).find(el =>
+      el.textContent?.trim() === "Route & access")?.querySelector("input")?.checked);
+    assert.equal(await page.getByRole("button", { name: "Prepare final offer", exact: true }).isDisabled(), true);
+    await page.getByRole("button", { name: "Show stage", exact: true }).click();
+    await open("contact");
+    assert.equal(await contactInput.inputValue(), "still-unsaved@example.test");
+    await page.getByLabel("Contact confirmed", { exact: true }).click();
+    await page.waitForFunction(() => !(document.querySelector('[aria-label="Contact confirmed"]') as HTMLInputElement)?.checked);
+    assert.equal(await page.getByLabel("Contact confirmed", { exact: true }).isDisabled(), true,
+      "confirming again requires the contact draft to be saved");
+    assert.equal(quote.contactEmail, "saved@example.test");
+    assert.equal(commands.filter(command => command.path.endsWith("/final-offers")).length, 0);
+    assert.equal(commands.filter(command => command.path.endsWith("/review-workspace")).length, 0);
+    // Customer is not initially visited when its saved approval already exists.
+    // The legacy card and guided editor are mutually exclusive in dispatch.
+    state.checklist = { contact: true };
+    await page.goto(`${base}?warmReview=1`);
+    await page.waitForFunction(() => document.querySelector('[data-testid="guided-step-route"]')?.getAttribute("aria-expanded") === "true");
+    assert.equal(await page.getByTestId("review-contact-propagation").count(), 0,
+      "no permanent second contact editor is mounted outside the dispatch accordion");
+    await open("contact");
+    assert.equal(await page.getByTestId("review-contact-propagation").count(), 1);
+    await contactInput.fill("approved-customer-draft@example.test");
+    await page.getByLabel("Contact confirmed", { exact: true }).click();
+    await page.waitForFunction(() => !(document.querySelector('[aria-label="Contact confirmed"]') as HTMLInputElement)?.checked);
+    assert.equal(await page.getByLabel("Contact confirmed", { exact: true }).isDisabled(), true);
+    await open("route");
+    await page.getByLabel("Addresses confirmed", { exact: true }).click();
+    await checked("Addresses confirmed");
+    await open("contact");
+    assert.equal(await contactInput.inputValue(), "approved-customer-draft@example.test");
+    await open("delivery");
+    assert.equal(await page.getByTestId("guided-prepare-offer").isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Send email", exact: true }).count(), 0,
+      "the stale guided draft offers no sending action");
+    await page.getByRole("button", { name: "Show finance", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "Send email", exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("checkbox", { name: "Contact confirmed", exact: true }).isDisabled(), true);
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error("Independent parent state:", (await page.locator("body").innerText()).slice(-7000), errors);
+    throw error;
+  } finally {
+    releaseContactSave?.();
+    await context.close(); await browser.close(); await vite.close();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
