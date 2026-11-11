@@ -22,6 +22,7 @@ import { users, userRoles, adminPermissions, quotes, inventoryItems, moverProfil
   partnerCompanyMemberships, partnerParticipation, sourcingLaunch, sourcingRounds, sourcingCommitments,
   quoteBids, quoteInvitations, quoteOfferRevisions, quoteCustomerDecisions, quoteFinalOfferStates, dispatchAssignments, assignmentReservations } from "@shared/schema";
 import { REVIEW_KEYS } from "@shared/finalOffer";
+import { estimateInputs } from "@shared/estimateEvidence";
 import { finalReviewContext, prepareFinalOffer, sendFinalOffer, assertFinalOfferCurrent, saveFinalReview } from "./services/finalOffers";
 import { cityAppointmentFixture, seedCityTimeFixture } from "./testSupport/cityTimeFixture";
 import { localInput } from "@shared/cityTime";
@@ -164,11 +165,18 @@ async function fixture(count = 2, unfinished = false) {
     preparationDraft: cityAppointmentFixture, validate: ["inventory", "route", "timing", "contact", "scope"] }, admin.id);
   inserted = (await db.query.quotes.findFirst({ where: eq(quotes.id, inserted.id) }))!;
   const c = await finalReviewContext(db, inserted);
-  const finalReview = { ...inserted.finalReview, calculation: { fingerprint: c.pricingScopeFingerprint, at: new Date().toISOString(),
+  const estimateItems = await db.select().from(inventoryItems).where(eq(inventoryItems.quoteId, inserted.id));
+  const finalReview = { ...inserted.finalReview, calculation: { id: randomUUID(), fingerprint: c.pricingScopeFingerprint, at: new Date().toISOString(),
+    estimateInputs: estimateInputs(inserted, estimateItems),
     outcome: "succeeded", inventoryFingerprint: c.fingerprints.inventory, result: { low: 1000, high: 1600, currency: "MXN" } },
     checks: Object.fromEntries(REVIEW_KEYS.map(k => [k, { fingerprint: c.fingerprints[k], actorId: admin.id, at: new Date().toISOString() }])) };
-  const [q] = await db.update(quotes).set({ finalReview, commercialStage: "under_review", workflowStatus: "under_review" })
+  let [q] = await db.update(quotes).set({ finalReview, commercialStage: "under_review", workflowStatus: "under_review" })
     .where(eq(quotes.id, inserted.id)).returning();
+  // A synthetic range is not manual approval. Use the current review command,
+  // just as Commercial must, rather than manufacturing a legacy pricing check.
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion,
+    details: q.finalReview!.details, validate: ["pricing"] }, admin.id);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   for (const method of ["direct", "bidding"]) await db.insert(sourcingLaunch).values({
     id: method, directEnabled: true, biddingEnabled: true, reviewedBy: admin.id, evidenceReference: "Synthetic only",
   }).onConflictDoUpdate({ target: sourcingLaunch.id, set: { directEnabled: true, biddingEnabled: true, reviewedBy: admin.id, evidenceReference: "Synthetic only" } });

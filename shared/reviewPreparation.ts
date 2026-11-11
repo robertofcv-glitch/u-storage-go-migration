@@ -64,6 +64,8 @@ export const preparationDraftSchema = z.object({
   originCityId: z.string().max(100), destinationCityId: z.string().max(100),
   serviceDisambiguation: z.enum(["", "earlier", "later"]),
   deadlineDisambiguation: z.enum(["", "earlier", "later"]),
+  scheduleDifferenceAcknowledged: z.boolean(),
+  scheduleDifferenceReason: z.string().max(2000),
 }).partial().strict();
 
 export const estimateRange = (q: any) => ({

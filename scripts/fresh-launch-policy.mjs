@@ -16,6 +16,7 @@ export const transformTables = [
 export const excludeTables = [
   "city_service_coverage",
   "sourcing_launch", "sourcing_commitments", "sourcing_commands", "sourcing_rounds",
+  "manual_sourcing_commands",
   "personnel_allocations", "personnel_events",
   "partner_participation",
   "vehicle_schedule_events",

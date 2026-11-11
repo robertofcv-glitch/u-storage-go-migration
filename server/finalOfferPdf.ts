@@ -39,6 +39,10 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     line(es ? "Vence (hora local del origen)" : "Expires (origin-local time)", formatAppointment(offer.deadline, s.appointmentContext?.pickup || { timezone: s.serviceTimezone }, language));
     if (s.paymentPolicy) {
       line(es ? "Zona horaria del servicio" : "Service timezone", s.serviceTimezone);
+      if (s.fulfillment?.mode === "deferred_mover")
+        line(es ? "Asignación" : "Allocation", es
+          ? "Mover pendiente. Flota y personal no reservados; término no acordado."
+          : "Mover pending. Fleet and personnel not reserved; end time not agreed.");
       line(es ? "Recolección acordada (hora local del origen)" : "Agreed pickup (origin-local time)", formatAppointment(s.agreedServiceStart, s.appointmentContext?.pickup || { timezone: s.serviceTimezone }, language));
       if (s.appointmentContext?.destination) {
         line(es ? "Zona de entrega" : "Delivery timezone", `${s.appointmentContext.destination.city} · ${s.appointmentContext.destination.timezone}`);

@@ -72,6 +72,8 @@ function requireReview(q: any) {
     fail("Submit and open this dispatch quote in Review first");
 }
 export async function chooseSourcingRoute(quoteId: string, input: unknown, actorId: string) {
+  if ((input as any)?.route === "manual")
+    return (await import("./manualSourcing")).chooseManualSourcing(quoteId, input, actorId);
   const b = sourcingRouteInput.parse(input), payloadHash = hash({ b, actorId, kind: "route" });
   return db.transaction(async tx => {
     await requireSourcingStaffAuthority(tx, actorId);
@@ -190,12 +192,13 @@ export function versions(q: any, b: any) {
   if (q.sourcingVersion !== b.expectedVersion || q.quoteReviewVersion !== b.expectedReviewVersion ||
     q.commercialVersion !== b.expectedCommercialVersion) fail("Quote or sourcing changed. Reload and compare before continuing.");
 }
-export async function protect(tx: any, q: any) {
+export async function protect(tx: any, q: any, allowedSendingOfferId?: string) {
   const evidence = await commercialEvidence(tx, q);
   const { quoteFinalOfferStates } = await import("@shared/schema");
-  const sending = await tx.query.quoteFinalOfferStates.findFirst({ where: and(eq(quoteFinalOfferStates.quoteId, q.id),
-    inArray(quoteFinalOfferStates.deliveryState, ["sending", "review", "accepted"])) });
-  if (sending) fail("Resolve sent or unresolved customer delivery before changing sourcing");
+  const sending = await tx.select().from(quoteFinalOfferStates).where(and(eq(quoteFinalOfferStates.quoteId, q.id),
+    inArray(quoteFinalOfferStates.deliveryState, ["sending", "review", "accepted"])));
+  if (sending.some((s: any) => !(allowedSendingOfferId && s.offerRevisionId === allowedSendingOfferId && s.deliveryState === "sending")))
+    fail("Resolve sent or unresolved customer delivery before changing sourcing");
   if (evidence.hasSentCommitment || evidence.hasFundsOrUncertainty || q.commercialConfirmedAt || ["sent", "confirmed", "completed", "cancelled"].includes(q.commercialStage))
     fail("Sent or paid obligations require controlled Commercial / Operations resolution");
   if (await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }) ||
@@ -365,10 +368,16 @@ export async function sourcingIssue(tx: any, q: any, c: any, readOnly = false) {
   return null;
 }
 /** Gate only new/cohort sourcing. Sent offers retain their immutable financial authority. */
-export async function requireSourcingForOffer(tx: any, q: any, expectedId?: string) {
+export async function requireSourcingForOffer(tx: any, q: any, expectedId?: string, manualId?: string, offerId?: string) {
   if (!q.sourcingRequired) return null;
-  if (q.finalReview?.sourcingRoute === "manual")
-    fail("Manual route selection is not a send authorization; separate audited confirmation is required");
+  if (q.finalReview?.sourcingRoute === "manual") {
+    const { currentManualSourcing } = await import("./manualSourcing");
+    if (expectedId || !await currentManualSourcing(tx, q, manualId, offerId))
+      fail("Manual route selection is not a send authorization; separate audited confirmation is required for this exact agreement");
+    await protect(tx, q, offerId);
+    return null;
+  }
+  if (manualId) fail("Manual authority belongs to another sourcing route");
   const c = await currentSourcing(tx, q.id);
   if (c && tx !== db) await lockPartnerParticipation(tx, c.moverProfileId);
   const issue = await sourcingIssue(tx, q, c);
@@ -384,7 +393,12 @@ export async function sourcingSummary(quoteId: string, actorId?: string) {
   const round = await currentRound(db, quoteId);
   const roundState = round ? round.status === "open" && round.deadline > new Date() ? "awaiting_bids" : "needs_action" : null;
   const participationReady = await partnerParticipationSchemaReady(db);
-  const issue = current && !participationReady ? "participation_setup_required" :
+  const manual = q.finalReview?.sourcingRoute === "manual"
+    ? await (await import("./manualSourcing")).currentManualSourcing(db, q).catch((error: unknown) => {
+      if (error instanceof SourcingError) return null;
+      throw error;
+    }) : null;
+  const issue = manual ? null : current && !participationReady ? "participation_setup_required" :
     !current && q.finalReview?.sourcingRoute === "manual" ? "manual_confirmation_required" : await sourcingIssue(db, q, current, true);
   const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) });
   const reservation = service ? await (await import("./paidServiceReservations")).currentPaidReservation(db, service) : null;
@@ -398,7 +412,7 @@ export async function sourcingSummary(quoteId: string, actorId?: string) {
   const enabled = await directLaunchEnabled();
   const { biddingLaunchEnabled } = await import("./sourcingBidding");
   const biddingEnabled = await biddingLaunchEnabled(db);
-  const route = round ? "bidding" : current?.method || q.finalReview?.sourcingRoute || null;
+  const route = q.finalReview?.sourcingRoute === "manual" ? "manual" : round ? "bidding" : current?.method || q.finalReview?.sourcingRoute || null;
   const cityReview = await routeCityReview(db, q).catch(() => ({ pickup: { issue: "unavailable" } }));
   const staffAuthority = !!actorId && await internalConfirmationAuthority(actorId);
   let protectedReason: string | null = null;
@@ -412,7 +426,7 @@ export async function sourcingSummary(quoteId: string, actorId?: string) {
   const readiness = [
     ...(!priceReady ? ["missing_customer_price"] : []),
     ...(issue ? [issue] : []),
-    ...(current && current.status !== "accepted" ? ["partner_acceptance_pending"] : []),
+    ...(route !== "manual" && current && current.status !== "accepted" ? ["partner_acceptance_pending"] : []),
     ...(route !== "manual" && !enabled && !round ? ["direct_setup_disabled"] : []),
   ];
   return { enabled, required: q.sourcingRequired, version: q.sourcingVersion,
@@ -428,9 +442,11 @@ export async function sourcingSummary(quoteId: string, actorId?: string) {
     customerPrice: priceReady ? { amount: draft.amount, currency: draft.currency } : null, readiness,
     reviewVersion: q.quoteReviewVersion, commercialVersion: q.commercialVersion,
     editable: q.commercialStage === "under_review" && normalizeQuoteStage(q.workflowStatus) === QUOTE_STAGE.UNDER_REVIEW,
-    current: current ? { ...current, ...(receipt ? { confirmation: receipt } : {}) } : null, activeRoundId: round?.id || null, issue: secured || (!current && round) ? null : issue, holdsEnabled: false, resourceReadiness: secured ? "confirmed" : service ? "pending_operations" : "not_reserved",
+    current: current && !(route === "manual" && ["declined", "cancelled"].includes(current.status))
+      ? { ...current, ...(receipt ? { confirmation: receipt } : {}) } : null,
+    activeRoundId: round?.id || null, issue: secured || (!current && round) ? null : issue, holdsEnabled: false, resourceReadiness: secured ? "confirmed" : service ? "pending_operations" : "not_reserved",
     service: service ? { id: service.id, assignmentId: service.assignmentId, stage: service.stage } : null,
-    state: secured ? "secured" : !current ? roundState || "not_started" : issue ? "needs_action" : current.status === "accepted" ? "selected" : "direct_pending",
+    state: secured ? "secured" : manual ? "mover_pending" : !current ? roundState || "not_started" : issue ? "needs_action" : current.status === "accepted" ? "selected" : "direct_pending",
     history: (await db.select().from(sourcingCommitments).where(eq(sourcingCommitments.quoteId, quoteId))
       .orderBy(desc(sourcingCommitments.version))).map(item => ({ ...item,
         ...(confirmationById.has(item.id) ? { confirmation: confirmationById.get(item.id) } : {}) })) };

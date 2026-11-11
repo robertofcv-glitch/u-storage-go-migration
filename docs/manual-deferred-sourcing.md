@@ -1,0 +1,108 @@
+# Audited send-before-Mover contract
+
+## Release boundary
+
+`migrations/0082_manual_deferred_sourcing.sql` is an additive, separately
+approved installation. It creates immutable manual command receipts and their
+unique command key. ORM schema export alone does not install the guard.
+The runtime checks the columns, usable primary/unique indexes and exact enabled
+append-only guard. Missing or altered installation blocks manual authority.
+
+This task does **not** install production DDL, enable direct/bidding launch,
+send live messages, initiate payments or authorize existing obligations.
+The local preview rehearsal and isolated runner install this migration only on
+their existing marker-verified synthetic targets. Production installation must
+use the project's approved migration process.
+
+Normal Commercial/review, payment, service numbering, audit and identity
+contracts remain prerequisites. No separate manual launch flag or Mover
+participation installation is required.
+
+## Commercial journey
+
+1. Choose Manual deliberately with a reason. This is intent, not sending authority.
+2. Save the exact city-local appointment and independently approved customer
+   price in **Precio y fecha**. The appointment is not restricted to supply
+   windows. Original requests remain unchanged and visible. A blocked date or
+   date outside the original availability requires explicit acknowledgment and
+   a reason of at least ten characters.
+3. Separately acknowledge sending without a Mover or reserved resources, with a
+   reason. The command records the authenticated administrator, authority basis,
+   agreement ID, review/sourcing/commercial versions, preparation/job hashes,
+   appointment, currency, price, preference difference and reason.
+4. Prepare, preview and explicitly send the exact offer. Preparation binds the
+   approval to the resulting offer ID/version and resulting commercial version.
+   Merely ignoring the commercial counter or allowing an arbitrary increment
+   would authorize unrelated changes. Payment request/bind/recovery all use the
+   same exact-revision preflight.
+
+Original approval and offer-binding receipts are append-only. Command retries
+reuse their exact key, actor and payload; conflicting reuse fails. The manual
+confirmation UI keeps an uncertain payload across reload in session storage.
+There is no automatic send or automatic acceptance.
+
+Changes to the agreement, review, source job or route invalidate unsent authority
+and its previews. Restoring prior field values cannot restore an old version.
+Unresolved/sent deliveries, funds, accepted Mover terms, existing services and
+assignments retain their controlled reconciliation/replacement requirements.
+The send operation may revalidate its **own** in-progress delivery claim, never
+another claim or an ambiguous result.
+
+## Evidence of prior obligations
+
+Retained commitments and current rounds are read directly; pending/accepted
+terms are not cancelled by choosing Manual. Legacy accepted invitations/bids
+and active operational assignments remain protected. Query failures and partial
+schemas are errors, not empty histories.
+
+An entirely absent optional sourcing table is only permissible for a quote with
+zero sourcing version, no sourcing cohort, and no sourcing audit history.
+Subsequent manual-only commands require the matching immutable route receipts
+and their recorded absent-table evidence. Disappearance of history that existed
+when Manual was chosen blocks further commands. Optional participation, launch
+tables and direct/bidding guards are not a blanket prerequisite for a clean
+manual journey.
+
+## Customer and Operations handoff
+
+Customer email/PDF use the saved appointment and price and explicitly disclose
+Mover pending, fleet/personnel not reserved and no agreed end time. The internal
+approval ID is omitted from the customer JSON projection.
+
+The offer's `fulfillment` contract is:
+
+```json
+{
+  "version": 1,
+  "mode": "deferred_mover",
+  "mover": "pending",
+  "resources": "not_reserved",
+  "serviceEnd": null
+}
+```
+
+The internal offer separately retains `manualSourcingAuthorityId`. Full verified
+payment plus required customer acknowledgment use the existing idempotent
+booking transition. The one normal operational service copies this frozen
+fulfillment evidence and the offer/approval references, without manufacturing
+a Mover, assignment, staff, reservation, or service end time.
+
+Later Operations allocation must use that service and the normal protected
+fulfillment workflow; it must not create another booking or pretend the
+commercial deferral was accepted Mover terms. Current reservation readiness
+remains independent of the frozen sale-time evidence.
+
+## Focused verification
+
+- `server/services/finalOffers.db.test.ts`: confirmation, exact retries,
+  stale revisions, API authorization, missing guards/history, outside-window
+  and blocked dates, offer binding, uncertain sends and deferred paid handoff.
+- `server/sourcing.integration.test.ts`: existing direct/internal/bidding and
+  protected-obligation behavior, including route-only intent.
+- `server/manualSourcing.browser.test.ts`: actual rendered price/date,
+  confirmation and delivery gating, uncertain reload recovery and optional
+  sourcing setup independence.
+- `server/reviewJourney.browser.test.ts`: the full review shell marks Allocation
+  complete only after current manual authority, with pending Mover/resources.
+- Existing final review, offer delivery, Finance, service handoff and sourcing
+  regressions, plus `npm run check`.

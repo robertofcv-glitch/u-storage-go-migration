@@ -29,6 +29,7 @@ import type { ReviewInventorySource } from "@shared/reviewInventorySummary";
 import { estimateStatusText, latestSavedEstimate, type EstimateRange, type EstimateApplicability, type EstimateMetrics } from "@shared/estimateEvidence";
 import { UsgIcon } from "@/components/brand/UsgIcon";
 import { RequestedScheduleContext } from "./RequestedScheduleContext";
+import { useManualSourcing, manualSourcingKey } from "./ManualSourcingPanel";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
@@ -167,6 +168,9 @@ export function FinalQuoteReview(props: FinalQuoteReviewProps) {
 }
 function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false, guidedStep, inventoryContext, onOpenFinance, routeContext, onAdjustAddresses, addressDisabled }: FinalQuoteReviewProps) {
   const queryClient = useQueryClient();
+  const manual = useManualSourcing(quoteId);
+  const [scheduleDifferenceReason, setScheduleDifferenceReason] = useState("");
+  const [scheduleDifferenceAcknowledged, setScheduleDifferenceAcknowledged] = useState(false);
   const reviewKey = [`/api/admin/quotes/${quoteId}/final-review`];
   const offersKey = [`/api/admin/quotes/${quoteId}/final-offers`];
   const reviewMutationKey = ["save-final-review", quoteId];
@@ -347,6 +351,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   const guidedOutsideRange = guidedComparable &&
     (guidedServiceAmount < estimateLow || guidedServiceAmount > estimateHigh);
   const preparationDraft = {
+    ...(scheduleDifferenceReason || scheduleDifferenceAcknowledged || review.data?.preparationDraft?.scheduleDifferenceAcknowledged !== undefined
+      ? { scheduleDifferenceReason, scheduleDifferenceAcknowledged } : {}),
     amount, currency, terms, exclusions, subtotal, baseSubtotal, taxes, fees, paymentInstructions, paymentProvider,
     paymentAuthorization, hostedUrl, linkVerification, deadline, deadlineOverrideReason,
     deadlineOverrideEvidence, agreedServiceStart, serviceTimezone, policyVersion, termsConfirmed,
@@ -411,6 +417,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     setContactOutcome(review.data.contactOutcome || "");
     savedContactOutcome.current = review.data.contactOutcome || "";
     const draft = review.data.preparationDraft || {};
+    setScheduleDifferenceReason(String(draft.scheduleDifferenceReason || ""));
+    setScheduleDifferenceAcknowledged(draft.scheduleDifferenceAcknowledged === true);
     const value = (key: string) => typeof draft[key] === "string" ? draft[key] as string : "";
     const standard = review.data.standardDefaults || {};
     setAmount(guidedPreparationMode
@@ -453,10 +461,13 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       policyVersion: value("policyVersion") || standard.policyVersion || "", termsConfirmed: draft.termsConfirmed === true,
       appliedAncillaryBase: value("appliedAncillaryBase"), baseAmount: value("baseAmount"),
       maneuverAdjustment: value("maneuverAdjustment"), pricingReason: value("pricingReason"),
+      ...(manual.data?.route === "manual" ? { scheduleDifferenceReason: String(draft.scheduleDifferenceReason || ""),
+        scheduleDifferenceAcknowledged: draft.scheduleDifferenceAcknowledged === true } : {}),
     };
   }, [review.data, preparationEdited, reviewChangesDirty]);
 
   const refresh = async () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: manualSourcingKey(quoteId) }),
     queryClient.invalidateQueries({ queryKey: reviewKey }),
     queryClient.invalidateQueries({ queryKey: offersKey }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/sourcing`] }),
@@ -736,9 +747,10 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     : maneuverReason.trim().length >= 10 && maneuverEvidence.trim().length >= 10;
   const agreementBaseValid = ((Number(maneuverAdjustment) || 0) === 0 ? (!baseAmount || validDecimal(baseAmount)) : validDecimal(baseAmount)) && effectiveBaseAmount >= 0;
   const sourcingRequired = data?.sourcingRequired === true || sourcing.data?.required === true;
-  const sourcingAccepted = !!sourcing.data?.current && sourcing.data.current.status === "accepted";
-  const sourcingBlocksOffer = sourcing.data?.availability === "setup_required" ||
-    sourcingRequired && (!sourcing.isSuccess || !sourcingAccepted || !!sourcing.data?.issue);
+  const manualAuthorized = manual.isSuccess && manual.data.route === "manual" && !!manual.data.authority && !manual.data.blocker;
+  const sourcingAccepted = manualAuthorized || !!sourcing.data?.current && sourcing.data.current.status === "accepted";
+  const sourcingBlocksOffer = !manualAuthorized && (sourcing.data?.availability === "setup_required" ||
+    sourcingRequired && (!sourcing.isSuccess || !sourcingAccepted || !!sourcing.data?.issue));
   const guidedTotalValid = Number.isFinite(guidedTotal) && guidedTotal > 0 && validDecimal(amount) &&
     !!applicableRange && currency === estimateCurrency &&
     ancillaryCurrenciesMatch && !ancillaryUnavailableNeedsReconfirmation && (!hasAncillaryItems || !!guidedAncillaryBreakdown);
@@ -1101,6 +1113,12 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
             {originCity?.name || review.data.appointmentSetup?.pickup?.city} · {serviceTimezone} {destinationZone !== serviceTimezone ? `→ ${destinationCity?.name || review.data.appointmentSetup?.destination?.city} · ${destinationZone}` : ""}</p>}
           <div><Label htmlFor="guided-service-start">{tx(lang, "Fecha y hora acordadas · hora local del origen", "Agreed date and time · origin local time")}</Label>
             <Input id="guided-service-start" aria-invalid={!agreedServiceStart || serviceTimezoneValid && !guidedScheduleValid} aria-describedby="guided-service-start-error" type="datetime-local" value={agreedServiceStart} disabled={!canPrepare || versionConflict || saveReview.isPending} onChange={event => { setAgreedServiceStart(event.target.value); setServiceDisambiguation(""); }} /><CommercialFieldError id="guided-service-start-error" message={!agreedServiceStart ? tx(lang, "Selecciona la fecha y hora acordadas.", "Select the agreed date and time.") : undefined} /></div>
+          {manual.data?.route === "manual" && <div className="space-y-2 rounded-lg border border-amber-300 p-3 text-sm">
+            <p>{tx(lang, "Puedes acordar cualquier fecha y hora local futura. La solicitud original se conserva; las diferencias requieren reconocimiento y motivo.", "You may agree any future local date and time. The original request is retained; differences require acknowledgment and a reason.")}</p>
+            <label className="flex gap-2"><input type="checkbox" checked={scheduleDifferenceAcknowledged} onChange={e => setScheduleDifferenceAcknowledged(e.target.checked)} />
+              {tx(lang, "Reconozco las diferencias con la disponibilidad original, incluidas fechas bloqueadas.", "I acknowledge differences from original availability, including blocked dates.")}</label>
+            <Textarea aria-label={tx(lang, "Motivo del cambio de horario", "Schedule difference reason")} value={scheduleDifferenceReason} maxLength={2000} onChange={e => setScheduleDifferenceReason(e.target.value)} />
+          </div>}
           {serviceCandidates.length > 1 && <label className="block text-sm">{tx(lang, "Esta hora ocurre dos veces; elige una", "This local time occurs twice; choose one")}
             <PlatformSelect className="mt-1 block w-full rounded border p-2" value={serviceDisambiguation} disabled={!canPrepare || versionConflict || saveReview.isPending}
               onChange={event => setServiceDisambiguation(event.target.value)}>
@@ -1210,7 +1228,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => previewPdf(currentOffer)}><Download className="mr-2 h-4 w-4" />{tx(lang, "Ver PDF", "View PDF")}</Button>
           </div>
-          <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare}
+          <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && !sourcingBlocksOffer}
             delivery={data.delivery} refresh={refresh} onError={setActionError} />
         </>}
       </section>}
@@ -1230,11 +1248,11 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           <div><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{tx(lang, "Antes de preparar la oferta", "Before preparing an offer")}</p>
             <h3 className="mt-1 font-semibold text-[#24152e]">{tx(lang, "Una revisión, una decisión", "One review, one decision")}</h3>
           </div>
-          <Badge variant="outline">{sourcing.data?.route === "direct" ? tx(lang, "Directa", "Direct") : sourcing.data?.route === "bidding" ? tx(lang, "Licitación", "Bidding") : tx(lang, "Ruta sin elegir", "Route not chosen")}</Badge>
+          <Badge variant="outline">{manual.data?.route === "manual" ? tx(lang, "Manual · Mover pendiente", "Manual · Mover pending") : sourcing.data?.route === "direct" ? tx(lang, "Directa", "Direct") : sourcing.data?.route === "bidding" ? tx(lang, "Licitación", "Bidding") : tx(lang, "Ruta sin elegir", "Route not chosen")}</Badge>
         </div>
         {sourcing.isLoading && <div className="mt-3 h-8 animate-pulse rounded bg-[#f3eef3]" aria-label={tx(lang, "Cargando sourcing", "Loading sourcing")} />}
         {sourcing.isError && <p role="alert" className="mt-3 rounded-lg bg-[#fff8f6] p-3 text-sm text-[#8e352c]">{tx(lang, "No se pudo verificar la ruta ni su respuesta.", "Could not verify route or partner response.")} {(sourcing.error as Error).message} <Button size="sm" variant="outline" onClick={() => sourcing.refetch()}>{tx(lang, "Reintentar", "Retry")}</Button></p>}
-        {sourcing.data?.availability === "setup_required" && <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">{tx(lang, "La configuración de sourcing está pendiente; no se puede verificar la selección o su historial.", "Sourcing setup is incomplete; selection and history cannot be verified.")}</p>}
+        {!manualAuthorized && sourcing.data?.availability === "setup_required" && <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">{tx(lang, "La configuración de sourcing está pendiente; no se puede verificar la selección o su historial.", "Sourcing setup is incomplete; selection and history cannot be verified.")}</p>}
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <div className="rounded-lg bg-[#fbf9fb] p-3 text-sm">
             <p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Sourcing", "Sourcing")}</p>
@@ -1247,7 +1265,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           </div>
           <div className="rounded-lg bg-[#fbf9fb] p-3 text-sm">
             <p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Confirmación", "Confirmation")}</p>
-            <p className="mt-1 font-medium">{sourcing.data?.current?.confirmation ? tx(lang, "Confirmación interna auditada", "Audited internal confirmation") : sourcing.data?.current?.status === "accepted" ? tx(lang, "Respuesta del socio registrada", "Partner response recorded") : tx(lang, "Pendiente", "Pending")}</p>
+            <p className="mt-1 font-medium">{manualAuthorized ? tx(lang, "Autorización manual auditada", "Audited manual authority") : sourcing.data?.current?.confirmation ? tx(lang, "Confirmación interna auditada", "Audited internal confirmation") : sourcing.data?.current?.status === "accepted" ? tx(lang, "Respuesta del socio registrada", "Partner response recorded") : tx(lang, "Pendiente", "Pending")}</p>
           </div>
           <div className="rounded-lg bg-[#fbf9fb] p-3 text-sm">
             <p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Revisión", "Review")}</p>
@@ -1501,7 +1519,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           <Button variant="outline" size="sm" disabled={activeOfferStale} onClick={() => previewPdf(currentOffer)}><Download className="mr-2 h-4 w-4" />{tx(lang, "Vista previa PDF", "Preview PDF")}</Button>
           {!activeOfferStale && currentOffer.paymentRequest?.hostedUrl && <a className="inline-flex h-9 items-center rounded-md border px-3 text-sm font-medium" href={currentOffer.paymentRequest.hostedUrl} target="_blank" rel="noreferrer"><ExternalLink className="mr-2 h-4 w-4" />{tx(lang, "Abrir liga de pago", "Open payment link")}</a>}
         </div>
-        <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && !activeOfferStale}
+        <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && !activeOfferStale && !sourcingBlocksOffer}
           delivery={data?.delivery} refresh={refresh} onError={setActionError} />
         {unresolved && <p className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><ShieldAlert className="h-4 w-4 shrink-0" />{tx(lang, "El estado del envío es incierto. No vuelvas a enviar; reconcilia el estado antes de continuar.", "Delivery is uncertain. Do not resend; reconcile the state before continuing.")}</p>}
         {unresolved && <><p className="text-xs text-[#6d6075]">{tx(lang, "Consulta si el proveedor aceptó el envío. Esta acción no reenvía la cotización.", "Check whether the provider accepted the send. This action does not resend the quote.")}</p><Button variant="outline" size="sm" disabled={reconcile.isPending} onClick={() => reconcile.mutate(currentOffer.id)}>{tx(lang, "Consultar aceptación", "Check acceptance")}</Button></>}

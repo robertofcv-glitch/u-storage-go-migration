@@ -365,12 +365,13 @@ test("manual is audited versioned intent, independent of optional setup and neve
     for (const table of [sourcingCommitments, operationalServices, dispatchAssignments, quoteOfferRevisions]) {
       assert.equal((await db.select().from(table).where(eq(table.quoteId, f.q.id))).length, 0);
     }
-    const receipts = await db.select().from(sourcingCommands).where(eq(sourcingCommands.quoteId, f.q.id));
+    const { manualSourcingCommands } = await import("@shared/schema");
+    const receipts = await db.select().from(manualSourcingCommands).where(eq(manualSourcingCommands.quoteId, f.q.id));
     assert.equal(receipts.length, 1);
     assert.equal(receipts[0].actorId, f.admin.id);
     assert.equal(receipts[0].kind, "route");
     const activity = await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, f.q.id));
-    const audit = activity.find(row => row.actionType === "sourcing.route");
+    const audit = activity.find(row => row.actionType === "quote.manual_sourcing_route");
     assert.equal(audit?.actorId, f.admin.id);
     assert.equal((audit?.metadata as any)?.route, "manual");
     assert.equal((audit?.metadata as any)?.key, input.key);

@@ -75,6 +75,7 @@ try {
   await verification.query(await readFile("migrations/0080_quote_price_adjustments.sql", "utf8"));
   await verification.query("BEGIN");
   await verification.query(await readFile("migrations/0081_operational_service_numbers.sql", "utf8"));
+  await verification.query(await readFile("migrations/0082_manual_deferred_sourcing.sql", "utf8"));
   await verification.query("COMMIT");
   await verification.end();
   // This operation was separately approved only for a specific prepared preview.

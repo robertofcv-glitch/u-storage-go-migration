@@ -17,6 +17,7 @@ export * from "./assistedDraftClosureSchema";
 export * from "./ancillaryServiceSchema";
 export * from "./clientProspectSchema";
 export * from "./sourcingSchema";
+export * from "./manualSourcing";
 export * from "./moverLifecycleSchema";
 export * from "./moverQualitySchema";
 

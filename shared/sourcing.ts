@@ -1,5 +1,6 @@
 export const SOURCING_LABELS: Record<string, { es: string; en: string }> = {
   not_started: { es: "Sin iniciar", en: "Not started" },
+  mover_pending: { es: "Mover pendiente", en: "Mover pending" },
   direct_pending: { es: "Propuesta directa pendiente", en: "Direct proposal pending" },
   selected: { es: "Socio seleccionado", en: "Partner selected" },
   secured: { es: "Socio y recursos asegurados", en: "Partner and resources secured" },

@@ -17,7 +17,7 @@ const definitions: Array<{ id: GuidedStepId; es: string; en: string; esSummary: 
   { id: "route", es: "Ruta y bodega", en: "Route & storage", esSummary: "Revisa direcciones, accesos y sucursales aplicables.", enSummary: "Review addresses, access, and relevant branches." },
   { id: "inventory", es: "Inventario y adicionales", en: "Inventory & add-ons", esSummary: "Alinea la lista, la conversación y el alcance adicional.", enSummary: "Align the item list, conversation, and add-on scope." },
   { id: "estimate", es: "Estimación", en: "Estimate", esSummary: "Revisa el rango, recalcula si cambia el alcance y confirma la estimación.", enSummary: "Review the range, recalculate when scope changes, then confirm the estimate." },
-  { id: "allocation", es: "Asignación", en: "Allocation", esSummary: "Obtén una selección vigente y aceptada.", enSummary: "Secure a current accepted mover selection." },
+  { id: "allocation", es: "Asignación", en: "Allocation", esSummary: "Confirma una selección aceptada o autoriza por separado el envío manual sin Mover.", enSummary: "Confirm an accepted selection or separately authorize manual sending before Mover selection." },
   { id: "price", es: "Precio y fecha", en: "Price & date", esSummary: "Compara la solicitud y el rango preliminar; confirma el total final y la cita.", enSummary: "Compare the request and preliminary range; confirm the final total and appointment." },
   { id: "delivery", es: "Vista previa y envío", en: "Preview & send", esSummary: "Verifica la revisión congelada antes de enviarla.", enSummary: "Verify the frozen revision before sending." },
 ];

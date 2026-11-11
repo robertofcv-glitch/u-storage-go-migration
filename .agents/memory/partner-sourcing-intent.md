@@ -23,6 +23,18 @@ route's business command so changing a dropdown cannot grant sending authority.
 **How to apply:** Reuse the seven review steps and one final appointment editor.
 Do not turn route persistence into confirmation or create a competing agreement.
 
+Bind manual sending approval explicitly across the exact offer-preparation
+transition instead of ignoring the commercial version or allowing an arbitrary
+one-step difference.
+
+**Why:** Preparing an offer itself advances the general commercial mutation
+counter, even without a stage change. Treating that as unrelated drift blocks
+valid sends; ignoring the counter can authorize unrelated edits.
+
+**How to apply:** Preserve the original review approval and a separate immutable
+binding to the resulting offer and commercial revision. Revalidate only the
+send operation's own in-progress claim; other ambiguous delivery stays protected.
+
 **Why:** The owner explicitly approved send-before-Mover without requiring
 optional partner setup for a clean manual journey.
 

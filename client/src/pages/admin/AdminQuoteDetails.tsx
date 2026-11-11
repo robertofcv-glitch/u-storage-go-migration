@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { InventoryEditor } from "@/components/quote/InventoryEditor";
 import { QuoteLifecycleSummary } from "@/components/quote/QuoteLifecycleSummary";
+import { useManualSourcing } from "@/components/quote/ManualSourcingPanel";
 import { useTranslation } from "react-i18next";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -443,6 +444,7 @@ function ManagedQuoteDetails() {
     queryKey: [`/api/admin/quotes/${quoteId}/sourcing`],
     enabled: !!quoteId && quote?.workflowMode === "dispatch",
   });
+  const verifiedManual = useManualSourcing(quoteId || "", !!quoteId && quote?.workflowMode === "dispatch");
   const sentPrice = verifiedReview.data?.offers?.find(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt);
   const savedPrice = verifiedReview.data?.preparationDraft;
   const hasSavedPrice = savedPrice?.amount && Number.isFinite(Number(savedPrice.amount)) && Number(savedPrice.amount) > 0 && /^[A-Z]{3}$/.test(savedPrice.currency || "");
@@ -457,7 +459,10 @@ function ManagedQuoteDetails() {
         : quote?.estimatedCost ? `${formatQuantity(quote.estimatedCost, lang)}${quote.estimatedCostHigh ? ` – ${formatQuantity(quote.estimatedCostHigh, lang)}` : ""} ${quote.estimatedCurrency || "—"}`
           : (lang === "es" ? "Pendiente" : "Pending");
   const verifiedPriceLabel = `${verifiedPriceKind}: ${verifiedPriceAmount}`;
-  const sourcingHeader = verifiedSourcing.isError || verifiedSourcing.data?.availability === "setup_required"
+  const sourcingHeader = verifiedManual.isSuccess && verifiedManual.data.route === "manual"
+    ? (lang === "es" ? `Manual · Mover pendiente · Recursos no reservados · ${verifiedManual.data.authority && !verifiedManual.data.blocker ? "Autorizado" : "Autorización pendiente"}`
+      : `Manual · Mover pending · Resources not reserved · ${verifiedManual.data.authority && !verifiedManual.data.blocker ? "Authorized" : "Authority pending"}`)
+    : verifiedSourcing.isError || verifiedSourcing.data?.availability === "setup_required"
     ? (lang === "es" ? "Mover y método sin verificar" : "Mover and route unverified")
     : verifiedSourcing.data?.route || verifiedSourcing.data?.current
       ? `${verifiedSourcing.data.route === "manual" ? "Manual override" : verifiedSourcing.data.route === "direct" ? (lang === "es" ? "Asignación directa" : "Direct allocation") : verifiedSourcing.data.route === "bidding" ? (lang === "es" ? "Licitación" : "Bidding") : (lang === "es" ? "Método pendiente" : "Route pending")} · ${verifiedSourcing.data.current?.packet?.partner?.companyName || (lang === "es" ? "Mover pendiente" : "Mover pending")} · ${verifiedSourcing.data.current?.status === "accepted" ? (lang === "es" ? "Términos aceptados; recursos por separado" : "Terms accepted; resources separate") : (lang === "es" ? "Confirmación pendiente" : "Confirmation pending")}`

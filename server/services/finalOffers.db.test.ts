@@ -11,7 +11,7 @@ import { storage } from "../storage";
 import { sharedMailboxKey } from "./supportInboxStore";
 import { inboxEnvironment } from "./supportInboxRepository";
 import { registerTokuRouter } from "../tokuRouter";
-import { offerPayment, outgoingOffer, outgoingPdf, verifyBindingTerms } from "./finalOfferPayments";
+import { offerPayment, outgoingOffer, outgoingPdf, verifyBindingTerms, paymentReadiness } from "./finalOfferPayments";
 import { approveOperation, publicLink, hashPayload } from "./toku/links";
 import { deliverOperation } from "./toku/worker";
 import { TokuError } from "./toku/adapter";
@@ -35,6 +35,10 @@ import { formatAppointment, localInput, resolveLocalTime } from "@shared/cityTim
 import { routeCityReview } from "./routeCityReview";
 import { seedChangedEstimateEvidence } from "../testSupport/estimateEvidenceFixture";
 import pg from "pg";
+import { chooseManualSourcing, confirmManualSourcing, currentManualSourcing, manualSourcingSchemaReady } from "./manualSourcing";
+import { manualSourcingCommands, dispatchAssignments, sourcingCommitments, sourcingRounds } from "@shared/schema";
+import { renderFinalOfferPreview } from "./finalOffers";
+import { registerSourcingRouter } from "../sourcingRouter";
 
 before(async () => {
   await seedCityTimeFixture(pool);
@@ -91,6 +95,207 @@ function input(q: any, extra: any = {}) {
 const acceptedTransport = async () => ({ id: "synthetic-provider-accepted-message", state: "accepted" }) as any;
 const rejectDb = (pattern: RegExp) => (e: any) => pattern.test(`${e.message} ${e.cause?.message}`);
 
+async function manualFixture() {
+  const f = await fixture();
+  let q = await ready(f);
+  const reload = async () => (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const fields = () => ({ key: crypto.randomUUID(), expectedVersion: q.sourcingVersion,
+    expectedReviewVersion: q.quoteReviewVersion, expectedCommercialVersion: q.commercialVersion });
+  await chooseManualSourcing(q.id, { ...fields(), route: "manual", reason: "Deliberately arrange Mover after payment" }, f.actor);
+  q = await reload();
+  const approved = input(q);
+  const draft = { ...cityAppointmentFixture, amount: "1500.00", subtotal: "1500.00", baseAmount: "1500.00",
+    baseSubtotal: "1500.00", currency: "MXN", taxes: "0", fees: "0", maneuverAdjustment: "0",
+    pricingReason: "Reviewed explicit customer price outside preliminary range",
+    terms: approved.terms, exclusions: approved.exclusions, paymentInstructions: approved.paymentInstructions,
+    paymentAuthorization: approved.paymentAuthorization, paymentProvider: "existing", policyVersion: approved.policyVersion,
+    termsConfirmed: true, agreedServiceStart: localInput(new Date(Date.now() + 15 * 86400000), "America/Mexico_City"),
+    serviceTimezone: "America/Mexico_City", serviceDisambiguation: "" as const,
+    scheduleDifferenceAcknowledged: true, scheduleDifferenceReason: "Customer explicitly agreed a date outside the original window" };
+  const save = async (overrides = {}) => {
+    await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, validate: [],
+      guidedStep: "price", preparationDraft: { ...draft, ...overrides } }, f.actor);
+    q = await reload(); return q;
+  };
+  const confirm = async (overrides = {}) => confirmManualSourcing(q.id, {
+    ...fields(), agreementId: q.finalReview!.guidedPriceEvidence?.id || crypto.randomUUID(),
+    reason: "Commercial deliberately authorized sending with Mover pending", acknowledged: true, ...overrides,
+  }, f.actor);
+  const payload = () => input(q, { guided: true, amount: draft.amount, subtotal: draft.amount,
+    baseSubtotal: draft.baseSubtotal, taxes: "0", fees: "0",
+    pricingAgreement: { baseAmount: draft.baseAmount, maneuverAdjustment: "0", reason: draft.pricingReason },
+    agreedServiceStart: resolveLocalTime(draft.agreedServiceStart, draft.serviceTimezone).toISOString(),
+    agreedServiceLocal: draft.agreedServiceStart, deadline: undefined });
+  return { ...f, reload, save, confirm, fields, payload, get q() { return q; } };
+}
+
+test("manual deferral requires separate exact confirmation, rejects uncertain different commands, and retains unknown duration", async () => {
+  const f = await manualFixture();
+  await assert.rejects(f.confirm(), /Save and review/);
+  await f.save();
+  await assert.rejects(prepareFinalOffer(f.q.id, f.payload(), f.actor), /not a send authorization/);
+  const key = crypto.randomUUID();
+  await assert.rejects(f.confirm({ acknowledged: false }));
+  await assert.rejects(f.confirm({ expectedReviewVersion: f.q.quoteReviewVersion - 1 }), /changed/);
+  const results = await Promise.all([f.confirm({ key }), f.confirm({ key })]);
+  assert.equal(results[0].id, results[1].id);
+  assert.equal(results[0].actorId, f.actor);
+  assert.equal(results[0].evidence.serviceEnd, null);
+  assert.equal(results[0].evidence.mover, "pending");
+  assert.equal(results[0].evidence.resources, "not_reserved");
+  assert.equal(results[0].evidence.agreementId, f.q.finalReview!.guidedPriceEvidence.id);
+  await assert.rejects(f.confirm({ key, reason: "Changed terms under an uncertain retry key" }), /key already used/);
+  await assert.rejects(() => db.update(manualSourcingCommands).set({ actorId: f.customer }).where(eq(manualSourcingCommands.id, results[0].id)));
+  await assert.rejects(() => db.delete(manualSourcingCommands).where(eq(manualSourcingCommands.id, results[0].id)));
+  const offer = await prepareFinalOffer(f.q.id, f.payload(), f.actor);
+  const current = await f.reload();
+  await assertFinalOfferCurrent(db, current, offer.id);
+  assert.equal(offer.snapshot.manualSourcingAuthorityId, results[0].id);
+  assert.equal(offer.snapshot.sourcingCommitmentId, undefined);
+  assert.deepEqual(offer.snapshot.fulfillment, { version: 1, mode: "deferred_mover", mover: "pending", resources: "not_reserved", serviceEnd: null });
+  assert.match(renderFinalOfferPreview(offer, "es"), /Mover pendiente de asignación/);
+  assert.equal(offer.snapshot.agreedServiceStart, results[0].evidence.appointmentInstant);
+  await sendFinalOffer(f.q.id, offer.id, f.actor, "es", acceptedTransport);
+  for (const table of [sourcingCommitments, sourcingRounds, dispatchAssignments, operationalServices])
+    assert.equal((await db.select().from(table).where(eq(table.quoteId, f.q.id))).length, 0);
+  await assert.rejects(f.confirm(), /changed|Review|protected|obligations/);
+});
+
+test("manual schedule acknowledges blocked/outside-window differences without rewriting preferences; edits retire authority and binding", async () => {
+  const f = await manualFixture();
+  const local = f.payload().agreedServiceLocal.slice(0, 10);
+  await db.update(quotes).set({ moveAvailabilityStart: "2030-01-01", moveAvailabilityEnd: "2030-01-02",
+    blockedMoveDates: [local] }).where(eq(quotes.id, f.q.id));
+  const original = await f.reload();
+  for (const overrides of [{ scheduleDifferenceAcknowledged: false }, { scheduleDifferenceReason: "" }])
+    await assert.rejects(f.save(overrides), /Acknowledge/);
+  await f.save(); const receipt = await f.confirm();
+  assert.match(receipt.evidence.scheduleDifference, /blocked/);
+  const offer = await prepareFinalOffer(f.q.id, f.payload(), f.actor);
+  const saved = await f.reload();
+  for (const key of ["moveDate", "moveAvailabilityStart", "moveAvailabilityEnd", "blockedMoveDates", "preferredMoveDates"] as const)
+    assert.deepEqual(saved[key], original[key]);
+  await f.save({ scheduleDifferenceReason: "A changed and separately reviewed appointment explanation" });
+  assert.equal(await currentManualSourcing(db, f.q), null);
+  await assert.rejects(assertFinalOfferCurrent(db, f.q, offer.id), /not a send authorization/);
+  await assert.rejects(offerPayment(f.q.id, offer.id, f.actor, offer.version, "bind"), /not a send authorization/);
+  let sends = 0;
+  await assert.rejects(sendFinalOffer(f.q.id, offer.id, f.actor, "es", async () => { sends++; return acceptedTransport(); }));
+  assert.equal(sends, 0);
+  await f.save();
+  assert.equal(await currentManualSourcing(db, f.q), null, "restoring values never revives an old approval");
+  await f.confirm();
+  await assert.rejects(assertFinalOfferCurrent(db, f.q, offer.id), /authorization|revision|precio|fecha/);
+});
+
+test("manual authority fails closed for missing guards, unreadable history, wrong actors and job drift; optional sourcing is not installed authority", async () => {
+  const f = await manualFixture(); await f.save();
+  assert.equal(await manualSourcingSchemaReady(), true);
+  await pool.query("ALTER TABLE manual_sourcing_commands DISABLE TRIGGER manual_sourcing_command_guard");
+  try {
+    assert.equal(await manualSourcingSchemaReady(), false);
+    await assert.rejects(f.confirm(), (e: any) => e.status === 503);
+  } finally { await pool.query("ALTER TABLE manual_sourcing_commands ENABLE TRIGGER manual_sourcing_command_guard"); }
+  await pool.query("ALTER TABLE sourcing_rounds RENAME TO fixture_unreadable_sourcing_rounds");
+  try { await assert.rejects(f.confirm(), (e: any) => e.status === 503); }
+  finally { await pool.query("ALTER TABLE fixture_unreadable_sourcing_rounds RENAME TO sourcing_rounds"); }
+  await assert.rejects(confirmManualSourcing(f.q.id, { ...f.fields(), agreementId: f.q.finalReview!.guidedPriceEvidence.id,
+    reason: "Unauthorized customer cannot self approve", acknowledged: true }, f.customer), (e: any) => e.status === 403);
+  await f.confirm();
+  await db.update(inventoryItems).set({ quantity: 3 }).where(eq(inventoryItems.quoteId, f.q.id));
+  assert.equal(await currentManualSourcing(db, await f.reload()), null);
+  await assert.rejects(prepareFinalOffer(f.q.id, f.payload(), f.actor), /not a send authorization/);
+  // No direct/bidding launch record or guards are needed, but missing history
+  // after an existing route was recorded cannot be reclassified as never used.
+  const empty = await fixture(); const q = await ready(empty);
+  await pool.query("ALTER TABLE sourcing_rounds RENAME TO fixture_optional_rounds");
+  await pool.query("ALTER TABLE sourcing_commitments RENAME TO fixture_optional_commitments");
+  try {
+    await chooseManualSourcing(q.id, { key: crypto.randomUUID(), expectedVersion: q.sourcingVersion,
+      expectedReviewVersion: q.quoteReviewVersion, expectedCommercialVersion: q.commercialVersion,
+      route: "manual", reason: "New quote with proven unused optional sourcing" }, empty.actor);
+    let saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+    await saveFinalReview(q.id, { expectedReviewVersion: saved.quoteReviewVersion, details, validate: [],
+      guidedStep: "price", preparationDraft: f.q.finalReview!.preparationDraft }, empty.actor);
+    saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+    const authority = await confirmManualSourcing(q.id, { key: crypto.randomUUID(), expectedVersion: saved.sourcingVersion,
+      expectedReviewVersion: saved.quoteReviewVersion, expectedCommercialVersion: saved.commercialVersion,
+      agreementId: saved.finalReview!.guidedPriceEvidence.id, acknowledged: true,
+      reason: "Confirm exact clean manual journey without optional sourcing tables" }, empty.actor);
+    assert.ok(authority.id);
+    const offer = await prepareFinalOffer(q.id, { ...f.payload(), expectedReviewVersion: saved.quoteReviewVersion }, empty.actor);
+    await assertFinalOfferCurrent(db, (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!, offer.id);
+  } finally {
+    await pool.query("ALTER TABLE fixture_optional_rounds RENAME TO sourcing_rounds");
+    await pool.query("ALTER TABLE fixture_optional_commitments RENAME TO sourcing_commitments");
+  }
+});
+
+test("deferred paid handoff uses one normal service only after verified payment and customer acknowledgment", async () => {
+  const f = await manualFixture(); await f.save(); await f.confirm();
+  const offer = await prepareFinalOffer(f.q.id, f.payload(), f.actor);
+  await sendFinalOffer(f.q.id, offer.id, f.actor, "es", acceptedTransport);
+  const receipt: any = await financeCommand(f.q.id, { action: "receipt", key: crypto.randomUUID(),
+    offerRevisionId: offer.id, amount: offer.amount, currency: offer.currency,
+    reference: `synthetic-deferred-${crypto.randomUUID()}`, evidenceReference: "synthetic-bank-statement",
+    effectiveAt: new Date().toISOString(), transactionFee: "0", feeEvidence: "No transaction fee on synthetic transfer" }, f.actor);
+  await financeCommand(f.q.id, { action: "verify", receiptId: receipt.id, reason: "Verified synthetic transfer",
+    evidenceReference: "synthetic-bank-statement" }, f.actor);
+  assert.equal((await f.reload()).commercialStage, "sent");
+  assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id))).length, 0);
+  await recordCustomerDecision({ quoteId: f.q.id, decision: "accepted", actorId: f.customer, offerRevisionId: offer.id });
+  await financeCommand(f.q.id, { action: "confirm_booking", offerRevisionId: offer.id, reason: "Explicit paid deferred booking" }, f.actor);
+  await financeCommand(f.q.id, { action: "confirm_booking", offerRevisionId: offer.id, reason: "Exact confirmation recovery" }, f.actor);
+  const services = await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id));
+  assert.equal(services.length, 1);
+  assert.equal(services[0].assignmentId, null);
+  assert.ok(services[0].serviceNumber);
+  assert.equal(services[0].snapshot.fulfillment.mode, "deferred_mover");
+  assert.equal(services[0].snapshot.fulfillment.resources, "not_reserved");
+  assert.equal(services[0].snapshot.serviceStart, offer.snapshot.agreedServiceStart);
+  assert.equal((await db.select().from(dispatchAssignments).where(eq(dispatchAssignments.quoteId, f.q.id))).length, 0);
+  assert.deepEqual(await (await import("./paidServiceReservations")).currentPaidReservation(db, services[0]),
+    { status: "pending_operations", issues: ["missing_assignment"] });
+});
+
+test("manual confirmation API preserves actor, exact retry and version checks; uncertainty never authorizes another send", async () => {
+  const f = await manualFixture(); await f.save();
+  const app = express(); app.use(express.json());
+  app.use((req: any, _res, next) => {
+    req.clerkLocalUserId = req.header("x-actor") === "admin" ? f.actor :
+      req.header("x-actor") === "customer" ? f.customer : undefined;
+    req.session = {}; next();
+  });
+  app.use("/api", registerSourcingRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as any).port}`;
+  const packet = { ...f.fields(), agreementId: f.q.finalReview!.guidedPriceEvidence.id,
+    reason: "Deliberate current administrator acknowledgment", acknowledged: true };
+  const post = (actor: string, body = packet) => fetch(`${origin}/api/admin/quotes/${f.q.id}/manual-sourcing/confirm`, {
+    method: "POST", headers: { "content-type": "application/json", "x-actor": actor, origin }, body: JSON.stringify(body),
+  });
+  try {
+    assert.equal((await post("missing")).status, 401);
+    assert.equal((await post("customer")).status, 403);
+    assert.equal((await post("admin", { ...packet, acknowledged: false })).status, 400);
+    assert.equal((await post("admin", { ...packet, expectedReviewVersion: f.q.quoteReviewVersion - 1 })).status, 409);
+    const r = await post("admin"); assert.equal(r.status, 200);
+    const saved: any = await r.json();
+    assert.equal(saved.actorId, f.actor);
+    assert.equal((await (await post("admin")).json() as any).id, saved.id);
+    const offer = await prepareFinalOffer(f.q.id, f.payload(), f.actor);
+    let sends = 0;
+    await assert.rejects(sendFinalOffer(f.q.id, offer.id, f.actor, "es", async () => {
+      sends++; throw new DeliveryNeedsReview();
+    }));
+    assert.equal(sends, 1);
+    await assert.rejects(f.confirm(), /changed|delivery|obligations/);
+    await assert.rejects(sendFinalOffer(f.q.id, offer.id, f.actor, "es", async () => { sends++; return acceptedTransport(); }));
+    assert.equal(sends, 1);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
 test("estimate approval is reversible, versioned and independent of the saved calculation", async () => {
   const f = await fixture();
   let q = await ready(f);
@@ -108,7 +313,7 @@ test("estimate approval is reversible, versioned and independent of the saved ca
     validate: [], estimateConfirmed: true }, f.actor), /changed/);
   q = await reload();
   assert.equal((await finalReviewContext(db, q)).checklist.pricing, false);
-  await pool.query("ALTER TABLE quotes ADD CONSTRAINT synthetic_estimate_approval_rollback CHECK (NOT COALESCE((final_review->'checks'->'pricing'->>'manualEstimateApproval')::boolean, false))");
+  await pool.query(`ALTER TABLE quotes ADD CONSTRAINT synthetic_estimate_approval_rollback CHECK (id <> '${q.id}' OR NOT COALESCE((final_review->'checks'->'pricing'->>'manualEstimateApproval')::boolean, false))`);
   try {
     await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
       validate: [], estimateConfirmed: true }, f.actor));
@@ -1173,6 +1378,26 @@ const syntheticProvider = (counter: { calls: number }) => ({ call: async (_path:
     unique_external_id: body.unique_external_id, billing_data: { id_account: "acc_synthetic",
       id_customer: "customer_synthetic", ids_invoice: ["invoice_" + body.external_id] } };
 } });
+
+test("manual deferral preserves Finance approval through managed request, exact binding, preview and send", async () => managedEnvironment(async () => {
+  const f = await manualFixture();
+  await f.save({ paymentProvider: "toku", paymentAuthorization: "" }); await f.confirm();
+  const offer = await prepareFinalOffer(f.q.id, { ...f.payload(), paymentProvider: "toku", paymentAuthorization: undefined }, f.actor);
+  await offerPayment(f.q.id, offer.id, f.actor, offer.version, "request");
+  const link = (await db.query.tokuLinks.findFirst({ where: eq(tokuLinks.offerRevisionId, offer.id) }))!;
+  const op = (await db.query.tokuOperations.findFirst({ where: eq(tokuOperations.linkId, link.id) }))!;
+  await assert.rejects(offerPayment(f.q.id, offer.id, f.actor, offer.version, "bind"), /Finance approval/);
+  await approveOperation(op.id, f.actor, op.payloadHash, "Synthetic Finance approval for exact manual offer");
+  const counter = { calls: 0 };
+  await deliverOperation(op.id, syntheticProvider(counter) as any);
+  await offerPayment(f.q.id, offer.id, f.actor, offer.version, "bind");
+  const { state } = await assertFinalOfferCurrent(db, await f.reload(), offer.id);
+  assert.equal((await paymentReadiness(db, offer, state)).ready, true);
+  assert.match(renderFinalOfferPreview(outgoingOffer(offer, state), "es"), /Mover pendiente de asignación/);
+  await sendFinalOffer(f.q.id, offer.id, f.actor, "es", acceptedTransport);
+  assert.equal(counter.calls, 1);
+  assert.equal((await db.select().from(dispatchAssignments).where(eq(dispatchAssignments.quoteId, f.q.id))).length, 0);
+}));
 
 test("managed request/binding races preserve one debt, immutable terms and original PDFs; only exact bound outgoing artifact is sent", async () => managedEnvironment(async () => {
   const f = await managedFixture();

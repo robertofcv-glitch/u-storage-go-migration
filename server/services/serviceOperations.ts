@@ -112,6 +112,10 @@ export async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: stri
     ancillaryBreakdown: frozen?.ancillaryBreakdown || null, attachments: frozen.attachments || [],
     serviceStart: frozen?.agreedServiceStart || null, timezone: frozen?.serviceTimezone || null,
     appointmentContext: frozen?.appointmentContext || null,
+    ...(frozen?.fulfillment?.mode === "deferred_mover" ? {
+      fulfillment: { ...frozen.fulfillment, manualSourcingAuthorityId: frozen.manualSourcingAuthorityId,
+        offerRevisionId: latestOffer.id },
+    } : {}),
     commercialTerms: { offerRevisionId: latestOffer.id, offerVersion: latestOffer.version,
       amount: latestOffer.amount, currency: latestOffer.currency, snapshot: frozen },
     price: { amount: latestOffer.amount, currency: latestOffer.currency },

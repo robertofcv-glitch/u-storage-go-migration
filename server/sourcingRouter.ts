@@ -17,11 +17,13 @@ import { commercialCapacityView, suitabilityInput } from "@shared/partnerCapacit
 import { assessPartnerCapacity } from "./services/partnerCapacity";
 import { dispatchErrors } from "./dispatchRouter";
 import { sourcingWorkspaceSetup } from "./services/sourcingReadSchema";
+import { manualSourcingSchemaReady, currentManualSourcing, confirmManualSourcing, assertNoMoverObligations } from "./services/manualSourcing";
 
 export function registerSourcingRouter() {
   const r = Router();
   const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")];
   r.use(["/admin/quotes/:quoteId/sourcing", "/partner/sourcing"], privateHeaders, tokuCsrf);
+  r.use("/admin/quotes/:quoteId/manual-sourcing", privateHeaders, tokuCsrf);
   const errors = (res: any, e: any) => {
     if (e instanceof CompanyCommandError) return res.status(e.status).json({ message: e.message });
     if (e instanceof z.ZodError) return res.status(400).json({ message: e.message });
@@ -31,6 +33,33 @@ export function registerSourcingRouter() {
     console.error("Sourcing operation failed");
     return res.status(500).json({ message: "Sourcing could not be verified" });
   };
+  r.get("/admin/quotes/:quoteId/manual-sourcing", ...admin, async (req, res) => {
+    try {
+      const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
+      if (!q) throw new SourcingError("Quote not found", 404);
+      const ready = await manualSourcingSchemaReady();
+      let blocker: string | null = ready ? null : "Manual authority setup requires approved installation.";
+      if (ready) {
+        try { await assertNoMoverObligations(db, q); }
+        catch (e) { if (!(e instanceof SourcingError)) throw e; blocker = e.message; }
+      }
+      const authority = !blocker ? await currentManualSourcing(db, q) : null;
+      res.json({ ready, blocker, route: q.finalReview?.sourcingRoute || null,
+        version: q.sourcingVersion, reviewVersion: q.quoteReviewVersion, commercialVersion: q.commercialVersion,
+        agreementId: q.finalReview?.guidedPriceEvidence?.id || null,
+        appointment: q.finalReview?.guidedPriceEvidence?.appointmentInstant || null,
+        timezone: q.finalReview?.preparationDraft?.serviceTimezone || null,
+        amount: q.finalReview?.preparationDraft?.amount || null,
+        currency: q.finalReview?.preparationDraft?.currency || null,
+        editable: q.workflowMode === "dispatch" && q.commercialStage === "under_review" && !q.isPartial,
+        authority: authority ? { id: authority.id, actorId: authority.actorId, at: authority.createdAt,
+          ...authority.evidence } : null });
+    } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/manual-sourcing/confirm", ...admin, async (req, res) => {
+    try { res.json(await confirmManualSourcing(req.params.quoteId, req.body, getActiveUserId(req)!)); }
+    catch (e) { errors(res, e); }
+  });
   r.post("/admin/quotes/:quoteId/sourcing/suitability", ...admin, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {

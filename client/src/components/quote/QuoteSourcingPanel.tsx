@@ -17,6 +17,7 @@ import { RequestedScheduleContext } from "./RequestedScheduleContext";
 import { SourcingRouteChoice, type RouteChoiceSummary } from "./SourcingRouteChoice";
 import type RequestedSchedule from "@shared/requestedSchedule";
 import { formatAppointment } from "@shared/cityTime";
+import { ManualSourcingPanel } from "./ManualSourcingPanel";
 
 type Lang = "es" | "en";
 type Commitment = {
@@ -49,6 +50,10 @@ const localStamp = (value?: string, timezone?: string, locale = "en-US") => {
 const initialsKey = () => crypto.randomUUID();
 
 export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId: string; lang: Lang; editable?: boolean }) {
+  return <div className="space-y-4"><ManualSourcingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} />
+    <MoverSourcingPanel quoteId={quoteId} lang={lang} editable={editable} /></div>;
+}
+function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: string; lang: Lang; editable?: boolean }) {
   const qc = useQueryClient();
   const locale = lang === "es" ? "es-MX" : "en-US";
   const tr = (es: string, en: string) => text(lang, es, en);

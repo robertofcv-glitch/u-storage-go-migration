@@ -312,7 +312,9 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
           disambiguation: draft.serviceDisambiguation || undefined });
         if (start <= new Date()) fail("La fecha del servicio debe ser futura.");
         const problem = serviceDayProblem(q, start, pickup.timezone);
-        if (problem) fail(problem);
+        if (problem && !(finalReview.sourcingRoute === "manual" &&
+          draft.scheduleDifferenceAcknowledged === true && (draft.scheduleDifferenceReason?.trim().length || 0) >= 10))
+          fail(`${problem}. Acknowledge the schedule difference with a reason in the manual agreement.`);
       } catch (error) { fail((error as Error).message); }
       const service = moneyMinor(draft.baseAmount || draft.baseSubtotal);
       const total = moneyMinor(draft.amount);
@@ -451,6 +453,9 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     let sourcing;
     try { sourcing = await requireSourcingForOffer(tx, q); }
     catch (e) { if (e instanceof SourcingError) fail(e.message); throw e; }
+    const manual = q.finalReview?.sourcingRoute === "manual"
+      ? await (await import("./manualSourcing")).currentManualSourcing(tx, q) : null;
+    if (manual && !b.guided) fail("Manual authority requires the exact saved guided agreement");
     requireSavedCustomerPrice(q, b);
     const preparationHash = hash(b.guided
       ? { ...b, ...(!b.deadlineLocal && !b.deadlineOverrideReason && !b.deadlineOverrideEvidence ? { deadline: null, deadlineLocal: null } : {}),
@@ -549,7 +554,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     if (sourcing && (serviceStart < sourcing.startsAt || serviceStart >= sourcing.endsAt))
       fail("Agreed customer service start must fall within the selected partner's proposed window");
     const dayProblem = serviceDayProblem(q, serviceStart, b.serviceTimezone!);
-    if (dayProblem) fail(dayProblem);
+    if (dayProblem && !manual) fail(dayProblem);
     if (serviceStart <= new Date()) fail("Agreed service start must be in the future");
     const expires = Math.min(Date.now() + 48 * 3600_000, serviceStart.getTime() - 24 * 3600_000);
     if (b.guided && !b.deadlineLocal && !b.deadlineOverrideReason && !b.deadlineOverrideEvidence) {
@@ -585,6 +590,8 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       ...(c.estimateEvidence?.applicability.range ? { estimateEvidence: c.estimateEvidence } : {}),
       // Internal linkage only. Partner compensation is never copied to customer price/PDF.
       ...(sourcing ? { sourcingCommitmentId: sourcing.id } : {}),
+      ...(manual ? { manualSourcingAuthorityId: manual.id,
+        fulfillment: { version: 1, mode: "deferred_mover", mover: "pending", resources: "not_reserved", serviceEnd: null } } : {}),
       ...(breakdown ? { ancillaryBreakdown: breakdown, ancillaryReview: c.ancillary.selected } : {}),
       details: c.details, terms: b.terms, exclusions: b.exclusions, subtotal: b.subtotal, taxes: b.taxes, fees: b.fees,
       ...(b.guided ? { taxInclusiveTotal: true, guidedPreparationHash: hash(q.finalReview.preparationDraft),
@@ -615,9 +622,10 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     const [pdfEs, pdfEn] = await Promise.all([finalOfferPdf(offer, "es"), finalOfferPdf(offer, "en")]);
     await tx.insert(quoteFinalOfferStates).values({ quoteId, offerRevisionId: offer.id,
       sendKey: `final-offer:${offer.id}`, pdfEs: pdfEs.toString("base64"), pdfEn: pdfEn.toString("base64") });
-    await tx.update(quotes).set({ priceProposalAmount: b.amount, priceProposalCurrency: b.currency, priceProposalVersion: version,
+    const [preparedQuote] = await tx.update(quotes).set({ priceProposalAmount: b.amount, priceProposalCurrency: b.currency, priceProposalVersion: version,
       priceProposalNote: b.terms, priceProposedAt: null, priceProposedBy: actorId,
-      priceClientResponse: null, priceClientRespondedAt: null, priceClientChangeRequest: null, updatedAt: new Date() }).where(eq(quotes.id, quoteId));
+      priceClientResponse: null, priceClientRespondedAt: null, priceClientChangeRequest: null, updatedAt: new Date() }).where(eq(quotes.id, quoteId)).returning();
+    if (manual) await (await import("./manualSourcing")).bindManualSourcingOffer(tx, preparedQuote, manual, offer, actorId);
     return offer;
   });
 }
@@ -626,9 +634,9 @@ export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) 
   const s = await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, offerId) });
   const window = await tx.query.quoteOfferPaymentWindows.findFirst({ where: eq(quoteOfferPaymentWindows.offerRevisionId, offerId) });
   if (!s?.acceptedAt) {
-    if (q.sourcingRequired && !o?.snapshot?.sourcingCommitmentId)
+    if (q.sourcingRequired && !o?.snapshot?.sourcingCommitmentId && !o?.snapshot?.manualSourcingAuthorityId)
       fail("This prepared offer predates partner selection. Prepare a new reviewed revision.");
-    try { await requireSourcingForOffer(tx, q, (o?.snapshot as any)?.sourcingCommitmentId); }
+    try { await requireSourcingForOffer(tx, q, o?.snapshot?.sourcingCommitmentId, o?.snapshot?.manualSourcingAuthorityId, o?.id); }
     catch (e) { if (e instanceof SourcingError) fail(e.message); throw e; }
     requireSavedCustomerPrice(q, { ...o?.snapshot, amount: o?.amount, currency: o?.currency });
   }
@@ -711,6 +719,7 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
       <tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Destino" : "Destination"}</td><td style="padding:7px 0;color:#24152E">${escape(quote.toAddress)}</td></tr>
       ${guided ? `<tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Bodega" : "Storage"}</td><td style="padding:7px 0;color:#24152E">${escape(quote.storageBranchName || (es ? "No aplica" : "Not applicable"))}${quote.storageBranchAddress ? ` · ${escape(quote.storageBranchAddress)}` : ""}${quote.storageSizeLabel ? ` · ${escape(quote.storageSizeLabel)}` : ""}${quote.storageSizeM2 ? ` · ${escape(quote.storageSizeM2)} m²` : ""}${quote.storageExistingAreaM2 ? ` · ${escape(quote.storageExistingAreaM2)} m² × ${escape(quote.storageExistingHeightM || "—")} m` : ""}</td></tr>` : ""}
       <tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Servicio · hora local del origen" : "Service · origin local time"}</td><td style="padding:7px 0;color:#24152E">${escape(formatAppointment(o.snapshot.agreedServiceStart, pickup, language))}</td></tr>
+      ${o.snapshot.fulfillment?.mode === "deferred_mover" ? `<tr><td colspan="2" style="padding:7px 0;color:#62576A">${es ? "Mover pendiente de asignación. Flota y personal no reservados; hora de término no acordada." : "Mover assignment pending. Fleet and personnel are not reserved; service end time is not agreed."}</td></tr>` : ""}
       <tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Vigencia · hora local del origen" : "Valid until · origin local time"}</td><td style="padding:7px 0;color:#24152E">${escape(formatAppointment(o.deadline, pickup, language))}</td></tr>
     </table>
     <p style="margin:0 0 20px;padding:12px 14px;border:1px solid #D9D0DF;border-radius:8px;color:#4E2069">${escape(paymentPolicyText(language))}</p>

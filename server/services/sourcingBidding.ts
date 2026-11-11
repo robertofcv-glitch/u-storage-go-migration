@@ -127,6 +127,10 @@ export async function openRound(quoteId: string, input: unknown, actorId: string
       fail("Validate the complete current job and calculated preliminary low–high range first");
     const low = moneyMinor(q.estimatedCost), high = moneyMinor(q.estimatedCostHigh);
     if (low === null || high === null || low > high || !q.estimatedCurrency) fail("Review both preliminary range endpoints and currency");
+    const reviewed = c.estimateEvidence?.applicability.range;
+    if (!reviewed || low !== moneyMinor(reviewed.low) || high !== moneyMinor(reviewed.high) ||
+        q.estimatedCurrency !== reviewed.currency)
+      fail("Validate the current preliminary range against the approved estimate");
     const packet = await sourcingJob(tx, q);
     if (hash(packet) !== b.expectedJobHash) fail("Invitation preview is stale; review the exact job again");
     if (new Set(b.partnerIds).size !== b.partnerIds.length) fail("Choose distinct partners");

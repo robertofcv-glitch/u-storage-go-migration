@@ -58,9 +58,16 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
   const contactSaves: any[] = [];
   const reviewStates: Record<string, any> = {};
   let contactConflict = true;
+  let manualConfirmed = false;
   await context.route("**/api/**", async route => {
     const p = new URL(route.request().url()).pathname;
     const id = p.split("/")[4], q = quotes[id];
+    if (p.endsWith("/manual-sourcing")) return route.fulfill({ json: {
+      ready: true, blocker: null, route: "manual", editable: true, version: 1, reviewVersion: q?.quoteReviewVersion || 0,
+      commercialVersion: 1, agreementId: null, appointment: null, timezone: "America/Mexico_City",
+      amount: "1500.00", currency: "MXN", authority: manualConfirmed
+        ? { id: "manual-receipt", actorId: "real-review-administrator", at: "2030-01-01T12:00:00Z", reason: "Deliberate deferral without resources" } : null,
+    } });
     if (p.endsWith("/review-contact/preview")) {
       const after = route.request().postDataJSON();
       return route.fulfill({ json: { token: "synthetic-reviewed-token", expiresAt: Date.now() + 600000, customer: { id: "customer", name: "Synthetic" },
@@ -269,6 +276,17 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     assert.equal(requests.at(-1).expectedReviewVersion, quotes["review-two"].quoteReviewVersion);
     assert.equal(requests.at(-1).inventory[0].name, "Other quote chair");
     assert.ok(!requests.at(-1).conversationHistory.some((m: any) => m.content === "Reply to add"));
+    // The actual review shell recognizes confirmed deferral, not route intent.
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Show stage", exact: true }).click();
+    const allocation = page.getByTestId("guided-review-steps").getByRole("button").filter({ hasText: "Allocation" });
+    assert.match(await allocation.innerText(), /Choose Manual/);
+    assert.doesNotMatch(await allocation.innerText(), /Current manual authority/);
+    manualConfirmed = true;
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
+    await allocation.filter({ hasText: "Current manual authority" }).waitFor();
+    assert.match(await allocation.innerText(), /Mover pending.*Resources not reserved/);
+    assert.match(await allocation.innerText(), /Done/);
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error("Review browser state:", (await page.locator("body").innerText().catch(() => "")).slice(-5000), errors);

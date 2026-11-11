@@ -225,7 +225,7 @@ export function registerFinalOfferRouter() {
       const o = rows.find(x => x.version === q.priceProposalVersion && x.snapshot && x.acceptedAt && !x.supersededAt);
       if (!o) return res.json({ offer: null, revisions });
       // Do not expose internal customer validation, staff IDs or link-verification notes.
-      const { fingerprints, reviewVersion, deadlineOverride, renewalAuthorization, ...snapshot } = o.snapshot;
+       const { fingerprints, reviewVersion, deadlineOverride, renewalAuthorization, manualSourcingAuthorityId, ...snapshot } = o.snapshot;
       const { linkVerification, authorization, preparationHash, ...paymentRequest } = o.paymentRequest;
       const window = await paymentWindow(db, q.id, o.id);
       const cancellation = await db.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) });
