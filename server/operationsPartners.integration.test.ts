@@ -156,8 +156,8 @@ test("isolated partner configuration, authorization, migration, sourcing and com
       assert.equal(detail.partner.participationAvailable, false);
       const commitments = await ok(await request(`${base}/${partner.id}/commitments`));
       assert.ok(commitments.assignments.some((row: any) => row.id === assignment.id), "existing commitments remain readable");
-      assert.equal((await ok(await request("/admin/quote-sourcing/partners", "commercial"))).partners.length, 0);
-      assert.equal((await request(`${base}/${partner.id}/participation`, "operator", "PUT", { ...settings, version: 4 })).status, 409);
+      assert.equal((await request("/admin/quote-sourcing/partners", "commercial")).status, 503);
+      assert.equal((await request(`${base}/${partner.id}/participation`, "operator", "PUT", { ...settings, version: 4 })).status, 503);
       await assert.rejects(() => assertPartnerEligibility(partner.id, "directAllocation"), /setup is unavailable/);
       assert.equal((await request(base, "commercial")).status, 403, "fallback preserves directory permission checks");
       const unchanged = await db.execute(sql`SELECT version FROM fixture_partner_participation WHERE mover_profile_id=${partner.id}`);
@@ -170,7 +170,7 @@ test("isolated partner configuration, authorization, migration, sourcing and com
     try {
       const partial = await ok(await request(base));
       assert.ok(partial.partners.every((row: any) => row.participationAvailable === false));
-      assert.equal((await request(`${base}/${partner.id}/participation`, "operator", "PUT", { ...settings, version: 4 })).status, 409);
+      assert.equal((await request(`${base}/${partner.id}/participation`, "operator", "PUT", { ...settings, version: 4 })).status, 503);
     } finally {
       await db.execute(sql`ALTER TABLE partner_participation RENAME COLUMN fixture_reviewed_at TO reviewed_at`);
     }

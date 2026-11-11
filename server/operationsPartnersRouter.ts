@@ -10,7 +10,7 @@ import { safePerson } from "./services/personnel";
 import { storage } from "./storage";
 import { getCallerUserId, isAdminImpersonating, requireAdmin, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
 import { transitionMover, changeDocumentWaiver, moverReadiness, lifecycleHistory, MoverLifecycleError } from "./services/moverLifecycle";
-import { configurePartnerParticipation, listOperationsPartners, participationInput, PartnerParticipationError } from "./services/partnerParticipation";
+import { configurePartnerParticipation, listOperationsPartners, participationInput, PartnerParticipationError, requireParticipationSchema } from "./services/partnerParticipation";
 import { assertFleetReadReady, FleetSchemaUnavailable, fleetUnavailableResponse } from "./fleetReadiness";
 import { dispatchErrors } from "./dispatchRouter";
 import type { FleetReadFeature } from "./fleetReadContract";
@@ -194,12 +194,17 @@ export function registerOperationsPartnersRouter() {
       res.json((await listOperationsPartners()).find(row => row.id === req.params.id));
     } catch (error) {
       if (error instanceof z.ZodError) return res.status(400).json({ message: "Invalid participation settings" });
-      if (error instanceof PartnerParticipationError) return res.status(error.status).json({ message: error.message });
+      if (error instanceof PartnerParticipationError) return res.status(error.status).json({ message: error.message, code: error.code });
       throw error;
     }
   });
   // QUOTES is the established sourcing authority, not a new administration grant.
   router.get("/admin/quote-sourcing/partners", requireAdmin, requirePlatformPermission("module:quotes"), async (_req, res) => {
+    try { await requireParticipationSchema(); }
+    catch (error) {
+      if (error instanceof PartnerParticipationError) return res.status(error.status).json({ message: error.message, code: error.code });
+      throw error;
+    }
     const rows = await listOperationsPartners();
     res.json({ partners: rows.filter(row => row.eligibleDirectAllocation || row.eligibleBidding).map(row => ({
       id: row.id, companyName: row.companyName, isInternal: row.isInternal, serviceAreas: row.serviceAreas,

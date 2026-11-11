@@ -8,7 +8,8 @@ import { quotes, sourcingLaunch, sourcingCommitments, sourcingCommands, sourcing
 import { companyPermission } from "../companyAuthorization";
 import { canonical } from "@shared/finalOffer";
 import { moneyMinor } from "@shared/quoteLifecycle";
-import { lockPartnerParticipation, assertPartnerEligibility } from "./partnerParticipation";
+import { lockPartnerParticipation, assertPartnerEligibility, inspectPartnerEligibility, PartnerParticipationError } from "./partnerParticipation";
+import { biddingSchemaReady } from "./biddingSchemaReadiness";
 import { commercialEvidence, setAuditActor } from "./quoteLifecycle";
 import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
 import { resolvePlatformContext } from "../platformAccessPolicy";
@@ -17,6 +18,10 @@ export class SourcingError extends Error {
   constructor(message: string, public status = 409) { super(message); }
 }
 const fail = (message: string): never => { throw new SourcingError(message); };
+export async function requireSourcingCommandSchema(tx: any) {
+  if (!await biddingSchemaReady(tx))
+    throw new SourcingError("Sourcing schema and database guards are unavailable; retained history is not eligibility.", 503);
+}
 export const sourcingHash = (value: unknown) => createHash("sha256").update(canonical(value)).digest("hex");
 const hash = sourcingHash;
 export const commandFields = {
@@ -68,6 +73,7 @@ export async function chooseSourcingRoute(quoteId: string, input: unknown, actor
   const b = sourcingRouteInput.parse(input), payloadHash = hash({ b, actorId, kind: "route" });
   return db.transaction(async tx => {
     await requireSourcingStaffAuthority(tx, actorId);
+    await requireSourcingCommandSchema(tx);
     const q = await lockedQuote(tx, quoteId);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
     versions(q, b); requireReview(q); await protect(tx, q);
@@ -93,6 +99,7 @@ export async function confirmInternalAllocation(quoteId: string, input: unknown,
   const payloadHash = hash({ b, actorId, kind: "internal_confirm" });
   return db.transaction(async tx => {
     await requireSourcingStaffAuthority(tx, actorId);
+    await requireSourcingCommandSchema(tx);
     const q = await lockedQuote(tx, quoteId);
     // A saved command never grants authority to an account which lost it.
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
@@ -208,6 +215,7 @@ export async function selectDirect(quoteId: string, input: unknown, actorId: str
   const payloadHash = hash({ b, actorId, kind: "select" });
   return db.transaction(async tx => {
     await requireSourcingStaffAuthority(tx, actorId);
+    await requireSourcingCommandSchema(tx);
     const q = await lockedQuote(tx, quoteId);
     const previous = await replay(tx, q, b.key, payloadHash); if (previous) return previous;
     versions(q, b);
@@ -264,6 +272,10 @@ export async function respondDirect(quoteId: string, input: unknown, actorId: st
     const c = await tx.query.sourcingCommitments.findFirst({ where: and(
       eq(sourcingCommitments.id, b.commitmentId), eq(sourcingCommitments.quoteId, q.id), eq(sourcingCommitments.moverProfileId, companyId)) });
     if (!c) throw new SourcingError("Proposal not found", 404);
+    await requireSourcingCommandSchema(tx);
+    // Restrictions apply to every new response, including declines. Retained
+    // receipts do not grant a company whose eligibility was removed authority.
+    await assertPartnerEligibility(companyId, c.method === "bidding" ? "bidding" : "directAllocation", tx);
     const previous = await replay(tx, q, b.key, payloadHash); if (previous) return previous;
     versions(q, b);
     if (!c.current || c.status !== "pending") fail("Proposal is no longer awaiting a response");
@@ -289,6 +301,7 @@ export async function cancelDirect(quoteId: string, input: unknown, actorId: str
   const b = sourcingCancelInput.parse(input), payloadHash = hash({ b, actorId, kind: "cancel" });
   return db.transaction(async tx => {
     await requireSourcingStaffAuthority(tx, actorId);
+    await requireSourcingCommandSchema(tx);
     const q = await lockedQuote(tx, quoteId);
     const previous = await replay(tx, q, b.key, payloadHash); if (previous) return previous;
     versions(q, b); await protect(tx, q);
@@ -324,14 +337,19 @@ export async function retireUnacceptedSourcingForLoss(tx: any, q: any, actorId: 
     metadata: { commitmentIds: commitments.map((c: any) => c.id), roundIds: rounds.map((r: any) => r.id) },
   });
 }
-export async function sourcingIssue(tx: any, q: any, c: any) {
+export async function sourcingIssue(tx: any, q: any, c: any, readOnly = false) {
   if (!c) return "missing_selection";
   if (c.validUntil <= new Date()) return "expired";
   if (["declined", "cancelled"].includes(c.status)) return c.status;
   // Customer pricing/checklist saves advance reviewVersion, but cannot retire
   // unchanged partner obligations. The whitelisted job hash is the scope authority.
   if (c.jobHash !== hash(await sourcingJob(tx, q))) return "job_changed";
-  try { await assertPartnerEligibility(c.moverProfileId, c.method === "bidding" ? "bidding" : "directAllocation", tx); } catch { return "partner_ineligible"; }
+  try { await (readOnly ? inspectPartnerEligibility : assertPartnerEligibility)(
+    c.moverProfileId, c.method === "bidding" ? "bidding" : "directAllocation", tx); }
+  catch (error) {
+    if (!(error instanceof PartnerParticipationError) || error.code !== "PARTNER_INELIGIBLE") throw error;
+    return "partner_ineligible";
+  }
   if (c.method === "bidding") {
     const { selectedBidIssue } = await import("./sourcingBidding");
     if (await selectedBidIssue(tx, q, c)) return "bid_changed";
@@ -355,7 +373,7 @@ export async function sourcingSummary(quoteId: string, actorId?: string) {
   const { currentRound } = await import("./sourcingBidding");
   const round = await currentRound(db, quoteId);
   const roundState = round ? round.status === "open" && round.deadline > new Date() ? "awaiting_bids" : "needs_action" : null;
-  const issue = await sourcingIssue(db, q, current);
+  const issue = await sourcingIssue(db, q, current, true);
   const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) });
   const reservation = service ? await (await import("./paidServiceReservations")).currentPaidReservation(db, service) : null;
   const secured = reservation?.status === "confirmed";

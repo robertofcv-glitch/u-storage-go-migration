@@ -67,6 +67,18 @@ test("optional sourcing reads expose setup honestly without writes, fake history
       await pool.query("ALTER TABLE sourcing_commitments RENAME COLUMN fixture_retained_compensation TO compensation");
     }
     sourcingReadSchemaReady.invalidate();
+    await pool.query("ALTER TABLE partner_participation RENAME TO fixture_retained_participation");
+    try {
+      assert.equal(await inspectSourcingReadSchema(), false);
+      for (const suffix of ["", "/bidding"]) {
+        const response = await get(suffix);
+        assert.equal((await response.json()).availability, "setup_required");
+      }
+      assert.equal((await get("/partners")).status, 503, "schema absence is not a verified empty eligible list");
+    } finally {
+      await pool.query("ALTER TABLE fixture_retained_participation RENAME TO partner_participation");
+      sourcingReadSchemaReady.invalidate();
+    }
     (db as any).execute = async () => { throw Object.assign(new Error("Synthetic connection failure"), { code: "08006" }); };
     for (const suffix of ["", "/bidding"]) {
       const response = await get(suffix);

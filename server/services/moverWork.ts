@@ -5,7 +5,7 @@ import { moverProfiles, quotes, sourcingCommitments, sourcingRounds, quoteInvita
 import { MOVER_WORK_GROUPS, type MoverWork, type MoverWorkItem } from "@shared/moverWork";
 import { terminalPartnerJob } from "@shared/partnerJobs";
 import { serviceLifecycleForRecord } from "@shared/serviceLifecycle";
-import { assertPartnerEligibility, PartnerParticipationError } from "./partnerParticipation";
+import { inspectPartnerEligibility, PartnerParticipationError } from "./partnerParticipation";
 import { sourcingHash, sourcingJob, sourcingIssue, SourcingError } from "./quoteSourcing";
 
 /** A read-only projection of existing identities, never a booking or winner
@@ -25,9 +25,9 @@ export async function moverWork(companyId: string, internal = false): Promise<Mo
       throw new SourcingError("Unified work could not be verified: sourcing read schema unavailable", 503);
     const eligibility: MoverWork["eligibility"] = { directAllocation: false, bidding: false, issues: [] };
     for (const method of ["directAllocation", "bidding"] as const) {
-      try { await assertPartnerEligibility(companyId, method, tx); eligibility[method] = true; }
+      try { await inspectPartnerEligibility(companyId, method, tx); eligibility[method] = true; }
       catch (error) {
-        if (!(error instanceof PartnerParticipationError)) throw error;
+        if (!(error instanceof PartnerParticipationError) || error.code !== "PARTNER_INELIGIBLE") throw error;
         eligibility.issues.push(`${method}: ${error.message}`);
       }
     }
@@ -70,7 +70,7 @@ export async function moverWork(companyId: string, internal = false): Promise<Mo
     const issueFor = async (c: typeof commitments[number]) => {
       const q = quoteById.get(c.quoteId);
       if (!q) throw new SourcingError("Linked quote could not be verified", 503);
-      return !c.current ? "superseded" : await sourcingIssue(tx, q, c);
+      return !c.current ? "superseded" : await sourcingIssue(tx, q, c, true);
     };
     for (const s of services) {
       const a = assignments.find(a => a.id === s.assignmentId);

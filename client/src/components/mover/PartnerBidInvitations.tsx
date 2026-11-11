@@ -86,7 +86,8 @@ function PartnerBidForm({ invitation: i, companyId, lang }: { invitation: any; c
     <BiddingJobPacket packet={i.packet} lang={lang} />
     {i.bid && <div className="rounded border p-3 text-sm"><p>{t("Tu propuesta", "Your bid")}: {formatQuantity(i.bid.amount, lang)} {i.bid.currency} · {sourcingLabel(i.bid.status, lang)}</p>
       <p>{i.bid.terms} · {i.bid.amountBasis}</p></div>}
-    {open && <details><summary className="cursor-pointer font-semibold">{i.bid ? t("Editar / retirar propuesta", "Edit / withdraw bid") : t("Preparar propuesta", "Prepare bid")}</summary>
+    {i.issue && <p role="status">{t("La empresa no está habilitada para responder a esta licitación. Consulta a Operaciones.", "This company is not eligible to respond to this round. Contact Operations.")}</p>}
+    {open && !i.issue && <details><summary className="cursor-pointer font-semibold">{i.bid ? t("Editar / retirar propuesta", "Edit / withdraw bid") : t("Preparar propuesta", "Prepare bid")}</summary>
       <fieldset className="mt-3 space-y-3" disabled={!!pending || submit.isPending}>
         <label className="block text-sm">{t("Importe de propuesta", "Bid amount")} ({i.packet.preliminaryRange.currency})<Input value={amount} onChange={e => setAmount(e.target.value)} /></label>
         <label className="block text-sm">{t("Qué representa el importe (sin asumir pago al socio)", "What the amount represents (no assumed partner payout)")}<Textarea value={basis} onChange={e => setBasis(e.target.value)} /></label>
@@ -111,6 +112,6 @@ function PartnerBidForm({ invitation: i, companyId, lang }: { invitation: any; c
       </fieldset>
     </details>}
     {(submit.error || error) && <p role="alert" className="text-destructive">{submit.error?.message || error}</p>}
-    {pending && !submit.isPending && <Button onClick={() => submit.mutate(pending)}>{t("Reintentar exactamente esta respuesta", "Retry this exact response")}</Button>}
+    {pending && !submit.isPending && !i.issue && <Button onClick={() => submit.mutate(pending)}>{t("Reintentar exactamente esta respuesta", "Retry this exact response")}</Button>}
   </article>;
 }

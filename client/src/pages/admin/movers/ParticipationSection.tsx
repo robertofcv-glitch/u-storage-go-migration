@@ -57,16 +57,14 @@ export function ParticipationSection({ partner, id, scope }: { partner: Partner;
         partner: {
           ...old.partner, ...updated, lifecycle: old.partner.lifecycle,
           lifecycleLabel: old.partner.lifecycleLabel, stageChangedAt: old.partner.stageChangedAt,
-          reviewOwner: old.partner.reviewOwner, lastReviewedBy: old.partner.lastReviewedBy,
-          lastReviewedAt: old.partner.lastReviewedAt, readiness: old.partner.readiness,
+          reviewOwner: old.partner.reviewOwner, readiness: old.partner.readiness,
         },
       } : old);
       client.setQueryData(["/api/admin/operations/partners", scope], (old: any) => old ? {
         ...old,
         partners: old.partners.map((p: Partner) => p.id === updated.id ? {
           ...p, ...updated, lifecycle: p.lifecycle, lifecycleLabel: p.lifecycleLabel,
-          stageChangedAt: p.stageChangedAt, reviewOwner: p.reviewOwner,
-          lastReviewedBy: p.lastReviewedBy, lastReviewedAt: p.lastReviewedAt, readiness: p.readiness,
+          stageChangedAt: p.stageChangedAt, reviewOwner: p.reviewOwner, readiness: p.readiness,
         } : p),
       } : old);
       void client.invalidateQueries({ queryKey: [`/api/admin/operations/partners/${encodeURIComponent(id)}/readiness`, scope] });

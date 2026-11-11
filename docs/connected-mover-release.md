@@ -1,5 +1,22 @@
 # Connected Mover: bounded release and acceptance packet
 
+## Sourcing eligibility prerequisite — 2026-11-10 23:34 UTC
+
+The sourcing-only preparation is documented in
+[sourcing recovery and production checkpoints](sourcing-recovery-release.md).
+Actual managed development now includes the reviewed participation table as
+well as the four sourcing tables, all eight indexes and all five exact enabled
+guards. Preparation preserved all 150 retained public tables and inserted no
+participation, launch or commercial records. Both sourcing modes remain disabled.
+
+This is independent of the seven already verified personnel/service-number
+production protections below; **do not reinstall those seven** as part of
+sourcing recovery. The last supplied production inspection had sourcing tables
+but lacked participation and the five sourcing guards. Fresh production catalog
+access in the sourcing task required authentication and was unavailable.
+Production participation/guard installation and authorized read-only screen
+acceptance remain unverified and separately approval-gated.
+
 ## Approved production protections verified — 2026-11-10
 
 The authorized owner executed the reviewed protection block in the production

@@ -89,10 +89,17 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
       const response = await fetch(`/api/admin/quotes/${quoteId}/sourcing/partners`, { credentials: "include", signal });
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Could not load partners");
       const data = await response.json();
-      return { partners: data.partners.filter((p: Partner) => p.eligibleDirectAllocation !== false) } as { partners: Partner[] };
+      return { partners: data.partners.filter((p: Partner) => p.eligibleDirectAllocation === true) } as { partners: Partner[] };
     },
   });
   const selectedPartner = partners.data?.partners.find(partner => partner.id === partnerId);
+  useEffect(() => {
+    if (partners.isSuccess && partnerId && !selectedPartner && !pendingSelection) {
+      setPartnerId(""); setSelectKey("");
+    }
+    // An uncertain command retains its exact payload/key even if eligibility
+    // changes. Only a definitive response may retire that retry evidence.
+  }, [partners.isSuccess, partnerId, selectedPartner, pendingSelection]);
   const assessmentPartnerId = selectedPartner?.id || summary.data?.current?.moverProfileId;
   const assessmentPartnerName = selectedPartner?.companyName || summary.data?.current?.packet?.partner?.companyName;
   const assessmentTimezone = timezone || selectedPartner?.operatingTimezone || summary.data?.current?.timezone || "America/Mexico_City";
@@ -163,8 +170,8 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
   });
   const canSelect = !summary.isError && editable && summary.data?.editable && summary.data.enabled && summary.data.holdsEnabled === false &&
     !summary.data.activeRoundId && summary.data.current?.status !== "accepted";
-  const formReady = !!partnerId && !!reason.trim() && !!terms.trim() && !!compensation && !!currency.trim() &&
-    !!startsAt && !!endsAt && !!timezone.trim() && !!validUntil && !!validityEvidence.trim();
+  const formReady = !!pendingSelection || (!!selectedPartner && !!reason.trim() && !!terms.trim() && !!compensation && !!currency.trim() &&
+    !!startsAt && !!endsAt && !!timezone.trim() && !!validUntil && !!validityEvidence.trim());
   const panelTitle = summary.data?.current?.method === "bidding"
     ? tr("Aceptación del socio seleccionado", "Selected partner acceptance")
     : tr("Asignación directa", "Direct partner allocation");

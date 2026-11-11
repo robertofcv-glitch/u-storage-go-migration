@@ -8,7 +8,7 @@ import { moverLifecycle, lifecycleLabels } from "@shared/moverLifecycle";
 import { companyOperationalAccess } from "@shared/companyOperationalAccess";
 
 export class PartnerParticipationError extends Error {
-  constructor(message: string, public status = 409) { super(message); }
+  constructor(message: string, public status = 409, public code = "PARTNER_INELIGIBLE") { super(message); }
 }
 
 /** Optional sourcing setup must not disable the core partner directory. */
@@ -20,9 +20,9 @@ export async function partnerParticipationSchemaReady(executor: any = db) {
   return expected.every(name => available.has(name));
 }
 
-async function requireParticipationSchema(executor: any) {
+export async function requireParticipationSchema(executor: any = db) {
   if (!await partnerParticipationSchemaReady(executor))
-    throw new PartnerParticipationError("Participation setup is unavailable. New sourcing and settings changes are disabled. / La configuración de participación no está disponible. Las nuevas asignaciones y los cambios están deshabilitados.");
+    throw new PartnerParticipationError("Participation setup is unavailable. New sourcing and settings changes are disabled. / La configuración de participación no está disponible. Las nuevas asignaciones y los cambios están deshabilitados.", 503, "PARTICIPATION_SETUP_REQUIRED");
 }
 
 // Match the settings write lock so new commitments cannot race deactivation.
@@ -35,13 +35,15 @@ export async function lockPartnerParticipation(executor: any, id: string) {
   await executor.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"partner-participation:" + id}, 0))`);
 }
 
-export async function assertPartnerEligibility(id: string, method: PartnerSourcingMethod, executor: any = db) {
+async function checkPartnerEligibility(id: string, method: PartnerSourcingMethod, executor: any, lockRows: boolean) {
   await requireParticipationSchema(executor);
   // Row locks protect checks even from older writers that do not use the
   // participation advisory lock. Never lock the nullable side of a LEFT JOIN.
-  await executor.select({ id: moverProfiles.id }).from(moverProfiles).where(eq(moverProfiles.id, id)).for("share");
-  await executor.select({ id: companies.id }).from(companies).where(eq(companies.moverProfileId, id)).for("share");
-  await executor.select().from(partnerParticipation).where(eq(partnerParticipation.moverProfileId, id)).for("share");
+  if (lockRows) {
+    await executor.select({ id: moverProfiles.id }).from(moverProfiles).where(eq(moverProfiles.id, id)).for("share");
+    await executor.select({ id: companies.id }).from(companies).where(eq(companies.moverProfileId, id)).for("share");
+    await executor.select().from(partnerParticipation).where(eq(partnerParticipation.moverProfileId, id)).for("share");
+  }
   const [row] = await executor.select({ profile: moverProfiles, settings: partnerParticipation, company: companies })
     .from(moverProfiles)
     .leftJoin(partnerParticipation, eq(partnerParticipation.moverProfileId, moverProfiles.id))
@@ -53,9 +55,20 @@ export async function assertPartnerEligibility(id: string, method: PartnerSourci
   }
   if (!companyOperationalAccess(row.profile).exception) {
     const documents = await companyDocumentCompliance(id, executor);
+    if (documents.compliant === undefined)
+      throw new PartnerParticipationError("Required company document evidence could not be verified", 503, "SOURCING_EVIDENCE_UNAVAILABLE");
     if (documents.compliant !== true)
       throw new PartnerParticipationError("Required company documents are not compliant or could not be verified");
   }
+}
+
+/** Commands retain row locks in addition to the participation advisory lock. */
+export async function assertPartnerEligibility(id: string, method: PartnerSourcingMethod, executor: any = db) {
+  return checkPartnerEligibility(id, method, executor, true);
+}
+/** Snapshot-only display evidence is never permission to execute a command. */
+export async function inspectPartnerEligibility(id: string, method: PartnerSourcingMethod, executor: any = db) {
+  return checkPartnerEligibility(id, method, executor, false);
 }
 
 /** Called only by a reviewed activation command under the participation lock.

@@ -8,7 +8,7 @@ import { quotes, sourcingRounds, quoteInvitations, quoteBids, sourcingCommitment
 import { companyPermission } from "../companyAuthorization";
 import { moneyMinor } from "@shared/quoteLifecycle";
 import { finalReviewContext } from "./finalOffers";
-import { lockPartnerParticipation, assertPartnerEligibility } from "./partnerParticipation";
+import { lockPartnerParticipation, assertPartnerEligibility, inspectPartnerEligibility, PartnerParticipationError } from "./partnerParticipation";
 import { mailboxStatus } from "./supportMailboxControl";
 import { sendAutomatedSupportEmail } from "./supportInboxSend";
 import { DefinitiveRejection } from "./durableDelivery";
@@ -213,6 +213,7 @@ export async function respondBid(quoteId: string, input: unknown, actorId: strin
     const invitation = await tx.query.quoteInvitations.findFirst({ where: and(eq(quoteInvitations.quoteId, quoteId),
       eq(quoteInvitations.roundId, b.roundId), eq(quoteInvitations.moverProfileId, companyId)) });
     if (!invitation) throw new SourcingError("Invitation not found", 404);
+    await assertPartnerEligibility(companyId, "bidding", tx);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
     const r = await matchingRound(tx, q, b.roundId);
     if (r.status !== "open" || r.deadline <= await nowAtDatabase(tx) || invitation.status === "withdrawn")
@@ -335,7 +336,10 @@ export async function biddingSummary(quoteId: string) {
     const rounds = await tx.select().from(sourcingRounds).where(eq(sourcingRounds.quoteId, quoteId)).orderBy(desc(sourcingRounds.openedAt));
     const rows = [];
     for (const original of rounds) {
-      const r = original.current ? await closeDueRound(tx, original) : original;
+      // A GET projects an elapsed deadline; only commands persist closure.
+      // Retained reads must work with a read-only connection and launch paused.
+      const r = original.current && original.status === "open" && original.deadline <= new Date()
+        ? { ...original, status: "closed" } : original;
       const invitations = await tx.select({ invitation: quoteInvitations, companyName: moverProfiles.companyName })
         .from(quoteInvitations).innerJoin(moverProfiles, eq(moverProfiles.id, quoteInvitations.moverProfileId)).where(eq(quoteInvitations.roundId, r.id));
       const bids = await tx.select().from(quoteBids).where(eq(quoteBids.roundId, r.id));
@@ -349,6 +353,12 @@ export async function biddingSummary(quoteId: string) {
   });
 }
 export async function partnerBidInvitations(companyId: string) {
+  let issue: string | null = null;
+  try { await inspectPartnerEligibility(companyId, "bidding"); }
+  catch (error) {
+    if (!(error instanceof PartnerParticipationError) || error.code !== "PARTNER_INELIGIBLE") throw error;
+    issue = "partner_ineligible";
+  }
   const invitations = await db.select().from(quoteInvitations).where(eq(quoteInvitations.moverProfileId, companyId));
   const rows = [];
   for (const i of invitations.filter(i => i.roundId)) {
@@ -356,7 +366,7 @@ export async function partnerBidInvitations(companyId: string) {
     if (!r) continue;
     const bid = await db.query.quoteBids.findFirst({ where: and(eq(quoteBids.roundId, r.id), eq(quoteBids.moverProfileId, companyId)) });
     // Explicit DTO: no invitee list, competitors, internal selection/compensation or staff identity.
-    rows.push({ id: i.id, quoteId: i.quoteId, roundId: r.id, status: i.status, packet: r.packet, jobHash: r.jobHash,
+    rows.push({ id: i.id, quoteId: i.quoteId, roundId: r.id, status: i.status, issue, packet: r.packet, jobHash: r.jobHash,
       deadline: r.deadline, timezone: r.timezone,
       roundStatus: !r.current ? "switched_direct" : r.status === "open" && r.deadline <= new Date() ? "closed" : r.status,
       bid: bid ? { id: bid.id, amount: bid.amount, currency: bid.currency, status: bid.status,

@@ -12,6 +12,9 @@ after(() => pool.end());
 
 test("nonempty retained bidding reads survive the exact four-column gap and forward-only staged upgrade", async () => {
   await db.execute(sql`INSERT INTO users(id,email) VALUES ('history-owner','history@example.test')`);
+  // The schema-failure check must reach the command with current authority,
+  // rather than relying on the historical owner's identity as a staff grant.
+  await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES ('history-owner','admin'),('history-owner','super_admin')`);
   await db.execute(sql`INSERT INTO mover_profiles(id,user_id,company_name) VALUES ('history-mover','history-owner','Historical Mover')`);
   await db.execute(sql`INSERT INTO quotes(id,user_id,from_address,to_address,home_size,is_partial,service_mode)
     VALUES ('history-quote','history-owner','Synthetic origin','Synthetic destination','studio',false,'general_move')`);

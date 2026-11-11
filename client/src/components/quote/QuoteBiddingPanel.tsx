@@ -38,6 +38,11 @@ export function QuoteBiddingPanel({ quoteId, lang, editable, historyOnly = false
   const ready = summary.isSuccess && summary.data.availability !== "setup_required";
   const preview = useQuery({ queryKey: [base, "preview"], queryFn: () => biddingRequest(`${base}/preview`), enabled: expanded && editable && ready });
   const partners = useQuery({ queryKey: [base, "partners"], queryFn: () => biddingRequest(`/api/admin/quotes/${quoteId}/sourcing/partners`), enabled: expanded && editable && ready });
+  const eligibleIds: string[] = partners.data?.partners.filter((p: any) => p.eligibleBidding === true).map((p: any) => p.id) || [];
+  const selectionCurrent = ids.length > 0 && ids.every(id => eligibleIds.includes(id));
+  useEffect(() => {
+    if (partners.isSuccess) setIds(current => current.filter(id => eligibleIds.includes(id)));
+  }, [partners.data]);
   const refresh = () => {
     qc.invalidateQueries({ queryKey: [base] });
     qc.invalidateQueries({ queryKey: ["/api/admin/quotes", quoteId, "sourcing"] });
@@ -111,7 +116,7 @@ export function QuoteBiddingPanel({ quoteId, lang, editable, historyOnly = false
             <input type="checkbox" checked={ids.includes(p.id)} onChange={e => setIds(e.target.checked ? [...ids, p.id] : ids.filter(id => id !== p.id))} />{p.companyName}</label>)}</fieldset>
         <label className="block text-sm">{t("Zona IANA explícita", "Explicit IANA timezone")}<Input value={timezone} onChange={e => setTimezone(e.target.value)} placeholder="America/Mexico_City" /></label>
         <label className="block text-sm">{t("Cierre en esa zona", "Deadline in that timezone")}<Input type="datetime-local" value={deadline} onChange={e => setDeadline(e.target.value)} /></label>
-        <Button disabled={!preview.data?.ready || !reviewed || !ids.length || !deadline || !timezone || !!pending} onClick={open}>
+        <Button disabled={!preview.data?.ready || !reviewed || !selectionCurrent || partners.isError || !deadline || !timezone || !!pending} onClick={open}>
           {t("Abrir ronda con este trabajo revisado", "Open round with this reviewed job")}</Button>
       </div>}
       {data?.rounds.map((r: any) => <article key={r.id} className="space-y-3 rounded-lg border p-3">

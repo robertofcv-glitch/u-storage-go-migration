@@ -6,7 +6,7 @@ import { db } from "./db";
 import { quotes, sourcingCommitments } from "@shared/schema";
 import { getActiveUserId, requireAdmin, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
 import { requireCompanyPermission } from "./companyAuthorization";
-import { listOperationsPartners, PartnerParticipationError } from "./services/partnerParticipation";
+import { listOperationsPartners, PartnerParticipationError, requireParticipationSchema } from "./services/partnerParticipation";
 import { SourcingError, selectDirect, respondDirect, cancelDirect, sourcingSummary, sourcingIssue,
   chooseSourcingRoute, confirmInternalAllocation } from "./services/quoteSourcing";
 import { biddingPreview, biddingSummary, openRound, closeRound, respondBid, selectBid, fallbackToDirect,
@@ -25,7 +25,9 @@ export function registerSourcingRouter() {
   const errors = (res: any, e: any) => {
     if (e instanceof CompanyCommandError) return res.status(e.status).json({ message: e.message });
     if (e instanceof z.ZodError) return res.status(400).json({ message: e.message });
-    if (e instanceof SourcingError || e instanceof PartnerParticipationError) return res.status(e.status).json({ message: e.message });
+    if (e instanceof SourcingError || e instanceof PartnerParticipationError) return res.status(e.status).json({
+      message: e.message, ...(e instanceof PartnerParticipationError ? { code: e.code } : {}),
+    });
     console.error("Sourcing operation failed");
     return res.status(500).json({ message: "Sourcing could not be verified" });
   };
@@ -51,6 +53,7 @@ export function registerSourcingRouter() {
   });
   r.get("/admin/quotes/:quoteId/sourcing/partners", ...admin, async (_req, res) => {
     try {
+      await requireParticipationSchema();
       res.json({ partners: (await listOperationsPartners()).filter(p => p.eligibleDirectAllocation || p.eligibleBidding)
         .map(({ id, companyName, isInternal, operatingTimezone, eligibleDirectAllocation, eligibleBidding }) =>
           ({ id, companyName, isInternal, operatingTimezone, eligibleDirectAllocation, eligibleBidding })) });
@@ -106,7 +109,7 @@ export function registerSourcingRouter() {
         .innerJoin(quotes, eq(quotes.id, sourcingCommitments.quoteId))
         .where(eq(sourcingCommitments.moverProfileId, req.company.id)).orderBy(desc(sourcingCommitments.createdAt));
       const proposals = await Promise.all(rows.map(async ({ c, q }) => ({
-        ...c, issue: !c.current ? "superseded" : await sourcingIssue(db, q, c),
+        ...c, issue: !c.current ? "superseded" : await sourcingIssue(db, q, c, true),
         expectedVersion: q.sourcingVersion, expectedReviewVersion: q.quoteReviewVersion,
         expectedCommercialVersion: q.commercialVersion,
       })));

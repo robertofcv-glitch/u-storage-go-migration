@@ -11,7 +11,7 @@ import { users, userRoles, adminPermissions, companies, moverProfiles, partnerCo
   inventoryItems, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, quoteOfferPaymentWindows } from "@shared/schema";
 import { partnerVehicles, vehicleAvailabilityWindows, assignmentVehicles, partnerCrews, crewAvailabilityWindows, assignmentCrews } from "@shared/schema";
 import { registerSourcingRouter } from "./sourcingRouter";
-import { selectDirect, respondDirect, cancelDirect, sourcingSummary, requireSourcingForOffer,
+import { selectDirect, respondDirect, cancelDirect, sourcingSummary, sourcingIssue, requireSourcingForOffer,
   confirmInternalAllocation, chooseSourcingRoute } from "./services/quoteSourcing";
 import { prepareFinalOffer, assertFinalOfferCurrent, finalReviewContext, saveFinalReview } from "./services/finalOffers";
 import { proposeAssignment, respondToAssignment } from "./services/dispatchService";
@@ -99,6 +99,32 @@ test("internal and external use exact authorized acceptance, with no bookings, h
     await assert.rejects(() => cancelDirect(q.id, { ...f.response(c), response: undefined }, f.admin.id));
     await assert.rejects(() => f.select({ key: randomUUID(), expectedVersion: 2 }), /Accepted partner terms/);
   }
+});
+
+test("direct commands reject missing protections and read failures are not disguised as disabled participation", async () => {
+  const f = await fixture();
+  await pool.query("ALTER TABLE sourcing_commitments DISABLE TRIGGER sourcing_packet_guard");
+  try {
+    await assert.rejects(f.select(), (error: any) => error.status === 503 && /guards/.test(error.message));
+    assert.equal((await db.select().from(sourcingCommitments).where(eq(sourcingCommitments.quoteId, f.q.id))).length, 0);
+  } finally { await pool.query("ALTER TABLE sourcing_commitments ENABLE TRIGGER sourcing_packet_guard"); }
+  const selected = await f.select();
+  await db.transaction(async tx => {
+    const q = (await tx.select().from(quotes).where(eq(quotes.id, f.q.id)))[0];
+    assert.equal(await sourcingIssue(tx, q, selected, true), null, "nonempty retained proposal inspection must work read-only");
+  }, { accessMode: "read only" });
+  const execute = db.execute;
+  try {
+    (db as any).execute = async () => { throw Object.assign(new Error("Synthetic database outage"), { code: "08006" }); };
+    await assert.rejects(sourcingSummary(f.q.id), /Synthetic database outage/);
+  } finally { (db as any).execute = execute; }
+  const { configurePartnerParticipation } = await import("./services/partnerParticipation");
+  await configurePartnerParticipation(f.partner.id, f.admin.id, {
+    enabled: false, directAllocation: true, bidding: false, isInternal: false, version: 1,
+  });
+  await assert.rejects(respondDirect(f.q.id, f.response(selected, { response: "declined" }),
+    f.owner.id, f.partner.id, f.members[0].id), /not reviewed/);
+  assert.equal((await sourcingSummary(f.q.id)).issue, "partner_ineligible");
 });
 
 test("administratively activated incomplete partner receives and accepts direct work without company document approval", async () => {

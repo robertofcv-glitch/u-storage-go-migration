@@ -78,3 +78,14 @@ unreviewed Movers or require automatic schema changes.
 Report unavailable setup separately from ordinary first-review status, preserve
 authorization and retained commitments, and let unexpected database errors fail
 explicitly rather than disguising them as an empty directory.
+
+Explicitly disabled, inactive or method-restricted companies cannot issue new
+responses, including declines. A saved receipt is retained evidence, not a new
+authorization grant. Keep uncertain client commands' exact retry identity.
+
+**Why:** The owner requires method restrictions to apply to responses as well
+as selection, while preserving existing commitments and duplicate-command safety.
+
+**How to apply:** Recheck present company/method authority before returning Mover
+response receipts; do not erase history or discard an uncertain command's key
+merely because refreshed eligibility changed.

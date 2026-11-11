@@ -43,6 +43,8 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       page.setDefaultTimeout(12000); page.setDefaultNavigationTimeout(45000);
       const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
       let current: any = null, failed = false, setupRequired = false, operation: any = null, staleSelection = true, holdSummary = true;
+      let directAllowed = true;
+      let uncertainSelection = true, uncertainBody: any = null;
       let releaseSummary!: () => void;
       const writes: any[] = [];
       const packet = { quote: { quoteNumber: "SYNTHETIC-1", fromAddress: "Synthetic origin", toAddress: "Synthetic destination" },
@@ -64,14 +66,21 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
         if (p.endsWith("/sourcing/bidding")) return route.fulfill({ json: p.startsWith("/api/partner")
           ? { invitations: [] } : { enabled: false, rounds: [] } });
         if (p.endsWith("/sourcing/partners")) return route.fulfill({ json: { partners: [
-          { id: "partner-a", companyName: internal ? "Internal fleet" : "External Mover", isInternal: internal, operatingTimezone: "America/Mexico_City" },
-          { id: "partner-b", companyName: "External Mover", isInternal: false, operatingTimezone: "America/Cancun" }] } });
+          { id: "partner-a", companyName: internal ? "Internal fleet" : "External Mover", isInternal: internal, operatingTimezone: "America/Mexico_City", eligibleDirectAllocation: directAllowed, eligibleBidding: false },
+          { id: "partner-b", companyName: "External Mover", isInternal: false, operatingTimezone: "America/Cancun", eligibleDirectAllocation: true, eligibleBidding: true },
+          { id: "bid-only", companyName: "Bidding only Mover", eligibleDirectAllocation: false, eligibleBidding: true },
+          { id: "disabled", companyName: "Disabled Mover", eligibleDirectAllocation: false, eligibleBidding: false }] } });
         if (p.endsWith("/sourcing/select")) {
           const body = request.postDataJSON();
           if (staleSelection) {
             staleSelection = false;
             return route.fulfill({ status: 409, json: { message: "Quote or sourcing changed. Reload and compare before continuing." } });
           }
+          if (uncertainSelection) {
+            uncertainSelection = false; uncertainBody = body;
+            return route.fulfill({ status: 503, json: { message: "Synthetic uncertain command result" } });
+          }
+          assert.deepEqual(body, uncertainBody, "eligibility refresh must not replace an uncertain command's exact payload");
           writes.push(body);
           current = { ...proposal(), ...body, id: "commitment-a", version: 1, status: "pending" };
           return route.fulfill({ json: current });
@@ -138,6 +147,19 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       // Labels are tested in both translations, including keyboard-usable form fields.
       await panel.locator("#partner-synthetic").focus();
       assert.equal(await panel.locator("#partner-synthetic").evaluate(el => el === document.activeElement), true);
+      const selectable = await platformOptions(panel.locator("#partner-synthetic"));
+      assert.ok(selectable.some(p => p.value === "partner-a"));
+      assert.ok(selectable.some(p => p.value === "partner-b"));
+      assert.ok(!selectable.some(p => ["bid-only", "disabled"].includes(p.value!)));
+      await selectPlatformOption(panel.locator("#partner-synthetic"), "partner-a");
+      directAllowed = false;
+      await page.evaluate(() => window.dispatchEvent(new Event("fixture-refresh-partners")));
+      await page.waitForFunction(() => document.querySelector("#partner-synthetic")?.getAttribute("data-value") === "");
+      assert.equal(writes.length, 0, "retiring a stale selection does not send a command");
+      directAllowed = true;
+      const refreshed = page.waitForResponse(response => response.url().endsWith("/sourcing/partners"));
+      await page.evaluate(() => window.dispatchEvent(new Event("fixture-refresh-partners")));
+      await refreshed;
       await selectPlatformOption(panel.locator("#partner-synthetic"), "partner-a");
       const labels = lang === "es" ? {
         reason: "Motivo de selección", terms: "Términos acordados", compensation: "Compensación explícita al socio",
@@ -159,6 +181,13 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       await panel.getByRole("alert").filter({ hasText: "Quote or sourcing changed" }).waitFor();
       assert.equal(writes.length, 0, "a stale selection never claims success");
       assert.equal(await panel.locator("#comp-synthetic").inputValue(), "800.00", "comparison input survives a version conflict");
+      await submit.click();
+      await panel.getByRole("alert").filter({ hasText: "Synthetic uncertain command result" }).waitFor();
+      directAllowed = false;
+      const retired = page.waitForResponse(response => response.url().endsWith("/sourcing/partners"));
+      await page.evaluate(() => window.dispatchEvent(new Event("fixture-refresh-partners")));
+      await retired;
+      assert.equal(writes.length, 0);
       await submit.click();
       await page.getByText("Synthetic origin", { exact: false }).first().waitFor();
       assert.equal(writes[0].startsAt, "2035-02-01T15:00:00.000Z");

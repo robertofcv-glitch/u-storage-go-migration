@@ -65,7 +65,9 @@ test("ES/EN Commercial and invited Mover bidding, comparison, explicit selection
         if (p.endsWith("/bidding/preview")) return route.fulfill({ json: { packet, ready: true, jobHash: "reviewed-job-hash" } });
         if (p.endsWith("/sourcing/partners")) return route.fulfill({ json: { partners: [
           { id: "partner-a", companyName: "Mover A", eligibleBidding: true },
-          { id: "partner-b", companyName: "Mover B", eligibleBidding: false }] } });
+          { id: "partner-b", companyName: "Mover B", eligibleBidding: false, eligibleDirectAllocation: true },
+          { id: "partner-both", companyName: "Both methods Mover", eligibleBidding: true, eligibleDirectAllocation: true },
+          { id: "partner-disabled", companyName: "Disabled Mover", eligibleBidding: false, eligibleDirectAllocation: false }] } });
         if (p === "/api/partner/sourcing/bidding") {
           const company = req.headers()["x-partner-company"];
           return route.fulfill({ json: { invitations: company === "partner-b" ? [] : [{
@@ -85,6 +87,8 @@ test("ES/EN Commercial and invited Mover bidding, comparison, explicit selection
       await page.getByTestId("bidding-job-packet").waitFor();
       assert.match(await page.getByTestId("bidding-job-packet").innerText(), /1000.00 – 1600.00/);
       assert.equal(await page.getByLabel("Mover B").count(), 0, "ineligible partners are not selectable");
+      assert.equal(await page.getByLabel("Both methods Mover", { exact: true }).count(), 1);
+      assert.equal(await page.getByLabel("Disabled Mover", { exact: true }).count(), 0);
       await page.getByRole("checkbox").first().check();
       await page.getByLabel("Mover A").check();
       await page.getByLabel(lang === "es" ? "Zona IANA explícita" : "Explicit IANA timezone").fill("America/Mexico_City");

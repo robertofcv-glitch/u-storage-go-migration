@@ -9,8 +9,12 @@ import "../../client/src/index.css";
 
 const params = new URLSearchParams(location.search), lang = params.get("lang") === "es" ? "es" : "en";
 await i18n.changeLanguage(lang);
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+window.addEventListener("fixture-refresh-partners", () => {
+  void queryClient.invalidateQueries({ queryKey: ["/api/admin/quotes", "synthetic", "sourcing", "partners"] });
+});
 createRoot(document.getElementById("root")!).render(
-  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+  <QueryClientProvider client={queryClient}>
     <main className="mx-auto max-w-5xl p-4">
       {params.get("mode") === "operations" ? <AdminDispatchConsole quoteId="synthetic" quote={{ workflowStatus: "confirmed", priceClientResponse: "accepted" }} lang={lang} />
         : params.get("mode") === "partner" ? <PartnerDirectProposals /> : <QuoteSourcingPanel quoteId="synthetic" lang={lang} />}

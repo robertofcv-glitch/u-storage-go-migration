@@ -16,6 +16,8 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
+import { configurePartnerParticipation, listOperationsPartners, initializeActivationParticipation,
+  lockPartnerParticipation } from "./services/partnerParticipation";
 import { users, userRoles, adminPermissions, quotes, inventoryItems, moverProfiles, companies,
   partnerCompanyMemberships, partnerParticipation, sourcingLaunch, sourcingRounds, sourcingCommitments,
   quoteBids, quoteInvitations, quoteOfferRevisions, quoteCustomerDecisions, quoteFinalOfferStates, dispatchAssignments, assignmentReservations } from "@shared/schema";
@@ -197,6 +199,49 @@ async function fixture(count = 2, unfinished = false) {
   const expire = async (r: any) => delay(Math.max(0, +new Date(r.deadline) - Date.now()) + 20);
   return { admin, owner, other, viewer, partners, members, q, start, end, valid, versions, open, bidBody, bid, selectBody, expire };
 }
+test("Operations persists all four method choices on one identity and both sourcing commands enforce the same matrix", async () => {
+  for (const [enabled, directAllocation, bidding] of [
+    [true, true, false], [true, false, true], [true, true, true], [false, true, true],
+  ]) {
+    const f = await fixture(1), partner = f.partners[0];
+    const settings = { enabled, directAllocation, bidding, isInternal: false, version: 1 };
+    await configurePartnerParticipation(partner.id, f.admin.id, settings);
+    const read = (await listOperationsPartners()).find(p => p.id === partner.id)!;
+    assert.equal(read.participation.version, 2);
+    assert.equal(read.lastReviewedBy?.id, f.admin.id);
+    assert.ok(read.lastReviewedAt);
+    assert.equal(read.eligibleDirectAllocation, enabled && directAllocation);
+    assert.equal(read.eligibleBidding, enabled && bidding);
+    await db.transaction(async tx => {
+      await lockPartnerParticipation(tx, partner.id);
+      const activation = await initializeActivationParticipation(tx, partner.id, f.admin.id);
+      assert.equal(activation.initialized, false, "activation must not overwrite a restriction");
+      assert.deepEqual(activation.settings, read.participation);
+    });
+    await assert.rejects(configurePartnerParticipation(partner.id, f.admin.id, settings), /changed/);
+    const direct = { ...await f.versions(), moverProfileId: partner.id, reason: "Reviewed route matrix",
+      compensation: "700", currency: "MXN", terms: "Explicit synthetic partner terms", startsAt: f.start,
+      endsAt: f.end, timezone: "America/Mexico_City", validUntil: f.valid, validityEvidence: "Reviewed matrix evidence" };
+    if (enabled && directAllocation) {
+      const selected = await selectDirect(f.q.id, direct, f.admin.id);
+      assert.equal(selected.method, "direct");
+      await cancelDirect(f.q.id, { ...await f.versions(), commitmentId: selected.id, reason: "Test alternate commercial route" }, f.admin.id);
+    } else await assert.rejects(selectDirect(f.q.id, direct, f.admin.id), /not reviewed/);
+    await chooseSourcingRoute(f.q.id, { ...await f.versions(), route: "bidding", reason: "Reviewed matrix route switch" }, f.admin.id);
+    if (enabled && bidding) {
+      const round = await f.open(30000);
+      const bid = await f.bid(round);
+      assert.equal(bid.status, "submitted");
+      const scoped = await partnerBidInvitations(partner.id);
+      assert.equal(scoped.invitations.find(i => i.roundId === round.id)?.bid?.id, bid.id);
+      assert.equal((await moverWork(partner.id)).facts.paidBookings, 0);
+      await configurePartnerParticipation(partner.id, f.admin.id, { ...settings, enabled: false, version: 2 });
+      await assert.rejects(f.bid(round, { action: "decline", expectedBidVersion: 1 }), /not reviewed/);
+    } else await assert.rejects(f.open(), /not reviewed/);
+    assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id))).length, 0);
+    assert.equal((await db.select().from(dispatchAssignments).where(eq(dispatchAssignments.quoteId, f.q.id))).length, 0);
+  }
+});
 test("reviewed immutable range, independent rollout, no premature customer/payment/assignment side effects", async () => {
   const f = await fixture();
   await db.update(sourcingLaunch).set({ biddingEnabled: false }).where(eq(sourcingLaunch.id, "bidding"));

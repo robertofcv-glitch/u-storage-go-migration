@@ -1,15 +1,17 @@
 import { getTableColumns, getTableName, sql } from "drizzle-orm";
 import { db } from "../db";
-import { quotes, sourcingLaunch, sourcingCommitments, sourcingRounds, quoteInvitations, quoteBids } from "@shared/schema";
+import { quotes, partnerParticipation, sourcingCommands, sourcingLaunch, sourcingCommitments, sourcingRounds, quoteInvitations, quoteBids } from "@shared/schema";
 import { SourcingError } from "./quoteSourcing";
 import { cacheUnavailableReadSchemaProbe } from "./readSchemaProbeCache";
 
 // Optional workspace reads must distinguish incomplete installation from an
 // empty history. This is never used to authorize commands or enable a launch.
-const tables = [sourcingLaunch, sourcingCommitments, sourcingRounds, quoteInvitations, quoteBids];
-const names = tables.map(getTableName);
+const tables = [partnerParticipation, sourcingCommands, sourcingLaunch, sourcingCommitments, sourcingRounds, quoteInvitations, quoteBids];
+const names: string[] = tables.map(getTableName);
 const identifiers = tables.flatMap(table => Object.values(getTableColumns(table))
   .map(column => `${getTableName(table)}.${column.name}`));
+identifiers.push("quotes.sourcing_required", "quotes.sourcing_version");
+names.push("quotes");
 
 export async function inspectSourcingReadSchema(): Promise<boolean> {
   const result = await db.execute(sql`SELECT table_name,column_name FROM information_schema.columns
