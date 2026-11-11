@@ -324,6 +324,13 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     } : {}),
   };
   const preparationDirty = canonical(preparationDraft) !== canonical(savedPreparationDraft.current);
+  // Suggested appointments, inferred cities and normalized totals are not user
+  // edits. Preserve actual edits on a newer server version, not hydration defaults.
+  const [hydratedPreparation, setHydratedPreparation] = useState<string | null>(null);
+  const [hydrationEpoch, setHydrationEpoch] = useState(0);
+  const preparationHydrationPending = useRef(false);
+  const localPreparation = canonical(preparationDraft);
+  const preparationEdited = hydratedPreparation !== null && localPreparation !== hydratedPreparation;
   const reviewChangesDirty = JSON.stringify(details) !== JSON.stringify(savedDetails.current)
     || contactOutcome !== savedContactOutcome.current || validate.length > 0;
   const routeCityChanged = guidedStep === "route" &&
@@ -335,9 +342,17 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   const versionConflict = !!review.data && savedVersion.current !== null && review.data.quoteReviewVersion !== savedVersion.current;
 
   useEffect(() => {
+    if (!preparationHydrationPending.current) return;
+    preparationHydrationPending.current = false;
+    setHydratedPreparation(localPreparation);
+  }, [localPreparation, hydrationEpoch]);
+
+  useEffect(() => {
     if (!review.data || review.data.availability === "setup_required") return;
     if (initializedVersion.current !== null &&
-      (initializedVersion.current === review.data.quoteReviewVersion || preparationDirty || reviewChangesDirty)) return;
+      (initializedVersion.current === review.data.quoteReviewVersion || preparationEdited || reviewChangesDirty)) return;
+    preparationHydrationPending.current = true;
+    setHydrationEpoch(epoch => epoch + 1);
     initializedVersion.current = review.data.quoteReviewVersion;
     savedVersion.current = review.data.quoteReviewVersion;
     setDetails({ ...blankDetails, ...review.data.details });
@@ -388,7 +403,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       appliedAncillaryBase: value("appliedAncillaryBase"), baseAmount: value("baseAmount"),
       maneuverAdjustment: value("maneuverAdjustment"), pricingReason: value("pricingReason"),
     };
-  }, [review.data, preparationDirty, reviewChangesDirty]);
+  }, [review.data, preparationEdited, reviewChangesDirty]);
 
   const refresh = async () => Promise.all([
     queryClient.invalidateQueries({ queryKey: reviewKey }),
@@ -410,6 +425,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       ...(mode !== "save" && guidedStep && ["contact", "route", "inventory", "price"].includes(guidedStep) ? { guidedStep } : {}),
     }),
     onSuccess: async () => {
+      setHydratedPreparation(localPreparation);
       if (!guidedStep || guidedStep === "price") savedPreparationDraft.current = { ...preparationDraft };
       else if (guidedStep === "route" && routeCityDraft) {
         savedPreparationDraft.current = { ...savedPreparationDraft.current, originCityId, destinationCityId, serviceTimezone };
@@ -634,7 +650,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     !canPrepare && (blocker || { message: tx(lang, "No tienes autorización vigente para esta acción. Verifica el acceso y el estado de la cotización.", "You do not have current authorization for this action. Check access and quote state.") }),
     versionConflict && { message: tx(lang, "La revisión cambió. Conserva tus cambios y verifica la versión actual antes de guardar.", "The review changed. Keep your edits and verify the current version before saving.") },
     linkedService && { message: tx(lang, "Existe un servicio vinculado. Resuelve los cambios con Operaciones.", "A linked service exists. Resolve changes with Operations.") },
-    (reviewChangesDirty || preparationDirty) && { message: tx(lang, "Guarda los cambios antes de continuar.", "Save changes before continuing.") },
+    (reviewChangesDirty || preparationEdited) && { message: tx(lang, "Guarda los cambios antes de continuar.", "Save changes before continuing.") },
   ];
   const preparationBlockers: Array<CommercialBlocker | false> = [
     ...commonBlockers,
@@ -709,19 +725,27 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     const checkButton = (step: "contact" | "route" | "inventory", label: string, checked: boolean) => {
       const dirty = reviewChangesDirty || (step === "route" && routeCityChanged &&
         (originCityExplicitlyReviewed || destinationCityExplicitlyReviewed));
+      const contactMissing = step === "contact" && data.missing?.includes("contact");
+      const inventoryMissing = step === "inventory" && data.missing?.includes("inventory");
+      const scopeMissing = step === "inventory" && data.missing?.some(item => item.startsWith("scope:"));
       const routeMissing = step === "route" && data.missing?.some(item => item.startsWith("route:"));
       const cityUnavailable = step === "route" && (cityQuery.isError || cityQuery.isPending ||
         data.routeCities?.pickup.issue === "unavailable" || data.routeCities?.destination.issue === "unavailable");
       return <div className="space-y-2">
         {dirty && <Button size="sm" variant="outline" disabled={!canPrepare || versionConflict || saveReview.isPending}
           onClick={() => { setActionError(""); saveReview.mutate("save"); }}>{tx(lang, "Guardar cambios", "Save changes")}</Button>}
-        <p className="text-xs text-[#6d6075]">{step === "route" && !dirty
+        <p className="text-xs text-[#6d6075]">{step === "contact" && !dirty
+          ? tx(lang, "Confirma los datos guardados si son correctos. Si falta algún dato, complétalo, revisa los cambios y actualiza antes de confirmar.", "Confirm the saved details if they are correct. If anything is missing, complete it, review the changes and update before confirming.")
+          : step === "route" && !dirty
           ? tx(lang, "Revisa las direcciones y las ciudades disponibles; confirma sin editar si son correctas.", "Review the addresses and available cities; confirm without editing if they are correct.")
           : tx(lang, "Edita y guarda primero; después confirma los datos guardados.", "Edit and save first; then confirm the saved details.")}</p>
         {!checked && <div id={`confirmation-reason-${quoteId}-${step}`}><CommercialActionGuidance lang={lang} blockers={[
           !canPrepare && commonBlockers[0], versionConflict && commonBlockers[1],
           dirty && { message: tx(lang, "Guarda los cambios antes de confirmar.", "Save changes before confirming.") },
           saveReview.isPending && { message: tx(lang, "Guardado pendiente. Espera el resultado.", "Save pending. Wait for the result.") },
+          contactMissing && { message: tx(lang, "Falta nombre, correo válido o teléfono guardado. Completa el contacto, pulsa Revisar cambios y después Actualizar datos.", "A saved name, valid email or phone is missing. Complete the contact, choose Review changes, then Update details.") },
+          inventoryMissing && { message: tx(lang, "Guarda al menos un artículo con nombre y cantidad válida antes de confirmar el inventario.", "Save at least one named item with a valid quantity before confirming inventory.") },
+          scopeMissing && { message: tx(lang, "Guarda los requisitos especiales o indica que no hay; resuelve cualquier adicional no disponible antes de confirmar.", "Save special requirements or explicitly state none; resolve any unavailable add-ons before confirming.") },
           routeMissing && { message: tx(lang, "Falta una dirección guardada. Usa Editar ruta para completarla.", "A saved address is missing. Use Edit route to complete it.") },
           cityUnavailable && { message: tx(lang, "No se pudo verificar la configuración de ciudades. Reintenta la carga; las direcciones no faltan.", "City configuration cannot be verified. Retry loading; this is not a missing address.") },
         ]} /></div>}
@@ -729,7 +753,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
         <input type="checkbox" aria-label={label} aria-busy={saveReview.isPending}
           aria-describedby={!checked ? `confirmation-reason-${quoteId}-${step}` : undefined}
           checked={checked && !dirty && !versionConflict && !saveReview.isPending}
-          disabled={!canPrepare || versionConflict || dirty || saveReview.isPending || !!routeMissing || !!cityUnavailable || checked}
+          disabled={!canPrepare || versionConflict || dirty || saveReview.isPending || !!contactMissing || !!inventoryMissing || !!scopeMissing || !!routeMissing || !!cityUnavailable || checked}
           onChange={() => {
             if (saveReview.isPending) return;
             setActionError(""); setValidate([]);
@@ -767,6 +791,13 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           onAccessChange={updateDetails}
           onCancelAccess={() => setDetails(current => ({ ...current, originAccess: savedDetails.current.originAccess, destinationAccess: savedDetails.current.destinationAccess }))} />
         {routeCitiesReady && <p className="text-xs text-[#6d6075]">{originCity?.name} · {originZone} → {destinationCity?.name} · {destinationZone}</p>}
+        {routeCitiesReady && routeCityChanged && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+          <p className="text-sm">{tx(lang, "Las ciudades mostradas aún no están guardadas para esta revisión. Guárdalas antes de calcular; no necesitas volver a escribir las direcciones.", "The displayed cities are not yet saved for this review. Save them before calculating; you do not need to re-enter the addresses.")}</p>
+          <Button size="sm" variant="outline" disabled={!canPrepare || versionConflict || saveReview.isPending || !cityQuery.isSuccess}
+            onClick={() => { setActionError(""); saveReview.mutate("save"); }}>
+            {saveReview.isPending ? tx(lang, "Guardando…", "Saving…") : tx(lang, "Guardar ciudades", "Save cities")}
+          </Button>
+        </div>}
         {routeCitiesReady && (cityQuery.isError || data.routeCities?.pickup.issue === "unavailable" || data.routeCities?.destination.issue === "unavailable") &&
           <p role="alert" className="text-sm">{tx(lang, "No se pudo verificar la configuración de ciudades.", "City configuration could not be verified.")}
             <Button variant="link" onClick={() => { void review.refetch(); void cityQuery.refetch(); }}>{tx(lang, "Reintentar", "Retry")}</Button></p>}
@@ -824,10 +855,15 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
         </div>
         {!!recalculate.error && actionError && <p role="alert" className="text-sm text-[#8e352c]">{actionError}</p>}
         <CommercialActionGuidance lang={lang} blockers={[...commonBlockers,
-          !data.calculated && !guidedEstimateReady && { message: tx(lang, "Confirma Cliente, Ruta e Inventario y guarda una ciudad de origen activa con zona horaria válida antes de calcular.", "Confirm Customer, Route and Inventory and save an active origin city with a valid timezone before calculating."), step: !data.checklist.contact ? "contact" : !data.checklist.route || !guidedOriginReady ? "route" : "inventory" },
+          !data.calculated && !data.checklist.contact && { message: tx(lang, "Confirma los datos guardados del cliente.", "Confirm the saved customer details."), step: "contact" },
+          !data.calculated && !data.checklist.route && { message: tx(lang, "Confirma las direcciones guardadas.", "Confirm the saved addresses."), step: "route" },
+          !data.calculated && (!data.checklist.inventory || !data.checklist.scope) && { message: tx(lang, "Confirma el inventario y el alcance guardados.", "Confirm the saved inventory and scope."), step: "inventory" },
+          !data.calculated && !guidedOriginReady && { message: !guidedOriginSaved && originCityReady
+            ? tx(lang, "La ciudad de origen se muestra, pero aún no está guardada. Pulsa Guardar ciudades en Ruta y bodega.", "The origin city is displayed but not yet saved. Choose Save cities in Route & storage.")
+            : tx(lang, "Revisa la ciudad de origen: debe estar guardada, activa y tener una zona horaria válida.", "Review the origin city: it must be saved, active and have a valid timezone."), step: "route" },
           recalculate.isPending && { message: tx(lang, "Cálculo pendiente. Espera el resultado.", "Calculation pending. Wait for the result.") },
         ]} />
-        <Button disabled={!!data.calculated || data.estimateApplicability?.state === "unverifiable" || !canPrepare || linkedService || versionConflict || reviewChangesDirty || preparationDirty || recalculate.isPending || !guidedEstimateReady}
+        <Button disabled={!!data.calculated || data.estimateApplicability?.state === "unverifiable" || !canPrepare || linkedService || versionConflict || reviewChangesDirty || preparationEdited || recalculate.isPending || !guidedEstimateReady}
           onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular rango", "Recalculate range")}</Button>
         {!data.calculated && !guidedEstimateReady && <p role="status" className="text-xs text-amber-900">{!guidedOriginReady
           ? tx(lang, "Guarda una ciudad de origen configurada en Ruta y bodega antes de recalcular.", "Save a configured origin city in Route & storage before recalculating.")

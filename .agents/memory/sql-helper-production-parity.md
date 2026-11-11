@@ -31,3 +31,12 @@ differ even when both use the same schema source.
 **How to apply:** Inspect only schema capabilities on the intended target,
 reproduce the missing capability in isolation, and use the reviewed development
 migration path. Keep production rollout and startup DDL separately bounded.
+
+Task-local preparation is not proof of main-development preparation after merge.
+
+**Why:** A task reported applying an additive contact migration, but both main
+development and production still lacked it; Publish correctly offered no diff
+until main development was prepared.
+
+**How to apply:** Verify main-development schema readiness before recommending
+Publish as the repair. A merged migration file alone cannot establish parity.

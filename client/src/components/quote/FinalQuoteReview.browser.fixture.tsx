@@ -41,6 +41,9 @@ export function FinalQuoteReviewBrowserFixture() {
             toAddress: params.get("toAddress"),
           },
         } : {})} />
+      {params.has("multipleSections") && (["route", "inventory", "price"] as const).map(step =>
+        <FinalQuoteReview key={step} quoteId="review-draft-fixture" lang={lang}
+          canPrepare={!params.has("readOnly")} guidedStep={step} />)}
       {new URLSearchParams(window.location.search).has("sourcingContract") && <QuoteSourcingPanel quoteId="review-draft-fixture" lang={lang} />}
       {new URLSearchParams(window.location.search).has("timezoneContract") && <section>
         {["customer", "admin"].map(role => <div data-testid={`${role}-appointment`} key={role}><AppointmentSummary snapshot={snapshot} lang={lang} /></div>)}

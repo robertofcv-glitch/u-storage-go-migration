@@ -56,6 +56,29 @@ rather than blank price/date fields disconnected from the previous steps.
 commercial values, reuse one agreement editor, and make the final preview and
 sending use the exact saved agreement without inventing an unknown time.
 
+Suggested form values must not count as staff edits for conflict recovery.
+Saved-agreement readiness and preservation of genuine local edits are separate.
+
+**Why:** Auto-filled appointment/city values caused untouched mounted sections
+to reject sibling confirmations as stale; isolated single-section tests missed
+the interaction.
+
+**How to apply:** Verify consecutive confirmations with several visited sections
+still mounted and an initially empty preparation. Adopt newer server evidence
+for untouched forms, preserve real local edits, and never treat suggestions as
+confirmed commercial evidence.
+
+Every required saved-city prerequisite needs a reachable save action even if
+the addresses were previously confirmed.
+
+**Why:** A resolved city could be displayed while still absent from the saved
+review; the already-checked address control left estimation blocked with no
+way to persist that city.
+
+**How to apply:** Distinguish displayed city resolution from saved authority.
+Offer an explicit city save and preserve any route reconfirmation required by
+the changed evidence; do not bypass the estimate guard or re-enter addresses.
+
 The entered final amount is the entire customer-payable total, not a service
 base to which selected additions should be added again. Reconcile its supporting
 breakdown against existing approved catalog rules; never invent a new rate,

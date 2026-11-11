@@ -46,6 +46,44 @@ Changing a draft or receiving a conflict requires an explicit new review.
 
 ## Click checklist after the normal merged release
 
+### Contact storage rollout verification
+
+A later production contact-preview failure was correlated to the explicit
+`CONTACT_SETUP_REQUIRED` event. Read-only catalog checks confirmed the contact
+table was absent in production **and** the main development database, despite
+the schema declaration and earlier task-local preparation. Reapplied only the
+existing additive `0078_customer_commercial_contacts.sql` to main development.
+No customer records were changed. Production requires the normal Publish schema
+diff; a code merge alone does not establish database parity.
+
+Contact confirmation remains blocked when saved name, valid email or phone is
+missing. The checkbox now explains the required review/update sequence instead
+of sending a request that can only return a generic conflict. Complete saved
+contact can still be confirmed without editing.
+
+### Confirmations across mounted sections
+
+Visited guided sections remain mounted and share the same server review. Form
+hydration can suggest a requested appointment, resolve cities and normalize
+amounts even when no administrator edited a field. Compare actual local edits
+against that hydrated form when deciding whether a newer server version can
+be adopted. Keep the separate comparison against persisted preparation for
+offer readiness: suggestions are never proof of a saved final agreement.
+
+The browser regression mounts contact, route, inventory and price together
+with no saved preparation, confirms the first three sequentially, and reloads
+to verify saved checks. A deliberate price edit remains preserved and conflicted
+when another section saves. Missing inventory/scope shows local prerequisite
+guidance rather than making a confirmation request that must fail.
+
+Resolved route-city labels are not persisted city evidence. When valid cities
+are displayed but differ from the saved review, **Guardar ciudades** explicitly
+saves them without manufacturing an address confirmation. A changed city can
+invalidate the existing route check, which must then be confirmed normally.
+Estimation lists missing customer, address, inventory/scope and city requirements
+separately and links each to its owning section; it never substitutes a
+historical range when no current applicable range is verified.
+
 Use an authorized administrator and synthetic/internal test opportunities.
 No database queries are needed. Do not send to a real customer or activate a
 provider as part of this check.

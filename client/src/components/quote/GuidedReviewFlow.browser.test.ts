@@ -87,6 +87,8 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     if (pathname.endsWith("/final-review")) {
       if (request.method() === "PATCH") {
         const body = request.postDataJSON(); patches.push(body);
+        if (body.expectedReviewVersion !== state.quoteReviewVersion)
+          return route.fulfill({ status: 409, json: { message: "Review version changed" } });
         if (body.agreementAction === "edit" && failNextEdit) {
           failNextEdit = false;
           return route.fulfill({ status: 503, json: { message: "Edit unavailable" } });
@@ -108,6 +110,9 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
         }
         state.quoteReviewVersion++;
         if (body.details.originAccess !== state.details.originAccess || body.details.destinationAccess !== state.details.destinationAccess)
+          state.checklist.route = false;
+        if (body.preparationDraft && ["originCityId", "destinationCityId"].some(key =>
+          body.preparationDraft[key] !== state.preparationDraft[key]))
           state.checklist.route = false;
         state.details = body.details;
         if (body.preparationDraft) state.preparationDraft = body.preparationDraft;
@@ -150,6 +155,48 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.getByTestId(`guided-review-content-${step}`).waitFor();
   };
   try {
+    // Real accordion sections remain mounted after being visited. Start without
+    // a saved preparation: inferred cities/requested appointment must not make
+    // these untouched instances reject one another's newer review versions.
+    const originalDraft = state.preparationDraft;
+    state.preparationDraft = {};
+    await page.goto(`http://127.0.0.1:${address.port}/?guidedStep=contact&multipleSections=1&lang=en`);
+    const multiContact = page.getByRole("checkbox", { name: "Contact confirmed", exact: true });
+    const multiRoute = page.getByRole("checkbox", { name: "Addresses confirmed", exact: true });
+    const multiInventory = page.getByRole("checkbox", { name: "Inventory confirmed", exact: true });
+    await multiContact.click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Contact confirmed"]') as HTMLInputElement)?.checked);
+    await page.waitForFunction(() => !(document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.disabled);
+    await multiRoute.click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
+    await page.waitForFunction(() => !(document.querySelector('[aria-label="Inventory confirmed"]') as HTMLInputElement)?.disabled);
+    await multiInventory.click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Inventory confirmed"]') as HTMLInputElement)?.checked);
+    assert.equal(await page.getByRole("button", { name: "Discard changes", exact: true }).count(), 0,
+      "untouched mounted sections must adopt newer review versions");
+    await page.reload();
+    await multiContact.waitFor();
+    await page.waitForFunction(() => ["Contact confirmed", "Addresses confirmed", "Inventory confirmed"]
+      .every(label => (document.querySelector(`[aria-label="${label}"]`) as HTMLInputElement)?.checked));
+    await page.locator("#guided-service-amount").fill("1200.00");
+    await page.getByRole("button", { name: "Edit origin and destination access notes", exact: true }).click();
+    await page.getByLabel("Origin access", { exact: true }).fill("Floor 2, elevator yes, parking available, entry clear");
+    await page.getByTestId("guided-review-content-route").getByRole("button", { name: "Save changes", exact: true }).click();
+    await page.getByRole("button", { name: "Discard changes", exact: true }).waitFor();
+    assert.equal(await page.locator("#guided-service-amount").inputValue(), "1200.00",
+      "real local price edits remain protected when another section saves");
+    state.preparationDraft = originalDraft;
+    state.details = details;
+    state.quoteReviewVersion = 0;
+    state.checklist = { contact: false, route: false, inventory: false, scope: false, pricing: false, timing: false };
+    state.checkEvidence = {};
+    patches.length = 0;
+    state.missing = ["inventory", "scope: special requirements or explicit none required"];
+    await open("inventory");
+    assert.equal(await page.getByRole("checkbox", { name: "Inventory confirmed", exact: true }).isDisabled(), true);
+    await page.getByText("Save at least one named item", { exact: false }).waitFor();
+    await page.getByText("Save special requirements or explicitly state none", { exact: false }).waitFor();
+    state.missing = [];
     await open("contact");
     assert.equal(patches.length, 0, "opening is not confirmation");
     assert.equal(await page.getByLabel("Call outcome note").count(), 0);
@@ -296,6 +343,19 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     assert.equal(preparations[0].baseSubtotal, "1100.00");
     assert.equal(preparations[0].agreedServiceStart, "2030-07-16T15:00:00.000Z");
     assert.equal(preparations[0].deadline, undefined, "validity is owned by the server at preparation");
+    const priorContactCheck = state.checklist.contact;
+    state.checklist.contact = false;
+    state.missing.push("contact");
+    await open("contact");
+    const contactConfirmation = page.getByRole("checkbox", { name: "Contact confirmed", exact: true });
+    await contactConfirmation.waitFor();
+    assert.equal(await contactConfirmation.isDisabled(), true, "missing saved contact must not submit a doomed confirmation");
+    await page.getByText("A saved name, valid email or phone is missing.", { exact: false }).waitFor();
+    state.missing = state.missing.filter((item: string) => item !== "contact");
+    await open("contact");
+    await contactConfirmation.waitFor();
+    assert.equal(await contactConfirmation.isDisabled(), false, "complete saved contact can be confirmed without manufactured edits");
+    state.checklist.contact = priorContactCheck;
     state.guidedPriceEvidence = null; state.offers[0].guidedCurrent = false;
     await open("delivery");
     assert.ok(await page.getByTestId("guided-prepare-offer").isDisabled(), "invalidated price must be saved again");
@@ -408,6 +468,33 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     assert.equal(preparations.at(-1).amount, "1300.00");
     assert.equal(preparations.at(-1).deadlineLocal, "2030-01-02T12:00");
     assert.equal(preparations.at(-1).deadline, "2030-01-02T20:00:00.000Z");
+    // A legacy address check may already exist while its resolved cities have
+    // never been persisted. Provide an explicit save, not a disabled checkbox
+    // or forced address re-entry, before exposing recalculation.
+    cityTimezone = "America/Mexico_City";
+    state.appointmentSetup.pickup.timezone = cityTimezone;
+    state.routeCities = { pickup: { cityId: "origin", issue: null }, destination: { cityId: "destination", issue: null } };
+    state.preparationDraft = { ...state.preparationDraft, originCityId: "", destinationCityId: "" };
+    state.checklist.contact = state.checklist.route = state.checklist.inventory = state.checklist.scope = true;
+    state.calculated = false;
+    state.estimateApplicability = { state: "changed", range: null, changes: ["origin"], evidenceId: null };
+    await open("estimate");
+    await page.getByText("The origin city is displayed but not yet saved.", { exact: false }).waitFor();
+    assert.ok(await page.getByRole("button", { name: "Recalculate range", exact: true }).isDisabled());
+    await open("route");
+    assert.ok(await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).isChecked());
+    await page.getByRole("button", { name: "Save cities", exact: true }).click();
+    await page.getByRole("button", { name: "Save cities", exact: true }).waitFor({ state: "hidden" });
+    assert.equal(state.preparationDraft.originCityId, "origin");
+    assert.equal(state.preparationDraft.destinationCityId, "destination");
+    assert.equal(patches.at(-1).guidedStep, undefined, "saving cities must not manufacture an address confirmation");
+    const refreshedRoute = page.getByRole("checkbox", { name: "Addresses confirmed", exact: true });
+    assert.equal(await refreshedRoute.isChecked(), false, "changed city evidence still requires current route confirmation");
+    await refreshedRoute.click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
+    await open("estimate");
+    assert.ok(await page.getByRole("button", { name: "Recalculate range", exact: true }).isEnabled(),
+      "saved city and current confirmations enable calculation despite unsaved suggested form defaults");
     assert.deepEqual(errors, []);
   } finally {
     await context.close(); await browser.close(); await vite.close(); server.closeAllConnections();
