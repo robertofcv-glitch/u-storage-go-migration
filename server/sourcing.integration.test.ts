@@ -642,6 +642,14 @@ test("API scopes reads/responses to company, rejects viewer/outsider and revoked
     }
     const other = await (await request("/partner/sourcing/proposals", "outsider", undefined, f.other.id)).json();
     assert.equal(other.proposals.length, 0);
+    const ownProposals = await (await request("/partner/sourcing/proposals", "owner")).json();
+    const ownCapacity = ownProposals.proposals.find((row: any) => row.id === c.id).capacity;
+    assert.equal(ownCapacity.companyId, f.partner.id);
+    assert.equal(ownCapacity.window.startsAt, new Date(c.startsAt).toISOString());
+    assert.equal(ownCapacity.window.endsAt, new Date(c.endsAt).toISOString());
+    assert.equal(ownCapacity.holdsResources, false);
+    const ownVehicles = await db.select().from(partnerVehicles).where(eq(partnerVehicles.moverProfileId, f.partner.id));
+    assert.deepEqual(ownCapacity.vehicles.map((row: any) => row.id).sort(), ownVehicles.map(row => row.id).sort());
     const work = await (await request("/partner/work", "owner")).json();
     assert.equal(work.companyId, f.partner.id);
     assert.equal(work.counts.direct, 1);

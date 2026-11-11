@@ -60,6 +60,11 @@ test("persisted recurrence, legacy evidence, closures, conflict prevention and s
     await checkConflict(saveSchedule(vehicle.id, company.id, { ...pattern, baseline: "available" }, current!.availabilityRevision));
     const preview = await schedulePreview(vehicle.id, company.id, { ...pattern, baseline: "available" }, from, to);
     assert.equal(preview.commitments.length, 1);
+    await db.update(moverProfiles).set({ travelBufferMinutes: 60, turnaroundBufferMinutes: 30 }).where(eq(moverProfiles.id, company.id));
+    const bufferedPreview = await schedulePreview(vehicle.id, company.id, pattern, from, to);
+    assert.deepEqual(bufferedPreview.after, (await get()).intervals, "unchanged preview preserves travel and turnaround occupation");
+    assert.equal(coversInterval(bufferedPreview.after, at("12:00"), at("12:30")), false);
+    await db.update(moverProfiles).set({ travelBufferMinutes: null, turnaroundBufferMinutes: null }).where(eq(moverProfiles.id, company.id));
     assert.equal((await db.query.assignmentReservations.findFirst({ where: eq(assignmentReservations.assignmentId, assigned.id) }))!.status, "tentative");
     await db.update(assignmentReservations).set({ status: "confirmed" }).where(eq(assignmentReservations.assignmentId, assigned.id));
     assert.equal((await get()).reservations[0].status, "confirmed");

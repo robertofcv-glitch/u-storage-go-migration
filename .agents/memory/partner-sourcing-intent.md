@@ -125,3 +125,13 @@ as selection, while preserving existing commitments and duplicate-command safety
 **How to apply:** Recheck present company/method authority before returning Mover
 response receipts; do not erase history or discard an uncertain command's key
 merely because refreshed eligibility changed.
+
+A later authorization or conflict rejection does not resolve an earlier
+uncertain attempt when the rejection happens before receipt lookup. Retain the
+original command across company-form retirement, scoped to its membership.
+
+**Why:** Restored authority must reconcile the original attempt rather than
+silently issuing another response with a different key or revised terms.
+
+**How to apply:** Retire ordinary drafts on company or authority changes, but
+keep uncertain payloads immutable until a definitive receipt resolves them.

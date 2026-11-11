@@ -96,7 +96,7 @@ isValidation = true
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/sourcingBidding.integration.test.ts server/sourcingBidding.browser.test.ts"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/sourcingBidding.integration.test.ts server/sourcingBidding.browser.test.ts server/moverResponses.browser.test.ts"
 
 [[workflows.workflow]]
 name = "organization-management"

@@ -435,9 +435,9 @@ export async function partnerBidInvitations(companyId: string) {
     const interval = r.packet.proposedInterval;
     const currentIssue = issue || (!interval || !r.packet.biddingTerms ? "historical_review_required" :
       !q || r.jobHash !== hash(await sourcingJob(db, q)) ? "job_changed" : null);
-    const capacity = interval && r.current && !currentIssue ? commercialCapacityView(await assessPartnerCapacity({
+    const capacity = interval && r.current && !currentIssue ? await assessPartnerCapacity({
       companyId, quoteId: i.quoteId, from: new Date(interval.startsAt), to: new Date(interval.endsAt), method: "bidding",
-    })) : null;
+    }) : null;
     // Explicit DTO: no invitee list, competitors, internal selection/compensation or staff identity.
     rows.push({ id: i.id, quoteId: i.quoteId, roundId: r.id, status: i.status,
       issue: currentIssue || (capacity && capacity.quoteSuitability.state !== "ready" ? `capacity_${capacity.quoteSuitability.state}` : null),

@@ -320,7 +320,9 @@ test("bidding rechecks own fit, selection, acceptance and offer capacity without
   const own = (await partnerBidInvitations(f.partners[0].id)).invitations[0];
   assert.equal(own.issue, "capacity_blocked");
   assert.ok(own.capacity?.quoteSuitability.reasons.some(reason => reason.code === "vehicle_inactive"));
-  assert.deepEqual(own.capacity?.vehicles, []);
+  assert.deepEqual(own.capacity?.vehicles.map(row => row.id), [vehicle.id], "the invited company can inspect only its own resource evidence");
+  assert.ok(own.capacity?.vehicles[0].reasons.some(reason => reason.code === "vehicle_inactive"));
+  assert.equal(own.capacity?.holdsResources, false);
   await assert.rejects(f.bid(r, { expectedBidVersion: 1 }), /capacity.*blocked/i);
   await f.expire(r);
   await assert.rejects(selectBid(f.q.id, await f.selectBody(r, bid), f.admin.id), /capacity.*blocked/i);
@@ -595,7 +597,10 @@ test("winner selection, offer preparation, payment-link readiness and exact-revi
   const linkless = await prepareFinalOffer(f.q.id, offerInput, f.admin.id);
   let calls = 0;
   const transport: any = async () => { calls++; return { id: "synthetic-customer-message", state: "accepted" }; };
-  await assert.rejects(sendFinalOffer(f.q.id, linkless.id, f.admin.id, "es", transport), /payment link/);
+  // Collection setup is independent of quotation sending. Keep this draft
+  // unsent for the price-drift checks below; do not restore the retired
+  // mandatory-payment-link policy.
+  await assertFinalOfferCurrent(db, (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!, linkless.id);
   assert.equal(calls, 0);
   const changedPrice = await saveCustomerPrice(f, { ...offerInput, amount: "1260", subtotal: "1100" });
   const changedQuote = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;

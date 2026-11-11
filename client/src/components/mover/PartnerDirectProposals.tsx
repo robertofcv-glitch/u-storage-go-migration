@@ -13,8 +13,15 @@ import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { useOperationalSetup } from "@/hooks/useOperationalSetup";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { PartnerBidInvitations } from "./PartnerBidInvitations";
+import { PartnerCapacityAssessment } from "./PartnerCapacityAssessment";
+import type { CapacityAssessment } from "@shared/partnerCapacity";
+import { utcToWallClockInput } from "@shared/timezone";
+import { usePartnerResponseJournal } from "@/hooks/usePartnerResponseJournal";
+import { OperationalSetupNotice } from "./OperationalSetupNotice";
+import { Link } from "wouter";
 
 type DirectProposal = {
+  capacity?: CapacityAssessment | null;
   method?: string;
   id: string; quoteId: string; moverProfileId: string; status: string; version: number; current?: boolean;
   expectedVersion: number; expectedReviewVersion: number; expectedCommercialVersion: number;
@@ -22,11 +29,15 @@ type DirectProposal = {
   terms?: string; compensation?: string; currency?: string; startsAt?: string; endsAt?: string; timezone?: string;
   validUntil?: string; validityEvidence?: string; responseNote?: string; respondedAt?: string; respondedBy?: string; issue?: string | null;
 };
-type Command = { key: string; body: Record<string, unknown>; choice: "accepted" | "declined"; note: string };
+type Command = { key: string; body: Record<string, unknown>; choice: "accepted" | "declined"; note: string; uncertain?: boolean };
 const keyForCommand = () => crypto.randomUUID();
 
 export function PartnerDirectProposals({ showBids = true }: { showBids?: boolean } = {}) {
-  return <div className="space-y-6">{showBids && <PartnerBidInvitations />}<PartnerSourcingCommitments /></div>;
+  const { active } = usePartnerCompany();
+  const access = useOperationalSetup();
+  const scope = `${active?.company.id}:${active?.membership?.id}:${active?.membership?.role}:${access.canRead}:${access.can("dispatch:manage")}`;
+  if (!access.canRead) return <OperationalSetupNotice access={access} destination="jobs" />;
+  return <div key={scope} className="min-w-0 space-y-6 [overflow-wrap:anywhere]">{showBids && <PartnerBidInvitations />}<PartnerSourcingCommitments /></div>;
 }
 function PartnerSourcingCommitments() {
   const dispatchRequest = usePartnerRequest();
@@ -40,15 +51,20 @@ function PartnerSourcingCommitments() {
   const locale = es ? "es-MX" : "en-US";
   const qc = useQueryClient();
   const commitmentFilter = new URLSearchParams(useSearch()).get("commitmentId");
-  const [commands, setCommands] = useState<Record<string, Command>>({});
+  const [commands, setCommands] = usePartnerResponseJournal<Record<string, Command>>(`direct:${companyId}:${active?.membership?.id}`, {});
   const [notes, setNotes] = useState<Record<string, string>>({});
-  useEffect(() => { setCommands({}); setNotes({}); }, [companyId]);
+  useEffect(() => { setNotes({}); }, [companyId, canRespond]);
   const proposals = useQuery({
      queryKey: ["partner-direct-sourcing-proposals", companyId, commitmentFilter],
     enabled: !!companyId && access.canRead,
     staleTime: 0, gcTime: 0, refetchOnMount: "always",
+    retry: false, refetchInterval: 30_000,
      queryFn: ({ signal }) => dispatchRequest<{ proposals: DirectProposal[] }>("/api/partner/sourcing/proposals", { signal }),
   });
+  useEffect(() => {
+    const restricted = proposals.data?.proposals.filter(proposal => proposal.issue === "partner_ineligible").map(proposal => proposal.id) || [];
+    if (restricted.length) setNotes(current => Object.fromEntries(Object.entries(current).filter(([id]) => !restricted.includes(id))));
+  }, [proposals.data]);
   const respond = useMutation({
     mutationFn: ({ proposalId, command }: { proposalId: string; command: Command }) =>
       dispatchRequest(`/api/partner/sourcing/proposals/${proposalId}/respond`, {
@@ -59,6 +75,19 @@ function PartnerSourcingCommitments() {
       qc.invalidateQueries({ queryKey: ["partner-direct-sourcing-proposals", companyId] });
       qc.invalidateQueries({ queryKey: ["partner-assignments"] });
       qc.invalidateQueries({ queryKey: ["mover-work", companyId] });
+    },
+    onError: (error: Error & { status?: number }, variables) => {
+      // Only a definitive rejection releases the frozen command. Transport,
+      // timeout and server failures retain its original identity and payload.
+      const definitive = [400, 403, 404, 409, 422, 423].includes(error.status || 0);
+      if (!definitive) {
+        variables.command.uncertain = true;
+        setCommands(current => ({ ...current, [variables.proposalId]: variables.command }));
+      }
+      if (definitive && !variables.command.uncertain) {
+        setCommands(current => { const next = { ...current }; delete next[variables.proposalId]; return next; });
+      }
+      if (definitive) void qc.invalidateQueries({ queryKey: ["partner-direct-sourcing-proposals", companyId] });
     },
   });
   const createCommand = (proposal: DirectProposal, choice: "accepted" | "declined") => {
@@ -87,11 +116,13 @@ function PartnerSourcingCommitments() {
         <p className="mt-1 max-w-3xl text-sm text-[#6d6075]">{t("Tu respuesta es evidencia a nivel de socio. No reserva recursos ni crea pago, reserva o asignación. No se envía correo.", "Your response is partner-level evidence. It does not reserve resources or create payment, booking, or assignment. No email is sent.")}</p>
       </div>
       <Badge variant="outline">{t("Sin recursos reservados", "No resources held")}</Badge>
+      <Button variant="outline" size="sm" disabled={proposals.isFetching || !access.canRead} onClick={() => void proposals.refetch()}>{t("Actualizar", "Refresh")}</Button>
     </header>
     {!companyId && <Card><CardContent className="py-6 text-sm text-muted-foreground">{t("Selecciona una empresa autorizada para ver sus propuestas.", "Select an authorized company to view its proposals.")}</CardContent></Card>}
     {companyId && proposals.isLoading && <div className="space-y-3 rounded-xl border p-5" aria-label={t("Cargando propuestas", "Loading proposals")}><div className="h-4 w-40 animate-pulse rounded bg-[#eee7ef]" /><div className="h-20 animate-pulse rounded bg-[#f3eef3]" /><div className="h-20 animate-pulse rounded bg-[#f3eef3]" /></div>}
     {companyId && proposals.isError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e6b4ac] bg-[#fff8f6] p-4 text-sm text-[#8e352c]"><span>{(proposals.error as Error).message}</span><Button variant="outline" size="sm" onClick={() => proposals.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{t("Reintentar", "Retry")}</Button></div>}
-    {companyId && proposals.data && !proposals.isError && <>
+    {companyId && access.canRead && proposals.data && !proposals.isError && <>
+      {commitmentFilter && !filtered.length && <p role="status" className="text-sm">{t("Esta propuesta no está disponible para la empresa seleccionada.", "This proposal is not available to the selected company.")} <Link href="/mover/dashboard/jobs" className="underline">{t("Abrir trabajos", "Open jobs")}</Link></p>}
       <div className="flex flex-wrap items-center gap-2 text-xs text-[#6d6075]"><Badge variant="secondary">{actionable.length}</Badge>{t("requieren respuesta", "awaiting response")}<span className="mx-1">·</span>{t("La aceptación no confirma el servicio. Comercial prepara el precio final para el cliente.", "Acceptance does not confirm the service. Commercial prepares the final customer price.")}</div>
       {actionable.length ? actionable.map(proposal => <ProposalCard key={`${companyId}:${proposal.id}`} proposal={proposal} lang={es ? "es" : "en"} locale={locale} canRespond={canRespond} command={commands[proposal.id]} note={notes[proposal.id] || ""} busy={respond.isPending && respond.variables?.proposalId === proposal.id} error={respond.isError && respond.variables?.proposalId === proposal.id ? (respond.error as Error).message : ""} onNote={value => setNotes(current => ({ ...current, [proposal.id]: value }))} onRespond={choice => createCommand(proposal, choice)} onRetry={() => retry(proposal)} />)
         : <Card><CardContent className="py-8 text-center text-sm text-muted-foreground"><Check className="mx-auto mb-2 h-6 w-6 text-[#1e6b50]" />{t("No hay propuestas directas pendientes.", "No direct proposals are awaiting a response.")}</CardContent></Card>}
@@ -126,15 +157,18 @@ function ProposalCard({ proposal, lang, locale, canRespond, command, note, busy,
     </div>
     {proposal.issue && <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><AlertCircle className="mr-2 inline h-4 w-4" />{t("No es posible responder por ahora", "A response is not available right now")}: {sourcingLabel(proposal.issue, lang)}</div>}
     {proposal.respondedAt && <div className="rounded-lg border border-[#c8dfd1] bg-[#f1f8f3] p-3 text-sm text-[#355b43]"><p className="font-semibold">{t("Tu evidencia de respuesta", "Your response evidence")}</p><p>{proposal.status} · {format(proposal.respondedAt)}</p><p>{proposal.responseNote || t("Sin nota", "No note")}</p></div>}
+    {!compact && <PartnerCapacityAssessment companyId={proposal.moverProfileId} scope={proposal.id} es={lang === "es"} quoteId={proposal.quoteId}
+      lockedWindow lockedMethod={proposal.method === "bidding" ? "bidding" : "directAllocation"} suppliedAssessment={proposal.capacity || null}
+      initialWindow={{ startsAt: proposal.startsAt && proposal.timezone ? utcToWallClockInput(proposal.startsAt, proposal.timezone) : "", endsAt: proposal.endsAt && proposal.timezone ? utcToWallClockInput(proposal.endsAt, proposal.timezone) : "", timezone: proposal.timezone }} />}
     {proposal.status === "pending" && canRespond && !compact && <div className="space-y-3 border-t border-[#e8e1e9] pt-3">
       <label className="block text-xs font-semibold text-[#6d6075]">{t("Nota opcional para el registro", "Optional note for the record")}
         <Textarea className="mt-1.5" maxLength={2000} disabled={!!command || busy} value={note || ""} onChange={event => onNote?.(event.target.value)} />
       </label>
-      <div className="flex flex-wrap gap-2">{command ? <Button variant="outline" disabled={busy || !!proposal.issue} onClick={onRetry}>{busy ? t("Enviando…", "Sending…") : t(`Reintentar respuesta: ${command.choice === "accepted" ? "aceptar" : "rechazar"}`, `Retry response: ${command.choice}`)}<RefreshCw className="ml-2 h-4 w-4" /></Button> : <>
+      <div className="flex flex-wrap gap-2">{command ? <Button variant="outline" disabled={busy || !!proposal.issue && !proposal.issue.startsWith("capacity_")} onClick={onRetry}>{busy ? t("Enviando…", "Sending…") : t(`Reintentar respuesta: ${command.choice === "accepted" ? "aceptar" : "rechazar"}`, `Retry response: ${command.choice}`)}<RefreshCw className="ml-2 h-4 w-4" /></Button> : <>
         <Button disabled={busy || !!proposal.issue} onClick={() => onRespond?.("accepted")}><Check className="mr-2 h-4 w-4" />{t("Aceptar términos", "Accept terms")}</Button>
-        <Button variant="outline" disabled={busy || !!proposal.issue} onClick={() => onRespond?.("declined")}><X className="mr-2 h-4 w-4" />{t("Rechazar propuesta", "Decline proposal")}</Button>
+        <Button variant="outline" disabled={busy || !!proposal.issue && !proposal.issue.startsWith("capacity_")} onClick={() => onRespond?.("declined")}><X className="mr-2 h-4 w-4" />{t("Rechazar propuesta", "Decline proposal")}</Button>
       </>}</div>
-      {error && <p role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff8f6] p-3 text-sm text-[#8e352c]">{error} {t("Se conserva la misma clave y respuesta para un reintento exacto.", "The same key and response are retained for an exact retry.")}</p>}
+      {error && <p role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff8f6] p-3 text-sm text-[#8e352c]">{error} {command ? t("Se conserva la misma clave y respuesta para un reintento exacto.", "The same key and response are retained for an exact retry.") : t("Actualiza y revisa la propuesta antes de responder.", "Refresh and review the proposal before responding.")}</p>}
       {!canRespond && <p className="text-xs text-muted-foreground">{t("Acceso de solo lectura.", "Read-only access.")}</p>}
     </div>}
     {proposal.packet?.details && Object.values(proposal.packet.details).some(Boolean) && <details className="text-xs text-[#6d6075]"><summary className="cursor-pointer font-semibold">{t("Detalles de alcance", "Scope details")}</summary><p className="mt-2 whitespace-pre-wrap">{Object.entries(proposal.packet.details).filter(([, value]) => value).map(([key, value]) => `${key}: ${String(value)}`).join(" · ")}</p></details>}

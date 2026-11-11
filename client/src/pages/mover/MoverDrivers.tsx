@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Users, Plus, Power, Clock, CalendarDays, Truck, FileText, Pencil, RotateCcw, Trash2, Save, UserRound } from "lucide-react";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
-import { formatDateTime, formatTime, wallClockToUTC } from "@shared/timezone";
+import { formatDateOnly, formatDateTime, formatTime, wallClockToUTC } from "@shared/timezone";
 import { resourceRead, type OperationsResourceView } from "@/components/mover/operationsResourceView";
 import { PersonnelWeeklyHours } from "@/components/mover/PersonnelWeeklyHours";
 import { useOperationalSetup } from "@/hooks/useOperationalSetup";
@@ -38,7 +38,7 @@ export default function MoverDrivers({ operationsView }: { operationsView?: Oper
   const can = access.can;
   const timezone = active?.company.operatingTimezone || "America/Mexico_City";
   const companyId = active?.company.id || "";
-  const accessKey = operationsView ? `${companyId}:${operationsView.scope}` : `${companyId}:${membership.active?.membership.id || ""}:${membership.active?.membership.role || ""}:${[...(membership.active?.permissions || [])].sort().join(",")}`;
+  const accessKey = operationsView ? `${companyId}:${operationsView.scope}` : `${companyId}:${membership.active?.membership.id || ""}:${membership.active?.membership.role || ""}:${[...(membership.active?.permissions || [])].sort().join(",")}:${access.canRead}:${access.operationallyActive}`;
   const accessKeyRef = useRef(accessKey);
   accessKeyRef.current = accessKey;
   const qc = useQueryClient();
@@ -52,7 +52,7 @@ export default function MoverDrivers({ operationsView }: { operationsView?: Oper
   const [editingId, setEditingId] = useState("");
   const [editingVersion, setEditingVersion] = useState<string>();
   const [formError, setFormError] = useState("");
-  const today = dateOnly(new Date());
+  const today = formatDateOnly(new Date(), { timezone });
   const [windowForm, setWindowForm] = useState({ crewId: selectedId, date: today, endDate: today, startsAt: "08:00", endsAt: "17:00", isAvailable: true, allDay: false, label: "" });
   const [editingWindow, setEditingWindow] = useState("");
   const [allocationForm, setAllocationForm] = useState({ crewId: selectedId, vehicleId: "", kind: "regular" as "regular" | "temporary", date: today, endDate: "", replacesCrewId: "", reason: "" });

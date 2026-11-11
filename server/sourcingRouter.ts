@@ -137,11 +137,20 @@ export function registerSourcingRouter() {
       const rows = await db.select({ c: sourcingCommitments, q: quotes }).from(sourcingCommitments)
         .innerJoin(quotes, eq(quotes.id, sourcingCommitments.quoteId))
         .where(eq(sourcingCommitments.moverProfileId, req.company.id)).orderBy(desc(sourcingCommitments.createdAt));
-      const proposals = await Promise.all(rows.map(async ({ c, q }) => ({
-        ...c, issue: !c.current ? "superseded" : await sourcingIssue(db, q, c, true),
-        expectedVersion: q.sourcingVersion, expectedReviewVersion: q.quoteReviewVersion,
-        expectedCommercialVersion: q.commercialVersion,
-      })));
+      const proposals = await Promise.all(rows.map(async ({ c, q }) => {
+        const issue = !c.current ? "superseded" : await sourcingIssue(db, q, c, true, false);
+        // Do not evaluate a changed job against mutable quote requirements and
+        // present that result as evidence for the immutable proposal.
+        const capacity = !issue && c.status === "pending" ? await assessPartnerCapacity({
+          companyId: req.company.id, quoteId: q.id, from: c.startsAt, to: c.endsAt,
+          method: c.method === "bidding" ? "bidding" : "directAllocation",
+        }) : null;
+        return {
+          ...c, capacity, issue: issue || (capacity && capacity.quoteSuitability.state !== "ready" ? `capacity_${capacity.quoteSuitability.state}` : null),
+          expectedVersion: q.sourcingVersion, expectedReviewVersion: q.quoteReviewVersion,
+          expectedCommercialVersion: q.commercialVersion,
+        };
+      }));
       res.json({ proposals });
     } catch (e) { errors(res, e); }
   });

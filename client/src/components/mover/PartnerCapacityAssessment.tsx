@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PlatformSelect } from "@/components/ui/platform-select";
 import { ClockOccurrenceChoice } from "@/components/quote/ClockOccurrenceChoice";
+import { Link } from "wouter";
 
 type PersonOption = { id: string; name: string; isActive?: boolean; retiredIdentity?: boolean; role?: string };
 type VehicleOption = { id: string; name: string };
@@ -23,6 +24,7 @@ type Props = {
   operationsMode?: boolean;
   lockedWindow?: boolean;
   lockedMethod?: "directAllocation" | "bidding";
+  suppliedAssessment?: CapacityAssessment | null;
   onAssessment?: (result: { state: "ready" | "blocked" | "unknown" | "error" | "missing" | "checking"; windowKey: string }) => void;
 };
 const label = (es: boolean, spanish: string, english: string) => es ? spanish : english;
@@ -135,7 +137,7 @@ async function assessmentJson(response: Response): Promise<CapacityAssessment> {
   return { ...parsed.data, ...(safeSupplySummary ? { supplySummary: safeSupplySummary } : {}) } as CapacityAssessment;
 }
 
-export function PartnerCapacityAssessment({ companyId, companyName, scope, es, quoteId: initialQuoteId, initialWindow, operationsMode = false, lockedWindow = false, lockedMethod = "directAllocation", onAssessment }: Props) {
+export function PartnerCapacityAssessment({ companyId, companyName, scope, es, quoteId: initialQuoteId, initialWindow, operationsMode = false, lockedWindow = false, lockedMethod = "directAllocation", suppliedAssessment, onAssessment }: Props) {
   const fieldId = useId();
   const timezone = lockedWindow ? (initialWindow?.timezone || "") : (initialWindow?.timezone || "America/Mexico_City");
   const defaults = useMemo(() => lockedWindow ? { startsAt: "", endsAt: "" } : defaultWindow(timezone), [timezone, lockedWindow]);
@@ -153,6 +155,9 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
     setSelectedCrew([]);
   };
   const range = useMemo(() => {
+    if (lockedWindow && suppliedAssessment) return {
+      window: { from: suppliedAssessment.window.startsAt, to: suppliedAssessment.window.endsAt }, error: "",
+    };
     if (lockedWindow && (!startsLocal || !endsLocal || !timezone)) return {
       window: null,
       error: label(es, "Completa inicio, fin y zona horaria de la propuesta para evaluar esta ventana exacta.", "Enter the proposal start, end, and timezone to assess this exact window."),
@@ -171,7 +176,7 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
           : label(es, "Verifica la ventana local y elige una ocurrencia si la hora se repite.", "Check the local time window and choose an occurrence if a clock time repeats."),
       };
     }
-  }, [startsLocal, endsLocal, timezone, occurrence, es, lockedWindow]);
+  }, [startsLocal, endsLocal, timezone, occurrence, es, lockedWindow, suppliedAssessment]);
   const window = range.window;
   const timeError = range.error;
 
@@ -191,7 +196,7 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
   const assessmentMethod = lockedWindow ? lockedMethod : method;
   const suitabilityQuery = useQuery<CapacityAssessment>({
     queryKey: ["partner-capacity-assessment", scope, activeCompanyId, resolvedQuoteId || "generic", window?.from || "", window?.to || "", assessmentMethod, vehicleIds.join(","), crewIds.join(",")],
-    enabled: Boolean(activeCompanyId && window && (!operationsMode || !resolvedQuoteId || resolvedQuoteId.length > 0)),
+    enabled: suppliedAssessment === undefined && Boolean(activeCompanyId && window && (!operationsMode || !resolvedQuoteId || resolvedQuoteId.length > 0)),
     staleTime: 0,
     refetchOnWindowFocus: true,
     refetchInterval: 30_000,
@@ -218,16 +223,16 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
       return assessmentJson(await fetch(`/api/admin/operations/partners/${encodeURIComponent(activeCompanyId)}/capacity?from=${encodeURIComponent(window!.from)}&to=${encodeURIComponent(window!.to)}`, { credentials: "include", signal }));
     },
   });
-  const vehicleOptions: VehicleOption[] = useMemo(() => (suitabilityQuery.data?.vehicles || []).map(vehicle => ({ id: vehicle.id, name: vehicle.name })), [suitabilityQuery.data?.vehicles]);
+  const vehicleOptions: VehicleOption[] = useMemo(() => ((suppliedAssessment === undefined ? suitabilityQuery.data : suppliedAssessment)?.vehicles || []).map(vehicle => ({ id: vehicle.id, name: vehicle.name })), [suitabilityQuery.data?.vehicles, suppliedAssessment]);
   const personnelQuery = useQuery<PersonOption[]>({
     queryKey: ["partner-capacity-personnel", scope, companyId],
     enabled: operationsMode && !!companyId,
     retry: false,
     queryFn: ({ signal }) => readJson<PersonOption[]>(`/api/admin/operations/partners/${encodeURIComponent(companyId)}/resources/personnel`, signal),
   });
-  const people: PersonOption[] = suitabilityQuery.data?.personnel?.map(p => ({ ...p, role: p.role || undefined })) ||
+  const people: PersonOption[] = (suppliedAssessment === undefined ? suitabilityQuery.data : suppliedAssessment)?.personnel?.map(p => ({ ...p, role: p.role || undefined })) ||
     (Array.isArray(personnelQuery.data) ? personnelQuery.data : []);
-  const assessment = suitabilityQuery.data;
+   const assessment = suppliedAssessment === undefined ? suitabilityQuery.data : suppliedAssessment || undefined;
   const statusError = (suitabilityQuery.error as (Error & { status?: number }) | null)?.status;
   const errorMessage = statusError === 403
     ? label(es, "Acceso denegado. La evaluación de cotización requiere permiso de Cotizaciones.", "Access denied. Quote suitability requires Quotes permission.")
@@ -287,9 +292,9 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
         <h3 className="mt-0.5 text-base font-semibold text-[#382443]">{label(es, "Capacidad y adecuación", "Capacity & suitability")}</h3>
         <p className="mt-0.5 text-xs text-[#6d6075]">{companyName || companyId}{assessment?.timezone ? ` · ${assessment.timezone}` : ` · ${timezone}`}</p>
       </div>
-      <Button variant="outline" size="sm" onClick={refresh} disabled={!window || !activeCompanyId} aria-label={label(es, "Actualizar evaluación", "Refresh assessment")}>
+      {suppliedAssessment === undefined && <Button variant="outline" size="sm" onClick={refresh} disabled={!window || !activeCompanyId} aria-label={label(es, "Actualizar evaluación", "Refresh assessment")}>
         <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`}/>{label(es, "Actualizar", "Refresh")}
-      </Button>
+      </Button>}
     </header>
 
     <div className="grid gap-2 sm:grid-cols-[1fr_1fr_1.25fr]">
@@ -322,7 +327,13 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
       {(selectedVehicles.length > 0 || selectedCrew.length > 0) && <p className="mt-2 text-[11px] text-[#6d6075]">{label(es, "La selección envía IDs existentes para revaluar; sin selección se consulta la combinación predeterminada.", "Selected existing IDs are submitted for re-evaluation; with no selection, the default combination is evaluated.")}</p>}
     </div>}
 
-    {suitabilityQuery.isLoading && !assessment && <div className="space-y-2 rounded-lg border bg-[#fbf9fb] p-3" aria-label={label(es, "Cargando evaluación", "Loading assessment")}><div className="h-3 w-40 animate-pulse rounded bg-[#e8e1e9]"/><div className="h-8 animate-pulse rounded bg-[#f2edf3]"/><div className="h-8 animate-pulse rounded bg-[#f2edf3]"/></div>}
+    {suppliedAssessment === null && <p role="status" className="text-sm">{label(es, "No se pudo verificar esta ventana. Revisa horarios y personal en Flotilla y Agenda, y actualiza la propuesta.", "This window could not be verified. Review schedules and personnel in Fleet and Agenda, then refresh the proposal.")}</p>}
+    {suppliedAssessment !== undefined && <nav className="flex flex-wrap gap-3 text-xs font-semibold underline" aria-label={label(es, "Configurar recursos", "Configure resources")}>
+      <Link href="/mover/dashboard/fleet?tab=availability">{label(es, "Horarios de vehículos", "Vehicle schedules")}</Link>
+      <Link href="/mover/dashboard/drivers?tab=availability">{label(es, "Disponibilidad de personal", "Personnel availability")}</Link>
+      <Link href="/mover/dashboard/drivers?tab=allocations">{label(es, "Asignar personal", "Allocate personnel")}</Link>
+    </nav>}
+    {suppliedAssessment === undefined && suitabilityQuery.isLoading && !assessment && <div className="space-y-2 rounded-lg border bg-[#fbf9fb] p-3" aria-label={label(es, "Cargando evaluación", "Loading assessment")}><div className="h-3 w-40 animate-pulse rounded bg-[#e8e1e9]"/><div className="h-8 animate-pulse rounded bg-[#f2edf3]"/><div className="h-8 animate-pulse rounded bg-[#f2edf3]"/></div>}
     {suitabilityQuery.isError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e6b4ac] bg-[#fff8f6] p-3 text-xs text-[#8e352c]">
       <span className="flex items-center gap-2"><AlertCircle className="h-4 w-4 shrink-0"/>{errorMessage}{assessment && <span className="font-semibold">{label(es, " · Se conserva la evaluación anterior.", " · Previous assessment retained.")}</span>}</span>
       <Button size="sm" variant="outline" onClick={refresh}>{label(es, "Reintentar", "Retry")}</Button>
@@ -353,11 +364,11 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
         <p>{label(es, "Destino", "Destination")} · {assessment.serviceTimezones.destination.city} · {assessment.serviceTimezones.destination.timezone}<br/>{fmt(assessment.window.endsAt, assessment.serviceTimezones.destination.timezone)}<br/><span className="text-muted-foreground">{label(es, "Fin de la ventana consultada, no cita de entrega.", "End of the queried window, not a delivery appointment.")}</span></p>
       </div>}
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{dimensionRows.map(([title, dimension]) => <Indicator key={title} title={title} dimension={dimension} es={es} stale={staleAssessment}/>)}</div>
-      {!lockedWindow && !!assessment.vehicles.length && <details className="rounded-lg border border-[#e5dce8] bg-white">
+      {(!lockedWindow || suppliedAssessment != null) && !!assessment.vehicles.length && <details className="rounded-lg border border-[#e5dce8] bg-white">
         <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-[#382443]">{label(es, "Detalle de vehículos", "Vehicle details")} <span className="ml-1 font-mono text-muted-foreground">{assessment.vehicles.length}</span></summary>
         <div className="divide-y border-t">{assessment.vehicles.map(vehicle => <VehicleRow key={vehicle.id} vehicle={vehicle} es={es} timezone={assessment.timezone} stale={staleAssessment}/>)}</div>
       </details>}
-      {!lockedWindow && !!assessment.combinations.length && <details className="rounded-lg border border-[#e5dce8] bg-white">
+      {(!lockedWindow || suppliedAssessment != null) && !!assessment.combinations.length && <details className="rounded-lg border border-[#e5dce8] bg-white">
         <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-[#382443]">{label(es, "Combinaciones evaluadas", "Evaluated combinations")} <span className="ml-1 font-mono text-muted-foreground">{assessment.combinations.length}</span></summary>
         <div className="space-y-2 border-t p-2">{assessment.combinations.map((combination, index) => <div key={`${combination.vehicleIds.join(",")}-${index}`} className="rounded-md bg-[#fbf9fb] p-2 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{combination.vehicleIds.map(id => vehicleOptions.find(vehicle => vehicle.id === id)?.name || id.slice(0, 8)).join(" · ") || label(es, "Sin vehículo", "No vehicle")}</span><StateMark state={combination.state} es={es} stale={staleAssessment}/></div>

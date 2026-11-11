@@ -99,7 +99,7 @@ export async function schedulePreview(vehicleId: string, companyId: string, patt
     const before = (await effectiveAvailability(from, to, companyId, tx, [vehicleId])).vehicles[0];
     const company = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, companyId) });
     const closures = await tx.select().from(partnerCalendarExceptions).where(and(eq(partnerCalendarExceptions.moverProfileId, companyId), eq(partnerCalendarExceptions.kind, "blackout"), lt(partnerCalendarExceptions.startsAt, to), gt(partnerCalendarExceptions.endsAt, from)));
-    return { before: before.intervals, after: resolveVehicleIntervals({ active: vehicle.isActive, pattern, timezone: company?.operatingTimezone || "America/Mexico_City", from, to, windows: before.windows, reservations: before.reservations, closures }), commitments: await commitments(tx, vehicleId), revision: vehicle.availabilityRevision };
+    return { before: before.intervals, after: resolveVehicleIntervals({ active: vehicle.isActive, pattern, timezone: company?.operatingTimezone || "America/Mexico_City", from, to, windows: before.windows, reservations: before.reservations.map(r => bufferedInterval(r, company ? resourceBuffers(company) : null)), closures }), commitments: await commitments(tx, vehicleId), revision: vehicle.availabilityRevision };
   });
 }
 export async function saveSchedule(vehicleId: string, companyId: string, pattern: VehiclePattern, revision: number) {

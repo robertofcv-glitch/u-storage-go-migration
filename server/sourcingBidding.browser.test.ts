@@ -127,8 +127,9 @@ test("ES/EN Commercial and invited Mover bidding, comparison, explicit selection
       await page.getByLabel(lang === "es" ? "Importe de propuesta (MXN)" : "Bid amount (MXN)").fill("2100");
       await page.getByLabel(/What the amount represents|Qué representa el importe/).fill("Independent reference amount");
       await page.getByLabel(/Bid terms and scope|Términos y alcance/).fill("Full reviewed service, no reservation");
-      await page.getByLabel(/Proposed service start|Inicio de servicio propuesto/).fill("2035-02-01T09:00");
-      await page.getByLabel(/Proposed service end|Fin de servicio propuesto/).fill("2035-02-01T12:00");
+      assert.equal(await page.getByLabel(/Proposed service start|Inicio de servicio propuesto/).inputValue(), "2035-02-01T09:00");
+      assert.equal(await page.getByLabel(/Proposed service end|Fin de servicio propuesto/).inputValue(), "2035-02-01T12:00");
+      assert.equal(await page.getByLabel(/Proposed service start|Inicio de servicio propuesto/).getAttribute("readonly"), "");
       await page.getByLabel(/Bid valid until|Propuesta válida hasta/).fill("2035-02-02T12:00");
       await page.getByLabel(/Agreed validity evidence|Evidencia de vigencia/).fill("Explicit synthetic validity");
       await page.getByRole("checkbox").check();
