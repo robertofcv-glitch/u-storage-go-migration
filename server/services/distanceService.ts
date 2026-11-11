@@ -4,6 +4,7 @@
  */
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { TIMEZONE_CONFIG } from "../../shared/timezone";
+import type { RoutePoint } from "../../shared/reviewDrivingRoute";
 
 export const TRAFFIC_TIMEZONE = TIMEZONE_CONFIG.DEFAULT_TIMEZONE;
 
@@ -33,6 +34,34 @@ export type DistanceErrorCode =
 export type DistanceResult =
   | { success: true; distanceKm: number; durationMinutes: number; departureTime: string; timeZone: typeof TRAFFIC_TIMEZONE }
   | { success: false; distanceKm: null; durationMinutes: null; code: DistanceErrorCode; error: string };
+export type DrivingRouteResult = (Extract<DistanceResult, { success: true }> & { path: RoutePoint[] })
+  | Extract<DistanceResult, { success: false }>;
+
+/** Decode Google's bounded encoded polyline without requiring a browser library. */
+export function decodeDrivingPath(encoded: unknown): RoutePoint[] | null {
+  if (typeof encoded !== "string" || encoded.length < 4 || encoded.length > 100_000) return null;
+  let index = 0, lat = 0, lng = 0;
+  const path: RoutePoint[] = [];
+  const read = () => {
+    let result = 0, shift = 0;
+    while (index < encoded.length && shift <= 30) {
+      const byte = encoded.charCodeAt(index++) - 63;
+      if (byte < 0 || byte > 63) return null;
+      result += (byte & 31) * 2 ** shift;
+      if (byte < 32) return result % 2 ? -(Math.floor(result / 2) + 1) : result / 2;
+      shift += 5;
+    }
+    return null;
+  };
+  while (index < encoded.length) {
+    const a = read(), b = read();
+    if (a === null || b === null || path.length >= 10_000) return null;
+    lat += a; lng += b;
+    if (Math.abs(lat) > 9_000_000 || Math.abs(lng) > 18_000_000) return null;
+    path.push({ lat: lat / 1e5, lng: lng / 1e5 });
+  }
+  return path.length >= 2 && path.some(p => p.lat !== path[0].lat || p.lng !== path[0].lng) ? path : null;
+}
 
 interface DistanceOptions {
   env?: NodeJS.ProcessEnv;
@@ -74,6 +103,18 @@ export async function calculateDistance(
   toAddress: string,
   options: DistanceOptions = {},
 ): Promise<DistanceResult> {
+  return lookupDrivingRoute(fromAddress, toAddress, options, false);
+}
+
+export async function calculateDrivingRoute(
+  fromAddress: string, toAddress: string, options: DistanceOptions = {},
+): Promise<DrivingRouteResult> {
+  return lookupDrivingRoute(fromAddress, toAddress, options, true) as Promise<DrivingRouteResult>;
+}
+
+async function lookupDrivingRoute(
+  fromAddress: string, toAddress: string, options: DistanceOptions, geometry: boolean,
+): Promise<DistanceResult | DrivingRouteResult> {
   if (typeof fromAddress !== "string" || !fromAddress.trim() ||
       typeof toAddress !== "string" || !toAddress.trim()) {
     return failure("INVALID_ADDRESS");
@@ -91,7 +132,7 @@ export async function calculateDistance(
         headers: {
           "Content-Type": "application/json",
           "X-Goog-Api-Key": apiKey,
-          "X-Goog-FieldMask": "routes.distanceMeters,routes.duration",
+          "X-Goog-FieldMask": `routes.distanceMeters,routes.duration${geometry ? ",routes.polyline.encodedPolyline" : ""}`,
         },
         body: JSON.stringify({
           origin: { address: fromAddress.trim() },
@@ -101,6 +142,7 @@ export async function calculateDistance(
           departureTime,
           computeAlternativeRoutes: false,
           units: "METRIC",
+          ...(geometry ? { polylineQuality: "OVERVIEW", polylineEncoding: "ENCODED_POLYLINE" } : {}),
         }),
         signal,
       },
@@ -128,6 +170,8 @@ export async function calculateDistance(
         !Number.isFinite(duration) || duration < 0) {
       return failure("INVALID_RESPONSE");
     }
+    const path = geometry ? decodeDrivingPath(route?.polyline?.encodedPolyline) : null;
+    if (geometry && !path) return failure("INVALID_RESPONSE");
     return {
       success: true,
       distanceKm: Math.round(meters / 10) / 100,
@@ -135,6 +179,7 @@ export async function calculateDistance(
       durationMinutes: Math.ceil(duration / 60),
       departureTime,
       timeZone: TRAFFIC_TIMEZONE,
+      ...(geometry ? { path: path! } : {}),
     };
   } catch {
     return failure(signal.aborted ? "TIMEOUT" : "PROVIDER_UNAVAILABLE");

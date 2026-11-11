@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { calculateDistance, distanceFailureStatus, getDefaultTrafficDeparture, TRAFFIC_TIMEZONE, type DistanceErrorCode } from "./distanceService";
+import { calculateDistance, calculateDrivingRoute, decodeDrivingPath, distanceFailureStatus, getDefaultTrafficDeparture, TRAFFIC_TIMEZONE, type DistanceErrorCode } from "./distanceService";
 
 const env = { GOOGLE_PLACES_API_KEY: "test-only-key" };
 const from = "Palacio de Bellas Artes, Ciudad de México";
@@ -9,6 +9,49 @@ const now = () => new Date("2026-10-07T18:00:00Z");
 const departureTime = "2026-10-08T14:00:00.000Z";
 const response = (body: unknown, status = 200): typeof fetch =>
   async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+describe("read-only route geometry", () => {
+  const encodedPolyline = "_p~iF~ps|U_ulLnnqC_mqNvxq`@";
+  it("returns matched metrics, geometry and the unchanged traffic departure from one response", async () => {
+    let calls = 0;
+    const result = await calculateDrivingRoute(from, to, { env, now, fetcher: async (_url, init) => {
+      calls++;
+      assert.equal(new Headers(init?.headers).get("X-Goog-FieldMask"),
+        "routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline");
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.polylineQuality, "OVERVIEW");
+      assert.equal(body.polylineEncoding, "ENCODED_POLYLINE");
+      assert.equal(body.departureTime, departureTime);
+      return new Response(JSON.stringify({ routes: [{ distanceMeters: 7341, duration: "1221.5s", polyline: { encodedPolyline } }] }));
+    } });
+    assert.equal(calls, 1);
+    assert.deepEqual(result, { success: true, distanceKm: 7.34, durationMinutes: 21, departureTime,
+      timeZone: TRAFFIC_TIMEZONE, path: [{ lat: 38.5, lng: -120.2 }, { lat: 40.7, lng: -120.95 }, { lat: 43.252, lng: -126.453 }] });
+  });
+  for (const geometry of [undefined, "", "??", "????", "~~~~~~~", "!!!!", "_p~iF~ps|U_", "?".repeat(100001)]) {
+    it(`rejects unusable geometry (${String(geometry).slice(0, 16)}) without fallback metrics`, async () => {
+      const result = await calculateDrivingRoute(from, to, { env, now,
+        fetcher: response({ routes: [{ distanceMeters: 100, duration: "60s", polyline: { encodedPolyline: geometry } }] }) });
+      assert.equal(result.success, false);
+      if (!result.success) {
+        assert.equal(result.code, "INVALID_RESPONSE");
+        assert.equal(result.distanceKm, null);
+        assert.equal(result.durationMinutes, null);
+      }
+    });
+  }
+  it("rejects out-of-range coordinates and too many points", () => {
+    assert.equal(decodeDrivingPath("_p~iF~ps|U" + "_".repeat(8)), null);
+    assert.equal(decodeDrivingPath(encodedPolyline + "??".repeat(10000)), null);
+  });
+  it("keeps the existing explicit provider failure contract", async () => {
+    for (const [body, status, code] of [[{ routes: [] }, 200, "NO_ROUTE"], [{}, 429, "RATE_LIMITED"], [{}, 500, "PROVIDER_UNAVAILABLE"]] as const) {
+      const result = await calculateDrivingRoute(from, to, { env, fetcher: response(body, status) });
+      assert.equal(result.success, false);
+      if (!result.success) assert.equal(result.code, code);
+    }
+  });
+});
 
 describe("Google Routes driving distance and time", () => {
   it("uses server headers, address waypoints, traffic and only the necessary fields", async () => {

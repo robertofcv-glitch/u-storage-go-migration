@@ -844,6 +844,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                 addressDisabled={!editable || workspaceConflict}
                 onAdjustAddresses={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("route"); setWorkspaceOpen(true); }}
                 routeContext={{ fromAddress: quote?.fromAddress, toAddress: quote?.toAddress, serviceMode: quote?.serviceMode,
+                  fromBranchId: savedEndpoints.from.branchId, toBranchId: savedEndpoints.to.branchId,
+                  fromPlaceId: savedEndpoints.from.placeId, toPlaceId: savedEndpoints.to.placeId,
+                  finalReview: quote?.finalReview,
                   storageMoveType: quote?.storageMoveType, storageBranchId: quote?.storageBranchId,
                   storageBranchBrand: quote?.storageBranchBrand, storageBranchName: quote?.storageBranchName,
                   storageBranchAddress: quote?.storageBranchAddress, storageBranchGooglePlaceId: quote?.storageBranchGooglePlaceId,

@@ -24,6 +24,11 @@ import { customerQuoteAdjustments } from "./services/customerQuoteAdjustments";
 import { saveReviewCall } from "./services/finalOffers";
 import { reviewRouteEndpoints } from "@shared/reviewRouteEndpoints";
 import { storage } from "./storage";
+import { requireQuoteViewing } from "./quoteViewingAccess";
+import { savedRouteIdentity } from "@shared/reviewDrivingRoute";
+import { lookupReviewDrivingRoute } from "./services/reviewDrivingRoute";
+import { distanceFailureStatus } from "./services/distanceService";
+import rateLimit from "express-rate-limit";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
@@ -32,6 +37,43 @@ const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : 
 });
 export function registerFinalOfferRouter() {
   const r = Router();
+  const routeLimit = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ success: false, code: "RATE_LIMITED", distanceKm: null, durationMinutes: null }) });
+  r.get("/admin/quotes/:quoteId/review-route", privateHeaders, requireAdmin,
+    requirePlatformPermission("module:quotes"), requireQuoteViewing, routeLimit, async (req, res) => {
+      try {
+        // Never accept caller-supplied waypoints, even as query parameters.
+        if (Object.keys(req.query).length) return res.status(400).json({ success: false, code: "INVALID_REQUEST" });
+        const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
+        if (!q) return res.status(404).json({ success: false, code: "NOT_FOUND" });
+        const branches = (await storage.getUstorageBranches()).map(branch => ({
+          ...branch, address: branch.address || "", googlePlaceId: branch.googlePlaceId || "",
+        }));
+        const endpoints = reviewRouteEndpoints(q, branches);
+        const endpointIdentity = savedRouteIdentity(q.fromAddress || "", q.toAddress || "", endpoints);
+        const identity = { quoteId: q.id, endpointIdentity };
+        const from = endpoints.from.branch?.address || q.fromAddress || "";
+        const to = endpoints.to.branch?.address || q.toAddress || "";
+        if (!from.trim() || !to.trim())
+          return res.status(400).json({ ...identity, success: false, code: "INVALID_ADDRESS", distanceKm: null, durationMinutes: null });
+        const result = await lookupReviewDrivingRoute(q.id, endpointIdentity, from, to);
+        // Suppress an old route if a saved endpoint changed while Google was responding.
+        const latest = await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) });
+        const currentBranches = (await storage.getUstorageBranches()).map(branch => ({
+          ...branch, address: branch.address || "", googlePlaceId: branch.googlePlaceId || "",
+        }));
+        if (!latest || savedRouteIdentity(latest.fromAddress || "", latest.toAddress || "",
+          reviewRouteEndpoints(latest, currentBranches)) !== endpointIdentity)
+          return res.status(409).json({ ...identity, success: false, code: "ROUTE_CHANGED", distanceKm: null, durationMinutes: null });
+        if (!result.success) {
+          const { error: _safeMessage, ...failure } = result;
+          return res.status(distanceFailureStatus(result.code)).json({ ...identity, ...failure });
+        }
+        return res.json({ ...identity, ...result });
+      } catch {
+        return res.status(503).json({ success: false, code: "PROVIDER_UNAVAILABLE", distanceKm: null, durationMinutes: null });
+      }
+    });
   r.post("/admin/quotes/:quoteId/review-inventory/chat", privateHeaders, tokuCsrf, ...admin, meteredQuoteBudget("chat"), async (req, res) => {
     try { res.set("Cache-Control", "no-store").json(await reviewInventoryConversation(req.params.quoteId, req.body)); }
     catch (e) { if (!sendQuoteBudgetError(res, e)) errors(res, e); }

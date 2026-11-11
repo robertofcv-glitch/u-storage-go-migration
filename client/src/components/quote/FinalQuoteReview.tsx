@@ -22,6 +22,7 @@ import { getStorageMoveContext } from "@shared/storageMoveContext";
 import { ReviewCallSummary } from "./ReviewCallSummary";
 import { RouteAddressSummary } from "./RouteAddressSummary";
 import { reviewRouteEndpoints } from "@shared/reviewRouteEndpoints";
+import { ReviewDrivingMap } from "./ReviewDrivingMap";
 import { CommercialActionGuidance, CommercialFieldError, type CommercialBlocker } from "./CommercialActionGuidance";
 import { estimateStatusText, latestSavedEstimate, type EstimateRange, type EstimateApplicability } from "@shared/estimateEvidence";
 import { ReviewInventorySummary } from "./ReviewInventorySummary";
@@ -148,6 +149,9 @@ type FinalQuoteReviewProps = {
   addressDisabled?: boolean;
   routeContext?: {
     fromAddress?: string | null; toAddress?: string | null;
+    fromPlaceId?: string | null; toPlaceId?: string | null;
+    fromBranchId?: string | null; toBranchId?: string | null;
+    finalReview?: { endpointIdentities?: Record<string, string | null | undefined> } | null;
     serviceMode?: string | null; storageMoveType?: string | null; storageBranchId?: string | null;
     storageBranchBrand?: string | null; storageBranchName?: string | null; storageBranchAddress?: string | null;
     storageBranchGooglePlaceId?: string | null; storageBranchSnapshot?: unknown;
@@ -217,6 +221,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   const destinationCity = cityQuery.data?.find(city => city.id === destinationCityId) ||
     (!cityQuery.data ? retainedCity("destination", destinationCityId) : undefined);
   const storageContext = routeContext ? getStorageMoveContext(routeContext) : null;
+  const expectedRouteEndpoints = routeContext ? reviewRouteEndpoints(routeContext) : undefined;
   const originRouteAddress = storageContext?.originBranch?.address ||
     (storageContext?.direction === "out_of_storage" ? storageContext.branch?.address : "") || routeContext?.fromAddress || "";
   const destinationRouteAddress = storageContext?.destinationBranch?.address ||
@@ -224,10 +229,14 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   const routeContextKey = `${originRouteAddress}|${destinationRouteAddress}|${routeContext?.storageBranchId || ""}|${routeContext?.storageMoveType || ""}`;
   const previousRouteContext = useRef(routeContextKey);
   const ownAddressSaveVersion = useRef<number | null>(null);
+  const [routeSavePendingVersion, setRouteSavePendingVersion] = useState<number | null>(null);
   useEffect(() => {
     const saved = (event: Event) => {
       const detail = (event as CustomEvent).detail;
-      if (detail?.quoteId === quoteId) ownAddressSaveVersion.current = detail.version;
+      if (detail?.quoteId === quoteId) {
+        ownAddressSaveVersion.current = detail.version;
+        setRouteSavePendingVersion(detail.version);
+      }
     };
     document.addEventListener("review-addresses-saved", saved);
     return () => document.removeEventListener("review-addresses-saved", saved);
@@ -845,6 +854,24 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
               data.routeAddresses?.endpoints?.to.unspecified ? tx(lang, "Sucursal no especificada", "Branch not specified") : null)}
           fromAddress={data.routeAddresses?.fromAddress || originRouteAddress || ""}
           toAddress={data.routeAddresses?.toAddress || destinationRouteAddress || ""}
+          routeMap={<ReviewDrivingMap
+            quoteId={quoteId}
+            lang={lang}
+            savedReviewReady={routeSavePendingVersion === null || data.quoteReviewVersion >= routeSavePendingVersion}
+            fromAddress={data.routeAddresses?.fromAddress || ""}
+            toAddress={data.routeAddresses?.toAddress || ""}
+            endpoints={data.routeAddresses?.endpoints}
+            originWarehouse={data.routeAddresses?.endpoints?.from.branch?.name}
+            destinationWarehouse={data.routeAddresses?.endpoints?.to.branch?.name}
+            {...(routeContext ? {
+              expectedFromAddress: routeContext.fromAddress || "",
+              expectedToAddress: routeContext.toAddress || "",
+              expectedOriginBranchId: expectedRouteEndpoints?.from.branchId,
+              expectedDestinationBranchId: expectedRouteEndpoints?.to.branchId,
+              expectedOriginPlaceId: expectedRouteEndpoints?.from.placeId,
+              expectedDestinationPlaceId: expectedRouteEndpoints?.to.placeId,
+            } : {})}
+          />}
           originAccess={details.originAccess} destinationAccess={details.destinationAccess}
           disabled={!canPrepare || versionConflict || saveReview.isPending}
           onAccessChange={updateDetails}

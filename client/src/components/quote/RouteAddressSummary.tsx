@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { MapPin, PencilLine, Warehouse, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -17,6 +18,7 @@ type RouteAddressSummaryProps = {
   disabled: boolean;
   onAccessChange: (key: "originAccess" | "destinationAccess", value: string) => void;
   onCancelAccess: () => void;
+  routeMap?: ReactNode;
 };
 
 const copy = {
@@ -65,6 +67,7 @@ export function RouteAddressSummary({
   disabled,
   onAccessChange,
   onCancelAccess,
+  routeMap,
 }: RouteAddressSummaryProps) {
   const [editing, setEditing] = useState(false);
   useEffect(() => {
@@ -109,6 +112,7 @@ export function RouteAddressSummary({
         </div>
       </div>
 
+      {routeMap}
 
       <div className="border-t border-border/60 pt-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
