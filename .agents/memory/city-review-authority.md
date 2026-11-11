@@ -14,8 +14,24 @@ cities with valid zones. Do not substitute the destination, browser timezone,
 fuzzy matches or ambiguous cities. Changing addresses must retire stale origin
 evidence without rewriting selected calendar-day strings.
 
-Keep reviewed configured-city authority for contractual appointments and
-historical mappings. Calendar inference is not approval to rewrite commitments.
+For commercial review, reliably saved endpoints resolving to the same active
+configured city do not require a separate city check or city save. Retain the
+local city/timezone context through authorized review, recalculation or agreement
+commands; reads remain projections. Uncertain mappings still need recovery, and
+reliable intercity routes retain separate city review.
+
+**Why:** The owner explicitly removed the manual city-saving prerequisite for
+Mexico City → Mexico City and equivalent local routes, including recalculation
+before approving Ruta. This authorization is narrower than general city inference.
+
+**How to apply:** Use both saved endpoints and active configuration, never unsaved
+form edits, shared timezone, proximity or one endpoint alone. Do not replace an
+invalid retained identity silently, approve sibling sections, or alter frozen
+commitments.
+
+Keep reviewed configured-city authority for intercity contractual appointments
+and unresolved historical mappings. Calendar inference alone is not approval to
+rewrite commitments.
 
 **Why:** Requested availability days are not agreed appointments, and historical
 addresses alone do not authorize a new configured-city identity.

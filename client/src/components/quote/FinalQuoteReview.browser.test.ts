@@ -46,6 +46,7 @@ test("final review saves and rehydrates the server preparation draft without loc
   const patchBodies: Array<Record<string, unknown>> = [];
   const sourcingCommands: Array<{ path: string; body: Record<string, unknown> }> = [];
   let selectedRoute: "direct" | "bidding" | null = null;
+  let localCityEvidence = false;
   let commitmentStatus = "pending";
   let internalConfirmation: { note: string; confirmedAt: string; actorId: string; companyId: string; authorityBasis: string } | null = null;
   let calculated = false;
@@ -94,8 +95,13 @@ test("final review saves and rehydrates the server preparation draft without loc
     }
     if (url.pathname.endsWith("/final-review")) return route.fulfill({ json: {
       quoteReviewVersion: 4, details: { originAccess: "Ground floor, elevator, parking", destinationAccess: "Floor 2, elevator, parking" },
-      contactOutcome: "", checklist: {}, missing: ["inventory", "route", "timing", "contact", "scope", "pricing"],
+      contactOutcome: "", checklist: {}, missing: localCityEvidence ? [] : ["inventory", "route", "timing", "contact", "scope", "pricing"],
+      ...(localCityEvidence ? { routeCities: { classification: "local",
+        pickup: { cityId: "origin", city: "Ciudad de México", timezone: "America/Mexico_City" },
+        destination: { cityId: "origin", city: "Ciudad de México", timezone: "America/Mexico_City" } } } : {}),
       calculated, offers: [], preparationDraft: draft,
+      ...(calculated ? { estimateApplicability: { state: "recalculated_current",
+        range: { low: "1300", high: "1700", currency: "MXN" }, changes: [], evidenceId: "synthetic-current-range" } } : {}),
       estimateHistory: { original: { low: "1000", high: "1500", currency: "MXN" }, previous: null, current: { low: "1300", high: "1700", currency: "MXN" }, staleChanges: [] },
     } });
     return route.fulfill({ json: {} });
@@ -171,6 +177,8 @@ test("final review saves and rehydrates the server preparation draft without loc
     await page.waitForFunction(() => (document.querySelector("#final-offer-terms") as HTMLTextAreaElement | null)?.value === "Confirmed revised scope by phone");
     draft = { ...draft, originCityId: "origin", destinationCityId: "destination",
       serviceTimezone: "America/Tijuana", agreedServiceStart: "2030-07-16T09:00" };
+    // Agreement confirmation requires an applicable saved calculation, not just
+    // a historical range displayed by the full-details fixture.
     calculated = true;
     await page.goto(`${base}?guidedContract=1&lang=en`, { waitUntil: "domcontentloaded" });
     assert.equal(await page.getByTestId("guided-defaults-missing").count(), 0,
@@ -316,6 +324,20 @@ test("final review saves and rehydrates the server preparation draft without loc
         } finally { await viewer.close(); }
       }
     }
+    localCityEvidence = true;
+    draft = { ...draft, originCityId: "", destinationCityId: "" };
+    const savedPatches = patchBodies.length;
+    await page.goto(base);
+    await page.getByRole("button", { name: "Recalculate range", exact: true }).waitFor();
+    assert.equal(await page.getByRole("combobox", { name: "Pickup city", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("combobox", { name: "Delivery city", exact: true }).count(), 0);
+    assert.ok(await page.getByRole("button", { name: "Recalculate range", exact: true }).isEnabled());
+    await page.goto(`${base}?guidedStep=route`);
+    await page.getByLabel("Addresses confirmed", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Save cities", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("combobox", { name: "Origin city", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("combobox", { name: "Destination city", exact: true }).count(), 0);
+    assert.equal(patchBodies.length, savedPatches, "local-route projection never autosaves a form");
   } finally {
     await context.close();
     await browser.close();

@@ -69,6 +69,7 @@ export async function reviewAddressScenarios(page: Page, context: BrowserContext
   const before = await read();
   await adjust();
   await dialog.getByRole("button", { name: "Clear selected branch", exact: true }).last().click();
+  await page.waitForFunction(() => (document.querySelector('[data-testid="review-destination"]') as HTMLInputElement)?.value === "");
   assert.equal(await dialog.getByTestId("review-destination").inputValue(), "");
   assert.equal(await dialog.getByTestId("review-origin").inputValue(), a.address);
   await cancel();

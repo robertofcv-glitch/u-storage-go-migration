@@ -247,7 +247,8 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     assert.equal(outgoingPreview.version, offer.version);
     assert.equal(outgoingPreview.language, "es");
     assert.equal((await request(`${base}/final-offers/${offer.id}/email-preview`, "GET", undefined, "customer")).status, 403);
-    assert.equal(outgoingPreview.paymentLinkPending, false, "authorized existing instructions do not fabricate a hosted link");
+    assert.equal(outgoingPreview.paymentLinkPending, true, "existing instructions do not fabricate a payment link");
+    assert.equal(outgoingPreview.dispatchReady, true, "the quotation may be delivered while collection remains pending");
     assert.equal(offer.paymentRequest.hostedUrl, undefined);
     await mkdir("generated-artifacts", { recursive: true });
     await writeFile("generated-artifacts/review-final-email.html", email);

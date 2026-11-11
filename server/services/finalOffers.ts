@@ -30,6 +30,7 @@ import { deliveryLanguage, assertFrozenSpanish, requireSpanish } from "./communi
 import { safeMailText } from "./supportInboxMime";
 import { reviewEstimateEvidence } from "./reviewEstimateEvidence";
 import { estimateApprovalBinding, estimateInputs, estimateIsConfirmed } from "@shared/estimateEvidence";
+import { localRoutePreparation } from "./routeCityReview";
 
 export class FinalOfferError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -44,6 +45,8 @@ export async function lockFinalQuote(tx: any, id: string) {
 }
 async function context(tx: any, q: any, frozen?: any) {
   q = await readExistingStorageMetadata(q, tx);
+  if (!frozen) q = { ...q, finalReview: { ...q.finalReview,
+    preparationDraft: await localRoutePreparation(tx, q).catch(() => q.finalReview?.preparationDraft) } };
   const ancillary = frozen ? { selected: frozen.ancillaryReview || [], ready: true, fingerprint: "" } : await ancillaryReviewContext(tx, q);
   const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, q.id)).orderBy(inventoryItems.id);
   // A prepared revision preserves its original provenance independently of the
@@ -234,7 +237,22 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       if (authority) await manual!.bindManualSourcingReview(tx, updated, authority, actorId);
       return { quoteReviewVersion: updated.quoteReviewVersion };
     }
-    const selectedCities = body.preparationDraft || q.finalReview?.preparationDraft;
+    // Resolve from the locked saved route, never caller-side address/city suggestions.
+    const localDraft = await localRoutePreparation(tx, q).catch(() => {
+      throw new FinalOfferError("City configuration could not be verified. Retry or review Settings → Cities.", 503);
+    });
+    const derivedLocal = localDraft !== q.finalReview?.preparationDraft;
+    if (derivedLocal && body.preparationDraft) {
+      for (const key of ["originCityId", "destinationCityId"] as const) {
+        if (body.preparationDraft[key] && body.preparationDraft[key] !== localDraft[key])
+          fail("Las ciudades no corresponden a la ruta guardada. Recarga antes de continuar.");
+      }
+    }
+    const effectiveDraft = body.preparationDraft
+      ? { ...body.preparationDraft, ...(derivedLocal ? {
+        originCityId: localDraft.originCityId, destinationCityId: localDraft.destinationCityId,
+        serviceTimezone: localDraft.serviceTimezone,
+      } : {}) } : localDraft;
     if (body.preparationDraft) {
       for (const key of ["originCityId", "destinationCityId"] as const) {
         const id = body.preparationDraft[key];
@@ -250,7 +268,8 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     // Keep existing frozen job hashes compatible; real changed details still invalidate scope.
     const details = materialDetails.length ? body.details : q.finalReview?.details;
     const citiesChanged = body.preparationDraft && ["originCityId", "destinationCityId"].some(key =>
-      (body.preparationDraft as any)[key] !== (q.finalReview?.preparationDraft?.[key] ?? undefined));
+      // Persisting an already resolved local context is not a route-input edit.
+      (effectiveDraft as any)[key] !== (derivedLocal ? localDraft[key] : q.finalReview?.preparationDraft?.[key]));
     const approvalOnly = !materialDetails.length && !body.preparationDraft && !body.agreementAction &&
       (body.contactOutcome === undefined || body.contactOutcome === (q.finalReview?.contactOutcome || ""));
     const manual = approvalOnly && q.finalReview?.sourcingRoute === "manual" ? await import("./manualSourcing") : null;
@@ -262,7 +281,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       // Legacy clients cannot overwrite independently recorded call evidence.
       ...(!q.finalReview?.callSummary && body.contactOutcome !== undefined ? { contactOutcome: body.contactOutcome } : {}),
       ...(body.guidedStep === "contact" || body.validate.includes("contact") ? { contactDataOnly: true } : {}),
-      ...(body.preparationDraft ? { preparationDraft: body.preparationDraft } : {}) };
+      ...(effectiveDraft ? { preparationDraft: effectiveDraft } : {}) };
     if (body.agreementAction && (body.guidedStep || !q.finalReview?.guidedPriceEvidence))
       fail("Only an existing unsent agreement can be opened for editing.");
     // Retire authority rather than letting restoring old field values resurrect
@@ -374,6 +393,8 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       body.estimateConfirmed !== undefined ? "quote.estimate_approval_changed" : "quote.review_validated", {
       groups: body.validate, ...(body.estimateConfirmed !== undefined ? { confirmed: body.estimateConfirmed,
         previousApproval: q.finalReview?.checks?.pricing || null, approval: checks.pricing || null } : {}),
+      ...(derivedLocal ? { localCityContext: { originCityId: localDraft.originCityId,
+        destinationCityId: localDraft.destinationCityId, timezone: localDraft.serviceTimezone } } : {}),
       ...(body.guidedStep === "price" ? { agreement: finalReview.guidedPriceEvidence } : {}) });
     const [updated] = await tx.update(quotes).set({ finalReview: { ...finalReview, checks },
       quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date() }).where(eq(quotes.id, quoteId)).returning();

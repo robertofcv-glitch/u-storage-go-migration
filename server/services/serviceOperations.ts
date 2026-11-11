@@ -32,6 +32,7 @@ import { configuredAppointmentCity } from "./cityAppointments";
 import { migrationModeEnabled } from "../migrationSafety";
 import { estimateInputs } from "@shared/estimateEvidence";
 import { reviewEstimateEvidence } from "./reviewEstimateEvidence";
+import { localRoutePreparation } from "./routeCityReview";
 
 export class ServiceOperationError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -308,7 +309,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
   let calculationAttempted = false;
   return inQuoteCommercialTransaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
-    const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
+    let quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
     if (!quote) throw new ServiceOperationError("Quote not found", 404);
     const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
     const stage = normalizeQuoteStage(quote.workflowStatus);
@@ -327,6 +328,12 @@ export async function recalculateReviewedQuoteEstimate(input: {
     }
     if (quote.quoteReviewVersion !== input.expectedReviewVersion) {
       throw new ServiceOperationError("Inventory changed before recalculation started", 409);
+    }
+    try {
+      quote = { ...quote, finalReview: { ...quote.finalReview,
+        preparationDraft: await localRoutePreparation(tx, quote) } };
+    } catch {
+      throw new ServiceOperationError("City configuration could not be verified. Retry or review Settings → Cities.", 503);
     }
     const items = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
     const savedEvidence = await reviewEstimateEvidence(tx, quote, items);

@@ -976,9 +976,123 @@ test("route city resolution reuses reliable address evidence but never replaces 
   await pool.query(`INSERT INTO cities (id,country_id,name,timezone) VALUES
     ($1,'city-time-country',$3,'America/Mexico_City'),($2,'city-time-country',$3,'America/Cancun')`,
   [crypto.randomUUID(), crypto.randomUUID(), duplicateName]);
-  assert.equal((await routeCityReview(db, { ...q, fromAddress: `Street 100, ${duplicateName}, México` })).pickup.issue, "missing",
+  assert.equal((await routeCityReview(db, { ...q, fromAddress: `Street 100, ${duplicateName}, México` })).pickup.issue, "conflicting",
     "ambiguous addresses cannot supply a configured identity");
   await assert.rejects(routeCityReview({ select() { throw new Error("Synthetic city outage"); } }, q), /outage/);
+});
+
+test("local saved routes calculate and agree independently, persist city context only on commands, and reject stale edits", async () => {
+  const f = await fixture();
+  await db.update(quotes).set({ fromAddress: "Uno 100, Synthetic origin, México",
+    toAddress: "Dos 200, Synthetic origin, México" }).where(eq(quotes.id, f.q.id));
+  const reload = async () => (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  let q = await reload();
+  const original = q.finalReview;
+  assert.equal((await routeCityReview(db, q)).classification, "local");
+  const projected = await finalReviewContext(db, q);
+  assert.equal(projected.quote.finalReview.preparationDraft.originCityId, cityAppointmentFixture.originCityId);
+  assert.deepEqual((await reload()).finalReview, original, "reads never save inferred configuration");
+  await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor });
+  q = await reload();
+  assert.equal(q.finalReview!.preparationDraft.originCityId, cityAppointmentFixture.originCityId);
+  assert.equal(q.finalReview!.preparationDraft.destinationCityId, cityAppointmentFixture.originCityId);
+  assert.equal(q.finalReview!.preparationDraft.serviceTimezone, "America/Mexico_City");
+  assert.equal(q.finalReview!.checks?.route, undefined, "calculation never approves route");
+  const calculated = q.finalReview!.calculation;
+  const price = String(q.estimatedCost);
+  // Even blank client city defaults cannot restore the obsolete city-save prerequisite.
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, validate: [], guidedStep: "price",
+    preparationDraft: { originCityId: "", destinationCityId: "", serviceTimezone: "",
+      agreedServiceStart: localInput(new Date(Date.now() + 10 * 86400000), "America/Mexico_City"),
+      amount: price, subtotal: price, baseAmount: price, baseSubtotal: price, currency: "MXN",
+      taxes: "0", fees: "0", maneuverAdjustment: "0" } }, f.actor);
+  q = await reload();
+  assert.ok(q.finalReview!.guidedPriceEvidence);
+  assert.equal((await finalReviewContext(db, q)).checklist.route, false);
+  const agreement = q.finalReview!.guidedPriceEvidence;
+  const version = q.quoteReviewVersion;
+  await saveFinalReview(q.id, { expectedReviewVersion: version, details, validate: [], guidedStep: "route" }, f.actor);
+  q = await reload();
+  assert.deepEqual(q.finalReview!.calculation, calculated);
+  assert.deepEqual(q.finalReview!.guidedPriceEvidence, agreement);
+  assert.ok((await finalReviewContext(db, q)).checklist.route);
+  assert.equal(q.finalReview!.checks.contact, undefined);
+  assert.equal(q.finalReview!.checks.inventory, undefined);
+  await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: version, details, validate: [], guidedStep: "route" }, f.actor), /changed/);
+  assert.equal((await db.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, q.id))).length, 0);
+});
+
+test("local resolution distinguishes retained, storage, conflicting, missing and intercity endpoints", async () => {
+  const f = await fixture();
+  const local = { ...f.q, fromAddress: "Uno, Synthetic origin, México", toAddress: "Dos, Synthetic origin, México" };
+  assert.equal((await routeCityReview(db, local)).classification, "local");
+  assert.equal((await routeCityReview(db, { ...local, finalReview: { preparationDraft: {
+    originCityId: cityAppointmentFixture.originCityId, destinationCityId: cityAppointmentFixture.originCityId,
+  } } })).classification, "local");
+  const conflict = await routeCityReview(db, { ...local, finalReview: { preparationDraft: cityAppointmentFixture } });
+  assert.equal(conflict.classification, "unresolved");
+  assert.equal(conflict.destination.issue, "conflicting");
+  assert.equal((await routeCityReview(db, { ...local, toAddress: "Dos, Synthetic destination, México" })).classification, "intercity");
+  assert.equal((await routeCityReview(db, { ...local, toAddress: "" })).classification, "unresolved");
+  assert.equal((await routeCityReview(db, { ...local, toAddress: "Unknown destination" })).classification, "unresolved");
+  for (const direction of ["into_storage", "out_of_storage"]) {
+    const branch = { id: "synthetic-branch", brand: "U-Storage", name: "Storage",
+      googlePlaceId: "synthetic-place", address: "Bodega, Synthetic origin, México" };
+    const resolved = await routeCityReview(db, { ...local, serviceMode: "branch_connected",
+      storageMoveType: direction, storageBranchSnapshot: branch,
+      ...(direction === "into_storage" ? { toAddress: "Unknown branch label" } : { fromAddress: "Unknown branch label" }) });
+    assert.equal(resolved.classification, "local", direction);
+  }
+});
+
+test("confirming an inferred local route saves only city context and route approval; configuration outages are recoverable and atomic", async () => {
+  const f = await fixture();
+  await db.update(quotes).set({ fromAddress: "Uno, Synthetic origin, México",
+    toAddress: "Dos, Synthetic origin, México" }).where(eq(quotes.id, f.q.id));
+  const reload = async () => (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  let q = await reload();
+  const before = q;
+  await pool.query("ALTER TABLE cities RENAME TO synthetic_unavailable_cities");
+  try {
+    await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details: {
+      originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "",
+    }, validate: [], guidedStep: "route" }, f.actor), (error: any) => error.status === 503 && /City configuration/.test(error.message));
+    await assert.rejects(recalculateReviewedQuoteEstimate({ quoteId: q.id,
+      expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor }), (error: any) => error.status === 503);
+  } finally { await pool.query("ALTER TABLE synthetic_unavailable_cities RENAME TO cities"); }
+  assert.deepEqual(await reload(), before);
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details: {
+    originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "",
+  }, validate: [], guidedStep: "route" }, f.actor);
+  q = await reload();
+  assert.equal(q.finalReview!.preparationDraft.originCityId, cityAppointmentFixture.originCityId);
+  assert.equal(q.finalReview!.preparationDraft.destinationCityId, cityAppointmentFixture.originCityId);
+  assert.equal(q.finalReview!.preparationDraft.amount, undefined);
+  assert.equal(q.finalReview!.calculation, undefined);
+  assert.equal(q.finalReview!.guidedPriceEvidence, undefined);
+  assert.deepEqual(Object.keys(q.finalReview!.checks), ["route"]);
+  assert.equal(q.estimatedCost, before.estimatedCost);
+  assert.ok((await finalReviewContext(db, q)).checklist.route);
+});
+
+test("retaining inferred local cities preserves an existing legacy address confirmation", async () => {
+  const f = await fixture();
+  const [local] = await db.update(quotes).set({ fromAddress: "Uno, Synthetic origin, México",
+    toAddress: "Dos, Synthetic origin, México" }).where(eq(quotes.id, f.q.id)).returning();
+  const before = await finalReviewContext(db, local);
+  await db.update(quotes).set({ finalReview: { ...local.finalReview, checks: {
+    route: { fingerprint: before.fingerprints.route, actorId: f.actor, at: new Date().toISOString() },
+  } } }).where(eq(quotes.id, local.id));
+  await saveFinalReview(local.id, { expectedReviewVersion: local.quoteReviewVersion,
+    details: { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" },
+    validate: ["contact"], preparationDraft: { originCityId: cityAppointmentFixture.originCityId,
+      destinationCityId: cityAppointmentFixture.originCityId } }, f.actor);
+  const saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, local.id) }))!;
+  const after = await finalReviewContext(db, saved);
+  assert.ok(after.checklist.route, "city retention alone is not an address change");
+  assert.ok(after.checklist.contact);
+  assert.equal(after.checklist.inventory, false);
+  assert.equal(saved.finalReview!.checks.route.actorId, f.actor);
 });
 
 test("general call evidence is exact, atomic, retry-safe and independent of saved-data validation", async () => {

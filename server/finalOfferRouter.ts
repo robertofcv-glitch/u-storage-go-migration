@@ -97,19 +97,19 @@ export function registerFinalOfferRouter() {
       }));
       const sentOffer = offers.find(o => o.acceptedAt && !o.supersededAt);
       const routeCities = await routeCityReview(db, c.quote).catch(() => ({
-        pickup: { issue: "unavailable" }, destination: { issue: "unavailable" },
+        pickup: { issue: "unavailable" }, destination: { issue: "unavailable" }, classification: "unresolved" as const,
       }));
       res.json({ quoteReviewVersion: q.quoteReviewVersion, sourcingRequired: q.sourcingRequired, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
         callSummary: q.finalReview?.callSummary || null,
         requestedSchedule: requestedAgreementSchedule(q,
-          "timezone" in routeCities.pickup ? routeCities.pickup.timezone : ""),
+          "timezone" in routeCities.pickup ? routeCities.pickup.timezone || "" : ""),
         routeCities,
         routeAddresses: { fromAddress: q.fromAddress, toAddress: q.toAddress,
           endpoints: reviewRouteEndpoints(q, (await storage.getUstorageBranches().catch(() => []))
             .map(branch => ({ ...branch, address: branch.address || "", googlePlaceId: branch.googlePlaceId || "" }))) },
         appointmentSetup: await (async () => {
           try {
-            const draft = q.finalReview?.preparationDraft;
+            const draft = c.quote.finalReview?.preparationDraft;
             return { pickup: await configuredAppointmentCity(db, draft?.originCityId),
               destination: await configuredAppointmentCity(db, draft?.destinationCityId), needsReview: false };
           } catch (e) { return { needsReview: true, message: (e as Error).message }; }

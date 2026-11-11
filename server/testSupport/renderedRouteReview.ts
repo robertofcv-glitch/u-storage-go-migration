@@ -68,6 +68,42 @@ export async function renderedRouteReview(app: any, server: any, actorId: string
     await page.waitForFunction(name => (document.querySelector(`input[aria-label="${name}"]`) as HTMLInputElement)?.checked, label);
   };
   try {
+    const [local] = await db.insert(quotes).values({
+      fromAddress: "Uno 100, Synthetic origin, México", toAddress: "Dos 200, Synthetic origin, México",
+      homeSize: "studio", workflowMode: "dispatch", serviceMode: "general_point_to_point",
+      contactName: "Local customer", contactEmail: "local@example.test", contactPhone: "5550000000",
+      followUpOwnerId: actorId, createdByAdminId: actorId,
+      finalReview: { details: { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" } },
+    }).returning();
+    await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review" }).where(eq(quotes.id, local.id));
+    await db.insert(inventoryItems).values({ quoteId: local.id, itemName: "Silla", quantity: 1, category: "chairs" });
+    await page.goto(`${base}/route-test?quoteId=${local.id}`);
+    await page.getByTestId("guided-step-estimate").click();
+    const calculate = page.getByRole("button", { name: "Recalculate range", exact: true });
+    await calculate.waitFor();
+    await page.waitForFunction(() => Array.from(document.querySelectorAll("button"))
+      .some(button => button.textContent?.trim() === "Recalculate range" && !button.disabled));
+    await Promise.all([
+      page.waitForResponse(response => response.url().includes("recalculate") && response.request().method() === "POST"),
+      calculate.click(),
+    ]);
+    await page.waitForFunction(() => !Array.from(document.querySelectorAll("button"))
+      .some(button => button.textContent?.includes("Calculating")));
+    const localSaved = (await db.query.quotes.findFirst({ where: eq(quotes.id, local.id) }))!;
+    assert.equal(localSaved.finalReview!.preparationDraft.originCityId, cityAppointmentFixture.originCityId);
+    assert.equal(localSaved.finalReview!.preparationDraft.destinationCityId, cityAppointmentFixture.originCityId);
+    assert.equal(localSaved.finalReview!.checks.route, undefined);
+    await page.reload();
+    await page.getByTestId("guided-step-route").click();
+    await page.getByLabel("Addresses confirmed", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Save cities", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("combobox", { name: "Origin city", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("combobox", { name: "Destination city", exact: true }).count(), 0);
+    await confirm("Addresses confirmed");
+    const confirmed = (await db.query.quotes.findFirst({ where: eq(quotes.id, local.id) }))!;
+    assert.deepEqual(confirmed.finalReview!.calculation, localSaved.finalReview!.calculation);
+    assert.equal(confirmed.finalReview!.checks.contact, undefined);
+    assert.equal(confirmed.finalReview!.checks.inventory, undefined);
     await page.goto(`${base}/route-test?quoteId=${inserted.id}`);
     await confirm("Contact confirmed");
     await openStep("route");
