@@ -24,9 +24,10 @@ import { RouteAddressSummary } from "./RouteAddressSummary";
 import { reviewRouteEndpoints } from "@shared/reviewRouteEndpoints";
 import { ReviewDrivingMap } from "./ReviewDrivingMap";
 import { CommercialActionGuidance, CommercialFieldError, type CommercialBlocker } from "./CommercialActionGuidance";
-import { estimateStatusText, latestSavedEstimate, type EstimateRange, type EstimateApplicability } from "@shared/estimateEvidence";
 import { ReviewInventorySummary } from "./ReviewInventorySummary";
 import type { ReviewInventorySource } from "@shared/reviewInventorySummary";
+import { estimateStatusText, latestSavedEstimate, type EstimateRange, type EstimateApplicability, type EstimateMetrics } from "@shared/estimateEvidence";
+import { UsgIcon } from "@/components/brand/UsgIcon";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
@@ -70,7 +71,7 @@ type ReviewPayload = {
   } | null;
   calculationState?: "fresh" | "stale" | "unknown";
   estimateApplicability?: EstimateApplicability;
-  displayedEstimate?: (EstimateRange & { at: string | null; source: string }) | null;
+  displayedEstimate?: (EstimateRange & { at: string | null; source: string; metrics?: EstimateMetrics }) | null;
   lastCalculation?: {
     at?: string;
     summary?: Record<string, unknown> | null;
@@ -105,7 +106,7 @@ const groups: Array<{ key: keyof Checklist; es: string; en: string }> = [
   { key: "timing", es: "Horario acordado", en: "Agreed timing" },
   { key: "contact", es: "Contacto confirmado", en: "Contact confirmed" },
   { key: "scope", es: "Alcance del servicio", en: "Service scope" },
-  { key: "pricing", es: "Precio calculado", en: "Pricing calculated" },
+  { key: "pricing", es: "Estimación confirmada", en: "Estimate confirmed" },
 ];
 const blankDetails: ReviewDetails = { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
 const money = (amount?: string, currency = "MXN") => `${formatAmount(amount)} ${currency}`;
@@ -280,6 +281,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   const [maneuverEvidence, setManeuverEvidence] = useState("");
   const [deactivateEvidence, setDeactivateEvidence] = useState("");
   const [actionError, setActionError] = useState("");
+  const [estimateConfirmationError, setEstimateConfirmationError] = useState("");
   const [serverFields, setServerFields] = useState<string[]>([]);
   const fieldTargets: Record<string, { id: string; label: string; step?: GuidedStepId }> = {
     amount: { id: guidedStep ? "guided-service-amount" : "final-offer-total", label: tx(lang, "Precio del servicio", "Service amount"), step: "price" },
@@ -524,6 +526,28 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     },
     onError: error => { handleActionError(error); void refresh(); },
   });
+  const estimateConfirmation = useMutation({
+    mutationFn: (estimateConfirmed: boolean) => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
+      estimateConfirmed,
+      expectedReviewVersion: review.data?.quoteReviewVersion ?? 0,
+      details: review.data?.details || blankDetails,
+      validate: [],
+    }),
+    onSuccess: async () => {
+      setEstimateConfirmationError("");
+      await refresh();
+      savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
+    },
+    onError: async error => {
+      const failure = error as Error & { status?: number };
+      setEstimateConfirmationError(failure.status === 409
+        ? tx(lang, "La revisión cambió. Se está actualizando la confirmación vigente.", "The review changed. Refreshing the current confirmation.")
+        : failure.status === 401 || failure.status === 403
+          ? tx(lang, "No tienes autorización para confirmar esta estimación.", "You are not authorized to confirm this estimate.")
+          : tx(lang, "No se pudo guardar la confirmación. Se actualizará el estado desde el servidor.", "Could not save the confirmation. The server state will be refreshed."));
+      await review.refetch();
+    },
+  });
   const createOffer = useMutation({
     mutationFn: () => {
       const saved = review.data?.preparationDraft || {};
@@ -620,6 +644,26 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     const value = keys.map(key => calculationSummary[key]).find(candidate => candidate !== undefined && candidate !== null && candidate !== "");
     return value === undefined ? tx(lang, "Desconocido", "Unknown") : String(value);
   };
+  const estimateMetrics = displayedRange?.metrics;
+  const customerMetrics = [
+    ...(estimateMetrics?.truckBreakdown?.length
+      ? estimateMetrics.truckBreakdown.filter(item => typeof item?.name === "string" && item.name.trim() &&
+          typeof item.count === "number" && Number.isFinite(item.count))
+        .map(item => ({ icon: "truck" as const, text: `${formatQuantity(item.count, lang === "es" ? "es-MX" : "en-US")}× ${item.name}` }))
+      : typeof estimateMetrics?.recommendedTruck === "string" && estimateMetrics.recommendedTruck.trim()
+        ? [{ icon: "truck" as const, text: `${typeof estimateMetrics.truckCount === "number" ? `${formatQuantity(estimateMetrics.truckCount, lang === "es" ? "es-MX" : "en-US")}× ` : ""}${estimateMetrics.recommendedTruck}` }]
+        : []),
+    ...(typeof estimateMetrics?.includedMovers === "number" && Number.isFinite(estimateMetrics.includedMovers)
+      ? [{ icon: "team" as const, text: `${formatQuantity(estimateMetrics.includedMovers, lang === "es" ? "es-MX" : "en-US")} ${tx(lang, "mudanceros incluidos", "included movers")}` }] : []),
+    ...(typeof estimateMetrics?.estimatedHours === "number" && Number.isFinite(estimateMetrics.estimatedHours)
+      ? [{ icon: "clock" as const, text: `${formatQuantity(estimateMetrics.estimatedHours, lang === "es" ? "es-MX" : "en-US")} ${tx(lang, "horas estimadas", "estimated hours")}` }] : []),
+    ...(typeof estimateMetrics?.totalItemCount === "number" && Number.isFinite(estimateMetrics.totalItemCount)
+      ? [{ icon: "checklist" as const, text: `${formatQuantity(estimateMetrics.totalItemCount, lang === "es" ? "es-MX" : "en-US")} ${tx(lang, "artículos", "items")}` }] : []),
+    ...(typeof estimateMetrics?.totalWeightKg === "number" && Number.isFinite(estimateMetrics.totalWeightKg)
+      ? [{ icon: "box" as const, text: `${formatQuantity(estimateMetrics.totalWeightKg, lang === "es" ? "es-MX" : "en-US")} kg` }] : []),
+    ...(typeof estimateMetrics?.totalVolumeM3 === "number" && Number.isFinite(estimateMetrics.totalVolumeM3)
+      ? [{ icon: "box" as const, text: `${formatQuantity(estimateMetrics.totalVolumeM3, lang === "es" ? "es-MX" : "en-US")} m³` }] : []),
+  ];
   const offers = data?.offers || [];
   const ancillaryItems = data?.ancillary?.selected || [];
   const hasAncillaryItems = ancillaryItems.length > 0;
@@ -717,7 +761,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       message: tx(lang, `Falta confirmar: ${group.es}.`, `Confirmation required: ${group.en}.`),
       step: ({ contact: "contact", route: "route", inventory: "inventory", scope: "inventory", pricing: "estimate", timing: "price" } as const)[group.key],
     })),
-    !data?.calculated && { message: data?.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : tx(lang, "Verifica la estimación vigente.", "Verify the current estimate."), step: "estimate" },
+    !data?.calculated && { message: data?.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : tx(lang, "Recalcula la estimación y confírmala en esta sección.", "Recalculate the estimate, then confirm it in this section."), step: "estimate" },
     data?.missing?.includes("general_call_summary") === true && { message: tx(lang, "Guarda el comentario general de llamada.", "Save the general call comment."), fieldId: `call-summary-${quoteId}` },
     sourcingBlocksOffer && { message: tx(lang, "Revisa la asignación vigente y la aceptación del Mover.", "Review the current allocation and Mover acceptance."), step: "allocation" },
     !accessValid && { message: tx(lang, "Antes de preparar la oferta, documenta piso, elevador, estacionamiento y restricciones en las notas de acceso. Esto no impide confirmar las direcciones.", "Before preparing the offer, document floor, elevator, parking and entry restrictions in access notes. This does not prevent confirming addresses."), step: "route", fieldId: "route-origin-access" },
@@ -733,7 +777,11 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) && { message: tx(lang, "Ya existe una oferta enviada vigente. Usa la revisión controlada.", "A current sent offer already exists. Use controlled revision.") },
     guidedPreparationMode && !guidedEvidenceCurrent && { message: tx(lang, "Confirma de nuevo el total y el horario guardados antes de preparar.", "Confirm the saved total and schedule again before preparation."), step: "price" },
   ];
-  useEffect(() => { setActionError(""); setServerFields([]); }, [quoteId, guidedStep, details, amount, guidedPriceReason, agreedServiceStart, originCityId, destinationCityId]);
+  // Rehydrating an unchanged details object after a conflict is not a user edit:
+  // keep the command's error visible while adopting authoritative server state.
+  useEffect(() => { setActionError(""); setServerFields([]); }, [quoteId, guidedStep,
+    details.originAccess, details.destinationAccess, details.agreedHours, details.specialRequirements,
+    amount, guidedPriceReason, agreedServiceStart, originCityId, destinationCityId]);
   const updateDetails = (key: keyof ReviewDetails, value: string) => setDetails(current => ({ ...current, [key]: value }));
   const previewPdf = (offer: FinalOffer, client = false) => {
     const url = client
@@ -929,6 +977,14 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
            <p data-testid="applicable-estimate-range" className="text-lg font-semibold text-[#4e2069]">{displayedRange
              ? `${money(String(displayedRange.low), displayedRange.currency)} – ${money(String(displayedRange.high), displayedRange.currency)}`
             : tx(lang, "Sin rango disponible", "No range available")}</p>
+          {customerMetrics.length > 0 && <div className="mt-2" data-testid="estimate-customer-metrics">
+            <p className="mb-1.5 text-[11px] text-[#6d6075]">{tx(lang, "Orientativo; no es una reserva ni una asignación.", "Estimated guidance; not a reservation or assignment.")}</p>
+            <ul className="flex flex-wrap gap-1.5">
+              {customerMetrics.map((metric, index) => <li key={`${metric.icon}-${index}`} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#ded2e1] bg-white px-2.5 py-1 text-xs text-[#514657]">
+                <UsgIcon name={metric.icon} size={15} className="text-[#4e2069]" /><span>{metric.text}</span>
+              </li>)}
+            </ul>
+          </div>}
           {displayedRange?.at && <p data-testid="estimate-calculated-at" className="text-xs text-[#6d6075]">{tx(lang, "Calculado", "Calculated")}: {new Date(displayedRange.at).toLocaleString(lang)}</p>}
           <p className="text-xs text-[#6d6075]">{tx(lang, "No reserva recursos ni cambia una oferta ya enviada.", "This does not reserve resources or change an offer already sent.")}</p>
           <details><summary className="cursor-pointer text-xs">{tx(lang, "Historial y detalles", "History and details")}</summary>
@@ -941,6 +997,25 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           </details>
         </div>
         {!!recalculate.error && actionError && <p role="alert" className="text-sm text-[#8e352c]">{actionError}</p>}
+        <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3">
+          <label className="flex cursor-pointer items-start gap-3 text-sm font-medium text-[#24152e]">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[#4e2069]"
+              aria-label={tx(lang, "Estimación confirmada", "Estimate confirmed")}
+              checked={data.checklist?.pricing === true}
+              disabled={!canPrepare || linkedService || versionConflict || reviewChangesDirty || preparationEdited ||
+                recalculate.isPending || review.isFetching || review.isError ||
+                !data.calculated || !data.estimateApplicability?.range || estimateConfirmation.isPending}
+              onChange={event => {
+                setEstimateConfirmationError("");
+                estimateConfirmation.mutate(event.currentTarget.checked);
+              }} />
+            <span>{tx(lang, "Estimación confirmada", "Estimate confirmed")}
+              <span className="mt-1 block text-xs font-normal text-[#6d6075]">{tx(lang, "Confirma que revisaste el rango aplicable. Recalcular por sí solo no confirma esta sección.", "Confirm that you reviewed the applicable range. Recalculation alone does not confirm this section.")}</span>
+            </span>
+          </label>
+          {estimateConfirmation.isPending && <p className="mt-2 text-xs text-[#6d6075]" role="status">{tx(lang, "Guardando confirmación…", "Saving confirmation…")}</p>}
+          {estimateConfirmationError && <p className="mt-2 text-xs text-[#8e352c]" role="alert">{estimateConfirmationError} <Button type="button" variant="link" className="h-auto p-0 text-xs" onClick={() => { setEstimateConfirmationError(""); void review.refetch(); }}>{tx(lang, "Actualizar estado", "Refresh state")}</Button></p>}
+        </div>
         <CommercialActionGuidance lang={lang} blockers={[...commonBlockers,
           !data.checklist.contact && { message: tx(lang, "Confirma los datos guardados del cliente.", "Confirm the saved customer details."), step: "contact" },
           !data.checklist.route && { message: tx(lang, "Confirma las direcciones guardadas.", "Confirm the saved addresses."), step: "route" },

@@ -190,6 +190,20 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
       }));
       assert.equal((await review()).checklist[withdraw], true);
     }
+    let confirmation = await review();
+    assert.equal(confirmation.checklist.pricing, false, "recalculation is not approval");
+    await ok(await request(`${base}/final-review`, "PATCH", { expectedReviewVersion: confirmation.quoteReviewVersion,
+      details: confirmation.details, validate: [], estimateConfirmed: true }));
+    assert.equal((await review()).checklist.pricing, true);
+    for (const quantity of [4, 3]) {
+      const saved = await reload();
+      await ok(await request(`${base}/review-workspace`, "PATCH", { expectedReviewVersion: saved.quoteReviewVersion,
+        reason: "Explicit inventory correction",
+        inventoryItems: [{ id: chair.id, itemName: "Silla", quantity, room: "living", category: "chairs", notes: "Customer wording" }] }));
+    }
+    confirmation = await review();
+    assert.equal(confirmation.calculated, true, "restored inputs make the saved calculation eligible again");
+    assert.equal(confirmation.checklist.pricing, false, "restoring inputs never resurrects withdrawn approval");
     let current = await reload();
     await ok(await request(`${base}/review-workspace`, "PATCH", { expectedReviewVersion: current.quoteReviewVersion,
       inventoryItems: [{ id: chair.id, itemName: "Silla", quantity: 4, room: "living", category: "chairs", notes: "Customer wording" }] }));

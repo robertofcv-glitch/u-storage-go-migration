@@ -1,6 +1,37 @@
 import { canonical } from "./finalOffer";
 
 export type EstimateRange = { low: string | number; high: string | number; currency: string };
+export type EstimateMetrics = {
+  recommendedTruck?: string; truckCount?: number;
+  truckBreakdown?: Array<{ name: string; count: number }>;
+  includedMovers?: number; estimatedHours?: number; totalItemCount?: number;
+  totalWeightKg?: number; totalVolumeM3?: number;
+};
+/** Only persisted metrics from this result; never fill gaps from today's inventory. */
+export function savedEstimateMetrics(value: any): EstimateMetrics | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const metrics: EstimateMetrics = {};
+  if (typeof value.recommendedTruck === "string" && value.recommendedTruck.trim())
+    metrics.recommendedTruck = value.recommendedTruck;
+  for (const key of ["truckCount", "includedMovers", "estimatedHours", "totalItemCount", "totalWeightKg", "totalVolumeM3"] as const)
+    if (typeof value[key] === "number" && Number.isFinite(value[key]) && value[key] > 0) metrics[key] = value[key];
+  if (Array.isArray(value.truckBreakdown)) {
+    const rows = value.truckBreakdown.filter((row: any) =>
+      typeof row?.name === "string" && row.name.trim() && Number.isInteger(row.count) && row.count > 0);
+    if (rows.length === value.truckBreakdown.length && rows.length) metrics.truckBreakdown = rows;
+  }
+  return Object.keys(metrics).length ? metrics : undefined;
+}
+/** Manual approval is distinct from calculation success and is exact-result bound. */
+export function estimateApprovalBinding(applicability: EstimateApplicability, inputs: EstimateInputs | null) {
+  return applicability.range && applicability.evidenceId && inputs
+    ? canonical({ evidenceId: applicability.evidenceId, inputs, range: applicability.range }) : null;
+}
+export function estimateIsConfirmed(check: any, applicability: EstimateApplicability, inputs: EstimateInputs | null) {
+  const binding = estimateApprovalBinding(applicability, inputs);
+  return !!binding && check?.manualEstimateApproval === true && !!check.actorId && !!check.at &&
+    check.estimateBinding === binding;
+}
 export type EstimateInputs = {
   version: 1;
   origin: { address: string; placeId: string; branchId: string };
@@ -61,9 +92,10 @@ export type EstimateApplicability = {
 /** Display is historical information, not commercial preparation authority. */
 export function latestSavedEstimate(original: any, calculation: any, mutable?: any) {
   if (calculation?.outcome === "succeeded" && validEstimateRange(calculation.result))
-    return { ...calculation.result as EstimateRange, at: calculation.at || null, source: "calculation" as const };
+    return { ...calculation.result as EstimateRange, metrics: savedEstimateMetrics(calculation.metrics),
+      at: calculation.at || null, source: "calculation" as const };
   if (validEstimateRange(original))
-    return { low: original.low, high: original.high, currency: original.currency,
+    return { low: original.low, high: original.high, currency: original.currency, metrics: savedEstimateMetrics((original as any).metrics),
       at: (original as any).at || null, source: "original" as const };
   if (validEstimateRange(mutable))
     return { ...mutable as EstimateRange, at: null, source: "unverified" as const };

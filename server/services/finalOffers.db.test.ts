@@ -91,6 +91,55 @@ function input(q: any, extra: any = {}) {
 const acceptedTransport = async () => ({ id: "synthetic-provider-accepted-message", state: "accepted" }) as any;
 const rejectDb = (pattern: RegExp) => (e: any) => pattern.test(`${e.message} ${e.cause?.message}`);
 
+test("estimate approval is reversible, versioned and independent of the saved calculation", async () => {
+  const f = await fixture();
+  let q = await ready(f);
+  const reload = async () => (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const calculation = q.finalReview!.calculation;
+  const withdrawVersion = q.quoteReviewVersion;
+  await saveFinalReview(q.id, { expectedReviewVersion: withdrawVersion, details, validate: [], estimateConfirmed: false }, f.actor);
+  q = await reload();
+  let c = await finalReviewContext(db, q);
+  assert.equal(c.calculated, true);
+  assert.equal(c.checklist.pricing, false);
+  assert.deepEqual(q.finalReview!.calculation, calculation);
+  await assert.rejects(prepareFinalOffer(q.id, input(q), f.actor), /Estimación confirmada/);
+  await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: withdrawVersion, details,
+    validate: [], estimateConfirmed: true }, f.actor), /changed/);
+  q = await reload();
+  assert.equal((await finalReviewContext(db, q)).checklist.pricing, false);
+  await pool.query("ALTER TABLE quotes ADD CONSTRAINT synthetic_estimate_approval_rollback CHECK (NOT COALESCE((final_review->'checks'->'pricing'->>'manualEstimateApproval')::boolean, false))");
+  try {
+    await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+      validate: [], estimateConfirmed: true }, f.actor));
+  } finally { await pool.query("ALTER TABLE quotes DROP CONSTRAINT synthetic_estimate_approval_rollback"); }
+  assert.equal((await reload()).quoteReviewVersion, q.quoteReviewVersion);
+  assert.equal((await finalReviewContext(db, await reload())).checklist.pricing, false);
+  for (const confirmed of [true, false, true]) {
+    await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+      validate: [], estimateConfirmed: confirmed }, f.actor);
+    q = await reload();
+    c = await finalReviewContext(db, q);
+    assert.equal(c.checklist.pricing, confirmed);
+    assert.deepEqual(q.finalReview!.calculation, calculation);
+  }
+  assert.equal(q.finalReview!.checks.pricing.actorId, f.actor);
+  assert.ok(q.finalReview!.checks.pricing.at);
+  await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor });
+  q = await reload();
+  c = await finalReviewContext(db, q);
+  assert.equal(c.calculated, true);
+  assert.equal(c.checklist.pricing, false, "even identical-result refresh needs a new manual approval");
+  assert.notEqual(q.finalReview!.calculation.id, calculation.id);
+  assert.equal(c.estimateEvidence!.displayed!.metrics!.totalItemCount, 2);
+  assert.ok(c.estimateEvidence!.displayed!.metrics!.recommendedTruck);
+  await db.update(quotes).set({ finalReview: { ...q.finalReview,
+    estimateRefreshFailure: { at: new Date().toISOString() } } }).where(eq(quotes.id, q.id));
+  await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+    validate: [], estimateConfirmed: true }, f.actor), /Estimación/);
+  assert.equal((await finalReviewContext(db, await reload())).checklist.pricing, false);
+});
+
 test("manual confirmations withdraw atomically, preserve data and block preparation and unsent delivery", async () => {
   const f = await fixture();
   let q = await ready(f);
@@ -301,7 +350,9 @@ test("linked unchanged intake range is reused through price/date, preview and se
   await db.update(quotes).set({ finalReview: null, estimatedCost: "99999", estimatedCostHigh: "199999" }).where(eq(quotes.id, f.q.id));
   const [log] = await db.insert(activityLogs).values({ action: "estimate.calculated", details: {
     linkedQuoteId: f.q.id, estimateInputs: estimateInputs(f.q, items),
-    result: { estimatedCost: { low: 1000, high: 2000, currency: "MXN" } },
+    result: { estimatedCost: { low: 1000, high: 2000, currency: "MXN" }, recommendedTruck: "2× Truck A", truckCount: 2 },
+    pricingBreakdown: { synchronizedHours: 3.5, baseTruckCostDetails: [{ includedMovers: 2 }, { includedMovers: 2 }] },
+    input: { itemCount: 2 }, loadRequirements: { totalWeight: 100, totalVolume: 3 },
   } }).returning();
   const pricing = mock.method(storage, "getResolvedPricing", async () => { throw new Error("No pricing read permitted for unchanged inputs"); });
   try {
@@ -311,6 +362,10 @@ test("linked unchanged intake range is reused through price/date, preview and se
     assert.equal(initial.estimateEvidence?.applicability.state, "original_reused");
     assert.equal(initial.estimateEvidence?.applicability.evidenceId, `intake:${log.id}`);
     assert.equal(initial.quote.estimatedCost, "1000.00", "mutable amounts are not relabeled original");
+    assert.deepEqual(initial.estimateEvidence?.displayed?.metrics, {
+      recommendedTruck: "2× Truck A", includedMovers: 4, estimatedHours: 3.5,
+      totalItemCount: 2, totalWeightKg: 100, totalVolumeM3: 3,
+    }, "original metrics match the historical customer projection without multiplying mixed-fleet labels");
     // Reuse is optional: reads and independent review confirmations do not calculate.
     assert.equal(q.quoteReviewVersion, 0);
     assert.equal(q.finalReview, null);
@@ -324,6 +379,14 @@ test("linked unchanged intake range is reused through price/date, preview and se
       policyVersion: "approved-commercial-v1", termsConfirmed: true,
       agreedServiceStart: localInput(q.moveDate!, "America/Mexico_City"), serviceTimezone: "America/Mexico_City" };
     for (const guidedStep of ["contact", "route", "inventory", "price"] as const) {
+      if (guidedStep === "price") {
+        assert.equal((await finalReviewContext(db, q)).checklist.pricing, false);
+        await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+          validate: [], guidedStep, preparationDraft: draft }, f.actor), /Estimación confirmada/);
+        await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+          validate: [], estimateConfirmed: true }, f.actor);
+        q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+      }
       await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
         contactOutcome: "Customer confirmed original request by telephone", validate: [], guidedStep,
         preparationDraft: draft }, f.actor);
@@ -345,7 +408,7 @@ test("linked unchanged intake range is reused through price/date, preview and se
     await sendFinalOffer(q.id, offer.id, f.actor, "es", acceptedTransport);
     assert.equal(pricing.mock.callCount(), 0);
     const logs = await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id));
-    assert.equal(logs.filter(row => row.actionType.startsWith("quote.estimate_")).length, 0);
+    assert.equal(logs.filter(row => row.actionType === "quote.estimate_recalculated").length, 0);
     assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.finalReview!.calculation, undefined);
     await db.delete(activityLogs).where(eq(activityLogs.id, log.id));
     q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
@@ -717,7 +780,10 @@ test("guided review derives action evidence, tax-inclusive pricing and bounded 4
   }
   await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor });
   q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
-  assert.equal((await finalReviewContext(db, q)).checklist.pricing, true);
+  assert.equal((await finalReviewContext(db, q)).checklist.pricing, false);
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+    validate: [], estimateConfirmed: true }, f.actor);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   const serviceAmount = q.estimatedCost!;
   const approved = input(q);
   const draft = { ...cityAppointmentFixture, amount: serviceAmount, subtotal: serviceAmount,

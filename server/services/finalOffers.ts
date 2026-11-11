@@ -28,6 +28,7 @@ import { emailFrame, emailButton } from "./emailPresentation";
 import { deliveryLanguage, assertFrozenSpanish, requireSpanish } from "./communicationLanguage";
 import { safeMailText } from "./supportInboxMime";
 import { reviewEstimateEvidence } from "./reviewEstimateEvidence";
+import { estimateApprovalBinding, estimateInputs, estimateIsConfirmed } from "@shared/estimateEvidence";
 
 export class FinalOfferError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -113,9 +114,9 @@ async function context(tx: any, q: any, frozen?: any) {
   const legacyCalculated = verifiedCalculation && !calculation?.invalidatedAt &&
     calculation?.fingerprint === pricing && !!q.estimatedCost && !!q.estimatedCostHigh;
   const calculated = !!estimateEvidence?.applicability.range || (!!frozen && !frozen.estimateEvidence && legacyCalculated);
-  // Legacy evidence retains its exact historical contract. Modern applicability
-  // satisfies preliminary pricing only, never the independent commercial checks.
-  if (estimateEvidence?.applicability.range) checklist.pricing = true;
+  // Sent snapshots keep their original contract; new work never infers approval.
+  if (!frozen || estimateEvidence) checklist.pricing = !!estimateEvidence &&
+    estimateIsConfirmed(checks.pricing, estimateEvidence.applicability, estimateInputs(q, inventory));
   return { quote: q, inventory, services: sv, addOns: ao, ancillary, details, fingerprints, pricingScopeFingerprint: pricing, checklist, missing, calculated,
     estimateEvidence };
 }
@@ -193,6 +194,7 @@ const confirmationWithdrawalInput = z.object({
   withdraw: z.enum(["contact", "route", "inventory"]),
 }).strict();
 export const reviewEvidenceInput = z.object({
+  estimateConfirmed: z.boolean().optional(),
   agreementAction: z.literal("edit").optional(),
   guidedStep: z.enum(["contact", "route", "inventory", "price"]).optional(),
   expectedReviewVersion: z.number().int().nonnegative(), details: reviewDetailsSchema,
@@ -269,6 +271,12 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       if (!c.estimateEvidence?.applicability.range) c.calculated = false;
     }
     const checks = { ...finalReview.checks };
+    if (body.estimateConfirmed !== undefined) {
+      if (body.guidedStep || body.agreementAction || body.validate.length || materialDetails.length || body.preparationDraft)
+        fail("Confirma la estimación por separado, sin cambiar otros datos.");
+      finalReview.guidedPriceEvidence = null;
+      if (!body.estimateConfirmed) delete checks.pricing;
+    }
     // Upgrading address acknowledgement must not make access-note edits appear
     // to be address changes. Frozen offers keep their original hash contract.
     if ((q.finalReview?.fingerprintVersion || 1) < 5 && finalReview.fingerprintVersion >= 5) {
@@ -281,13 +289,20 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     }
     const reviewer = await tx.query.users.findFirst({ where: eq(users.id, actorId) });
     const actorName = reviewer?.fullName || reviewer?.email || null;
+    if (body.estimateConfirmed === true) {
+      const binding = c.estimateEvidence &&
+        estimateApprovalBinding(c.estimateEvidence.applicability, estimateInputs(q, c.inventory));
+      if (!binding) fail("Recalcula el rango vigente en Estimación antes de confirmarlo.");
+      checks.pricing = { fingerprint: c.fingerprints.pricing, manualEstimateApproval: true, estimateBinding: binding,
+        actorId, actorName, at: new Date().toISOString(), reviewVersion: q.quoteReviewVersion + 1 };
+    }
     const validation = body.guidedStep === "contact" ? ["contact"] :
       body.guidedStep === "route" ? ["route"] :
       body.guidedStep === "inventory" ? ["inventory", "scope"] :
       body.guidedStep === "price" ? ["timing"] : body.validate;
     if (body.guidedStep === "price") {
       const draft = finalReview.preparationDraft;
-      if (!c.calculated || !c.checklist.pricing) fail("Verifica el rango vigente de direcciones e inventario antes de guardar precio y fecha.");
+      if (!c.calculated || !c.checklist.pricing) fail("Confirma el rango vigente con Estimación confirmada en Estimación antes de guardar precio y fecha.");
       if (!draft?.agreedServiceStart) fail("Guarda la fecha y hora local del servicio.");
       try {
         const pickup = await configuredAppointmentCity(tx, draft.originCityId);
@@ -326,8 +341,11 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     }
     for (const key of validation) {
       if (!(body.guidedStep === "price" && key === "timing") && c.missing.some(m => m.startsWith(key))) fail(`Complete missing ${key} details before validating`);
-      if (key === "pricing" && !c.calculated) fail("Recalculate current scope before approving pricing");
-      checks[key] = { fingerprint: c.fingerprints[key], actorId, actorName, at: new Date().toISOString(), reviewVersion: q.quoteReviewVersion + 1 };
+      const binding = key === "pricing" && c.estimateEvidence
+        ? estimateApprovalBinding(c.estimateEvidence.applicability, estimateInputs(q, c.inventory)) : null;
+      if (key === "pricing" && !binding) fail("Recalcula y confirma el rango vigente en Estimación.");
+      checks[key] = { fingerprint: c.fingerprints[key], actorId, actorName, at: new Date().toISOString(), reviewVersion: q.quoteReviewVersion + 1,
+        ...(binding ? { manualEstimateApproval: true, estimateBinding: binding } : {}) };
     }
     if (body.guidedStep === "price") finalReview.guidedPriceEvidence = { id: randomUUID(), actorId, actorName, at: new Date().toISOString(),
       reviewVersion: q.quoteReviewVersion + 1,
@@ -340,8 +358,11 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       ...(c.estimateEvidence?.applicability.range ? { estimateEvidenceId: c.estimateEvidence.applicability.evidenceId } : {}),
       fingerprints: c.fingerprints, preparationHash: hash(finalReview.preparationDraft) };
     await audit(tx, q, actorId, body.guidedStep === "price" ? "quote.agreement_confirmed" :
-      body.agreementAction ? "quote.agreement_editing" : "quote.review_validated", {
-      groups: body.validate, ...(body.guidedStep === "price" ? { agreement: finalReview.guidedPriceEvidence } : {}) });
+      body.agreementAction ? "quote.agreement_editing" :
+      body.estimateConfirmed !== undefined ? "quote.estimate_approval_changed" : "quote.review_validated", {
+      groups: body.validate, ...(body.estimateConfirmed !== undefined ? { confirmed: body.estimateConfirmed,
+        previousApproval: q.finalReview?.checks?.pricing || null, approval: checks.pricing || null } : {}),
+      ...(body.guidedStep === "price" ? { agreement: finalReview.guidedPriceEvidence } : {}) });
     const [updated] = await tx.update(quotes).set({ finalReview: { ...finalReview, checks },
       quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date() }).where(eq(quotes.id, quoteId)).returning();
     return { quoteReviewVersion: updated.quoteReviewVersion };
@@ -442,6 +463,10 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     }
     const c = await context(tx, q);
     q = c.quote;
+    if (c.missing.includes("general_call_summary"))
+      fail("GENERAL_CALL_REQUIRED: Save the general call comment above the review steps before preparing the offer.");
+    if (!c.calculated || !c.checklist.pricing)
+      fail("Confirma el rango vigente con Estimación confirmada en Estimación antes de preparar.");
     if (b.guided && !currentGuidedPriceEvidence(q, c)) fail("Guarda el precio y la fecha del alcance vigente antes de preparar.");
     if (b.guided) {
       const draft = q.finalReview.preparationDraft;
@@ -616,6 +641,13 @@ export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) 
   // Once sent, catalog edits cannot change the financial/scope commitment.
   // Old snapshots never acquire a newly inferred ancillary charge or fingerprint.
   const c = await context(tx, q, s.acceptedAt || !o.snapshot.ancillaryReview ? o.snapshot : undefined);
+  if (!s.acceptedAt) {
+    // Legacy unsent snapshots may retain old fingerprint compatibility, but
+    // they never turn an automatic historical pricing check into manual approval.
+    const approvalContext = c.estimateEvidence ? c : await context(tx, q);
+    if (!approvalContext.calculated || !approvalContext.checklist.pricing)
+      fail("Quote details changed: confirma el rango vigente con Estimación confirmada en Estimación antes de enviar.");
+  }
   if (!s.acceptedAt && o.snapshot.estimateEvidence?.applicability.evidenceId !==
       c.estimateEvidence?.applicability.evidenceId)
     fail("Quote details changed: range evidence changed; prepare a new reviewed revision");

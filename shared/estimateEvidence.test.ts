@@ -1,11 +1,34 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { estimateInputs, estimateApplicability, estimateChanges, estimateStatusText, latestSavedEstimate } from "./estimateEvidence";
+import { estimateInputs, estimateApplicability, estimateChanges, estimateStatusText, latestSavedEstimate, estimateApprovalBinding, estimateIsConfirmed, savedEstimateMetrics } from "./estimateEvidence";
 
 const q = { fromAddress: "Pickup", toAddress: "Destination" };
 const items = [{ id: "old", itemName: "Sofa", quantity: 2, category: "furniture", room: "Living", notes: null }];
 const inputs = estimateInputs(q, items)!;
 const original = { low: 100, high: 200, currency: "MXN", inputs, evidenceId: "original" };
+test("approval requires explicit reviewer evidence bound to the exact eligible result and inputs", () => {
+  const applicability = estimateApplicability(inputs, original, null);
+  const check = { manualEstimateApproval: true, actorId: "reviewer", at: "2030-01-01T00:00:00Z",
+    estimateBinding: estimateApprovalBinding(applicability, inputs) };
+  assert.equal(estimateIsConfirmed(check, applicability, inputs), true);
+  assert.equal(estimateIsConfirmed({ ...check, manualEstimateApproval: undefined }, applicability, inputs), false);
+  assert.equal(estimateIsConfirmed(null, applicability, inputs), false);
+  const recalculated = estimateApplicability(inputs, original, {
+    id: "identical-result-new-calculation", outcome: "succeeded", estimateInputs: inputs, result: original });
+  assert.equal(estimateIsConfirmed(check, recalculated, inputs), false);
+  assert.equal(estimateIsConfirmed(check, estimateApplicability(inputs, original, null, true), inputs), false);
+  assert.equal(estimateIsConfirmed(check, estimateApplicability(estimateInputs({ ...q, toAddress: "Changed" }, items), original, null), inputs), false);
+});
+test("saved metrics follow the displayed calculation and never manufacture missing historical values", () => {
+  const metrics = { recommendedTruck: "Truck", truckCount: 2, includedMovers: 4, estimatedHours: 3.5,
+    totalItemCount: 5, totalWeightKg: 800, totalVolumeM3: 12 };
+  assert.deepEqual(latestSavedEstimate({ ...original, metrics }, null)?.metrics, metrics);
+  assert.equal(latestSavedEstimate({ ...original, metrics },
+    { outcome: "succeeded", result: original })?.metrics, undefined);
+  assert.equal(savedEstimateMetrics({ totalWeightKg: null, totalVolumeM3: 0, truckCount: Infinity }), undefined);
+  assert.deepEqual(savedEstimateMetrics({ truckBreakdown: [{ name: "Truck A", count: 2 }], totalWeightKg: 200 }),
+    { truckBreakdown: [{ name: "Truck A", count: 2 }], totalWeightKg: 200 });
+});
 test("original reuse ignores commercial-only fields and record identity, order, whitespace and split rows", () => {
   const current = estimateInputs({ ...q, fromAddress: " Pickup ", contactName: "Corrected", moveDate: "2030-01-01",
     finalReview: { callSummary: { text: "New note" }, preparationDraft: { originCityId: "city" } } },

@@ -388,6 +388,11 @@ export async function recalculateReviewedQuoteEstimate(input: {
       inventoryFingerprint: reviewContext.fingerprints.inventory,
       actorId: input.actorId, at: now.toISOString(),
        previous: savedEvidence.displayed || history.previous,
+      metrics: { recommendedTruck: selectedTruck!.name, truckCount,
+        includedMovers: selectedTruck!.includedMovers * truckCount,
+        estimatedHours: selectedTruck!.baseServiceHours, totalItemCount: inventoryLoad.totalUnits,
+        totalWeightKg: totalWeight,
+        ...(inventoryLoad.volumeComplete ? { totalVolumeM3: inventoryLoad.volumeM3 } : {}) },
       result, summary: { truckCount, loaders: selectedTruck!.includedMovers * truckCount,
         hours: selectedTruck!.baseServiceHours, itemCount: inventoryLoad.totalUnits,
         volumeM3: inventoryLoad.volumeM3, weightKg: inventoryLoad.weightKg },
@@ -397,11 +402,8 @@ export async function recalculateReviewedQuoteEstimate(input: {
         fingerprint: createHash("sha256").update(JSON.stringify(pricing)).digest("hex"),
         methodology: "existing-reviewed-weight-formula", resolvedAt: now.toISOString() },
     };
-    const pricedContext = await finalReviewContext(tx, { ...quote, estimatedCost: lowEstimate.toFixed(2),
-      estimatedCostHigh: highEstimate.toFixed(2), estimatedCurrency: pricing.currency || "MXN" });
-    const checks = { ...quote.finalReview?.checks, pricing: { fingerprint: pricedContext.fingerprints.pricing,
-      actorId: input.actorId, actorName: input.actorName || null, at: now.toISOString(),
-      reviewVersion: input.expectedReviewVersion + 1 } };
+    const checks = { ...quote.finalReview?.checks };
+    delete checks.pricing;
     await setAuditActor(tx, input.actorId, "administrator_requested_estimate_recalculation");
     const [updated] = await tx.update(quotes).set({
       estimatedCost: lowEstimate.toFixed(2),

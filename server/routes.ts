@@ -188,6 +188,7 @@ import { storageReceiptQuoteId, submittedStorageSelection } from "./services/sub
 import { existingStorageMeasurementsReady, readExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
 import { estimateInputs } from "@shared/estimateEvidence";
+import { canonical as canonicalEstimateEvidence } from "@shared/finalOffer";
 import { quoteInventoryLoad } from "./services/inventoryLoad";
 import { db, getAccountDatabase, inDatabaseTransaction, inQuoteCommercialTransaction } from "./db";
 import { accountNameParts } from "@shared/accountNames";
@@ -5688,6 +5689,20 @@ export async function registerRoutes(
         const reviewState = { ...(patch.finalReview as any || quote.finalReview),
           fingerprintVersion: Math.max(changes.some(key => ["intake.storageSizeLabel", "intake.storageSizeM2"].includes(key)) ? 4 : 2,
             quote.finalReview?.fingerprintVersion || 1), endpointIdentities };
+        // Withdraw manual approval on actual saved estimate-input changes, not
+        // general commercial notes or contact edits. Restoring inputs is not approval.
+        const savedInventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quote.id));
+        const nextEstimateInputs = estimateInputs({ ...quote, ...patch, finalReview: reviewState }, savedInventory);
+        const approvedBinding = reviewState.checks?.pricing?.estimateBinding;
+        if (approvedBinding) {
+          let approvedInputs;
+          try { approvedInputs = JSON.parse(approvedBinding).inputs; } catch { /* invalid evidence fails closed */ }
+          if (canonicalEstimateEvidence(approvedInputs) !== canonicalEstimateEvidence(nextEstimateInputs)) {
+            reviewState.checks = { ...reviewState.checks };
+            delete reviewState.checks.pricing;
+            reviewState.guidedPriceEvidence = null;
+          }
+        }
         // A reviewed city belongs to the endpoint that was reviewed. Never
         // carry its authority across an address, branch or place-ID change.
         if (reviewState.preparationDraft) {

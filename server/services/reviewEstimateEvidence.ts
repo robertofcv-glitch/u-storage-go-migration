@@ -1,8 +1,9 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { activityLogs } from "@shared/schema";
-import { estimateApplicability, estimateInputs, latestSavedEstimate, validEstimateRange, verifiedEstimateInputs } from "@shared/estimateEvidence";
+import { estimateApplicability, estimateInputs, latestSavedEstimate, savedEstimateMetrics, validEstimateRange, verifiedEstimateInputs } from "@shared/estimateEvidence";
 import { createHash } from "node:crypto";
 import { canonical } from "@shared/finalOffer";
+import { customerEstimateFromCalculation } from "./customerEstimate";
 
 /** Earliest linked evidence only. Never replace incomplete original history with a later calculation. */
 export async function reviewEstimateEvidence(tx: any, q: any, items: any[]) {
@@ -12,10 +13,15 @@ export async function reviewEstimateEvidence(tx: any, q: any, items: any[]) {
       sql`${activityLogs.details}->>'linkedQuoteId' = ${q.id}`))
     .orderBy(asc(activityLogs.createdAt), asc(activityLogs.id)).limit(1);
   const range = log?.details?.result?.estimatedCost;
+  const customerEstimate = log ? customerEstimateFromCalculation(log) : null;
+  const originalMetrics = customerEstimate ? savedEstimateMetrics({
+    ...customerEstimate.truckRecommendation, totalItemCount: customerEstimate.totalItems,
+    totalWeightKg: customerEstimate.totalWeightKg, totalVolumeM3: customerEstimate.totalVolumeM3,
+  }) : undefined;
   const original = retained && validEstimateRange(retained) ? { ...retained,
     evidenceId: (retained as any).evidenceId || `preserved:${createHash("sha256").update(canonical(retained)).digest("hex")}`,
     provenance: (retained as any).provenance || "preserved_original_history" } : log ? validEstimateRange(range) ? { ...range,
-    inputs: verifiedEstimateInputs(log.details.estimateInputs),
+    inputs: verifiedEstimateInputs(log.details.estimateInputs), metrics: originalMetrics,
     evidenceId: `intake:${log.id}`, provenance: "linked_intake_calculation",
     at: new Date(log.createdAt).toISOString(), communicationVerified: false } : null
     : null;

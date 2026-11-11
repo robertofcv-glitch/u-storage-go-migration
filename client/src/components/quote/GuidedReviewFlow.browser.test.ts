@@ -72,6 +72,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
   let failNextPriceSave = false, conflictNextPriceSave = false, failNextEdit = false;
   let failNextWithdrawal = false, conflictNextWithdrawal = false;
   let pauseWithdrawal = false, releaseWithdrawal: (() => void) | undefined;
+  let conflictNextEstimateConfirmation = false;
   await context.route("**/api/**", async route => {
     const request = route.request(), pathname = new URL(request.url()).pathname;
     if (pathname === "/api/scheduling/cities") return route.fulfill({ json: [
@@ -133,6 +134,21 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
           state.offers.forEach((offer: any) => { offer.guidedCurrent = false; });
           return route.fulfill({ json: { quoteReviewVersion: state.quoteReviewVersion } });
         }
+        if (typeof body.estimateConfirmed === "boolean") {
+          if (conflictNextEstimateConfirmation) {
+            conflictNextEstimateConfirmation = false;
+            state.quoteReviewVersion++;
+            return route.fulfill({ status: 409, json: { message: "Review changed" } });
+          }
+          assert.deepEqual(body.validate, []);
+          assert.equal(body.expectedReviewVersion, state.quoteReviewVersion);
+          state.quoteReviewVersion++;
+          state.checklist.pricing = body.estimateConfirmed;
+          state.checkEvidence.pricing = body.estimateConfirmed
+            ? { actorId: "synthetic-reviewer", actorName: "Synthetic reviewer", checkedAt: "2030-01-01T12:00:00Z" }
+            : null;
+          return route.fulfill({ json: { quoteReviewVersion: state.quoteReviewVersion } });
+        }
         state.quoteReviewVersion++;
         if (body.details.originAccess !== state.details.originAccess || body.details.destinationAccess !== state.details.destinationAccess)
           state.checklist.scope = false;
@@ -167,14 +183,14 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
         state.quoteReviewVersion++;
         return route.fulfill({ status: 503, json: { message: "Synthetic pricing unavailable" } });
       }
-      calculations++; state.calculated = true; state.calculationState = "fresh"; state.checklist.pricing = true;
+      calculations++; state.calculated = true; state.calculationState = "fresh"; state.checklist.pricing = false;
+      state.checkEvidence.pricing = null;
       state.lastCalculation = { at: "2030-01-01T12:00:00Z", result: { low: 900, high: 1500, currency: "MXN" },
         summary: { truckCount: 1, loaders: 2, hours: 4 } };
-      if (state.estimateApplicability) {
-        state.estimateApplicability = { state: "recalculated_current", range: state.lastCalculation.result,
-          changes: [], evidenceId: `calculation:${calculations}` };
-        state.displayedEstimate = { ...state.lastCalculation.result, at: state.lastCalculation.at, source: "calculation" };
-      }
+      state.estimateApplicability = { state: "recalculated_current", range: state.lastCalculation.result,
+        changes: [], evidenceId: `calculation:${calculations}` };
+      state.displayedEstimate = { ...state.lastCalculation.result, at: state.lastCalculation.at, source: "calculation",
+        metrics: { recommendedTruck: "2× compact trucks", includedMovers: 2, estimatedHours: 4, totalItemCount: 12 } };
       return route.fulfill({ json: { quote: { quoteReviewVersion: ++state.quoteReviewVersion } } });
     }
     if (pathname.endsWith("/final-offers") && request.method() === "POST") {
@@ -247,6 +263,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     assert.equal(await multiContact.isChecked(), true, "failed withdrawal shows authoritative checked state");
     conflictNextWithdrawal = true;
     await multiContact.click();
+    await page.waitForFunction(() => !(document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
     await page.getByRole("alert").filter({ hasText: /version no longer permits/i }).first().waitFor();
     assert.equal(await multiContact.isChecked(), true);
     await page.waitForFunction(() => !(document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
@@ -353,10 +370,34 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await open("estimate");
     assert.equal(calculations, 0);
     await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
-    await page.getByText("Calculation matches the current saved scope.").waitFor();
+    await page.getByText("Recalculated range matches saved addresses and inventory.").waitFor();
     assert.equal(calculations, 1);
+    assert.match(await page.getByTestId("estimate-customer-metrics").innerText(), /2× compact trucks/,
+      "a customer-provided truck label is displayed without requiring a separate count");
     assert.equal(await page.getByRole("button", { name: "Recalculate range", exact: true }).isEnabled(), true);
+    assert.equal(state.checklist.pricing, false, "a successful calculation does not confirm the estimate");
+    const estimateApproval = page.getByRole("checkbox", { name: "Estimate confirmed", exact: true });
+    assert.ok(await page.getByRole("button", { name: "Recalculate range", exact: true }).isEnabled(),
+      "recalculation does not depend on prior estimate approval");
+    conflictNextEstimateConfirmation = true;
+    await estimateApproval.click();
+    await page.getByRole("alert").filter({ hasText: /Refreshing the current confirmation/i }).waitFor();
+    assert.equal(await estimateApproval.isChecked(), false, "a conflict refreshes the server-controlled unchecked value");
+    await estimateApproval.click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Estimate confirmed"]') as HTMLInputElement)?.checked);
     assert.ok(state.checklist.pricing);
+    assert.equal(patches.at(-1).estimateConfirmed, true);
+    await estimateApproval.click();
+    await page.waitForFunction(() => !(document.querySelector('[aria-label="Estimate confirmed"]') as HTMLInputElement)?.checked);
+    assert.equal(state.checklist.pricing, false);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await open("estimate");
+    assert.equal(await estimateApproval.isChecked(), false, "withdrawal survives navigation and reload");
+    await estimateApproval.click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Estimate confirmed"]') as HTMLInputElement)?.checked);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await open("estimate");
+    assert.equal(await estimateApproval.isChecked(), true, "a new manual approval survives reload");
     await open("price");
     await page.waitForFunction(() => (document.querySelector("#guided-service-amount") as HTMLInputElement)?.value === "1200.00");
     assert.match(await page.getByTestId("guided-tax-inclusive-total").innerText(), /1,200\.00 MXN/);
@@ -481,11 +522,16 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     state.estimateApplicability = { state: "original_reused", range: { low: 800, high: 1400, currency: "MXN" },
       changes: [], evidenceId: "intake:synthetic" };
     state.estimateHistory.current = { low: "800", high: "1400", currency: "MXN" };
-    state.displayedEstimate = { low: 800, high: 1400, currency: "MXN", source: "original", at: "2030-01-01T12:00:00Z" };
+    state.displayedEstimate = { low: 800, high: 1400, currency: "MXN", source: "original", at: "2030-01-01T12:00:00Z",
+      metrics: { recommendedTruck: "Camión mediano", truckCount: 1, includedMovers: 2, estimatedHours: 4.5,
+        totalItemCount: 17, totalWeightKg: 845, totalVolumeM3: 9.2 } };
     for (const lang of ["es", "en"]) {
       await page.goto(`http://127.0.0.1:${address.port}/?guidedStep=estimate&lang=${lang}`);
       await page.getByText(lang === "es" ? "Sin cambios; se conserva el rango original" : "No changes; original range retained", { exact: true }).waitFor();
       assert.match(await page.getByTestId("applicable-estimate-range").innerText(), /800\.00 MXN.*1,400\.00 MXN/);
+      await page.getByTestId("estimate-customer-metrics").getByText(/estimated guidance|orientativo/i).waitFor();
+      assert.match(await page.getByTestId("estimate-customer-metrics").innerText(), /Camión mediano|Medium truck/);
+      assert.match(await page.getByTestId("estimate-customer-metrics").innerText(), /not a reservation|no es una reserva/);
       assert.ok(await page.getByRole("button", { name: lang === "es" ? "Recalcular rango" : "Recalculate range", exact: true }).isEnabled());
       assert.equal(calculations, 1);
       const disclosure = page.getByText(lang === "es" ? "Historial y detalles" : "History and details", { exact: true });
@@ -504,7 +550,8 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     pauseCalculation = false;
     await resumed;
     assert.equal(calculations, 2);
-    assert.match(await page.getByTestId("applicable-estimate-range").innerText(), /900\.00 MXN.*1,500\.00 MXN/);
+    await page.waitForFunction(() => /900\.00 MXN.*1,500\.00 MXN/.test(
+      document.querySelector('[data-testid="applicable-estimate-range"]')?.textContent || ""));
     await page.getByTestId("estimate-calculated-at").waitFor();
     await Promise.all([
       page.waitForResponse(response => response.url().endsWith("/final-review") && response.request().method() === "GET"),
@@ -538,6 +585,8 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     state.calculated = true;
     state.estimateApplicability = { state: "original_reused", range: { low: 800, high: 1400, currency: "MXN" },
       changes: [], evidenceId: "intake:synthetic" };
+    state.checklist.pricing = false;
+    state.checkEvidence.pricing = null;
     state.preparationDraft = { ...state.preparationDraft, amount: "", subtotal: "", baseAmount: "", baseSubtotal: "",
       agreedServiceStart: "" };
     state.requestedSchedule = { ...state.requestedSchedule, requestedTime: null, proposedLocal: null };
@@ -549,6 +598,10 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
       assert.equal(await page.locator("#guided-price-reason").count(), 0, "blank is not outside the range");
       assert.ok(await page.getByRole("button", { name: lang === "es" ? "Confirmar acuerdo" : "Confirm agreement", exact: true }).isDisabled());
     }
+    await open("estimate");
+    await page.getByRole("checkbox", { name: "Estimate confirmed", exact: true }).click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Estimate confirmed"]') as HTMLInputElement)?.checked);
+    assert.ok(state.checklist.pricing, "the saved approval, not calculation alone, completes estimate review");
     cityTimezone = "America/Los_Angeles";
     state.appointmentSetup.pickup.timezone = cityTimezone;
     state.preparationDraft.serviceTimezone = cityTimezone;
@@ -607,6 +660,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     assert.equal(state.preparationDraft.destinationCityId, "destination");
     assert.equal(patches.at(-1).guidedStep, undefined, "saving cities must not manufacture an address confirmation");
     const refreshedRoute = page.getByRole("checkbox", { name: "Addresses confirmed", exact: true });
+    await page.waitForFunction(() => !(document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
     assert.equal(await refreshedRoute.isChecked(), false, "changed city evidence still requires current route confirmation");
     await refreshedRoute.click();
     await page.waitForFunction(() => (document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);

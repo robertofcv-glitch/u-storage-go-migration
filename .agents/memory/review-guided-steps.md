@@ -5,13 +5,18 @@ description: Owner-approved seven-step structure for the En revisión stage work
 
 En revisión stage workspace = seven collapsible steps in this order: Cliente, Ruta y bodega,
 Inventario y adicionales, Estimación, Asignación, Precio y fecha, Vista previa y envío. Each step
-completes by an explicit manual check (1–3) or by its evidence/action (eligible original-range reuse, changed-input recalculation, accepted Mover
-selection, saved price/date, sending). Secondary content belongs in Detalles completos or Finanzas.
+completes by an explicit manual check (1–4) or by its evidence/action (accepted Mover
+selection, saved price/date, sending). Estimate applicability is separate from manual approval:
+retaining an eligible range and recalculating both require “Estimación confirmada”.
+Every new successful calculation requires renewed approval, even with identical amounts.
+Secondary content belongs in Detalles completos or Finanzas.
 
 **Why:** Owner rejected the stacked, repetitive workspace ("as clean as possible"; one subsection
 per step; leave unnecessary content in full details).
 
 **How to apply:** Do not reintroduce duplicate summaries or checklists in the stage workspace.
+Never treat calculation success, calculation authorship, or historical range availability
+as reviewer approval; do not collapse Estimación after recalculation.
 
 The call summary covers the whole opportunity and belongs outside the seven
 steps. Customer, route and inventory checks validate saved data, not whether a
