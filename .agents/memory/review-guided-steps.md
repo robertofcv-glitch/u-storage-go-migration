@@ -79,6 +79,18 @@ way to persist that city.
 Offer an explicit city save and preserve any route reconfirmation required by
 the changed evidence; do not bypass the estimate guard or re-enter addresses.
 
+Manual confirmation withdrawal must be independent of unsaved form edits and
+confirmation-only prerequisites. Preserve stored calculations, partner scope,
+agreements and frozen offers; missing confirmations remove current readiness,
+not the historical action or its saved data.
+
+**Why:** The owner requires reversible review checks without undoing completed
+commercial actions or accidentally saving unrelated local drafts.
+
+**How to apply:** Use an authority-only command, clear inventory and scope
+together, and require fresh commercial readiness rather than reviving an old
+agreement automatically when a checkbox is checked again.
+
 The entered final amount is the entire customer-payable total, not a service
 base to which selected additions should be added again. Reconcile its supporting
 breakdown against existing approved catalog rules; never invent a new rate,

@@ -91,6 +91,116 @@ function input(q: any, extra: any = {}) {
 const acceptedTransport = async () => ({ id: "synthetic-provider-accepted-message", state: "accepted" }) as any;
 const rejectDb = (pattern: RegExp) => (e: any) => pattern.test(`${e.message} ${e.cause?.message}`);
 
+test("manual confirmations withdraw atomically, preserve data and block preparation and unsent delivery", async () => {
+  const f = await fixture();
+  let q = await ready(f);
+  const reload = async () => (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const offer = await prepareFinalOffer(q.id, input(q), f.actor);
+  const { sourcingJob, sourcingHash } = await import("./quoteSourcing");
+  const jobHash = sourcingHash(await sourcingJob(db, q));
+  const original = q.finalReview!;
+  const items = await db.select().from(inventoryItems).where(eq(inventoryItems.quoteId, q.id));
+  for (const withdraw of ["contact", "route", "inventory"] as const) {
+    const version = q.quoteReviewVersion;
+    const command = { expectedReviewVersion: version, withdraw };
+    await assert.rejects(saveFinalReview(q.id, { ...command, details: { ...details, specialRequirements: "Unrelated draft" } }, f.actor),
+      /unrecognized/i, "withdrawal cannot accidentally save unrelated form drafts");
+    await assert.rejects(saveFinalReview(q.id, { ...command, withdraw: "pricing" }, f.actor));
+    await saveFinalReview(q.id, command, f.actor);
+    q = await reload();
+    assert.equal(q.quoteReviewVersion, version + 1);
+    const c = await finalReviewContext(db, q);
+    const withdrawn = withdraw === "inventory" ? ["inventory", "scope"] : [withdraw];
+    for (const key of REVIEW_KEYS) {
+      assert.equal(c.checklist[key], !withdrawn.includes(key));
+      if (!withdrawn.includes(key)) assert.deepEqual(q.finalReview!.checks[key], original.checks[key]);
+    }
+    assert.deepEqual(q.finalReview, { ...original, checks: q.finalReview!.checks });
+    assert.equal(c.calculated, true);
+    assert.equal(sourcingHash(await sourcingJob(db, q)), jobHash, "unchanged partner scope is not retired");
+    assert.deepEqual(await db.select().from(inventoryItems).where(eq(inventoryItems.quoteId, q.id)), items);
+    assert.equal(q.fromAddress, f.q.fromAddress);
+    assert.equal(q.contactEmail, f.q.contactEmail);
+    await assert.rejects(prepareFinalOffer(q.id, input(q), f.actor), /validation/);
+    await assert.rejects(assertFinalOfferCurrent(db, q, offer.id));
+    let sends = 0;
+    await assert.rejects(sendFinalOffer(q.id, offer.id, f.actor, "es", async () => { sends++; return acceptedTransport(); }));
+    assert.equal(sends, 0);
+    await assert.rejects(saveFinalReview(q.id, command, f.actor), /changed/);
+    await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, validate: [], guidedStep: withdraw }, f.actor);
+    q = await reload();
+    assert.ok((await finalReviewContext(db, q)).checklist[withdraw]);
+    if (withdraw === "inventory") assert.ok((await finalReviewContext(db, q)).checklist.scope);
+    // Later iterations compare with the newly authored confirmation receipts.
+    original.checks = q.finalReview!.checks;
+  }
+  const audit = (await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id)))
+    .filter(row => row.actionType === "quote.review_confirmation_withdrawn");
+  assert.equal(audit.length, 3);
+  assert.ok(audit.every(row => row.actorId === f.actor && row.createdAt && (row.metadata as any).at));
+  assert.ok(audit.some(row => JSON.stringify((row.metadata as any).groups) === '["inventory","scope"]'));
+  const beforeFailure = await reload();
+  await pool.query(`ALTER TABLE quotes ADD CONSTRAINT synthetic_withdrawal_rollback
+    CHECK (id <> '${q.id}' OR final_review->'checks' ? 'contact') NOT VALID`);
+  try {
+    await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, withdraw: "contact" }, f.actor));
+  } finally { await pool.query("ALTER TABLE quotes DROP CONSTRAINT synthetic_withdrawal_rollback"); }
+  assert.deepEqual(await reload(), beforeFailure, "failed persistence rolls back both check and version");
+  const concurrent = await Promise.allSettled(["contact", "route"].map(withdraw =>
+    saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, withdraw }, f.actor)));
+  assert.equal(concurrent.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal(concurrent.filter(result => result.status === "rejected").length, 1);
+  q = await reload();
+  for (const guidedStep of ["contact", "route"] as const) {
+    await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, validate: [], guidedStep }, f.actor);
+    q = await reload();
+  }
+  const renewed = await prepareFinalOffer(q.id, input(q), f.actor);
+  await sendFinalOffer(q.id, renewed.id, f.actor, "es", acceptedTransport);
+  const protectedQuote = await reload();
+  for (const withdraw of ["contact", "route", "inventory"]) {
+    await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: protectedQuote.quoteReviewVersion, withdraw }, f.actor),
+      /commitments|In review/);
+  }
+  assert.deepEqual(await reload(), protectedQuote);
+  assert.deepEqual((await db.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.id, offer.id)))[0], offer,
+    "immutable prepared snapshot was not rewritten by withdrawals");
+});
+
+test("withdrawal preserves an unsent agreement but removes its readiness, even with missing confirmation prerequisites", async () => {
+  const f = await fixture();
+  let q = await ready(f);
+  const approved = input(q);
+  const draft = { ...cityAppointmentFixture, amount: "1500.00", subtotal: "1500.00",
+    baseAmount: "1500.00", baseSubtotal: "1500.00", currency: "MXN", taxes: "0", fees: "0",
+    maneuverAdjustment: "0", pricingReason: "Explicit customer agreement outside the preliminary range",
+    agreedServiceStart: localInput(q.moveDate!, "America/Mexico_City"), serviceTimezone: "America/Mexico_City",
+    terms: approved.terms, exclusions: approved.exclusions, paymentInstructions: approved.paymentInstructions,
+    paymentAuthorization: approved.paymentAuthorization, paymentProvider: "existing", policyVersion: approved.policyVersion,
+    termsConfirmed: true };
+  const reload = async () => (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+    guidedStep: "price", validate: [], preparationDraft: draft }, f.actor);
+  q = await reload();
+  const agreement = q.finalReview!.guidedPriceEvidence;
+  assert.ok(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)));
+  // A withdrawal must not require data to qualify for a new confirmation.
+  await db.update(quotes).set({ contactPhone: "" }).where(eq(quotes.id, q.id));
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, withdraw: "contact" }, f.actor);
+  q = await reload();
+  assert.deepEqual(q.finalReview!.guidedPriceEvidence, agreement);
+  assert.deepEqual(q.finalReview!.preparationDraft, draft);
+  assert.equal(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)), null);
+  await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion,
+    guidedStep: "contact", details, validate: [] }, f.actor), /missing contact/);
+  await db.update(quotes).set({ contactPhone: f.q.contactPhone }).where(eq(quotes.id, q.id));
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, guidedStep: "contact", details, validate: [] }, f.actor);
+  q = await reload();
+  assert.deepEqual(q.finalReview!.guidedPriceEvidence, agreement);
+  assert.equal(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)), null,
+    "rechecking does not silently revive an old agreement's sending authority");
+});
+
 test("agreement confirmation persists atomically without Finance, retires on editing, and binds exact preview and send", async () => {
   const f = await fixture();
   let q = await ready(f);

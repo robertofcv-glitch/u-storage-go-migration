@@ -166,6 +166,30 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     const again = await ok(await request(`${base}/review-workspace/recalculate`, "POST", { expectedReviewVersion: priced.quoteReviewVersion }));
     assert.deepEqual(again.estimate, first.estimate, "unchanged amount is still a successful current-inventory calculation");
     assert.equal((await review()).calculationHistory.length, 2, "a refreshed version is a new deliberate request");
+    const invalidReview = await request(`${base}/final-review`, "PATCH", {
+      expectedReviewVersion: (await reload()).quoteReviewVersion,
+      details: { ...details, specialRequirements: 42 }, validate: [],
+    });
+    assert.equal(invalidReview.status, 400);
+    assert.ok((await invalidReview.json()).fields.includes("details.specialRequirements"),
+      "adding a withdrawal command preserves ordinary field-level validation errors");
+    for (const withdraw of ["contact", "route", "inventory"] as const) {
+      const saved = await reload();
+      const command = { expectedReviewVersion: saved.quoteReviewVersion, withdraw };
+      assert.equal((await request(`${base}/final-review`, "PATCH", command, "")).status, 401);
+      assert.equal((await request(`${base}/final-review`, "PATCH", command, "customer")).status, 403);
+      await ok(await request(`${base}/final-review`, "PATCH", command));
+      const withdrawn = await review();
+      assert.equal(withdrawn.checklist[withdraw], false);
+      if (withdraw === "inventory") assert.equal(withdrawn.checklist.scope, false);
+      assert.deepEqual((await reload()).inventoryItems, saved.inventoryItems);
+      assert.deepEqual((await reload()).finalReview.details, saved.finalReview.details);
+      assert.equal((await request(`${base}/final-review`, "PATCH", command)).status, 409);
+      await ok(await request(`${base}/final-review`, "PATCH", {
+        expectedReviewVersion: withdrawn.quoteReviewVersion, details, validate: [], guidedStep: withdraw,
+      }));
+      assert.equal((await review()).checklist[withdraw], true);
+    }
     let current = await reload();
     await ok(await request(`${base}/review-workspace`, "PATCH", { expectedReviewVersion: current.quoteReviewVersion,
       inventoryItems: [{ id: chair.id, itemName: "Silla", quantity: 4, room: "living", category: "chairs", notes: "Customer wording" }] }));

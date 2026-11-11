@@ -1,7 +1,7 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
 import { formatAmount, formatQuantity } from "@shared/numberPresentation";
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, CheckCircle2, ClipboardCheck, Download, ExternalLink, FileCheck2, Loader2, RefreshCw, Send, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -160,6 +160,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   const queryClient = useQueryClient();
   const reviewKey = [`/api/admin/quotes/${quoteId}/final-review`];
   const offersKey = [`/api/admin/quotes/${quoteId}/final-offers`];
+  const reviewMutationKey = ["save-final-review", quoteId];
+  const reviewSavePending = useIsMutating({ mutationKey: reviewMutationKey }) > 0;
   const review = useQuery<ReviewPayload>({
     queryKey: reviewKey,
     queryFn: () => request(`/api/admin/quotes/${quoteId}/final-review`),
@@ -444,6 +446,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     queryClient.invalidateQueries({ queryKey: offersKey }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/sourcing`] }),
     queryClient.invalidateQueries({ queryKey: ["/api/admin/quotes", quoteId, "sourcing"] }),
+    queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/sourcing/bidding`] }),
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/quotes", quoteId, "sourcing", "bidding"] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/commercial`] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
@@ -451,14 +455,25 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     queryClient.invalidateQueries({ queryKey: [`/api/admin/dispatch/quotes/${quoteId}/detail`] }),
   ]);
   const saveReview = useMutation({
-    mutationFn: (mode: "save" | undefined) => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
+    mutationKey: reviewMutationKey,
+    mutationFn: (mode: "save" | "withdraw" | undefined) => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", mode === "withdraw" ? {
+      expectedReviewVersion: savedVersion.current ?? review.data?.quoteReviewVersion ?? 0,
+      withdraw: guidedStep,
+    } : {
       expectedReviewVersion: savedVersion.current ?? review.data?.quoteReviewVersion ?? 0, details, validate,
       ...(!guidedStep && contactOutcome !== savedContactOutcome.current ? { contactOutcome } : {}),
       ...(guidedStep === "route" && routeCityDraft ? { preparationDraft: routeCityDraft } :
         !guidedStep || guidedStep === "price" ? { preparationDraft } : {}),
       ...(mode !== "save" && guidedStep && ["contact", "route", "inventory", "price"].includes(guidedStep) ? { guidedStep } : {}),
     }),
-    onSuccess: async () => {
+    onSuccess: async (_result, mode) => {
+      if (mode === "withdraw") {
+        await refresh();
+        // Adopt the new token without marking genuine local edits as saved.
+        savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
+        setVersionEpoch(epoch => epoch + 1);
+        return;
+      }
       setHydratedPreparation(localPreparation);
       if (!guidedStep || guidedStep === "price") savedPreparationDraft.current = { ...preparationDraft };
       else if (guidedStep === "route" && routeCityDraft) {
@@ -471,7 +486,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
       setVersionEpoch(epoch => epoch + 1);
     },
-    onError: error => { handleActionError(error); void review.refetch(); },
+    onError: async error => { handleActionError(error); await refresh(); },
   });
   const editAgreement = useMutation({
     mutationFn: () => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
@@ -788,12 +803,13 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
         <label data-testid={`guided-confirmation-${step}`} className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ${checked ? "border-[#b6cbbd] bg-[#edf7f1] text-[#28513b]" : "border-[#d9d0df] bg-white text-[#4e2069]"}`}>
         <input type="checkbox" aria-label={label} aria-busy={saveReview.isPending}
           aria-describedby={!checked ? `confirmation-reason-${quoteId}-${step}` : undefined}
-          checked={checked && (!dirty || step === "route" && !routeCityChanged) && !versionConflict && !saveReview.isPending}
-          disabled={!canPrepare || versionConflict || dirty || saveReview.isPending || !!contactMissing || !!inventoryMissing || !!scopeMissing || !!routeMissing || !!cityUnavailable || checked}
-          onChange={() => {
+          checked={checked}
+          disabled={!canPrepare || linkedService || data.readOnly || versionConflict || reviewSavePending ||
+            !checked && (dirty || !!contactMissing || !!inventoryMissing || !!scopeMissing || !!routeMissing || !!cityUnavailable)}
+          onChange={event => {
             if (saveReview.isPending) return;
             setActionError(""); setValidate([]);
-            saveReview.mutate(undefined);
+            saveReview.mutate(event.target.checked ? undefined : "withdraw");
           }} />
         {saveReview.isPending ? tx(lang, "Guardando confirmación…", "Saving confirmation…") : label}
       </label></div>;

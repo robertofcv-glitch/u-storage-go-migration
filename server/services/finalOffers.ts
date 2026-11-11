@@ -188,6 +188,10 @@ export async function finalOfferRows(tx: any, quoteId: string) {
       paymentRequest: { ...outgoing.paymentRequest, ...(!readiness.ready ? { hostedUrl: undefined } : {}) } };
   }));
 }
+const confirmationWithdrawalInput = z.object({
+  expectedReviewVersion: z.number().int().nonnegative(),
+  withdraw: z.enum(["contact", "route", "inventory"]),
+}).strict();
 export const reviewEvidenceInput = z.object({
   agreementAction: z.literal("edit").optional(),
   guidedStep: z.enum(["contact", "route", "inventory", "price"]).optional(),
@@ -196,13 +200,31 @@ export const reviewEvidenceInput = z.object({
   preparationDraft: preparationDraftSchema.optional(),
 }).strict();
 export async function saveFinalReview(quoteId: string, input: unknown, actorId: string) {
-  const body = reviewEvidenceInput.parse(input);
+  // Select the strict command schema before parsing so existing field-level
+  // validation errors keep their paths (a union would hide them at the root).
+  const body = input && typeof input === "object" && "withdraw" in input
+    ? confirmationWithdrawalInput.parse(input) : reviewEvidenceInput.parse(input);
   return inQuoteCommercialTransaction(async tx => {
     const q = await lockFinalQuote(tx, quoteId);
     editable(q, body.expectedReviewVersion);
     const e = await commercialEvidence(tx, q);
     if (e.service || e.hasFundsOrUncertainty || e.hasSentCommitment || e.hasOutcomeEvidence || await retainedReviewOfferLocked(tx, q))
       fail("Existing commitments remain protected; review ownership does not authorize editing them");
+    if ("withdraw" in body) {
+      // Withdraw only authority, never saved data, calculations or agreements.
+      // A narrow command also prevents unrelated local drafts being persisted.
+      const groups = body.withdraw === "inventory" ? ["inventory", "scope"] : [body.withdraw];
+      const checks = { ...q.finalReview?.checks };
+      for (const key of groups) delete checks[key];
+      await audit(tx, q, actorId, "quote.review_confirmation_withdrawn", {
+        groups, at: new Date().toISOString(), reviewVersion: q.quoteReviewVersion + 1,
+      });
+      const [updated] = await tx.update(quotes).set({
+        finalReview: { ...q.finalReview, checks },
+        quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date(),
+      }).where(eq(quotes.id, quoteId)).returning();
+      return { quoteReviewVersion: updated.quoteReviewVersion };
+    }
     const selectedCities = body.preparationDraft || q.finalReview?.preparationDraft;
     if (body.preparationDraft) {
       for (const key of ["originCityId", "destinationCityId"] as const) {

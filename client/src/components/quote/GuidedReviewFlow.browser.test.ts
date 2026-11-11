@@ -70,6 +70,8 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
   let pauseCalculation = false;
   let cityTimezone = "America/Mexico_City";
   let failNextPriceSave = false, conflictNextPriceSave = false, failNextEdit = false;
+  let failNextWithdrawal = false, conflictNextWithdrawal = false;
+  let pauseWithdrawal = false, releaseWithdrawal: (() => void) | undefined;
   await context.route("**/api/**", async route => {
     const request = route.request(), pathname = new URL(request.url()).pathname;
     if (pathname === "/api/scheduling/cities") return route.fulfill({ json: [
@@ -92,6 +94,26 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
         const body = request.postDataJSON(); patches.push(body);
         if (body.expectedReviewVersion !== state.quoteReviewVersion)
           return route.fulfill({ status: 409, json: { message: "Review version changed" } });
+        if (body.withdraw) {
+          if (pauseWithdrawal) await new Promise<void>(resolve => { releaseWithdrawal = resolve; });
+          if (failNextWithdrawal) {
+            failNextWithdrawal = false;
+            return route.fulfill({ status: 503, json: { message: "Withdrawal unavailable" } });
+          }
+          if (conflictNextWithdrawal) {
+            conflictNextWithdrawal = false;
+            state.quoteReviewVersion++;
+            state.checklist.route = false;
+            return route.fulfill({ status: 409, json: { message: "Review changed" } });
+          }
+          state.quoteReviewVersion++;
+          for (const key of body.withdraw === "inventory" ? ["inventory", "scope"] : [body.withdraw]) {
+            state.checklist[key] = false;
+            delete state.checkEvidence[key];
+          }
+          state.offers.forEach((offer: any) => { offer.guidedCurrent = false; });
+          return route.fulfill({ json: { quoteReviewVersion: state.quoteReviewVersion } });
+        }
         if (body.agreementAction === "edit" && failNextEdit) {
           failNextEdit = false;
           return route.fulfill({ status: 503, json: { message: "Edit unavailable" } });
@@ -194,6 +216,52 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await multiContact.waitFor();
     await page.waitForFunction(() => ["Contact confirmed", "Addresses confirmed", "Inventory confirmed"]
       .every(label => (document.querySelector(`[aria-label="${label}"]`) as HTMLInputElement)?.checked));
+    const savedDetails = structuredClone(state.details);
+    for (const [step, control] of [["contact", multiContact], ["route", multiRoute], ["inventory", multiInventory]] as const) {
+      state.missing = [step === "route" ? "route: missing saved address" : step];
+      await page.reload();
+      await control.waitFor();
+      assert.equal(await control.isDisabled(), false, "confirmation-only prerequisites cannot block withdrawal");
+      await control.click();
+      await page.waitForFunction(label => !(document.querySelector(`[aria-label="${label}"]`) as HTMLInputElement)?.checked,
+        await control.getAttribute("aria-label"));
+      assert.deepEqual(patches.at(-1), { expectedReviewVersion: state.quoteReviewVersion - 1, withdraw: step });
+      if (step === "inventory") assert.equal(state.checklist.scope, false);
+      assert.deepEqual(state.details, savedDetails);
+      await page.reload();
+      await control.waitFor();
+      assert.equal(await control.isChecked(), false, "withdrawal survives reload with sibling sections mounted");
+      assert.equal(await control.isDisabled(), true, "checking still requires complete saved details");
+      state.missing = [];
+      await open("estimate");
+      await page.goto(`http://127.0.0.1:${address.port}/?guidedStep=contact&multipleSections=1&lang=en`);
+      await control.waitFor();
+      assert.equal(await control.isChecked(), false, "withdrawal survives navigating away and back");
+      await control.click();
+      await page.waitForFunction(label => (document.querySelector(`[aria-label="${label}"]`) as HTMLInputElement)?.checked,
+        await control.getAttribute("aria-label"));
+    }
+    failNextWithdrawal = true;
+    await multiContact.click();
+    await page.getByRole("alert").filter({ hasText: /service is unavailable/i }).first().waitFor();
+    assert.equal(await multiContact.isChecked(), true, "failed withdrawal shows authoritative checked state");
+    conflictNextWithdrawal = true;
+    await multiContact.click();
+    await page.getByRole("alert").filter({ hasText: /version no longer permits/i }).first().waitFor();
+    assert.equal(await multiContact.isChecked(), true);
+    await page.waitForFunction(() => !(document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
+    await multiRoute.click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
+    pauseWithdrawal = true;
+    const pendingWithdrawal = multiContact.click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Inventory confirmed"]') as HTMLInputElement)?.disabled);
+    assert.equal(await multiContact.isChecked(), true, "pending withdrawal is not falsely successful");
+    pauseWithdrawal = false;
+    releaseWithdrawal!();
+    await pendingWithdrawal;
+    await page.waitForFunction(() => !(document.querySelector('[aria-label="Contact confirmed"]') as HTMLInputElement)?.checked);
+    await multiContact.click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Contact confirmed"]') as HTMLInputElement)?.checked);
     await page.locator("#guided-service-amount").fill("1200.00");
     await page.getByRole("button", { name: "Edit origin and destination access notes", exact: true }).click();
     await page.getByLabel("Origin access", { exact: true }).fill("Floor 2, elevator yes, parking available, entry clear");
@@ -262,11 +330,17 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     assert.equal(patches.at(-1).guidedStep, "route");
      await page.getByRole("button", { name: "Edit origin and destination access notes", exact: true }).click();
      await page.getByLabel("Origin access", { exact: true }).fill("Floor 1, elevator yes, parking available, entry clear");
-     assert.equal(await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).isDisabled(), true);
+      assert.equal(await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).isDisabled(), false,
+        "saved confirmation can be withdrawn without saving a local access-note draft");
+      await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).click();
+      await page.waitForFunction(() => !(document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
+      assert.equal(await page.getByLabel("Origin access", { exact: true }).inputValue(), "Floor 1, elevator yes, parking available, entry clear");
+      assert.equal(state.details.originAccess, details.originAccess, "withdrawal did not persist the local draft");
     await page.getByRole("button", { name: "Save changes", exact: true }).click();
     await page.getByRole("button", { name: "Save changes", exact: true }).waitFor({ state: "hidden" });
     assert.equal(patches.at(-1).guidedStep, undefined, "saving details is not confirmation");
-     assert.equal(await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).isChecked(), true);
+      assert.equal(await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).isChecked(), false);
+      await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).click();
      await page.waitForFunction(() => (document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
     await open("inventory");
     await Promise.all([

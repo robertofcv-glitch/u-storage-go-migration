@@ -46,6 +46,14 @@ test("guided review shell preserves step order, default expansion, evidence stat
     await page.getByRole("button", { name: "Load reused estimate" }).click();
     assert.match(await page.getByTestId("guided-review-progress").innerText(), /^2 of 7$/);
     assert.match(await page.getByTestId("guided-step-estimate").innerText(), /Done.*No changes; original range retained/s);
+    await page.getByTestId("guided-step-contact").click();
+    await page.getByRole("button", { name: "Toggle contact evidence" }).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="guided-review-progress"]')?.textContent === "1 of 7");
+    assert.match(await page.getByTestId("guided-step-contact").innerText(), /Pending/);
+    assert.match(await page.getByTestId("guided-step-estimate").innerText(), /Done.*No changes; original range retained/s,
+      "withdrawing a manual check does not undo completed estimation");
+    await page.getByRole("button", { name: "Toggle contact evidence" }).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="guided-review-progress"]')?.textContent === "2 of 7");
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "step shell fits a phone viewport");
     assert.deepEqual(errors, []);
