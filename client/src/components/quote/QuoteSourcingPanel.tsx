@@ -13,6 +13,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { QuoteBiddingPanel } from "./QuoteBiddingPanel";
 import { PartnerCapacityAssessment } from "@/components/mover/PartnerCapacityAssessment";
+import { RequestedScheduleContext } from "./RequestedScheduleContext";
+import { SourcingRouteChoice, type RouteChoiceSummary } from "./SourcingRouteChoice";
+import type RequestedSchedule from "@shared/requestedSchedule";
+import { formatAppointment } from "@shared/cityTime";
 
 type Lang = "es" | "en";
 type Commitment = {
@@ -23,9 +27,10 @@ type Commitment = {
   validUntil?: string; validityEvidence?: string; responseNote?: string; respondedAt?: string; respondedBy?: string;
   confirmation?: { confirmedAt?: string; actorId?: string; authorityBasis?: string; companyId?: string; note?: string } | null;
 };
-type Summary = {
+type Summary = RouteChoiceSummary & {
   availability?: "setup_required";
-  route?: "direct" | "bidding" | null;
+  requestedSchedule?: RequestedSchedule | null;
+  finalAppointment?: { instant: string; timezone: string | null } | null;
   canConfirmInternal?: boolean;
   customerPrice?: { amount: string; currency: string } | null;
   readiness?: string[];
@@ -67,9 +72,6 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
   const [confirmAcknowledged, setConfirmAcknowledged] = useState(false);
   const [confirmKey, setConfirmKey] = useState("");
   const [pendingConfirmation, setPendingConfirmation] = useState<Record<string, unknown> | null>(null);
-  const [routeReason, setRouteReason] = useState("");
-  const [routeKey, setRouteKey] = useState("");
-  const [pendingRoute, setPendingRoute] = useState<Record<string, unknown> | null>(null);
   const summaryKey = ["/api/admin/quotes", quoteId, "sourcing"];
   const summary = useQuery({
     queryKey: summaryKey,
@@ -117,7 +119,6 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
   useEffect(() => {
     // An acknowledgment belongs to one exact pending packet, never its replacement.
     setConfirmNote(""); setConfirmAcknowledged(false); setConfirmKey(""); setPendingConfirmation(null);
-    setRouteKey(""); setPendingRoute(null);
   }, [quoteId, editable, summary.data?.canConfirmInternal, summary.data?.current?.id, summary.data?.current?.version]);
   const refresh = () => Promise.all([
     qc.invalidateQueries({ queryKey: summaryKey }),
@@ -154,13 +155,6 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
       }
     },
   });
-  const chooseRoute = useMutation({
-    mutationFn: (body: Record<string, unknown>) => request(`/api/admin/quotes/${quoteId}/sourcing/route`, body),
-    onSuccess: () => { setRouteKey(""); setPendingRoute(null); setRouteReason(""); void refresh(); },
-    onError: (error: Error & { status?: number }) => {
-      if (error.status && error.status < 500) { setRouteKey(""); setPendingRoute(null); void refresh(); }
-    },
-  });
   const confirmInternal = useMutation({
     mutationFn: (body: Record<string, unknown>) => request(`/api/admin/quotes/${quoteId}/sourcing/confirm-internal`, body),
     onSuccess: () => { setConfirmKey(""); setPendingConfirmation(null); setConfirmNote(""); setConfirmAcknowledged(false); void refresh(); },
@@ -174,25 +168,12 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
     !!startsAt && !!endsAt && !!timezone.trim() && !!validUntil && !!validityEvidence.trim());
   const panelTitle = summary.data?.current?.method === "bidding"
     ? tr("Aceptación del socio seleccionado", "Selected partner acceptance")
-    : tr("Asignación directa", "Direct partner allocation");
+    : tr("Asignación", "Allocation");
   const issueLabel = (issue?: string | null) => issue ? sourcingLabel(issue, lang) : "";
   const legacyRoute = !!summary.data && summary.data.route === undefined;
   const route = legacyRoute ? (summary.data?.current?.method === "bidding" ? "bidding" : "direct") : summary.data?.route;
   const packet = summary.data?.current?.packet;
   const history = summary.data?.history || [];
-  const routeCanChange = !legacyRoute && !!summary.data && editable && summary.data.editable &&
-    (!summary.data.current || ["declined", "cancelled"].includes(summary.data.current.status)) && !summary.data.activeRoundId;
-  const submitRoute = (route: "direct" | "bidding") => {
-    const data = summary.data;
-    if (!data) return;
-    if (pendingRoute) { chooseRoute.mutate(pendingRoute); return; }
-    const key = routeKey || initialsKey();
-    if (!routeKey) setRouteKey(key);
-    const body = { key, expectedVersion: data.version, expectedReviewVersion: data.reviewVersion,
-      expectedCommercialVersion: data.commercialVersion, route, reason: routeReason.trim() };
-    setPendingRoute(body);
-    chooseRoute.mutate(body);
-  };
   const submitInternalConfirmation = () => {
     const data = summary.data, current = data?.current;
     if (!data || !current || !confirmNote.trim() || !confirmAcknowledged) return;
@@ -259,7 +240,7 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
       </div>
       <Badge variant="outline" className="border-[#d9d0df]">{tr("Sin retenciones", "No holds")}</Badge>
     </header>
-    {assessmentPartnerId && <PartnerCapacityAssessment
+    {assessmentPartnerId && summary.data?.route !== "manual" && <PartnerCapacityAssessment
       key={`${quoteId}:${assessmentPartnerId}:${assessmentTimezone}:${assessmentStart}:${assessmentEnd}`}
       companyId={assessmentPartnerId}
       companyName={assessmentPartnerName}
@@ -271,25 +252,14 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
     {summary.isLoading && <div className="space-y-3 rounded-xl border border-[#d9d0df] bg-white p-5" aria-label={tr("Cargando asignación", "Loading sourcing")}><div className="h-4 w-40 animate-pulse rounded bg-[#eee7ef]" /><div className="h-3 w-full animate-pulse rounded bg-[#f3eef3]" /><div className="h-20 animate-pulse rounded-lg bg-[#f7f1f8]" /></div>}
     {summary.isError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e6b4ac] bg-[#fff8f6] p-4 text-sm text-[#8e352c]"><span>{(summary.error as Error).message}</span><Button variant="outline" size="sm" onClick={() => summary.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{tr("Reintentar", "Retry")}</Button></div>}
     {summary.data && !summary.isError && <>
-      {!legacyRoute && <div className="rounded-xl border border-[#d9d0df] bg-[#fffdfa] p-4" data-testid="sourcing-route-choice">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div><p className="text-[11px] font-bold uppercase tracking-[.15em] text-[#6d6075]">{tr("Método comercial", "Commercial route")}</p>
-            <p className="mt-1 font-semibold text-[#24152e]">{route === "direct" ? tr("Asignación directa", "Direct allocation") : route === "bidding" ? tr("Licitación", "Bidding") : tr("Aún no elegido", "Not selected yet")}</p>
-            <p className="mt-1 text-xs text-[#6d6075]">{tr("Elige una ruta antes de preparar el sourcing. La elección queda registrada y no crea una oferta al cliente.", "Choose a route before sourcing. The choice is audited and does not create a customer offer.")}</p>
-          </div>
-          {route && <Badge variant="outline">{tr("Ruta registrada", "Route recorded")}</Badge>}
-        </div>
-        {routeCanChange && <div className="mt-3 space-y-3">
-          {summary.data.route && <Textarea value={routeReason} maxLength={2000} onChange={event => setRouteReason(event.target.value)} aria-label={tr("Motivo del cambio de ruta", "Route change reason")} placeholder={tr("Motivo del cambio (obligatorio)", "Reason for route change (required)")} />}
-          {!summary.data.route && <p className="text-xs text-[#6d6075]">{tr("La selección inicial no requiere motivo.", "The initial route choice does not require a reason.")}</p>}
-          <div className="flex flex-wrap gap-2">
-            {route !== "direct" && <Button variant="outline" disabled={(!!route && !routeReason.trim()) || chooseRoute.isPending} onClick={() => submitRoute("direct")}>{tr("Usar asignación directa", "Use direct allocation")}</Button>}
-            {route !== "bidding" && <Button variant="outline" disabled={(!!route && !routeReason.trim()) || chooseRoute.isPending} onClick={() => submitRoute("bidding")}>{tr("Usar licitación", "Use bidding")}</Button>}
-          </div>
-          {pendingRoute && chooseRoute.isError && <Button size="sm" variant="outline" onClick={() => chooseRoute.mutate(pendingRoute)}>{tr("Reintentar la misma elección", "Retry the same route command")}</Button>}
-          {chooseRoute.isError && <p role="alert" className="text-sm text-[#8e352c]">{(chooseRoute.error as Error).message}</p>}
-        </div>}
-      </div>}
+      <RequestedScheduleContext schedule={summary.data.requestedSchedule} lang={lang} />
+      <p className="rounded-lg border border-[#d9d0df] p-3 text-sm" data-testid="sourcing-final-appointment">
+        {tr("Cita final guardada", "Saved final appointment")}: {summary.data.finalAppointment
+          ? formatAppointment(summary.data.finalAppointment.instant, { timezone: summary.data.finalAppointment.timezone }, lang)
+          : tr("Desconocida; se acuerda en Precio y fecha.", "Unknown; agree it in Price and date.")}
+        <span className="mt-1 block text-xs text-[#6d6075]">{tr("Es distinta del intervalo propuesto al Mover y de la solicitud original. Su vigencia se revisa en Precio y fecha.", "Separate from the proposed Mover interval and original request. Review its current validity in Price and date.")}</span>
+      </p>
+      {!legacyRoute && <SourcingRouteChoice key={quoteId} quoteId={quoteId} data={summary.data} editable={editable && summary.data.editable} lang={lang} refresh={refresh} />}
       {route === "bidding" && <QuoteBiddingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} />}
       {route === "direct" && <QuoteBiddingPanel key={`history:${quoteId}`} quoteId={quoteId} lang={lang} editable={false} historyOnly />}
       <div className="grid gap-3 sm:grid-cols-3">

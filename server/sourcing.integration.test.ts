@@ -8,7 +8,7 @@ import { db, pool } from "./db";
 import { users, userRoles, adminPermissions, companies, moverProfiles, partnerCompanyMemberships,
   partnerParticipation, quotes, sourcingLaunch, sourcingCommitments, sourcingCommands,
   dispatchAssignments, assignmentReservations, crewAssignmentReservations, operationalServices,
-  inventoryItems, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, quoteOfferPaymentWindows } from "@shared/schema";
+   inventoryItems, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, quoteOfferPaymentWindows, sourcingRounds, quoteActivityLog } from "@shared/schema";
 import { partnerVehicles, vehicleAvailabilityWindows, assignmentVehicles, partnerCrews, crewAvailabilityWindows, assignmentCrews } from "@shared/schema";
 import { registerSourcingRouter } from "./sourcingRouter";
 import { selectDirect, respondDirect, cancelDirect, sourcingSummary, sourcingIssue, requireSourcingForOffer,
@@ -326,6 +326,107 @@ test("competing selections, exact retries, immutable terms and append-only respo
   await assert.rejects(() => db.update(sourcingCommitments).set({ terms: "rewritten" }).where(eq(sourcingCommitments.id, c.id)));
   await assert.rejects(() => db.delete(sourcingCommands).where(eq(sourcingCommands.quoteId, f.q.id)));
   await assert.rejects(() => db.update(quotes).set({ sourcingRequired: false }).where(eq(quotes.id, f.q.id)));
+});
+
+test("manual is audited versioned intent, independent of optional setup and never sending authority", async () => {
+  const f = await fixture();
+  const schedule = { moveDate: new Date("2035-02-02T00:00:00Z"), moveAvailabilityStart: "2035-02-01",
+    moveAvailabilityEnd: "2035-02-12", preferredMoveDates: ["2035-02-02"], blockedMoveDates: ["2035-02-03"] };
+  await db.update(quotes).set(schedule).where(eq(quotes.id, f.q.id));
+  await pool.query("ALTER TABLE partner_participation RENAME TO fixture_optional_participation");
+  await pool.query("ALTER TABLE sourcing_launch RENAME TO fixture_optional_launch");
+  const input = { ...await liveFields(f.q.id), route: "manual", reason: "" };
+  try {
+    await assert.rejects(() => chooseSourcingRoute(f.q.id, input, f.owner.id), /authority required/);
+    const result = await chooseSourcingRoute(f.q.id, input, f.admin.id);
+    assert.deepEqual(result, { route: "manual" });
+    assert.deepEqual(await chooseSourcingRoute(f.q.id, input, f.admin.id), result);
+    await assert.rejects(() => chooseSourcingRoute(f.q.id, { ...input, reason: "Different payload" }, f.admin.id), /key already used/);
+    const summary = await sourcingSummary(f.q.id, f.admin.id);
+    assert.equal(summary.route, "manual");
+    assert.equal(summary.routeChoice.canChange, true);
+    assert.equal(summary.routeChoice.blockers.direct, "participation_setup_required");
+    assert.equal(summary.routeChoice.blockers.bidding, "participation_setup_required");
+    assert.equal(summary.current, null);
+    assert.equal(summary.issue, "manual_confirmation_required");
+    assert.equal(summary.requestedSchedule.availabilityStart, schedule.moveAvailabilityStart);
+    assert.equal(summary.requestedSchedule.availabilityEnd, schedule.moveAvailabilityEnd);
+    assert.deepEqual(summary.requestedSchedule.preferredDates, schedule.preferredMoveDates);
+    assert.deepEqual(summary.requestedSchedule.blockedDates, schedule.blockedMoveDates);
+    assert.equal(summary.requestedSchedule.requestedTime, null);
+    assert.equal(summary.requestedSchedule.proposedLocal, null);
+    assert.equal(summary.finalAppointment, null);
+    const saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+    await assert.rejects(() => requireSourcingForOffer(db, saved), /not a send authorization/);
+    for (const [key, value] of Object.entries(schedule)) assert.deepEqual((saved as any)[key], value);
+    assert.equal(saved.sourcingRequired, true);
+    assert.equal(saved.commercialStage, "under_review");
+    assert.equal(saved.commercialSentAt, null);
+    for (const table of [sourcingCommitments, operationalServices, dispatchAssignments, quoteOfferRevisions]) {
+      assert.equal((await db.select().from(table).where(eq(table.quoteId, f.q.id))).length, 0);
+    }
+    const receipts = await db.select().from(sourcingCommands).where(eq(sourcingCommands.quoteId, f.q.id));
+    assert.equal(receipts.length, 1);
+    assert.equal(receipts[0].actorId, f.admin.id);
+    assert.equal(receipts[0].kind, "route");
+    const activity = await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, f.q.id));
+    const audit = activity.find(row => row.actionType === "sourcing.route");
+    assert.equal(audit?.actorId, f.admin.id);
+    assert.equal((audit?.metadata as any)?.route, "manual");
+    assert.equal((audit?.metadata as any)?.key, input.key);
+    await pool.query("ALTER TABLE sourcing_rounds RENAME TO fixture_unreadable_rounds");
+    try {
+      await assert.rejects(async () => chooseSourcingRoute(f.q.id, {
+        ...await liveFields(f.q.id), route: "manual", reason: "Cannot assume no obligations",
+      }, f.admin.id), (error: any) => error.status === 503);
+    } finally { await pool.query("ALTER TABLE fixture_unreadable_rounds RENAME TO sourcing_rounds"); }
+  } finally {
+    await pool.query("ALTER TABLE fixture_optional_launch RENAME TO sourcing_launch");
+    await pool.query("ALTER TABLE fixture_optional_participation RENAME TO partner_participation");
+  }
+  await assert.rejects(async () => f.select(await liveFields(f.q.id)), /Choose the direct route/);
+  await db.insert(sourcingLaunch).values({ id: "bidding", biddingEnabled: true, reviewedBy: f.admin.id,
+    evidenceReference: "Synthetic independent bidding configuration" }).onConflictDoUpdate({ target: sourcingLaunch.id,
+    set: { biddingEnabled: true, reviewedBy: f.admin.id, evidenceReference: "Synthetic independent bidding configuration" } });
+  const { openRound } = await import("./services/sourcingBidding");
+  await assert.rejects(async () => openRound(f.q.id, { ...await liveFields(f.q.id), expectedJobHash: "synthetic",
+    partnerIds: [f.partner.id], deadline: new Date(Date.now() + 86400_000), timezone: "America/Mexico_City" }, f.admin.id),
+  /Choose bidding before opening a round/);
+  const fields = await liveFields(f.q.id);
+  const changes = await Promise.allSettled([
+    chooseSourcingRoute(f.q.id, { ...fields, route: "direct", reason: "Reviewed direct transition" }, f.admin.id),
+    chooseSourcingRoute(f.q.id, { ...fields, key: randomUUID(), route: "manual", reason: "Concurrent administrator" }, f.admin.id),
+  ]);
+  assert.equal(changes.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal(changes.filter(result => result.status === "rejected").length, 1);
+});
+
+test("manual cannot overwrite pending or accepted terms, retained rounds or sent customer obligations", async () => {
+  for (const accepted of [false, true]) {
+    const f = await fixture(), c = await f.select();
+    if (accepted) await respondDirect(f.q.id, f.response(c), f.owner.id, f.partner.id, f.members[0].id);
+    await assert.rejects(async () => chooseSourcingRoute(f.q.id, {
+      ...await liveFields(f.q.id), route: "manual", reason: "Do not replace protected terms",
+    }, f.admin.id), /existing partner terms/);
+    const summary = await sourcingSummary(f.q.id, f.admin.id);
+    assert.equal(summary.route, "direct");
+    assert.equal(summary.routeChoice.canChange, false);
+  }
+  const f = await fixture();
+  const [offer] = await db.insert(quoteOfferRevisions).values({ quoteId: f.q.id, version: 1,
+    amount: "1000", currency: "MXN", sentBy: f.admin.id, deadline: new Date(Date.now() + 86400_000),
+    snapshot: {}, paymentRequest: {} }).returning();
+  await db.insert(quoteFinalOfferStates).values({ quoteId: f.q.id, offerRevisionId: offer.id,
+    sendKey: `unresolved-${f.q.id}`, pdfEs: "synthetic", pdfEn: "synthetic", deliveryState: "review" });
+  await assert.rejects(async () => chooseSourcingRoute(f.q.id, {
+    ...await liveFields(f.q.id), route: "manual", reason: "Cannot replace sent work",
+  }, f.admin.id), /unresolved customer delivery/);
+  const round = await fixture();
+  await db.insert(sourcingRounds).values({ quoteId: round.q.id, status: "closed", reviewVersion: 0,
+    jobHash: "retained", packet: {}, deadline: new Date(), timezone: "America/Mexico_City", openedBy: round.admin.id });
+  await assert.rejects(async () => chooseSourcingRoute(round.q.id, {
+    ...await liveFields(round.q.id), route: "manual", reason: "Retained round is not absence",
+  }, round.admin.id), /fallback.*retire invitations/);
 });
 
 test("decline, safe cancellation and expired proposal never leave holds; changed job and launch fail closed", async () => {

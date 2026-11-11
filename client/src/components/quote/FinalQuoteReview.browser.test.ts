@@ -9,6 +9,7 @@ import { createServer as createHttpServer } from "node:http";
 import { chromium } from "playwright";
 import { estimateInventoryLoad } from "../../../../shared/inventoryLoad";
 import type { ReviewInventorySource } from "../../../../shared/reviewInventorySummary";
+import { selectPlatformOption } from "../../../../server/testSupport/platformSelect";
 
 test("final review saves and rehydrates the server preparation draft without local persistence", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "final-review-draft-browser-"));
@@ -71,6 +72,7 @@ test("final review saves and rehydrates the server preparation draft without loc
     if (url.pathname.endsWith("/sourcing/partners")) return route.fulfill({ json: { partners: [] } });
     if (url.pathname.endsWith("/sourcing")) return route.fulfill({ json: {
       route: selectedRoute, canConfirmInternal: true, required: true,
+      routeChoice: { canChange: true, blocker: null, blockers: { manual: null, direct: null, bidding: null } },
       customerPrice: { amount: String(draft.amount || ""), currency: String(draft.currency || "MXN") }, readiness: ["partner_acceptance_pending"],
       enabled: true, editable: true, version: 7, reviewVersion: 4, commercialVersion: 2, holdsEnabled: false,
       activeRoundId: null, issue: null, state: selectedRoute ? "direct_pending" : "not_started",
@@ -130,8 +132,8 @@ test("final review saves and rehydrates the server preparation draft without loc
       await page.getByTestId("sourcing-route-choice").waitFor();
       assert.equal(await page.getByTestId("internal-confirmation-form").count(), 0, "there is no internal confirmation before a direct pending selection");
       assert.equal(await page.getByTestId("commercial-bidding").count(), 0, "unselected bidding is not shown as a second route editor");
-      const directButton = lang === "es" ? "Usar asignación directa" : "Use direct allocation";
-      await page.getByRole("button", { name: directButton, exact: true }).click();
+      await selectPlatformOption(page.locator("#sourcing-route-review-draft-fixture"), "direct");
+      await page.getByRole("button", { name: lang === "es" ? "Guardar ruta" : "Save route", exact: true }).click();
       await page.getByTestId("internal-confirmation-form").waitFor();
       assert.equal(sourcingCommands[0].path, "route");
       assert.equal(sourcingCommands[0].body.route, "direct");

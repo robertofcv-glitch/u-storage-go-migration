@@ -692,7 +692,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     { id: "estimate", complete: !!reviewDetails.data?.checklist?.pricing,
       summary: reviewDetails.data?.estimateApplicability ? estimateStatusText(reviewDetails.data.estimateApplicability, lang) : undefined,
       evidence: guidedEvidence.pricing },
-    { id: "allocation", complete: currentSourcing?.status === "accepted" && !guidedSourcing.data?.issue && !currentSourcing.issue,
+    { id: "allocation", complete: guidedSourcing.data?.route !== "manual" && currentSourcing?.status === "accepted" && !guidedSourcing.data?.issue && !currentSourcing.issue,
       evidence: {
         actorId: currentSourcing?.confirmation?.actorId ||
           (typeof currentSourcing?.respondedBy === "string" ? currentSourcing.respondedBy : currentSourcing?.respondedBy?.id),

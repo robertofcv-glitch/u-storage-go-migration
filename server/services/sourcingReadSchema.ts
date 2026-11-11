@@ -1,12 +1,13 @@
 import { getTableColumns, getTableName, sql } from "drizzle-orm";
 import { db } from "../db";
-import { quotes, partnerParticipation, sourcingCommands, sourcingLaunch, sourcingCommitments, sourcingRounds, quoteInvitations, quoteBids } from "@shared/schema";
+import { quotes, sourcingCommands, sourcingCommitments, sourcingRounds, quoteInvitations, quoteBids } from "@shared/schema";
 import { SourcingError } from "./quoteSourcing";
 import { cacheUnavailableReadSchemaProbe } from "./readSchemaProbeCache";
 
 // Optional workspace reads must distinguish incomplete installation from an
 // empty history. This is never used to authorize commands or enable a launch.
-const tables = [partnerParticipation, sourcingCommands, sourcingLaunch, sourcingCommitments, sourcingRounds, quoteInvitations, quoteBids];
+// Participation and launch configure candidates, not the existence of obligations.
+const tables = [sourcingCommands, sourcingCommitments, sourcingRounds, quoteInvitations, quoteBids];
 const names: string[] = tables.map(getTableName);
 const identifiers = tables.flatMap(table => Object.values(getTableColumns(table))
   .map(column => `${getTableName(table)}.${column.name}`));

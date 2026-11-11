@@ -1,6 +1,6 @@
 import { companyOperationalAccess } from "@shared/companyOperationalAccess";
 import { assertCompanyCommand } from "../companyCommandAuthority";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, getTableColumns } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db";
@@ -13,6 +13,10 @@ import { biddingSchemaReady } from "./biddingSchemaReadiness";
 import { commercialEvidence, setAuditActor } from "./quoteLifecycle";
 import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
 import { resolvePlatformContext } from "../platformAccessPolicy";
+import { sourcingRouteChoiceInput } from "@shared/sourcingSchema";
+import { requestedAgreementSchedule } from "@shared/reviewPreparation";
+import { routeCityReview } from "./routeCityReview";
+import { partnerParticipationSchemaReady } from "./partnerParticipation";
 
 export class SourcingError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -45,9 +49,7 @@ export const sourcingResponseInput = z.object({
 export const sourcingCancelInput = z.object({
   ...commandFields, commitmentId: z.string().min(1), reason: z.string().trim().min(1).max(2000),
 }).strict();
-export const sourcingRouteInput = z.object({
-  ...commandFields, route: z.enum(["direct", "bidding"]), reason: z.string().trim().max(2000).optional().default(""),
-}).strict();
+export const sourcingRouteInput = sourcingRouteChoiceInput;
 export const internalConfirmationInput = z.object({
   ...commandFields, commitmentId: z.string().min(1), note: z.string().trim().min(10).max(2000),
 }).strict();
@@ -73,7 +75,8 @@ export async function chooseSourcingRoute(quoteId: string, input: unknown, actor
   const b = sourcingRouteInput.parse(input), payloadHash = hash({ b, actorId, kind: "route" });
   return db.transaction(async tx => {
     await requireSourcingStaffAuthority(tx, actorId);
-    await requireSourcingCommandSchema(tx);
+    if (!await biddingSchemaReady(tx, b.route === "manual"))
+      throw new SourcingError("Sourcing obligations and database guards could not be verified; review required.", 503);
     const q = await lockedQuote(tx, quoteId);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
     versions(q, b); requireReview(q); await protect(tx, q);
@@ -88,7 +91,7 @@ export async function chooseSourcingRoute(quoteId: string, input: unknown, actor
         fail("Resolve existing partner terms before changing route; accepted obligations require Operations");
       await tx.update(sourcingCommitments).set({ current: false }).where(eq(sourcingCommitments.id, c.id));
     }
-    if (b.route === "direct" ? !await directLaunchEnabled(tx) : !await biddingLaunchEnabled(tx))
+    if (b.route !== "manual" && (b.route === "direct" ? !await directLaunchEnabled(tx) : !await biddingLaunchEnabled(tx)))
       fail("This sourcing route is disabled. Ask the release administrator to review its launch configuration.");
     return record(tx, q, "route", b, actorId, payloadHash, { route: b.route });
   });
@@ -137,8 +140,10 @@ export async function confirmInternalAllocation(quoteId: string, input: unknown,
 export async function directLaunchEnabled(tx: any = db) {
   // Optional, separately approved launch. An absent launch record/table cannot
   // enable sourcing or prevent unrelated draft capture on older schemas.
-  const capability = await tx.execute(sql`SELECT to_regclass('public.sourcing_launch') IS NOT NULL AS installed`);
-  if (capability.rows[0]?.installed !== true) return false;
+  const capability = await tx.execute(sql`SELECT column_name FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='sourcing_launch'`);
+  const present = new Set(capability.rows.map((row: any) => row.column_name));
+  if (Object.values(getTableColumns(sourcingLaunch)).some(column => !present.has(column.name))) return false;
   const row = await tx.query.sourcingLaunch.findFirst({ where: eq(sourcingLaunch.id, "direct") });
   return row?.directEnabled === true && !!row.reviewedBy && !!row.evidenceReference;
 }
@@ -207,6 +212,9 @@ export async function record(tx: any, q: any, kind: string, b: any, actorId: str
   await tx.insert(sourcingCommands).values({ quoteId: q.id, key: b.key, payloadHash, actorId, kind, result: serialized, companyId, membershipId });
   await tx.insert(quoteActivityLog).values({ quoteId: q.id, actionType: "sourcing." + kind, actorType: companyId ? "mover" : "admin", actorId,
     description: "Sourcing evidence recorded", metadata: { commitmentId: result.id, version: q.sourcingVersion + 1, companyId, membershipId, reason: b.reason || b.note || null,
+      ...(kind === "route" ? { route: b.route, previousRoute: q.finalReview?.sourcingRoute || null,
+        reviewVersion: q.quoteReviewVersion, commercialVersion: q.commercialVersion,
+        authorityBasis: "platform-quote-administration:module-and-manage-or-wildcard", key: b.key } : {}),
       ...(result.confirmation ? { confirmation: result.confirmation } : {}) } });
   return serialized;
 }
@@ -239,7 +247,7 @@ export async function selectDirect(quoteId: string, input: unknown, actorId: str
     const job = await sourcingJob(tx, q);
     const partner = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, b.moverProfileId) });
     const packet = { ...job, partner: { id: partner!.id, companyName: partner!.companyName, isInternal: partner!.isInternal } };
-    if (q.finalReview?.sourcingRoute === "bidding") fail("Choose the direct route before proposing direct terms");
+    if (q.finalReview?.sourcingRoute && q.finalReview.sourcingRoute !== "direct") fail("Choose the direct route before proposing direct terms");
     if (old) await tx.update(sourcingCommitments).set({ current: false }).where(eq(sourcingCommitments.id, old.id));
     const [result] = await tx.insert(sourcingCommitments).values({
       quoteId, moverProfileId: b.moverProfileId, version: q.sourcingVersion + 1, reviewVersion: q.quoteReviewVersion,
@@ -359,6 +367,8 @@ export async function sourcingIssue(tx: any, q: any, c: any, readOnly = false) {
 /** Gate only new/cohort sourcing. Sent offers retain their immutable financial authority. */
 export async function requireSourcingForOffer(tx: any, q: any, expectedId?: string) {
   if (!q.sourcingRequired) return null;
+  if (q.finalReview?.sourcingRoute === "manual")
+    fail("Manual route selection is not a send authorization; separate audited confirmation is required");
   const c = await currentSourcing(tx, q.id);
   if (c && tx !== db) await lockPartnerParticipation(tx, c.moverProfileId);
   const issue = await sourcingIssue(tx, q, c);
@@ -373,7 +383,9 @@ export async function sourcingSummary(quoteId: string, actorId?: string) {
   const { currentRound } = await import("./sourcingBidding");
   const round = await currentRound(db, quoteId);
   const roundState = round ? round.status === "open" && round.deadline > new Date() ? "awaiting_bids" : "needs_action" : null;
-  const issue = await sourcingIssue(db, q, current, true);
+  const participationReady = await partnerParticipationSchemaReady(db);
+  const issue = current && !participationReady ? "participation_setup_required" :
+    !current && q.finalReview?.sourcingRoute === "manual" ? "manual_confirmation_required" : await sourcingIssue(db, q, current, true);
   const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) });
   const reservation = service ? await (await import("./paidServiceReservations")).currentPaidReservation(db, service) : null;
   const secured = reservation?.status === "confirmed";
@@ -384,15 +396,35 @@ export async function sourcingSummary(quoteId: string, actorId?: string) {
   const confirmationById = new Map(confirmations.map(({ result }) => [result.id, result.confirmation]));
   const receipt = current && confirmationById.get(current.id);
   const enabled = await directLaunchEnabled();
+  const { biddingLaunchEnabled } = await import("./sourcingBidding");
+  const biddingEnabled = await biddingLaunchEnabled(db);
+  const route = round ? "bidding" : current?.method || q.finalReview?.sourcingRoute || null;
+  const cityReview = await routeCityReview(db, q).catch(() => ({ pickup: { issue: "unavailable" } }));
+  const staffAuthority = !!actorId && await internalConfirmationAuthority(actorId);
+  let protectedReason: string | null = null;
+  try { await protect(db, q); } catch (error) {
+    if (!(error instanceof SourcingError)) throw error;
+    protectedReason = error.message;
+  }
+  const obligationsReady = await biddingSchemaReady(db, true);
+  const routeBlocker = !obligationsReady ? "Sourcing obligations and database guards could not be verified; review required." : protectedReason || (round ? "Use the reasoned bidding-to-direct fallback to retire invitations" :
+    current && !["declined", "cancelled"].includes(current.status) ? "Resolve existing partner terms before changing route; accepted obligations require Operations" : null);
   const readiness = [
     ...(!priceReady ? ["missing_customer_price"] : []),
     ...(issue ? [issue] : []),
     ...(current && current.status !== "accepted" ? ["partner_acceptance_pending"] : []),
-    ...(!enabled && !round ? ["direct_setup_disabled"] : []),
+    ...(route !== "manual" && !enabled && !round ? ["direct_setup_disabled"] : []),
   ];
   return { enabled, required: q.sourcingRequired, version: q.sourcingVersion,
-    route: round ? "bidding" : current?.method || q.finalReview?.sourcingRoute || null,
-    canConfirmInternal: !!actorId && await internalConfirmationAuthority(actorId),
+    route,
+    requestedSchedule: requestedAgreementSchedule(q, "timezone" in cityReview.pickup ? cityReview.pickup.timezone || "" : ""),
+    finalAppointment: q.finalReview?.guidedPriceEvidence?.appointmentInstant ? {
+      instant: q.finalReview.guidedPriceEvidence.appointmentInstant, timezone: draft?.serviceTimezone || null,
+    } : null,
+    routeChoice: { canChange: !routeBlocker && staffAuthority && q.workflowMode === "dispatch" && !q.isPartial, blocker: routeBlocker,
+      blockers: { manual: null, direct: !participationReady ? "participation_setup_required" : !enabled ? "direct_setup_disabled" : null,
+        bidding: !participationReady ? "participation_setup_required" : !biddingEnabled ? "bidding_setup_disabled" : null } },
+    canConfirmInternal: staffAuthority,
     customerPrice: priceReady ? { amount: draft.amount, currency: draft.currency } : null, readiness,
     reviewVersion: q.quoteReviewVersion, commercialVersion: q.commercialVersion,
     editable: q.commercialStage === "under_review" && normalizeQuoteStage(q.workflowStatus) === QUOTE_STAGE.UNDER_REVIEW,

@@ -401,7 +401,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await open("price");
     await page.waitForFunction(() => (document.querySelector("#guided-service-amount") as HTMLInputElement)?.value === "1200.00");
     assert.match(await page.getByTestId("guided-tax-inclusive-total").innerText(), /1,200\.00 MXN/);
-    assert.match(await page.getByTestId("requested-schedule-context").innerText(), /2030-07-16.*09:00.*America\/Mexico_City/s);
+    assert.match(await page.getByTestId("requested-schedule-context").innerText(), /Jul 16, 2030.*09:00.*America\/Mexico_City/s);
     assert.equal(await page.getByLabel("Taxes", { exact: true }).count(), 0);
     assert.equal(await page.getByLabel("Fees", { exact: true }).count(), 0);
     await page.locator("#guided-service-amount").fill("");

@@ -118,7 +118,7 @@ export async function openRound(quoteId: string, input: unknown, actorId: string
     versions(q, b); reviewStage(q); await protect(tx, q);
     if (!await biddingLaunchEnabled(tx)) fail("New bidding is independently disabled");
     if (await currentRound(tx, q.id) || await currentSourcing(tx, q.id)) fail("Resolve existing sourcing before opening a round");
-    if (q.finalReview?.sourcingRoute === "direct") fail("Choose bidding before opening a round");
+    if (q.finalReview?.sourcingRoute && q.finalReview.sourcingRoute !== "bidding") fail("Choose bidding before opening a round");
     const now = await nowAtDatabase(tx);
     zone(b.timezone);
     if (b.deadline <= now) fail("An explicit future bidding deadline is required");

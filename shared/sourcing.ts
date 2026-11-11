@@ -11,6 +11,8 @@ export const SOURCING_LABELS: Record<string, { es: string; en: string }> = {
   expired: { es: "Vigencia vencida; solicita términos nuevos", en: "Expired validity; request new terms" },
   superseded: { es: "Sustituida", en: "Superseded" },
   missing_selection: { es: "Selecciona un socio elegible", en: "Select an eligible partner" },
+  manual_confirmation_required: { es: "Falta confirmación manual auditada; elegir la ruta no autoriza enviar", en: "Separate audited manual confirmation required; route choice does not authorize sending" },
+  participation_setup_required: { es: "Participación del Mover sin verificar; revisa Operaciones → Movers", en: "Mover participation unverified; review Operations → Movers" },
   job_changed: { es: "El trabajo cambió; revisa la propuesta", en: "Job changed; review the proposal" },
   partner_ineligible: { es: "Operaciones debe revisar la elegibilidad del socio", en: "Operations must review partner eligibility" },
   awaiting_bids: { es: "Esperando propuestas", en: "Awaiting bids" },

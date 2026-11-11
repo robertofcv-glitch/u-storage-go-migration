@@ -460,7 +460,7 @@ function ManagedQuoteDetails() {
   const sourcingHeader = verifiedSourcing.isError || verifiedSourcing.data?.availability === "setup_required"
     ? (lang === "es" ? "Mover y método sin verificar" : "Mover and route unverified")
     : verifiedSourcing.data?.route || verifiedSourcing.data?.current
-      ? `${verifiedSourcing.data.route === "direct" ? (lang === "es" ? "Asignación directa" : "Direct allocation") : verifiedSourcing.data.route === "bidding" ? (lang === "es" ? "Licitación" : "Bidding") : (lang === "es" ? "Método pendiente" : "Route pending")} · ${verifiedSourcing.data.current?.packet?.partner?.companyName || (lang === "es" ? "Mover pendiente" : "Mover pending")} · ${verifiedSourcing.data.current?.status === "accepted" ? (lang === "es" ? "Términos aceptados; recursos por separado" : "Terms accepted; resources separate") : (lang === "es" ? "Confirmación pendiente" : "Confirmation pending")}`
+      ? `${verifiedSourcing.data.route === "manual" ? "Manual override" : verifiedSourcing.data.route === "direct" ? (lang === "es" ? "Asignación directa" : "Direct allocation") : verifiedSourcing.data.route === "bidding" ? (lang === "es" ? "Licitación" : "Bidding") : (lang === "es" ? "Método pendiente" : "Route pending")} · ${verifiedSourcing.data.current?.packet?.partner?.companyName || (lang === "es" ? "Mover pendiente" : "Mover pending")} · ${verifiedSourcing.data.current?.status === "accepted" ? (lang === "es" ? "Términos aceptados; recursos por separado" : "Terms accepted; resources separate") : (lang === "es" ? "Confirmación pendiente" : "Confirmation pending")}`
       : undefined;
   const documents = documentsData?.documents || [];
   const history = historyData?.history || [];

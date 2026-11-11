@@ -7,10 +7,10 @@ import { partnerParticipationSchemaReady } from "./partnerParticipation";
 /** Read-only inspection. Installing schema never grants rollout approval.
  * No cache: retries must observe a completed staged upgrade immediately.
  */
-export async function biddingSchemaReady(tx: any = db): Promise<boolean> {
-  if (!await partnerParticipationSchemaReady(tx)) return false;
+export async function biddingSchemaReady(tx: any = db, obligationsOnly = false): Promise<boolean> {
+  if (!obligationsOnly && !await partnerParticipationSchemaReady(tx)) return false;
   const tables = [quoteBids, quoteInvitations, sourcingRounds, sourcingCommitments,
-    sourcingCommands, sourcingLaunch];
+    sourcingCommands, ...(!obligationsOnly ? [sourcingLaunch] : [])];
   const columns = await tx.execute(sql`SELECT table_name, column_name
     FROM information_schema.columns WHERE table_schema='public'
     AND table_name IN (${sql.join(tables.map(t => sql`${getTableName(t)}`), sql`, `)})`);

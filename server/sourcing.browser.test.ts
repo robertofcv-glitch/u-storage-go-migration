@@ -10,6 +10,7 @@ import express from "express";
 import { chromium } from "playwright";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { formatCalendarDate } from "@shared/cityTime";
 
 test("rendered ES/EN direct proposal selection, response, expiry, errors and read-only company scope", { timeout: 180000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "sourcing-browser-"));
@@ -244,6 +245,131 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       failed = false;
       await panel.getByRole("button", { name: lang === "es" ? "Reintentar" : "Retry", exact: true }).click();
       await panel.locator("#partner-synthetic").waitFor();
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally {
+    await browser.close(); await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("three-route selector preserves preferences, exact uncertain retries, conflicts and quote-local drafts", { timeout: 180000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "route-selector-browser-"));
+  const app = express(), server = createServer(app);
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({ configFile: false, root: path.resolve("client"), plugins: [react(), tailwindcss()],
+    css: { postcss: { plugins: [] } }, resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
+    cacheDir: path.join(directory, "cache"), server: { middlewareMode: true, hmr: { server } }, appType: "custom" });
+  app.get("/__routes", async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
+    `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/sourcingBrowser.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
+  try {
+    for (const lang of ["es", "en"]) {
+      const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+      page.setDefaultTimeout(12000);
+      let savedRoute: string | null = null, version = 0, uncertain = true, stale = false, setupBlocked = true, protectedRoute = false;
+      let uncertainBody: any;
+      const commands: any[] = [], errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await page.route("**/api/**", async route => {
+        const url = new URL(route.request().url());
+        if (url.pathname.endsWith("/sourcing/route")) {
+          const body = route.request().postDataJSON(); commands.push(body);
+          if (stale) { stale = false; version++; savedRoute = "direct"; return route.fulfill({ status: 409, json: { message: "Concurrent route edit" } }); }
+          if (uncertain) { uncertain = false; uncertainBody = body; return route.fulfill({ status: 503, json: { message: "Uncertain route result" } }); }
+          if (uncertainBody) { assert.deepEqual(body, uncertainBody); uncertainBody = null; }
+          savedRoute = body.route; version++;
+          return route.fulfill({ json: { route: savedRoute } });
+        }
+        if (url.pathname.endsWith("/sourcing")) {
+          const second = url.pathname.includes("/other/");
+          return route.fulfill({ json: {
+            route: second ? null : savedRoute, version, reviewVersion: 3, commercialVersion: 2,
+            enabled: false, editable: true, current: null, history: [], holdsEnabled: false, required: true,
+            issue: "manual_confirmation_required", resourceReadiness: "not_reserved", state: "not_started",
+            routeChoice: { canChange: !protectedRoute, blocker: protectedRoute ? "Accepted terms require Operations" : null,
+              blockers: { manual: null, direct: setupBlocked ? "participation_setup_required" : null, bidding: setupBlocked ? "bidding_setup_disabled" : null } },
+            requestedSchedule: { requestedDate: "2035-02-02", availabilityStart: "2035-02-01", availabilityEnd: "2035-02-12",
+              requestedTime: null, preferredDates: ["2035-02-02", "2035-02-04"], blockedDates: ["2035-02-03"], timezone: "America/Tijuana" },
+          } });
+        }
+        if (url.pathname.endsWith("/sourcing/partners")) return route.fulfill({ json: { partners: [] } });
+        return route.fulfill({ json: { enabled: false, rounds: [] } });
+      });
+      const root = `http://127.0.0.1:${address.port}/__routes?lang=${lang}`;
+      await page.goto(root);
+      const selector = page.locator("#sourcing-route-synthetic");
+      await selector.waitFor();
+      const schedule = page.getByTestId("requested-schedule-context");
+      assert.match(await schedule.innerText(), /2035/);
+      assert.match(await schedule.innerText(), /America\/Tijuana/);
+      for (const day of ["2035-02-01", "2035-02-12", "2035-02-02", "2035-02-04", "2035-02-03"])
+        assert.ok((await schedule.innerText()).includes(formatCalendarDate(day, lang as "es" | "en")), `saved ${day} must be rendered in ${lang}`);
+      assert.match(await schedule.innerText(), lang === "es" ? /Desconocido/ : /Unknown/);
+      assert.doesNotMatch(await schedule.innerText(), /00:00/);
+      assert.match(await schedule.innerText(), lang === "es" ? /preferidas/i : /Preferred/i);
+      assert.equal(await page.locator('input[type="datetime-local"]').count(), 0, "no second appointment editor");
+      const options = await platformOptions(selector);
+      assert.ok(options.find(option => option.value === "manual"));
+      assert.ok(options.find(option => option.value === "direct"));
+      assert.ok(options.find(option => option.value === "bidding"));
+      await selector.click();
+      assert.equal(await page.getByRole("option").and(page.locator('[data-platform-value="direct"]')).getAttribute("aria-disabled"), "true");
+      assert.equal(await page.getByRole("option").and(page.locator('[data-platform-value="bidding"]')).getAttribute("aria-disabled"), "true");
+      await page.keyboard.press("Escape");
+      await selector.focus(); await page.keyboard.press("Space");
+      await page.getByRole("listbox").waitFor();
+      await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "option");
+      await page.keyboard.press("End");
+      await page.waitForFunction(() => document.activeElement?.getAttribute("data-platform-value") === "manual");
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => document.querySelector("#sourcing-route-synthetic")?.getAttribute("data-value") === "manual");
+      assert.equal(await selector.getAttribute("data-value"), "manual");
+      const save = () => page.getByRole("button", { name: lang === "es" ? "Guardar ruta" : "Save route", exact: true });
+      await save().click();
+      await page.getByRole("alert").filter({ hasText: "Uncertain route result" }).waitFor();
+      assert.equal(await selector.isEnabled(), false);
+      // A fresh mount and changed server version must not mint another retry.
+      version++;
+      await page.reload();
+      await page.getByRole("button", { name: lang === "es" ? "Reintentar elección" : "Retry choice", exact: true }).click();
+      await page.getByTestId("saved-sourcing-route").filter({ hasText: "Manual override" }).waitFor();
+      assert.deepEqual(commands[0], commands[1]);
+      assert.equal(commands.length, 2, "selection only calls the route command");
+      setupBlocked = false;
+      const updated = page.waitForResponse(response => response.url().endsWith("/sourcing"));
+      await page.evaluate(() => window.dispatchEvent(new Event("fixture-refresh-sourcing")));
+      await updated;
+      await selectPlatformOption(selector, "bidding");
+      const reason = page.getByRole("textbox", { name: lang === "es" ? "Motivo del cambio de ruta" : "Route change reason", exact: true });
+      await reason.fill("Retain my reason across a concurrent administrator edit");
+      stale = true;
+      await save().click();
+      await page.getByRole("alert").filter({ hasText: "Concurrent route edit" }).waitFor();
+      await page.getByTestId("saved-sourcing-route").filter({ hasText: lang === "es" ? "Asignación directa" : "Direct allocation" }).waitFor();
+      assert.equal(await reason.inputValue(), "Retain my reason across a concurrent administrator edit");
+      assert.equal(await selector.getAttribute("data-value"), "bidding");
+      assert.equal(await save().isEnabled(), false);
+      await page.getByRole("button", { name: lang === "es" ? "Revisé los cambios" : "Reviewed changes", exact: true }).click();
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("fixture-change-quote", { detail: "other" })));
+      await page.locator("#sourcing-route-other").waitFor();
+      assert.equal(await page.locator("#sourcing-route-other").getAttribute("data-value"), "");
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("fixture-change-quote", { detail: "synthetic" })));
+      await selector.waitFor();
+      assert.equal(await selector.getAttribute("data-value"), "bidding", "local choice survives quote switching without leaking");
+      assert.equal(await reason.inputValue(), "Retain my reason across a concurrent administrator edit");
+      await save().click();
+      await page.getByTestId("saved-sourcing-route").filter({ hasText: lang === "es" ? "Licitación" : "Bidding" }).waitFor();
+      protectedRoute = true;
+      await page.reload();
+      assert.equal(await selector.isEnabled(), false);
+      await page.getByText("Accepted terms require Operations", { exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
       assert.deepEqual(errors, []);
       await page.close();
     }

@@ -28,6 +28,7 @@ import { ReviewInventorySummary } from "./ReviewInventorySummary";
 import type { ReviewInventorySource } from "@shared/reviewInventorySummary";
 import { estimateStatusText, latestSavedEstimate, type EstimateRange, type EstimateApplicability, type EstimateMetrics } from "@shared/estimateEvidence";
 import { UsgIcon } from "@/components/brand/UsgIcon";
+import { RequestedScheduleContext } from "./RequestedScheduleContext";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
@@ -92,7 +93,7 @@ type SourcingReadiness = {
   availability?: "setup_required";
   required?: boolean;
   issue?: string | null;
-  route?: "direct" | "bidding" | null;
+   route?: "manual" | "direct" | "bidding" | null;
   readiness?: string[];
   customerPrice?: { amount: string; currency: string } | null;
   current?: { id: string; status: string; method?: string; confirmation?: { note?: string; confirmedAt?: string } | null } | null;
@@ -123,6 +124,9 @@ const readinessText = (lang: Lang, value: string) => {
     bid_changed: ["La propuesta de licitación cambió.", "The selected bid changed."],
     declined: ["La propuesta fue rechazada.", "The proposal was declined."],
     cancelled: ["La propuesta fue cancelada.", "The proposal was cancelled."],
+    manual_confirmation_required: ["Falta la confirmación manual auditada; elegir Manual no autoriza enviar.", "Separate audited manual confirmation is required; choosing Manual does not authorize sending."],
+    participation_setup_required: ["La participación del Mover no pudo verificarse; revisa Operaciones → Movers.", "Mover participation could not be verified; review Operations → Movers."],
+    bidding_setup_disabled: ["Licitación no está habilitada.", "Bidding is not enabled."],
   };
   const label = labels[value];
   return label ? tx(lang, label[0], label[1]) : value.replaceAll("_", " ");
@@ -1039,17 +1043,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           <p className="mt-1 text-xs">{tx(lang, "No se inventan términos, política ni instrucciones de pago. Completa los valores y la autorización de pago en Finanzas antes de preparar la propuesta.", "No terms, policy, or payment instructions are invented. Complete approved values and payment authorization in Finance before preparing the offer.")}</p>
           {onOpenFinance && <Button className="mt-3" variant="outline" size="sm" onClick={onOpenFinance}>{tx(lang, "Configurar en Finanzas", "Configure in Finance")}</Button>}
         </div>}
-        <div className="rounded-xl border border-[#d9d0df] bg-[#fbf9fb] p-3 text-sm" data-testid="requested-schedule-context">
-          <p className="font-semibold text-[#24152e]">{tx(lang, "Solicitud del cliente", "Customer request")}</p>
-          <dl className="mt-2 grid min-w-0 gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
-            <div><dt className="text-[#6d6075]">{tx(lang, "Fecha solicitada", "Requested date")}</dt><dd className="break-words">{requestedSchedule?.requestedDate || "—"}</dd></div>
-            <div><dt className="text-[#6d6075]">{tx(lang, "Ventana disponible", "Availability window")}</dt><dd className="break-words">{requestedWindow}</dd></div>
-            <div><dt className="text-[#6d6075]">{tx(lang, "Hora indicada", "Requested time")}</dt><dd>{requestedSchedule?.requestedTime || "—"}</dd></div>
-            <div><dt className="text-[#6d6075]">{tx(lang, "Zona horaria de solicitud", "Request timezone")}</dt><dd className="break-all">{requestedSchedule?.timezone || tx(lang, "No verificada", "Unverified")}</dd></div>
-            <div><dt className="text-[#6d6075]">{tx(lang, "Fechas preferidas", "Preferred dates")}</dt><dd className="break-words">{requestedDates}</dd></div>
-            <div><dt className="text-[#6d6075]">{tx(lang, "Fechas no disponibles", "Blocked dates")}</dt><dd className="break-words">{blockedDates}</dd></div>
-          </dl>
-        </div>
+        <RequestedScheduleContext schedule={requestedSchedule} lang={lang} />
         {data.guidedPriceEvidence ? <div className={`space-y-3 rounded-xl border p-4 ${guidedEvidenceCurrent ? "border-[#b6cbbd] bg-[#edf7f1]" : "border-amber-300 bg-amber-50"}`} data-testid="guided-agreement-confirmed">
           <p className={`flex items-center gap-2 text-sm font-semibold ${guidedEvidenceCurrent ? "text-[#28513b]" : "text-amber-950"}`}>
             {guidedEvidenceCurrent ? <CheckCircle2 className="h-4 w-4" /> : <ShieldAlert className="h-4 w-4" />}

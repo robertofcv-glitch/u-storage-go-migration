@@ -13,6 +13,16 @@ exact appointment and send the customer offer before selecting a Mover. This is
 explicit audited deferred sourcing, not fabricated acceptance or secured fleet.
 It supersedes the two-route-only assumption, not direct/bidding acceptance rules.
 
+Choosing Manual and approving deferred sourcing are separate actions. Route
+selection records intent only; it must not complete Asignación or authorize
+preparing/sending in place of the separate audited confirmation.
+
+**Why:** The owner explicitly separated the shared selector from the manual
+route's business command so changing a dropdown cannot grant sending authority.
+
+**How to apply:** Reuse the seven review steps and one final appointment editor.
+Do not turn route persistence into confirmation or create a competing agreement.
+
 **Why:** The owner explicitly approved send-before-Mover without requiring
 optional partner setup for a clean manual journey.
 

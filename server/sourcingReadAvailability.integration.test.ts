@@ -69,15 +69,32 @@ test("optional sourcing reads expose setup honestly without writes, fake history
     sourcingReadSchemaReady.invalidate();
     await pool.query("ALTER TABLE partner_participation RENAME TO fixture_retained_participation");
     try {
-      assert.equal(await inspectSourcingReadSchema(), false);
+      assert.equal(await inspectSourcingReadSchema(), true, "optional participation is separate from readable obligations");
       for (const suffix of ["", "/bidding"]) {
         const response = await get(suffix);
-        assert.equal((await response.json()).availability, "setup_required");
+        const data = await response.json();
+        assert.notEqual(data.availability, "setup_required");
+        if (!suffix) {
+          assert.equal(data.routeChoice.blockers.direct, "participation_setup_required");
+          assert.equal(data.routeChoice.blockers.manual, null);
+        }
       }
       assert.equal((await get("/partners")).status, 503, "schema absence is not a verified empty eligible list");
     } finally {
       await pool.query("ALTER TABLE fixture_retained_participation RENAME TO partner_participation");
       sourcingReadSchemaReady.invalidate();
+    }
+    await pool.query("ALTER TABLE sourcing_launch RENAME COLUMN direct_enabled TO fixture_direct_enabled");
+    try {
+      const response = await get("");
+      assert.equal(response.status, 200);
+      const data = await response.json();
+      assert.notEqual(data.availability, "setup_required");
+      assert.equal(data.routeChoice.blockers.manual, null);
+      assert.equal(data.routeChoice.blockers.direct, "direct_setup_disabled");
+      assert.equal(data.routeChoice.blockers.bidding, "bidding_setup_disabled");
+    } finally {
+      await pool.query("ALTER TABLE sourcing_launch RENAME COLUMN fixture_direct_enabled TO direct_enabled");
     }
     (db as any).execute = async () => { throw Object.assign(new Error("Synthetic connection failure"), { code: "08006" }); };
     for (const suffix of ["", "/bidding"]) {

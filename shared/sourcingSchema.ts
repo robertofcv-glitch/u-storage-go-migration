@@ -1,5 +1,23 @@
 import { sql } from "drizzle-orm";
 import { pgTable, varchar, text, integer, boolean, timestamp, jsonb, uniqueIndex, index } from "drizzle-orm/pg-core";
+import { z } from "zod";
+
+/** Route selection records intent only; manual sending requires separate evidence. */
+export const sourcingRouteSchema = z.enum(["manual", "direct", "bidding"]);
+export type SourcingRoute = z.infer<typeof sourcingRouteSchema>;
+export const sourcingRouteChoiceInput = z.object({
+  key: z.string().min(8).max(160),
+  expectedVersion: z.number().int().nonnegative(),
+  expectedReviewVersion: z.number().int().nonnegative(),
+  expectedCommercialVersion: z.number().int().nonnegative(),
+  route: sourcingRouteSchema,
+  reason: z.string().trim().max(2000).optional().default(""),
+}).strict();
+export type SourcingRouteCommand = z.infer<typeof sourcingRouteChoiceInput>;
+export type RouteChoiceSummary = {
+  route?: SourcingRoute | null; version: number; reviewVersion: number; commercialVersion: number;
+  routeChoice?: { canChange: boolean; blocker: string | null; blockers: Record<SourcingRoute, string | null> };
+};
 
 /** Deployment/configuration review owns activation. No implicit timeout/hold policy. */
 export const sourcingLaunch = pgTable("sourcing_launch", {
