@@ -139,6 +139,13 @@ export async function bindManualSourcingOffer(tx: any, q: any, authority: any, o
     commercialVersion: q.commercialVersion,
   });
 }
+/** Only the review service calls this after an authority-only checkbox mutation.
+ * Preserve the exact commercial counter without approving any saved-data drift. */
+export async function bindManualSourcingReview(tx: any, q: any, authority: any, actorId: string) {
+  return receipt(tx, q, { key: `manual-review:${authority.id}:${q.quoteReviewVersion}` }, actorId, "review", {
+    authorityId: authority.id, reviewVersion: q.quoteReviewVersion, commercialVersion: q.commercialVersion,
+  });
+}
 export async function currentManualSourcing(tx: any, q: any, expectedId?: string, expectedOfferId?: string) {
   if (q.finalReview?.sourcingRoute !== "manual") return null;
   await schema(tx);
@@ -146,16 +153,19 @@ export async function currentManualSourcing(tx: any, q: any, expectedId?: string
     eq(manualSourcingCommands.quoteId, q.id), eq(manualSourcingCommands.kind, "confirm")),
     orderBy: [desc(manualSourcingCommands.createdAt), desc(manualSourcingCommands.id)] });
   const e = row?.evidence, draft = q.finalReview?.preparationDraft, agreement = q.finalReview?.guidedPriceEvidence;
-  if (!e || expectedId && row.id !== expectedId || e.reviewVersion !== q.quoteReviewVersion ||
+  // Review tokens also advance for sibling approval changes. The exact saved
+  // agreement, job, sourcing and commercial bindings below are the authority.
+  if (!e || expectedId && row.id !== expectedId ||
       e.sourcingVersion !== q.sourcingVersion ||
       e.agreementId !== agreement?.id || e.preparationHash !== sourcingHash(draft) ||
       e.jobHash !== sourcingHash(await sourcingJob(tx, q))) return null;
   if (expectedOfferId || e.commercialVersion !== q.commercialVersion) {
-    const bindings = await tx.select().from(manualSourcingCommands).where(and(
-      eq(manualSourcingCommands.quoteId, q.id), eq(manualSourcingCommands.kind, "offer")));
+    const bindings = await tx.select().from(manualSourcingCommands).where(eq(manualSourcingCommands.quoteId, q.id));
     if (!bindings.some((r: any) => r.evidence.authorityId === row.id &&
-      r.evidence.commercialVersion === q.commercialVersion && r.evidence.offerVersion === q.priceProposalVersion &&
-      (!expectedOfferId || r.evidence.offerRevisionId === expectedOfferId))) return null;
+      r.evidence.commercialVersion === q.commercialVersion &&
+      (r.kind === "review" && !expectedOfferId && r.evidence.reviewVersion === q.quoteReviewVersion ||
+       r.kind === "offer" && r.evidence.offerVersion === q.priceProposalVersion &&
+         (!expectedOfferId || r.evidence.offerRevisionId === expectedOfferId)))) return null;
   }
   await assertNoMoverObligations(tx, q);
   return row;

@@ -274,12 +274,24 @@ test("missing, unreviewed and stale ranges cannot be fabricated from suggestedPr
   for (const changes of [{ estimatedCostHigh: null, suggestedPrice: "1500" }, { finalReview: {} }, { estimatedCostHigh: "2000" }]) {
     const f = await fixture();
     await db.update(quotes).set(changes).where(eq(quotes.id, f.q.id));
-    await assert.rejects(f.open(), /Validate|range/);
+    await assert.rejects(f.open(), /incomplete|range/);
   }
   const f = await fixture(), preview = await biddingPreview(f.q.id);
   await db.update(inventoryItems).set({ quantity: 3 }).where(eq(inventoryItems.quoteId, f.q.id));
   await assert.rejects(f.open(1000, { expectedJobHash: preview.jobHash }), /Validate|stale/);
 });
+test("bidding uses saved job and range evidence without sibling checklist ordering", async () => {
+  const f = await fixture();
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  await db.update(quotes).set({ finalReview: { ...q.finalReview, checks: {} } }).where(eq(quotes.id, q.id));
+  const preview = await biddingPreview(q.id);
+  assert.equal(preview.ready, true, "a complete saved job/range does not require manual section approvals for bidding");
+  const r = await f.open();
+  assert.ok(r.id);
+  await db.update(inventoryItems).set({ quantity: 3 }).where(eq(inventoryItems.quoteId, q.id));
+  assert.equal((await biddingPreview(q.id)).ready, false, "stale actual inputs still block bidding");
+});
+
 test("deadline is authoritative, all responses never close early, closure is recoverable and idempotent", async () => {
   const f = await fixture(), r = await f.open(), b = await f.bid(r);
   await f.bid(r, {}, 1);

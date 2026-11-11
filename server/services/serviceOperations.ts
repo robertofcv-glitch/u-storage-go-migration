@@ -337,7 +337,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
     try {
       originCity = await configuredAppointmentCity(tx, quote.finalReview?.preparationDraft?.originCityId);
     } catch {
-      throw new ServiceOperationError("Select a valid reviewed origin city before recalculating its configured pricing.", 409);
+      throw new ServiceOperationError("Guarda una ciudad de origen activa con zona horaria válida en Ruta y bodega antes de recalcular.", 409);
     }
     calculationAttempted = true;
     const pricing = await storage.getResolvedPricing(originCity.city);

@@ -310,7 +310,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       ? tx(lang, "La evidencia o la versión ya no permite esta acción. Revisa los requisitos actuales; tus cambios se conservan.", "Current evidence or version no longer permits this action. Review the current requirements; your edits are preserved.")
       : known.length
       ? tx(lang, "Corrige los datos indicados y vuelve a intentarlo.", "Correct the indicated details and try again.")
-      : lang === "es" ? "No se pudo completar esta acción. Revisa los requisitos indicados y vuelve a verificar el estado; tus cambios se conservan." : error.message);
+       : error.message);
     if (known.length) {
       const target = fieldTargets[known[0]];
       document.dispatchEvent(new CustomEvent("commercial-reveal-step", { detail: { step: target.step, fieldId: target.id } }));
@@ -486,17 +486,22 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       expectedReviewVersion: savedVersion.current ?? review.data?.quoteReviewVersion ?? 0,
       withdraw: guidedStep,
     } : {
-      expectedReviewVersion: savedVersion.current ?? review.data?.quoteReviewVersion ?? 0, details, validate,
+      expectedReviewVersion: savedVersion.current ?? review.data?.quoteReviewVersion ?? 0,
+      details: mode !== "save" && guidedStep ? review.data?.details || blankDetails : details, validate,
       ...(!guidedStep && contactOutcome !== savedContactOutcome.current ? { contactOutcome } : {}),
-      ...(guidedStep === "route" && routeCityDraft ? { preparationDraft: routeCityDraft } :
+      ...(guidedStep === "route" && mode === "save" && routeCityDraft ? { preparationDraft: routeCityDraft } :
         !guidedStep || guidedStep === "price" ? { preparationDraft } : {}),
       ...(mode !== "save" && guidedStep && ["contact", "route", "inventory", "price"].includes(guidedStep) ? { guidedStep } : {}),
     }),
-    onSuccess: async (_result, mode) => {
-      if (mode === "withdraw") {
+    onSuccess: async (result: any, mode) => {
+      if (mode === "withdraw" || mode !== "save" && guidedStep && guidedStep !== "price") {
+        // This exact authority-only command changed no editor data. Advance
+        // only its own token, never a later version discovered by refetch.
+        if (savedVersion.current !== null && result.quoteReviewVersion === savedVersion.current + 1)
+          savedVersion.current = result.quoteReviewVersion;
         await refresh();
-        // Adopt the new token without marking genuine local edits as saved.
-        savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
+        if (!preparationEdited && !reviewChangesDirty)
+          savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
         setVersionEpoch(epoch => epoch + 1);
         return;
       }
@@ -518,7 +523,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     mutationFn: () => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
       agreementAction: "edit",
       expectedReviewVersion: savedVersion.current ?? review.data?.quoteReviewVersion ?? 0,
-      details,
+      details: review.data?.details || blankDetails,
       validate: [],
     }),
     onSuccess: async () => {
@@ -536,10 +541,20 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     onSuccess: async () => {
       setActionError("");
       await refresh();
-      savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
+      // Saved-snapshot actions must not rebase an unrelated dirty editor onto
+      // a newer token: its subsequent save still needs conflict recovery.
+      if (!preparationEdited && !reviewChangesDirty)
+        savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
       setVersionEpoch(epoch => epoch + 1);
     },
-    onError: error => { handleActionError(error); void refresh(); },
+    onError: error => {
+      handleActionError(error);
+      // Calculation rejections name the actual saved-input/pricing correction.
+      // Do not replace them with a generic instruction to confirm other steps.
+      if ((error as Error & { status?: number }).status === 409)
+        setActionError((error as Error).message);
+      void refresh();
+    },
   });
   const estimateConfirmation = useMutation({
     mutationFn: (estimateConfirmed: boolean) => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
@@ -551,7 +566,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     onSuccess: async () => {
       setEstimateConfirmationError("");
       await refresh();
-      savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
+      if (!preparationEdited && !reviewChangesDirty)
+        savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
     },
     onError: async error => {
       const failure = error as Error & { status?: number };
@@ -562,6 +578,22 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           : tx(lang, "No se pudo guardar la confirmación. Se actualizará el estado desde el servidor.", "Could not save the confirmation. The server state will be refreshed."));
       await review.refetch();
     },
+  });
+  const sectionConfirmation = useMutation({
+    mutationKey: reviewMutationKey,
+    mutationFn: ({ key, checked }: { key: keyof Checklist; checked: boolean }) =>
+      request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
+        expectedReviewVersion: review.data?.quoteReviewVersion ?? 0,
+        ...(checked ? { details: review.data?.details || blankDetails, validate: [key] } : { withdraw: key }),
+      }),
+    onSuccess: async () => {
+      setActionError("");
+      await refresh();
+      if (!preparationEdited && !reviewChangesDirty)
+        savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
+      setVersionEpoch(epoch => epoch + 1);
+    },
+    onError: error => { handleActionError(error); void refresh(); },
   });
   const createOffer = useMutation({
     mutationFn: () => {
@@ -711,7 +743,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
   })();
   const savedEvidence = data?.guidedPriceEvidence;
   const localMatchesSavedDraft = !preparationDirty && !reviewChangesDirty && !versionConflict;
-  const guidedEvidenceCurrent = !!savedEvidence?.id && savedEvidence.reviewVersion === data?.quoteReviewVersion &&
+  const guidedEvidenceCurrent = !!savedEvidence?.id &&
     savedEvidence.amount === savedGuidedDraft.amount && savedEvidence.currency === savedGuidedDraft.currency &&
     !!evidenceInstant && savedEvidence.appointmentInstant === evidenceInstant && localMatchesSavedDraft;
   const currentGuidedEvidence = guidedEvidenceCurrent;
@@ -727,13 +759,13 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
     "Documenta en ambos domicilios: piso, elevador, estacionamiento y restricciones de entrada.",
     "For both addresses document floor, elevator, parking, and entry restrictions.");
   const allValidated = groups.every(group => data?.checklist?.[group.key]);
-  const prePricingValidated = groups.filter(group => group.key !== "pricing").every(group => data?.checklist?.[group.key]);
-  const guidedOriginSaved = !!originCityId && String(data?.preparationDraft?.originCityId || "") === originCityId;
-  const guidedOriginReady = guidedOriginSaved && originCityReady && cityQuery.isSuccess &&
-    !data?.routeCities?.pickup.issue;
+  const savedOriginCityId = String(data?.preparationDraft?.originCityId || "");
+  const guidedOriginSaved = !!savedOriginCityId;
+  const savedOriginCity = cityQuery.data?.find(city => city.id === savedOriginCityId);
+  const guidedOriginReady = guidedOriginSaved && !!savedOriginCity?.isActive &&
+    isValidTimezone(savedOriginCity.timezone || "") && !data?.routeCities?.pickup.issue;
   const guidedEstimateReady = guidedOriginReady &&
-    groups.filter(group => group.key !== "pricing" && group.key !== "timing")
-      .every(group => data?.checklist?.[group.key]);
+    !data?.missing?.some(item => item === "inventory" || item.startsWith("route:"));
   const hasDeadlineOverride = !!deadlineOverrideReason.trim() || !!deadlineOverrideEvidence.trim();
   const deadlineOverrideComplete = !hasDeadlineOverride || (!!deadlineOverrideReason.trim() && !!deadlineOverrideEvidence.trim());
   const serviceTimezoneValid = (() => {
@@ -846,7 +878,9 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
       ? `${String(savedGuidedDraft.agreedServiceStart).replace("T", " ")} · ${String(savedGuidedDraft.serviceTimezone || "")}`
       : tx(lang, "Sin fecha y hora guardadas", "No saved appointment");
     const checkButton = (step: "contact" | "route" | "inventory", label: string, checked: boolean) => {
-      const dirty = reviewChangesDirty || (step === "route" && routeCityChanged &&
+      const dirty = (step === "inventory" && details.specialRequirements !== savedDetails.current.specialRequirements) ||
+        (step === "route" && (details.originAccess !== savedDetails.current.originAccess ||
+          details.destinationAccess !== savedDetails.current.destinationAccess)) || (step === "route" && routeCityChanged &&
         (originCityExplicitlyReviewed || destinationCityExplicitlyReviewed));
       const contactMissing = step === "contact" && data.missing?.includes("contact");
       const inventoryMissing = step === "inventory" && data.missing?.includes("inventory");
@@ -941,7 +975,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           onAccessChange={updateDetails}
           onCancelAccess={() => setDetails(current => ({ ...current, originAccess: savedDetails.current.originAccess, destinationAccess: savedDetails.current.destinationAccess }))} />
         {routeCitiesReady && <p className="text-xs text-[#6d6075]">{originCity?.name} · {originZone} → {destinationCity?.name} · {destinationZone}</p>}
-        {routeCitiesReady && routeCityChanged && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+        {(originCityReady || destinationCityReady) && routeCityChanged && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
           <p className="text-sm">{tx(lang, "Las ciudades mostradas aún no están guardadas para esta revisión. Guárdalas antes de calcular; no necesitas volver a escribir las direcciones.", "The displayed cities are not yet saved for this review. Save them before calculating; you do not need to re-enter the addresses.")}</p>
           <Button size="sm" variant="outline" disabled={!canPrepare || versionConflict || saveReview.isPending || !cityQuery.isSuccess}
             onClick={() => { setActionError(""); saveReview.mutate("save"); }}>
@@ -1012,15 +1046,17 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
             </div>
           </details>
         </div>
-        {!!recalculate.error && actionError && <p role="alert" className="text-sm text-[#8e352c]">{actionError}</p>}
+        {!!recalculate.error && /pricing/i.test((recalculate.error as Error).message) && <a
+          href="/admin/dashboard/pricing" target="_blank" rel="noopener noreferrer" className="text-sm underline">
+          {tx(lang, "Revisar tarifas", "Review pricing")}</a>}
         <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3">
           <label className="flex cursor-pointer items-start gap-3 text-sm font-medium text-[#24152e]">
             <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[#4e2069]"
               aria-label={tx(lang, "Estimación confirmada", "Estimate confirmed")}
               checked={data.checklist?.pricing === true}
-              disabled={!canPrepare || linkedService || versionConflict || reviewChangesDirty || preparationEdited ||
-                recalculate.isPending || review.isFetching || review.isError ||
-                !data.calculated || !data.estimateApplicability?.range || estimateConfirmation.isPending}
+              disabled={!canPrepare || linkedService || data.readOnly ||
+                recalculate.isPending || reviewSavePending || review.isFetching || review.isError ||
+                !data.checklist?.pricing && (!data.calculated || !data.estimateApplicability?.range) || estimateConfirmation.isPending}
               onChange={event => {
                 setEstimateConfirmationError("");
                 estimateConfirmation.mutate(event.currentTarget.checked);
@@ -1032,20 +1068,21 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
           {estimateConfirmation.isPending && <p className="mt-2 text-xs text-[#6d6075]" role="status">{tx(lang, "Guardando confirmación…", "Saving confirmation…")}</p>}
           {estimateConfirmationError && <p className="mt-2 text-xs text-[#8e352c]" role="alert">{estimateConfirmationError} <Button type="button" variant="link" className="h-auto p-0 text-xs" onClick={() => { setEstimateConfirmationError(""); void review.refetch(); }}>{tx(lang, "Actualizar estado", "Refresh state")}</Button></p>}
         </div>
-        <CommercialActionGuidance lang={lang} blockers={[...commonBlockers,
-          !data.checklist.contact && { message: tx(lang, "Confirma los datos guardados del cliente.", "Confirm the saved customer details."), step: "contact" },
-          !data.checklist.route && { message: tx(lang, "Confirma las direcciones guardadas.", "Confirm the saved addresses."), step: "route" },
-          (!data.checklist.inventory || !data.checklist.scope) && { message: tx(lang, "Confirma el inventario y el alcance guardados.", "Confirm the saved inventory and scope."), step: "inventory" },
+        <p className="text-xs text-[#6d6075]">{tx(lang, "Recalcular y confirmar usan los datos guardados. Los cambios locales sin guardar se conservan y no se incluyen.", "Recalculation and confirmation use saved information. Unsaved local edits are preserved and are not included.")}</p>
+        <CommercialActionGuidance lang={lang} blockers={[
+          !canPrepare && commonBlockers[0],
+          data.missing?.includes("inventory") && { message: tx(lang, "Guarda un inventario válido antes de recalcular.", "Save valid inventory before recalculating."), step: "inventory" },
+          data.missing?.some(item => item.startsWith("route:")) && { message: tx(lang, "Guarda las direcciones antes de recalcular.", "Save addresses before recalculating."), step: "route" },
           !guidedOriginReady && { message: !guidedOriginSaved && originCityReady
             ? tx(lang, "La ciudad de origen se muestra, pero aún no está guardada. Pulsa Guardar ciudades en Ruta y bodega.", "The origin city is displayed but not yet saved. Choose Save cities in Route & storage.")
             : tx(lang, "Revisa la ciudad de origen: debe estar guardada, activa y tener una zona horaria válida.", "Review the origin city: it must be saved, active and have a valid timezone."), step: "route" },
           recalculate.isPending && { message: tx(lang, "Cálculo pendiente. Espera el resultado.", "Calculation pending. Wait for the result.") },
         ]} />
-        <Button disabled={!canPrepare || linkedService || versionConflict || reviewChangesDirty || preparationEdited || recalculate.isPending || !guidedEstimateReady}
+        <Button disabled={!canPrepare || linkedService || data.readOnly || estimateConfirmation.isPending || reviewSavePending || review.isFetching || review.isError || recalculate.isPending || !guidedEstimateReady}
           onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular rango", "Recalculate range")}</Button>
         {!guidedEstimateReady && <p role="status" className="text-xs text-amber-900">{!guidedOriginReady
           ? tx(lang, "Guarda una ciudad de origen configurada en Ruta y bodega antes de recalcular.", "Save a configured origin city in Route & storage before recalculating.")
-          : tx(lang, "Confirma inventario, ruta, contacto y alcance antes de calcular. El horario se confirma en Precio y fecha.", "Confirm inventory, route, contact, and scope before calculating. Timing is confirmed in Price & date.")}</p>}
+          : tx(lang, "Guarda direcciones e inventario válidos antes de calcular; no es necesario confirmar otras secciones.", "Save valid addresses and inventory before calculating; other section approvals are not required.")}</p>}
       </section>}
       {guidedStep === "price" && <section className="space-y-4">
         <header><h3 className="font-semibold text-[#24152e]">{tx(lang, "Precio final y horario", "Final price and schedule")}</h3>
@@ -1155,10 +1192,11 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
             validDecimal(amount) && !guidedTotalValid && { message: tx(lang, "El total debe reconciliarse exactamente con los adicionales y moneda vigentes.", "The total must reconcile exactly with current add-ons and currency.") },
             !agreedServiceStart && { message: tx(lang, "Selecciona la fecha y hora acordadas.", "Select the agreed date and time."), fieldId: "guided-service-start" },
             !serviceTimezoneValid && { message: tx(lang, "Resuelve una zona horaria válida para el servicio.", "Resolve a valid service timezone.") },
+            (!data.calculated || !applicableRange) && { message: tx(lang, "Recalcula un rango vigente con los datos guardados. No necesitas aprobar Estimación para guardar este acuerdo.", "Recalculate a current range using saved information. Estimate approval is not required to save this agreement."), step: "estimate" },
             saveReview.isPending && { message: tx(lang, "Guardado pendiente. Espera el resultado.", "Save pending. Wait for the result.") },
           ]} />
           <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={!canPrepare || versionConflict || saveReview.isPending || !guidedTotalValid || !agreedServiceStart || !serviceTimezoneValid || !guidedScheduleValid || !agreementEvidenceValid}
+            <Button type="button" disabled={!canPrepare || data.readOnly || versionConflict || saveReview.isPending || !data.calculated || !applicableRange || !guidedTotalValid || !agreedServiceStart || !serviceTimezoneValid || !guidedScheduleValid || !agreementEvidenceValid}
               onClick={() => { setActionError(""); saveReview.mutate(undefined); }}>
               {saveReview.isPending ? tx(lang, "Guardando…", "Saving…") : tx(lang, "Confirmar acuerdo", "Confirm agreement")}
             </Button>
@@ -1379,29 +1417,40 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, linkedService = false
         </div>
         {!accessValid && <p className="flex items-center gap-2 text-xs text-amber-800"><AlertTriangle className="h-4 w-4" />{accessTermsHint}</p>}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-[#6d6075]">{tx(lang, "Marca solo los grupos revisados; el servidor validará cada grupo solicitado.", "Select only groups you reviewed; the server validates each requested group.")}</p>
+          <p className="text-xs text-[#6d6075]">{tx(lang, "Cada confirmación usa los datos guardados y se guarda por separado. Los cambios locales se guardan con Guardar revisión.", "Each confirmation uses saved information and is saved independently. Save local edits with Save review.")}</p>
           <Button variant="outline" size="sm" disabled={!canPrepare || versionConflict || saveReview.isPending || (!preparationDirty && !reviewChangesDirty)} onClick={() => saveReview.mutate(undefined)}>{saveReview.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}{tx(lang, preparationDirty || reviewChangesDirty ? "Guardar revisión" : "Cambios guardados", preparationDirty || reviewChangesDirty ? "Save review" : "Changes saved")}</Button>
         </div>
         <p role="status" className="text-xs text-[#6d6075]">{preparationDirty ? tx(lang, "Hay preparación sin guardar. La oferta no se habilita hasta guardar y confirmar que la revisión siga vigente.", "Preparation has unsaved changes. Offer creation stays locked until saved and the review remains current.") : tx(lang, "Revisión y preparación guardadas en el servidor.", "Review and preparation are saved on the server.")}</p>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {groups.map(group => {
-            const checked = data?.checklist?.[group.key] || validate.includes(group.key);
+            const checked = !!data?.checklist?.[group.key];
             return <label key={group.key} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${checked ? "border-[#a8cbbb] bg-[#f0f7f2] text-[#28513b]" : "border-[#e5dfe8] bg-white text-[#514657]"}`}>
-              <input type="checkbox" disabled={!canPrepare || !!data?.checklist?.[group.key]} checked={checked} onChange={event => setValidate(current => event.target.checked ? [...new Set([...current, group.key])] : current.filter(key => key !== group.key))} />
+              <input type="checkbox" disabled={!canPrepare || linkedService || data.readOnly || reviewSavePending || review.isFetching ||
+                estimateConfirmation.isPending || recalculate.isPending ||
+                group.key === "pricing" && !checked && !data.estimateApplicability?.range}
+                checked={checked} onChange={event => group.key === "pricing"
+                  ? estimateConfirmation.mutate(event.target.checked)
+                  : sectionConfirmation.mutate({ key: group.key, checked: event.target.checked })} />
               {checked ? <CheckCircle2 className="h-4 w-4" /> : <span className="h-4 w-4 rounded-full border border-[#c8bdce]" />}
               {tx(lang, group.es, group.en)}
             </label>;
           })}
         </div>
+        {estimateConfirmationError && <p role="alert" className="text-sm text-[#8e352c]">{estimateConfirmationError}</p>}
         {!!data?.missing?.length && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">{tx(lang, "Pendiente de validar:", "Still missing:")} {data.missing.join(", ")}</p>}
       </section>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4">
-        <div><p className="font-semibold text-[#24152e]">{tx(lang, "Cálculo comercial", "Commercial calculation")}</p><p className="text-xs text-[#6d6075]">{data.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : data?.calculated ? tx(lang, "Cálculo actualizado para esta revisión.", "Calculation is current for this review.") : tx(lang, "Recalcula después de validar inventario y alcance.", "Recalculate after inventory and scope are validated.")}</p></div>
-         <Button variant="outline" disabled={!canPrepare || linkedService || versionConflict || reviewChangesDirty || preparationDirty || recalculate.isPending || !prePricingValidated || !guidedOriginReady} onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular rango", "Recalculate range")}</Button>
-         <CommercialActionGuidance lang={lang} blockers={[...commonBlockers,
-           preparationDirty && { message: tx(lang, "Guarda la preparación antes de recalcular.", "Save preparation before recalculating.") },
-           !prePricingValidated && { message: tx(lang, "Confirma las secciones pendientes antes de recalcular.", "Confirm outstanding sections before recalculating.") },
-           !guidedOriginReady && { message: tx(lang, "Guarda y confirma la ciudad de origen en Ruta y bodega.", "Save and confirm the origin city in Route & storage."), step: "route" },
+        <div><p className="font-semibold text-[#24152e]">{tx(lang, "Cálculo comercial", "Commercial calculation")}</p><p className="text-xs text-[#6d6075]">{data.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : data?.calculated ? tx(lang, "Cálculo actualizado para esta revisión.", "Calculation is current for this review.") : tx(lang, "Recalcula con las direcciones y el inventario guardados.", "Recalculate using saved addresses and inventory.")}</p></div>
+         <Button variant="outline" disabled={!canPrepare || linkedService || data.readOnly || estimateConfirmation.isPending || reviewSavePending || review.isFetching || review.isError || recalculate.isPending || !guidedEstimateReady} onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular rango", "Recalculate range")}</Button>
+         <p className="text-xs">{tx(lang, "Se usan las direcciones, el inventario y la ciudad guardados, no los cambios locales sin guardar. No se requieren otras confirmaciones.", "Uses saved addresses, inventory and city, not unsaved local edits. No other approvals are required.")}</p>
+         {!!recalculate.error && /pricing/i.test((recalculate.error as Error).message) && <a
+           href="/admin/dashboard/pricing" target="_blank" rel="noopener noreferrer" className="text-sm underline">
+           {tx(lang, "Revisar tarifas", "Review pricing")}</a>}
+         <CommercialActionGuidance lang={lang} blockers={[
+           !canPrepare && commonBlockers[0],
+           data.missing?.includes("inventory") && { message: tx(lang, "Guarda un inventario válido.", "Save valid inventory."), step: "inventory" },
+           data.missing?.some(item => item.startsWith("route:")) && { message: tx(lang, "Guarda las direcciones.", "Save addresses."), step: "route" },
+           !guidedOriginReady && { message: tx(lang, "Guarda la ciudad de origen en Ruta y bodega.", "Save the origin city in Route & storage."), step: "route" },
            recalculate.isPending && { message: tx(lang, "Cálculo pendiente. Espera el resultado.", "Calculation pending. Wait for the result.") },
          ]} />
       </div>

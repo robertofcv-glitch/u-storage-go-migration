@@ -25,9 +25,18 @@ export async function reviewEstimateEvidence(tx: any, q: any, items: any[]) {
     evidenceId: `intake:${log.id}`, provenance: "linked_intake_calculation",
     at: new Date(log.createdAt).toISOString(), communicationVerified: false } : null
     : null;
+  const applicability = estimateApplicability(estimateInputs(q, items), original, q.finalReview?.calculation,
+    !!q.finalReview?.estimateRefreshFailure);
+  const pricedCity = q.finalReview?.calculation?.pricingProvenance?.originCity?.cityId;
+  if (applicability.state === "recalculated_current" && pricedCity &&
+      pricedCity !== q.finalReview?.preparationDraft?.originCityId) {
+    applicability.state = "changed";
+    applicability.range = null;
+    applicability.evidenceId = null;
+    applicability.changes = ["origin"];
+  }
   return { original,
     displayed: latestSavedEstimate(original, q.finalReview?.calculation,
       { low: q.estimatedCost, high: q.estimatedCostHigh, currency: q.estimatedCurrency }),
-    applicability: estimateApplicability(estimateInputs(q, items), original, q.finalReview?.calculation,
-      !!q.finalReview?.estimateRefreshFailure) };
+    applicability };
 }

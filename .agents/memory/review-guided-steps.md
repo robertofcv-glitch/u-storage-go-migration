@@ -50,6 +50,32 @@ availability and sourcing window. Bind price/date completion and unsent previews
 to the exact saved appointment, current calculation and selection separately.
 Even an identical-range recalculation requires renewed price/date evidence.
 
+Each section's approval is independent. Deliberate recalculation uses the
+latest saved addresses, inventory and configured origin-city pricing, not
+sibling approvals or unrelated unsaved editors. Price/date confirmation needs
+its own valid current calculation and appointment, but not estimate approval.
+
+**Why:** The owner explicitly superseded the earlier approval ordering.
+
+**How to apply:** Separate saved-input validity, section approval and aggregate
+preparation/sending readiness. Preserve unrelated local edits without submitting
+them, and retain honest version conflicts for later editor saves. Sibling
+checkbox changes alone must not retire an otherwise current agreement;
+new calculations still require renewed explicit estimate and agreement evidence.
+
+Manual deferred-Mover authority must retain exact commercial-version protection
+while surviving approval-only changes. Do not replace its current-counter check
+with a permissive offset or ignore it.
+
+**Why:** Even a checkbox-only quote update advances the general commercial
+counter. Removing only the review-version comparison still retires valid manual
+authority; removing both comparisons would hide genuine commercial drift.
+
+**How to apply:** Preserve the approved agreement/job bindings and append an
+audited exact-counter continuation only for an already-current authority and
+an actual authority-only review command. Never reuse that continuation as
+permission to send an old prepared offer.
+
 The final agreement should show the preliminary price range and requested
 schedule from earlier sections, then ask for an explicit final amount and exact
 date/time before the quote can be sent.
@@ -86,15 +112,15 @@ the changed evidence; do not bypass the estimate guard or re-enter addresses.
 
 Manual confirmation withdrawal must be independent of unsaved form edits and
 confirmation-only prerequisites. Preserve stored calculations, partner scope,
-agreements and frozen offers; missing confirmations remove current readiness,
+agreements and frozen offers; missing confirmations remove aggregate readiness,
 not the historical action or its saved data.
 
 **Why:** The owner requires reversible review checks without undoing completed
 commercial actions or accidentally saving unrelated local drafts.
 
 **How to apply:** Use an authority-only command, clear inventory and scope
-together, and require fresh commercial readiness rather than reviving an old
-agreement automatically when a checkbox is checked again.
+together, and keep aggregate preparation/sending checks separate from the
+saved agreement's own validity.
 
 The entered final amount is the entire customer-payable total, not a service
 base to which selected additions should be added again. Reconcile its supporting

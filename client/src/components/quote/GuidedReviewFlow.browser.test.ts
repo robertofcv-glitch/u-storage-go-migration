@@ -65,6 +65,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
   const calls: any[] = [], callRecords = new Map<string, any>();
   let loseCallResponse = true;
   let calculations = 0;
+  const calculationRequests: any[] = [];
   let failCalculation = false;
   let releaseCalculation: (() => void) | null = null;
   let pauseCalculation = false;
@@ -175,6 +176,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
       return route.fulfill({ json: state });
     }
     if (pathname.endsWith("/review-workspace/recalculate")) {
+      calculationRequests.push(request.postDataJSON());
       if (pauseCalculation) await new Promise<void>(resolve => { releaseCalculation = resolve; });
       if (failCalculation) {
         state.calculated = false; state.calculationState = "stale";
@@ -209,6 +211,64 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.getByTestId(`guided-review-content-${step}`).waitFor();
   };
   try {
+    // Independent actions use the saved snapshot even with every sibling
+    // unchecked and unrelated full-details fields edited locally.
+    const initialState = structuredClone(state);
+    await open("estimate");
+    await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
+    await page.getByText("Recalculated range matches saved addresses and inventory.").waitFor();
+    assert.ok(Object.values(state.checklist).every(value => !value));
+    assert.deepEqual(calculationRequests.at(-1), { expectedReviewVersion: 0 });
+    await open("price");
+    await page.getByRole("button", { name: "Confirm agreement", exact: true }).click();
+    await page.getByTestId("guided-agreement-confirmed").waitFor();
+    assert.equal(state.checklist.pricing, false, "price can be confirmed before estimate approval");
+    const savedAgreement = structuredClone(state.guidedPriceEvidence);
+    await open("contact");
+    await page.getByRole("checkbox", { name: "Contact confirmed", exact: true }).click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Contact confirmed"]') as HTMLInputElement)?.checked);
+    await open("price");
+    await page.getByTestId("guided-agreement-confirmed").waitFor();
+    await page.getByText("Price and date saved", { exact: false }).waitFor();
+    assert.deepEqual(state.guidedPriceEvidence, savedAgreement, "sibling confirmation leaves the agreement current");
+    // Full details exposes both saved-snapshot commands alongside local editors.
+    await page.goto(`http://127.0.0.1:${address.port}/?lang=en`);
+    await page.getByText("Final quote review", { exact: true }).waitFor();
+    const localNotes = page.locator("textarea").filter({ visible: true }).first();
+    const noteBefore = state.details.originAccess;
+    await localNotes.fill("Unsaved unrelated access notes");
+    const patchCount = patches.length;
+    await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
+    await page.getByRole("button", { name: "Discard changes", exact: true }).waitFor();
+    assert.equal(await localNotes.inputValue(), "Unsaved unrelated access notes");
+    assert.equal(state.details.originAccess, noteBefore);
+    assert.equal(patches.length, patchCount, "recalculation does not save any editor");
+    await page.getByRole("checkbox", { name: "Estimate confirmed", exact: true }).click();
+    await page.waitForFunction(() => (Array.from(document.querySelectorAll("label")).find(label =>
+      label.textContent?.trim() === "Estimate confirmed")?.querySelector("input") as HTMLInputElement)?.checked);
+    assert.equal(patches.at(-1).estimateConfirmed, true);
+    assert.deepEqual(patches.at(-1).details, state.details, "confirmation submits saved details, not local edits");
+    assert.equal(await localNotes.inputValue(), "Unsaved unrelated access notes");
+    state.guidedPriceEvidence = null;
+    await page.goto(`http://127.0.0.1:${address.port}/?guidedStep=estimate&multipleSections=1&lang=en`);
+    await page.getByTestId("guided-review-content-estimate").waitFor();
+    await page.locator("#guided-service-amount").fill("1250.00");
+    await page.getByRole("button", { name: "Edit origin and destination access notes", exact: true }).click();
+    await page.getByLabel("Origin access", { exact: true }).fill("Unsubmitted sibling route draft");
+    const beforeGuidedCalculation = patches.length;
+    await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
+    await page.getByRole("button", { name: "Discard changes", exact: true }).first().waitFor();
+    await page.getByRole("checkbox", { name: "Estimate confirmed", exact: true }).click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Estimate confirmed"]') as HTMLInputElement)?.checked);
+    assert.equal(patches.length, beforeGuidedCalculation + 1, "only the explicit estimate confirmation was submitted");
+    assert.equal(await page.getByLabel("Origin access", { exact: true }).inputValue(), "Unsubmitted sibling route draft");
+    assert.equal(await page.locator("#guided-service-amount").inputValue(), "1250.00");
+    assert.equal(state.details.originAccess, noteBefore);
+    assert.notEqual(state.preparationDraft.amount, "1250.00");
+    // Start the existing regression journey with its original independent fixture.
+    Object.keys(state).forEach(key => delete state[key]);
+    Object.assign(state, initialState);
+    patches.length = 0; calculationRequests.length = 0; calculations = 0;
     // Real accordion sections remain mounted after being visited. Start without
     // a saved preparation: inferred cities/requested appointment must not make
     // these untouched instances reject one another's newer review versions.
@@ -662,11 +722,16 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     const refreshedRoute = page.getByRole("checkbox", { name: "Addresses confirmed", exact: true });
     await page.waitForFunction(() => !(document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
     assert.equal(await refreshedRoute.isChecked(), false, "changed city evidence still requires current route confirmation");
-    await refreshedRoute.click();
-    await page.waitForFunction(() => (document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
     await open("estimate");
     assert.ok(await page.getByRole("button", { name: "Recalculate range", exact: true }).isEnabled(),
-      "saved city and current confirmations enable calculation despite unsaved suggested form defaults");
+      "saving a valid origin city enables calculation without approving Ruta or saving suggested form defaults");
+    await context.route("**/review-workspace/recalculate", route => route.fulfill({
+      status: 409, json: { message: "Applicable city pricing is unavailable. Default or country rates cannot price a reviewed quote." },
+    }));
+    await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "Applicable city pricing is unavailable" }).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Review pricing", exact: true }).getAttribute("href"),
+      "/admin/dashboard/pricing", "missing pricing has a reachable configuration correction rather than sibling-check instructions");
     assert.deepEqual(errors, []);
   } finally {
     await context.close(); await browser.close(); await vite.close(); server.closeAllConnections();

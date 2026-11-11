@@ -103,8 +103,7 @@ export async function biddingPreview(quoteId: string) {
     const q = await lockedQuote(tx, quoteId);
     const packet = await sourcingJob(tx, q);
     const c = await finalReviewContext(tx, q);
-    return { packet, jobHash: hash(packet), ready: !c.missing.length && c.calculated &&
-      ["inventory", "route", "timing", "contact", "scope", "pricing"].every(k => c.checklist[k]),
+    return { packet, jobHash: hash(packet), ready: !c.missing.length && c.calculated,
       missing: c.missing };
   });
 }
@@ -123,8 +122,8 @@ export async function openRound(quoteId: string, input: unknown, actorId: string
     zone(b.timezone);
     if (b.deadline <= now) fail("An explicit future bidding deadline is required");
     const c = await finalReviewContext(tx, q);
-    if (c.missing.length || !c.calculated || Object.values(c.checklist).some(v => !v))
-      fail("Validate the complete current job and calculated preliminary low–high range first");
+    if (c.missing.length || !c.calculated)
+      fail("Saved job or range is incomplete or stale; save the complete current job and applicable preliminary low–high range first");
     const low = moneyMinor(q.estimatedCost), high = moneyMinor(q.estimatedCostHigh);
     if (low === null || high === null || low > high || !q.estimatedCurrency) fail("Review both preliminary range endpoints and currency");
     const reviewed = c.estimateEvidence?.applicability.range;

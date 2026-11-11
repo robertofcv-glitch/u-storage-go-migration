@@ -32,10 +32,12 @@ export function GuidedReviewSteps({ lang, steps, children, resetKey }: {
   const [openId, setOpenId] = useState<GuidedStepId | null>(initialId);
   const [visited, setVisited] = useState<Set<GuidedStepId>>(() => new Set([initialId]));
   const previousResetKey = useRef(resetKey);
+  const userSelected = useRef(false);
   useEffect(() => {
     const reveal = (event: Event) => {
       const { step, fieldId } = (event as CustomEvent<{ step?: GuidedStepId; fieldId?: string }>).detail || {};
       if (!step || !definitions.some(item => item.id === step)) return;
+      userSelected.current = true;
       setVisited(current => new Set([...current, step]));
       setOpenId(step);
       requestAnimationFrame(() => {
@@ -50,11 +52,13 @@ export function GuidedReviewSteps({ lang, steps, children, resetKey }: {
   }, []);
   useEffect(() => {
     const nextId = steps[pendingIndex]?.id || "delivery";
-    setOpenId(nextId);
     if (previousResetKey.current !== resetKey) {
       previousResetKey.current = resetKey;
+      userSelected.current = false;
+      setOpenId(nextId);
       setVisited(new Set([nextId]));
-    } else {
+    } else if (!userSelected.current) {
+      setOpenId(nextId);
       setVisited(current => new Set([...current, nextId]));
     }
   }, [resetKey, pendingIndex]);
@@ -85,6 +89,7 @@ export function GuidedReviewSteps({ lang, steps, children, resetKey }: {
           : es ? "Pendiente" : "Pending";
         return <li key={definition.id} className={`min-w-0 overflow-hidden rounded-xl border bg-[#fffdfa] ${open ? "border-[#4e2069]/35 shadow-sm" : "border-[#d9d0df]"}`}>
           <button type="button" aria-expanded={open} data-testid={`guided-step-${definition.id}`} onClick={() => {
+            userSelected.current = true;
             setVisited(current => new Set([...current, definition.id]));
             setOpenId(open ? null : definition.id);
           }}

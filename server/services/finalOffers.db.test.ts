@@ -188,6 +188,26 @@ test("manual schedule acknowledges blocked/outside-window differences without re
   await assert.rejects(assertFinalOfferCurrent(db, f.q, offer.id), /authorization|revision|precio|fecha/);
 });
 
+test("manual allocation authority survives sibling approvals but still needs exact agreement and job evidence", async () => {
+  const f = await manualFixture();
+  await f.save();
+  const authority = await f.confirm();
+  let q = await f.reload();
+  const agreement = q.finalReview!.guidedPriceEvidence;
+  for (const withdraw of ["contact", "inventory", "route", "pricing"] as const) {
+    await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, withdraw }, f.actor);
+    q = await f.reload();
+    assert.equal((await currentManualSourcing(db, q))?.id, authority.id,
+      "changing only a sibling checkbox cannot retire manual allocation authority");
+    assert.deepEqual(q.finalReview!.guidedPriceEvidence, agreement);
+    await assert.rejects(prepareFinalOffer(q.id, { ...f.payload(), expectedReviewVersion: q.quoteReviewVersion }, f.actor),
+      /validation|Estimación|rango/i, "allocation authority alone cannot authorize an incomplete quote");
+  }
+  await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor });
+  q = await f.reload();
+  assert.equal(await currentManualSourcing(db, q), null, "new calculation still requires a new price agreement and manual authority");
+});
+
 test("manual authority fails closed for missing guards, unreadable history, wrong actors and job drift; optional sourcing is not installed authority", async () => {
   const f = await manualFixture(); await f.save();
   assert.equal(await manualSourcingSchemaReady(), true);
@@ -359,7 +379,7 @@ test("manual confirmations withdraw atomically, preserve data and block preparat
     const command = { expectedReviewVersion: version, withdraw };
     await assert.rejects(saveFinalReview(q.id, { ...command, details: { ...details, specialRequirements: "Unrelated draft" } }, f.actor),
       /unrecognized/i, "withdrawal cannot accidentally save unrelated form drafts");
-    await assert.rejects(saveFinalReview(q.id, { ...command, withdraw: "pricing" }, f.actor));
+    await assert.rejects(saveFinalReview(q.id, { ...command, withdraw: "unknown" }, f.actor));
     await saveFinalReview(q.id, command, f.actor);
     q = await reload();
     assert.equal(q.quoteReviewVersion, version + 1);
@@ -444,15 +464,88 @@ test("withdrawal preserves an unsent agreement but removes its readiness, even w
   q = await reload();
   assert.deepEqual(q.finalReview!.guidedPriceEvidence, agreement);
   assert.deepEqual(q.finalReview!.preparationDraft, draft);
-  assert.equal(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)), null);
+  assert.ok(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)));
+  assert.equal((await finalReviewContext(db, q)).checklist.contact, false,
+    "missing customer details block customer confirmation and final readiness, not the saved price agreement");
   await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion,
     guidedStep: "contact", details, validate: [] }, f.actor), /missing contact/);
   await db.update(quotes).set({ contactPhone: f.q.contactPhone }).where(eq(quotes.id, q.id));
   await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, guidedStep: "contact", details, validate: [] }, f.actor);
   q = await reload();
   assert.deepEqual(q.finalReview!.guidedPriceEvidence, agreement);
-  assert.equal(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)), null,
-    "rechecking does not silently revive an old agreement's sending authority");
+  assert.ok(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)),
+    "sibling confirmation changes do not retire an unchanged saved agreement; final readiness is checked separately");
+});
+
+test("review sections approve independently while final preparation still requires every section", async () => {
+  const f = await fixture();
+  let q = f.q;
+  const reload = async () => q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  // Saving authoritative calculation inputs is not approving Ruta or any sibling.
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+    preparationDraft: cityAppointmentFixture, validate: [] }, f.actor);
+  await reload();
+  assert.ok(Object.values((await finalReviewContext(db, q)).checklist).every(value => !value));
+  await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor });
+  await reload();
+  assert.ok(Object.values((await finalReviewContext(db, q)).checklist).every(value => !value));
+  const draft = { ...cityAppointmentFixture, amount: "1500.00", subtotal: "1500.00",
+    baseAmount: "1500.00", baseSubtotal: "1500.00", currency: "MXN", taxes: "0", fees: "0",
+    maneuverAdjustment: "0", pricingReason: "Explicit customer agreement outside the preliminary range",
+    agreedServiceStart: localInput(q.moveDate!, "America/Mexico_City"), serviceTimezone: "America/Mexico_City" };
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+    guidedStep: "price", preparationDraft: draft, validate: [] }, f.actor);
+  await reload();
+  const agreement = q.finalReview!.guidedPriceEvidence;
+  assert.ok(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)));
+  assert.equal((await finalReviewContext(db, q)).checklist.pricing, false);
+  await assert.rejects(prepareFinalOffer(q.id, input(q), f.actor), /review|range|Estimación|estimate/i);
+  for (const step of ["inventory", "contact", "route"] as const) {
+    await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+      guidedStep: step, validate: [] }, f.actor);
+    await reload();
+    assert.deepEqual(q.finalReview!.guidedPriceEvidence, agreement);
+    assert.ok(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)));
+  }
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+    estimateConfirmed: true, validate: [] }, f.actor);
+  await reload();
+  for (const withdraw of ["route", "contact", "inventory", "pricing"] as const) {
+    await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, withdraw }, f.actor);
+    await reload();
+    assert.ok(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)));
+    assert.deepEqual(q.finalReview!.guidedPriceEvidence, agreement);
+  }
+  const previousCalculation = q.finalReview!.calculation;
+  await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor });
+  await reload();
+  assert.notEqual(q.finalReview!.calculation.id, previousCalculation.id);
+  assert.deepEqual(q.finalReview!.calculation.result, previousCalculation.result);
+  assert.equal((await finalReviewContext(db, q)).checklist.pricing, false);
+  assert.equal(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)), null);
+});
+
+test("a saved pricing-city change makes the previous result historical, not approval evidence", async () => {
+  const f = await fixture();
+  let q = await ready(f);
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, validate: [],
+    preparationDraft: { ...q.finalReview!.preparationDraft, originCityId: cityAppointmentFixture.destinationCityId } }, f.actor);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const c = await finalReviewContext(db, q);
+  assert.ok(c.estimateEvidence?.displayed);
+  assert.equal(c.estimateEvidence?.applicability.range, null);
+  assert.equal(c.checklist.pricing, false);
+  await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+    validate: [], estimateConfirmed: true }, f.actor), /Recalcula/);
+  // The destination fixture city has no approved city truck rates. Saving it
+  // as origin does not authorize country/default truck-rate substitution.
+  await assert.rejects(recalculateReviewedQuoteEstimate({ quoteId: q.id,
+    expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor }), /pricing|rates/i);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const failed = await finalReviewContext(db, q);
+  assert.ok(failed.estimateEvidence?.displayed, "missing pricing retains the historical range");
+  assert.equal(failed.estimateEvidence?.applicability.range, null);
+  assert.equal(failed.checklist.pricing, false);
 });
 
 test("agreement confirmation persists atomically without Finance, retires on editing, and binds exact preview and send", async () => {
@@ -586,11 +679,6 @@ test("linked unchanged intake range is reused through price/date, preview and se
     for (const guidedStep of ["contact", "route", "inventory", "price"] as const) {
       if (guidedStep === "price") {
         assert.equal((await finalReviewContext(db, q)).checklist.pricing, false);
-        await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
-          validate: [], guidedStep, preparationDraft: draft }, f.actor), /Estimación confirmada/);
-        await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
-          validate: [], estimateConfirmed: true }, f.actor);
-        q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
       }
       await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
         contactOutcome: "Customer confirmed original request by telephone", validate: [], guidedStep,
@@ -598,6 +686,11 @@ test("linked unchanged intake range is reused through price/date, preview and se
       q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
       assert.equal((await finalReviewContext(db, q)).calculated, true);
     }
+    assert.ok(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)),
+      "price/date confirmation is independent of estimate approval");
+    await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+      validate: [], estimateConfirmed: true }, f.actor);
+    q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
     let c = await finalReviewContext(db, q);
     assert.ok(currentGuidedPriceEvidence(q, c));
     await db.update(quotes).set({ sourcingRequired: true }).where(eq(quotes.id, q.id));
@@ -772,7 +865,7 @@ test("saved addresses confirm without access prose, while city and operational a
   assert.equal(q.finalReview!.details.originAccess, "");
   assert.equal(q.finalReview!.preparationDraft, undefined, "acknowledgement cannot invent configured cities");
   await assert.rejects(recalculateReviewedQuoteEstimate({ quoteId: q.id,
-    expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor }), /reviewed origin city/);
+    expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor }), /ciudad de origen/);
   assert.equal((await routeCityReview(db, q)).pickup.issue, "missing");
   await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details: blankAccess,
     validate: [], guidedStep: "route", preparationDraft: { originCityId: "unconfigured" } }, f.actor), /originCityId/);
@@ -1184,7 +1277,7 @@ test("new offers enforce configured city ownership and freeze it without rewriti
     await assert.rejects(prepareFinalOffer(q.id, input(q, { terms: "A newly changed revision with stale origin zone" }), f.actor), /configured origin city/);
   } finally { await pool.query("UPDATE cities SET timezone='America/Mexico_City' WHERE id='city-time-origin'"); }
 });
-test("reviewed city changes invalidate route/timing but retain the preliminary range and prior snapshot", async () => {
+test("reviewed city changes invalidate route/timing and calculation authority but retain historical display and prior snapshot", async () => {
   const f = await fixture(); const q = await ready(f);
   const prepared = await prepareFinalOffer(q.id, input(q), f.actor);
   await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
@@ -1194,7 +1287,8 @@ test("reviewed city changes invalidate route/timing but retain the preliminary r
   const review = await finalReviewContext(db, current);
   assert.equal(review.checklist.route, false);
   assert.equal(review.checklist.timing, false);
-  assert.equal(review.calculated, true);
+  assert.equal(review.calculated, false);
+  assert.ok(review.estimateEvidence?.displayed);
   await assert.rejects(assertFinalOfferCurrent(db, current, prepared.id), /details changed/);
   const retained = (await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, prepared.id) }))!;
   assert.equal(retained.snapshot!.serviceTimezone, "America/Mexico_City");

@@ -39,6 +39,11 @@ test("guided review shell preserves step order, default expansion, evidence stat
     await page.getByTestId("guided-step-route").click();
     assert.equal(await page.getByTestId("guided-step-route").getAttribute("aria-expanded"), "true");
     assert.match(await page.getByTestId("guided-review-progress").innerText(), /^0 of 7$/, "opening never marks complete");
+    await page.getByRole("button", { name: "Toggle contact evidence" }).click();
+    assert.equal(await page.getByTestId("guided-step-route").getAttribute("aria-expanded"), "true",
+      "sibling evidence updates must not close the explicitly selected section");
+    await page.getByRole("button", { name: "Toggle contact evidence" }).click();
+    assert.equal(await page.getByTestId("guided-step-route").getAttribute("aria-expanded"), "true");
     await page.getByTestId("guided-step-contact").click();
     await page.getByRole("button", { name: "Toggle contact evidence" }).click();
     await page.getByText("Done · review-admin", { exact: false }).waitFor();

@@ -134,13 +134,18 @@ export function guidedStandardDefaults(q: any) {
 }
 export function currentGuidedPriceEvidence(q: any, c: Awaited<ReturnType<typeof context>>) {
   const evidence = q.finalReview?.guidedPriceEvidence;
-  return evidence && c.calculated && REVIEW_KEYS.every(key => c.checklist[key]) &&
-    (evidence.reviewVersion === undefined || evidence.reviewVersion === q.quoteReviewVersion) &&
+  const agreementInputs = (fingerprints: any) => {
+    const { contact, ...inputs } = fingerprints || {};
+    return inputs;
+  };
+  // Agreement authority depends on its saved inputs, not sibling approvals or
+  // review-version increments caused by confirming/withdrawing those approvals.
+  return evidence && c.calculated &&
     evidence.sourcingVersion === q.sourcingVersion &&
     (evidence.estimateEvidenceId !== undefined
       ? evidence.estimateEvidenceId === c.estimateEvidence?.applicability.evidenceId
       : evidence.calculationId === q.finalReview?.calculation?.id) &&
-    canonical(evidence.fingerprints) === canonical(c.fingerprints) &&
+    canonical(agreementInputs(evidence.fingerprints)) === canonical(agreementInputs(c.fingerprints)) &&
     evidence.preparationHash === hash(q.finalReview?.preparationDraft) ? evidence : null;
 }
 export function guidedOfferCurrent(q: any, c: Awaited<ReturnType<typeof context>>, offer: any) {
@@ -191,7 +196,7 @@ export async function finalOfferRows(tx: any, quoteId: string) {
 }
 const confirmationWithdrawalInput = z.object({
   expectedReviewVersion: z.number().int().nonnegative(),
-  withdraw: z.enum(["contact", "route", "inventory"]),
+   withdraw: z.enum(REVIEW_KEYS),
 }).strict();
 export const reviewEvidenceInput = z.object({
   estimateConfirmed: z.boolean().optional(),
@@ -213,6 +218,8 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     if (e.service || e.hasFundsOrUncertainty || e.hasSentCommitment || e.hasOutcomeEvidence || await retainedReviewOfferLocked(tx, q))
       fail("Existing commitments remain protected; review ownership does not authorize editing them");
     if ("withdraw" in body) {
+      const manual = q.finalReview?.sourcingRoute === "manual" ? await import("./manualSourcing") : null;
+      const authority = manual && await manual.manualSourcingSchemaReady(tx) && await manual.currentManualSourcing(tx, q);
       // Withdraw only authority, never saved data, calculations or agreements.
       // A narrow command also prevents unrelated local drafts being persisted.
       const groups = body.withdraw === "inventory" ? ["inventory", "scope"] : [body.withdraw];
@@ -225,6 +232,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
         finalReview: { ...q.finalReview, checks },
         quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date(),
       }).where(eq(quotes.id, quoteId)).returning();
+      if (authority) await manual!.bindManualSourcingReview(tx, updated, authority, actorId);
       return { quoteReviewVersion: updated.quoteReviewVersion };
     }
     const selectedCities = body.preparationDraft || q.finalReview?.preparationDraft;
@@ -244,6 +252,10 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     const details = materialDetails.length ? body.details : q.finalReview?.details;
     const citiesChanged = body.preparationDraft && ["originCityId", "destinationCityId"].some(key =>
       (body.preparationDraft as any)[key] !== (q.finalReview?.preparationDraft?.[key] ?? undefined));
+    const approvalOnly = !materialDetails.length && !body.preparationDraft && !body.agreementAction &&
+      (body.contactOutcome === undefined || body.contactOutcome === (q.finalReview?.contactOutcome || ""));
+    const manual = approvalOnly && q.finalReview?.sourcingRoute === "manual" ? await import("./manualSourcing") : null;
+    const authority = manual && await manual.manualSourcingSchemaReady(tx) && await manual.currentManualSourcing(tx, q);
     const newEvidence = materialDetails.length > 0 || body.guidedStep || body.validate.length > 0 || citiesChanged;
     const finalReview = { ...q.finalReview, fingerprintVersion: newEvidence
       ? Math.max(5, q.finalReview?.fingerprintVersion || 1)
@@ -274,7 +286,6 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     if (body.estimateConfirmed !== undefined) {
       if (body.guidedStep || body.agreementAction || body.validate.length || materialDetails.length || body.preparationDraft)
         fail("Confirma la estimación por separado, sin cambiar otros datos.");
-      finalReview.guidedPriceEvidence = null;
       if (!body.estimateConfirmed) delete checks.pricing;
     }
     // Upgrading address acknowledgement must not make access-note edits appear
@@ -302,7 +313,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       body.guidedStep === "price" ? ["timing"] : body.validate;
     if (body.guidedStep === "price") {
       const draft = finalReview.preparationDraft;
-      if (!c.calculated || !c.checklist.pricing) fail("Confirma el rango vigente con Estimación confirmada en Estimación antes de guardar precio y fecha.");
+      if (!c.calculated) fail("Recalcula el rango vigente con los datos guardados antes de guardar precio y fecha.");
       if (!draft?.agreedServiceStart) fail("Guarda la fecha y hora local del servicio.");
       try {
         const pickup = await configuredAppointmentCity(tx, draft.originCityId);
@@ -367,6 +378,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       ...(body.guidedStep === "price" ? { agreement: finalReview.guidedPriceEvidence } : {}) });
     const [updated] = await tx.update(quotes).set({ finalReview: { ...finalReview, checks },
       quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date() }).where(eq(quotes.id, quoteId)).returning();
+    if (authority) await manual!.bindManualSourcingReview(tx, updated, authority, actorId);
     return { quoteReviewVersion: updated.quoteReviewVersion };
   });
 }
