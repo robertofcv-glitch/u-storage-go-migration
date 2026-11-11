@@ -20,6 +20,8 @@ export type CapacityAssessment = {
   genericCapacity: CapacityDimension; quoteSuitability: CapacityDimension;
   vehicles: CapacityVehicle[]; combinations: CapacityCombination[]; reasons: CapacityReason[];
   personnel?: { id: string; name: string; role: string | null; isActive: boolean; identityKind: string }[];
+  supplySummary?: { vehiclesAssessed: number; readyVehicles: number; readyCombinations: number; resolvedPersonnel: number;
+    requiredKg: number | null; requiredM3: number | null; requiredPersonnel: number | null };
 };
 const stateSchema = z.enum(["ready", "blocked", "unknown", "unavailable"]);
 const reasonSchema = z.object({ code: z.string(), detail: z.string().optional(), resourceId: z.string().optional() });
@@ -41,6 +43,8 @@ export const capacityAssessmentSchema: z.ZodType<CapacityAssessment> = z.object(
     crewId: z.string(), vehicleId: z.string().nullable(), source: z.enum(["manual", "regular", "temporary"]),
   })) })),
   personnel: z.array(z.object({ id: z.string(), name: z.string(), role: z.string().nullable(), isActive: z.boolean(), identityKind: z.string() })).optional(),
+  supplySummary: z.object({ vehiclesAssessed: z.number(), readyVehicles: z.number(), readyCombinations: z.number(),
+    resolvedPersonnel: z.number(), requiredKg: z.number().nullable(), requiredM3: z.number().nullable(), requiredPersonnel: z.number().nullable() }).optional(),
   serviceTimezones: z.object({
     origin: z.object({ city: z.string(), timezone: z.string() }),
     destination: z.object({ city: z.string(), timezone: z.string() }),
@@ -83,6 +87,6 @@ export function commercialCapacityView(assessment: CapacityAssessment): Capacity
     methodEligibility: { directAllocation: dimension(assessment.methodEligibility.directAllocation),
       bidding: dimension(assessment.methodEligibility.bidding) },
     genericCapacity: dimension(assessment.genericCapacity), quoteSuitability: dimension(assessment.quoteSuitability),
-    reasons: reasons(assessment.reasons), vehicles: [], combinations: [],
+    reasons: reasons(assessment.reasons), vehicles: [], combinations: [], supplySummary: assessment.supplySummary,
   };
 }

@@ -11,6 +11,7 @@ test("active administrative exception can discover an invitation and bid without
   await assert.rejects(f.bid(round, { expectedBidVersion: 1 }), /not reviewed/);
 });
 import assert from "node:assert/strict";
+import { directCapacityFixture } from "./testSupport/directCapacityFixture";
 import test, { before, after } from "node:test";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -151,7 +152,7 @@ async function fixture(count = 2, unfinished = false) {
     fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "studio", serviceMode: "general_point_to_point",
     moveDate: start, contactName: "Customer", contactEmail: "secret-customer@example.test", contactPhone: "5551112222",
     adminNotes: "private personnel / margin notes", estimatedCost: "1000", estimatedCostHigh: "1600", estimatedCurrency: "MXN",
-    finalReview: { details: { originAccess: "Floor 0, elevator none, parking loading bay, entry unrestricted",
+    finalReview: { preparationDraft: cityAppointmentFixture, details: { originAccess: "Floor 0, elevator none, parking loading bay, entry unrestricted",
       destinationAccess: "Floor 0, elevator none, parking loading bay, entry unrestricted",
       agreedHours: "10:00 to 13:00 America/Mexico_City", specialRequirements: "None" }, contactOutcome: "Confirmed by phone" },
   }).returning();
@@ -160,9 +161,11 @@ async function fixture(count = 2, unfinished = false) {
   // insert values. Enter review before using the actual review command.
   [inserted] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review" })
     .where(eq(quotes.id, inserted.id)).returning();
+  const capacityResources = await directCapacityFixture(inserted.id, partners.map(p => p.id), admin.id, start, new Date(+start + 3 * 3600000));
+  inserted = (await db.query.quotes.findFirst({ where: eq(quotes.id, inserted.id) }))!;
   await saveFinalReview(inserted.id, { expectedReviewVersion: inserted.quoteReviewVersion,
     details: inserted.finalReview!.details, contactOutcome: "Confirmed by phone",
-    preparationDraft: cityAppointmentFixture, validate: ["inventory", "route", "timing", "contact", "scope"] }, admin.id);
+    preparationDraft: { ...cityAppointmentFixture, ...inserted.finalReview?.preparationDraft }, validate: ["inventory", "route", "timing", "contact", "scope"] }, admin.id);
   inserted = (await db.query.quotes.findFirst({ where: eq(quotes.id, inserted.id) }))!;
   const c = await finalReviewContext(db, inserted);
   const estimateItems = await db.select().from(inventoryItems).where(eq(inventoryItems.quoteId, inserted.id));
@@ -205,7 +208,7 @@ async function fixture(count = 2, unfinished = false) {
     startsAt: start, endsAt: end, timezone: "America/Mexico_City", validUntil: valid, validityEvidence: "Reviewed submitted validity", ...extra,
   });
   const expire = async (r: any) => delay(Math.max(0, +new Date(r.deadline) - Date.now()) + 20);
-  return { admin, owner, other, viewer, partners, members, q, start, end, valid, versions, open, bidBody, bid, selectBody, expire };
+  return { admin, owner, other, viewer, partners, members, q, start, end, valid, versions, open, bidBody, bid, selectBody, expire, capacityResources };
 }
 test("Operations persists all four method choices on one identity and both sourcing commands enforce the same matrix", async () => {
   for (const [enabled, directAllocation, bidding] of [
@@ -688,11 +691,7 @@ test("activated unfinished internal and external review-to-paid journeys retain 
     assert.equal(services.length, 1); assert.equal(services[0].assignmentId, null);
     assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, q.id))).length, 1);
 
-    const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: partner.id, name: "Synthetic unit" }).returning();
-    const [person] = await db.insert(partnerCrews).values({ moverProfileId: partner.id, name: "Synthetic named driver",
-      identityKind: "individual", role: "driver" }).returning();
-    await db.insert(vehicleAvailabilityWindows).values({ vehicleId: vehicle.id, startsAt: f.start, endsAt: f.end });
-    await db.insert(crewAvailabilityWindows).values({ crewId: person.id, startsAt: f.start, endsAt: f.end });
+    const { vehicle, driver: person } = f.capacityResources[0];
     const allocation = { quoteId: q.id, moverProfileId: partner.id, vehicleIds: [vehicle.id], crewIds: [person.id],
       startsAt: f.start, endsAt: f.end, actorId: f.admin.id };
     const assignments = await Promise.allSettled([proposeAssignment(allocation), proposeAssignment(allocation)]);
@@ -742,7 +741,9 @@ test("one dual-eligible company and membership respond to distinct direct and bi
   const [inserted] = await db.insert(quotes).values({ userId: f.viewer.id, fromAddress: "Direct origin", toAddress: "Direct destination",
     homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch", estimatedCost: "900", estimatedCostHigh: "1400",
     estimatedCurrency: "MXN" }).returning();
-  const [directQuote] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review" })
+  await directCapacityFixture(inserted.id, [], f.admin.id, f.start, f.end);
+  const [directQuote] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review",
+    finalReview: f.q.finalReview, requiredVehicleWeightKg: 500, requiredVehicleVolumeM3: "5", requiredCrewCount: 1 })
     .where(eq(quotes.id, inserted.id)).returning();
   const c = await selectDirect(directQuote.id, { key: randomUUID(), expectedVersion: directQuote.sourcingVersion,
     expectedReviewVersion: directQuote.quoteReviewVersion, expectedCommercialVersion: directQuote.commercialVersion,

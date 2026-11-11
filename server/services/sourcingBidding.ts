@@ -49,7 +49,7 @@ export const bidResponseInput = z.object({
   vehicleInformation: z.string().trim().max(4000).optional(),
   exceptions: z.string().trim().max(4000).optional(),
 }).strict();
-export const bidSelectionInput = directSelectionInput.omit({ moverProfileId: true }).extend({
+export const bidSelectionInput = directSelectionInput.omit({ moverProfileId: true, fulfillment: true }).extend({
   roundId: z.string().min(1), bidId: z.string().min(1), expectedBidVersion: z.number().int().positive(),
 }).strict();
 

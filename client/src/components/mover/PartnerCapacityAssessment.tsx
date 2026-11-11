@@ -21,6 +21,8 @@ type Props = {
   quoteId?: string;
   initialWindow?: { startsAt?: string; endsAt?: string; timezone?: string };
   operationsMode?: boolean;
+  lockedWindow?: boolean;
+  onAssessment?: (result: { state: "ready" | "blocked" | "unknown" | "error" | "missing" | "checking"; windowKey: string }) => void;
 };
 const label = (es: boolean, spanish: string, english: string) => es ? spanish : english;
 const defaultWindow = (timezone: string) => {
@@ -111,18 +113,34 @@ async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
 }
 async function assessmentJson(response: Response): Promise<CapacityAssessment> {
   if (!response.ok) throw Object.assign(new Error(`${response.status}`), { status: response.status });
-  const parsed = capacityAssessmentSchema.safeParse(await response.json());
+  const raw = await response.json();
+  const parsed = capacityAssessmentSchema.safeParse(raw);
   if (!parsed.success) throw new Error("Evidencia incompleta; no se pudo verificar la capacidad. / Incomplete evidence; capacity could not be verified.");
-  return parsed.data;
+  const candidate = raw && typeof raw === "object" ? (raw as Record<string, unknown>).supplySummary : undefined;
+  const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+  const optionalMeasure = (value: unknown) => value === null || isFiniteNumber(value);
+  const supplySummary = candidate && typeof candidate === "object" ? candidate as Record<string, unknown> : undefined;
+  const safeSupplySummary = supplySummary &&
+    isFiniteNumber(supplySummary.vehiclesAssessed) && isFiniteNumber(supplySummary.readyVehicles) &&
+    isFiniteNumber(supplySummary.readyCombinations) && isFiniteNumber(supplySummary.resolvedPersonnel) &&
+    optionalMeasure(supplySummary.requiredKg) && optionalMeasure(supplySummary.requiredM3) &&
+    optionalMeasure(supplySummary.requiredPersonnel)
+    ? {
+      vehiclesAssessed: supplySummary.vehiclesAssessed, readyVehicles: supplySummary.readyVehicles,
+      readyCombinations: supplySummary.readyCombinations, resolvedPersonnel: supplySummary.resolvedPersonnel,
+      requiredKg: supplySummary.requiredKg as number | null, requiredM3: supplySummary.requiredM3 as number | null,
+      requiredPersonnel: supplySummary.requiredPersonnel as number | null,
+    } : undefined;
+  return { ...parsed.data, ...(safeSupplySummary ? { supplySummary: safeSupplySummary } : {}) } as CapacityAssessment;
 }
 
-export function PartnerCapacityAssessment({ companyId, companyName, scope, es, quoteId: initialQuoteId, initialWindow, operationsMode = false }: Props) {
+export function PartnerCapacityAssessment({ companyId, companyName, scope, es, quoteId: initialQuoteId, initialWindow, operationsMode = false, lockedWindow = false, onAssessment }: Props) {
   const fieldId = useId();
-  const timezone = initialWindow?.timezone || "America/Mexico_City";
-  const defaults = useMemo(() => defaultWindow(timezone), [timezone]);
+  const timezone = lockedWindow ? (initialWindow?.timezone || "") : (initialWindow?.timezone || "America/Mexico_City");
+  const defaults = useMemo(() => lockedWindow ? { startsAt: "", endsAt: "" } : defaultWindow(timezone), [timezone, lockedWindow]);
   const [quoteId, setQuoteId] = useState(initialQuoteId || "");
-  const [startsLocal, setStartsLocal] = useState(initialWindow?.startsAt || defaults.startsAt);
-  const [endsLocal, setEndsLocal] = useState(initialWindow?.endsAt || defaults.endsAt);
+  const [startsLocal, setStartsLocal] = useState(lockedWindow ? (initialWindow?.startsAt || "") : (initialWindow?.startsAt || defaults.startsAt));
+  const [endsLocal, setEndsLocal] = useState(lockedWindow ? (initialWindow?.endsAt || "") : (initialWindow?.endsAt || defaults.endsAt));
   const [method, setMethod] = useState<"directAllocation" | "bidding">("directAllocation");
   const [occurrence, setOccurrence] = useState<Disambiguation>();
   const [selectedVehicles, setSelectedVehicles] = useState<string[]>([]);
@@ -134,6 +152,10 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
     setSelectedCrew([]);
   };
   const range = useMemo(() => {
+    if (lockedWindow && (!startsLocal || !endsLocal || !timezone)) return {
+      window: null,
+      error: label(es, "Completa inicio, fin y zona horaria de la propuesta para evaluar esta ventana exacta.", "Enter the proposal start, end, and timezone to assess this exact window."),
+    };
     try {
       const from = wallClockToUTC(startsLocal, timezone, occurrence).toISOString();
       const to = wallClockToUTC(endsLocal, timezone, occurrence).toISOString();
@@ -148,7 +170,7 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
           : label(es, "Verifica la ventana local y elige una ocurrencia si la hora se repite.", "Check the local time window and choose an occurrence if a clock time repeats."),
       };
     }
-  }, [startsLocal, endsLocal, timezone, occurrence, es]);
+  }, [startsLocal, endsLocal, timezone, occurrence, es, lockedWindow]);
   const window = range.window;
   const timeError = range.error;
 
@@ -157,10 +179,17 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
     setSelectedVehicles([]);
     setSelectedCrew([]);
   }, [initialQuoteId, companyId, scope]);
-  const vehicleIds = [...selectedVehicles].sort();
-  const crewIds = [...selectedCrew].sort();
+  useEffect(() => {
+    if (!lockedWindow) return;
+    setStartsLocal(initialWindow?.startsAt || "");
+    setEndsLocal(initialWindow?.endsAt || "");
+    setOccurrence(undefined);
+  }, [lockedWindow, initialWindow?.startsAt, initialWindow?.endsAt, initialWindow?.timezone]);
+  const vehicleIds = lockedWindow ? [] : [...selectedVehicles].sort();
+  const crewIds = lockedWindow ? [] : [...selectedCrew].sort();
+  const assessmentMethod = lockedWindow ? "directAllocation" : method;
   const suitabilityQuery = useQuery<CapacityAssessment>({
-    queryKey: ["partner-capacity-assessment", scope, activeCompanyId, resolvedQuoteId || "generic", window?.from || "", window?.to || "", method, vehicleIds.join(","), crewIds.join(",")],
+    queryKey: ["partner-capacity-assessment", scope, activeCompanyId, resolvedQuoteId || "generic", window?.from || "", window?.to || "", assessmentMethod, vehicleIds.join(","), crewIds.join(",")],
     enabled: Boolean(activeCompanyId && window && (!operationsMode || !resolvedQuoteId || resolvedQuoteId.length > 0)),
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -177,7 +206,7 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
             moverProfileId: activeCompanyId,
             startsAt: window!.from,
             endsAt: window!.to,
-            method,
+            method: assessmentMethod,
             ...(operationsMode ? { quoteId: resolvedQuoteId } : {}),
             ...(vehicleIds.length ? { vehicleIds: vehicleIds.slice(0, 6) } : {}),
             ...(crewIds.length ? { crewIds: crewIds.slice(0, 30) } : {}),
@@ -214,18 +243,42 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
     try { return formatDateTime(value, { timezone: zone, locale: es ? "es" : "en" }); }
     catch { return value; }
   };
+  const visibleDimension = (dimension: CapacityDimension): CapacityDimension => lockedWindow
+    ? { ...dimension, reasons: dimension.reasons.map(reason => ({ code: reason.code })) }
+    : dimension;
   const dimensionRows = assessment ? [
-    [label(es, "Aprobación de empresa", "Company approval"), assessment.companyApproval],
-    [label(es, "Asignación directa", "Direct allocation"), assessment.methodEligibility.directAllocation],
-    [label(es, "Ofertas", "Bidding"), assessment.methodEligibility.bidding],
-    [label(es, "Capacidad general", "Generic capacity"), assessment.genericCapacity],
-    [label(es, "Adecuación a cotización", "Quote suitability"), assessment.quoteSuitability],
+    [label(es, "Aprobación de empresa", "Company approval"), visibleDimension(assessment.companyApproval)],
+    [label(es, "Asignación directa", "Direct allocation"), visibleDimension(assessment.methodEligibility.directAllocation)],
+    [label(es, "Ofertas", "Bidding"), visibleDimension(assessment.methodEligibility.bidding)],
+    [label(es, "Capacidad general", "Generic capacity"), visibleDimension(assessment.genericCapacity)],
+    [label(es, "Adecuación a cotización", "Quote suitability"), visibleDimension(assessment.quoteSuitability)],
   ] as Array<[string, CapacityDimension]> : [];
+  const supplySummary = (assessment as (CapacityAssessment & { supplySummary?: {
+    vehiclesAssessed: number; readyVehicles: number; readyCombinations: number; resolvedPersonnel: number;
+    requiredKg: number | null; requiredM3: number | null; requiredPersonnel: number | null;
+  } }) | undefined)?.supplySummary;
   const capacityWindow = assessment?.window;
   const refresh = () => { void suitabilityQuery.refetch(); };
   const currentQuote = resolvedQuoteId;
   const isRefreshing = suitabilityQuery.isFetching;
   const staleAssessment = suitabilityQuery.isFetching || suitabilityQuery.isError;
+  const windowKey = [companyId, startsLocal, endsLocal, timezone].join("|");
+  useEffect(() => {
+    if (!onAssessment) return;
+    let state: "ready" | "blocked" | "unknown" | "error" | "missing" | "checking" = "checking";
+    if (lockedWindow && (!startsLocal || !endsLocal || !timezone || timeError)) state = "missing";
+    else if (suitabilityQuery.isError) state = "error";
+    else if (suitabilityQuery.isFetching || suitabilityQuery.isLoading) state = "checking";
+    else if (assessment && window && assessment.companyId === companyId && assessment.quoteId === resolvedQuoteId &&
+      Date.parse(assessment.window.startsAt) === Date.parse(window.from) &&
+      Date.parse(assessment.window.endsAt) === Date.parse(window.to)) {
+      const dimensions = [assessment.companyApproval, assessment.methodEligibility.directAllocation, assessment.genericCapacity, assessment.quoteSuitability];
+      state = dimensions.some(dimension => dimension.state === "blocked" || dimension.state === "unavailable")
+        ? "blocked"
+        : dimensions.every(dimension => dimension.state === "ready") ? "ready" : "unknown";
+    } else state = "unknown";
+    onAssessment({ state, windowKey });
+  }, [onAssessment, lockedWindow, startsLocal, endsLocal, timezone, timeError, suitabilityQuery.isError, suitabilityQuery.isFetching, suitabilityQuery.isLoading, assessment, window, windowKey, companyId, resolvedQuoteId]);
 
   return <section className="space-y-3 rounded-xl border border-[#e4dbe7] bg-white p-3 sm:p-4" aria-label={label(es, "Evaluación preliminar de capacidad", "Preliminary capacity assessment")}>
     <header className="flex flex-wrap items-start justify-between gap-2 border-l-[3px] border-[#ef7521] pl-3">
@@ -239,16 +292,16 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
     </header>
 
     <div className="grid gap-2 sm:grid-cols-[1fr_1fr_1.25fr]">
-      <div className="space-y-1"><Label htmlFor={`${fieldId}-start`} className="text-xs">{label(es, "Inicio local", "Local start")}</Label><Input id={`${fieldId}-start`} type="datetime-local" value={startsLocal} onChange={event => { setStartsLocal(event.target.value); clearResourceSelection(); }} className="h-9 text-xs"/></div>
-      <div className="space-y-1"><Label htmlFor={`${fieldId}-end`} className="text-xs">{label(es, "Fin local", "Local end")}</Label><Input id={`${fieldId}-end`} type="datetime-local" value={endsLocal} onChange={event => { setEndsLocal(event.target.value); clearResourceSelection(); }} className="h-9 text-xs"/></div>
+      <div className="space-y-1"><Label htmlFor={`${fieldId}-start`} className="text-xs">{label(es, "Inicio local", "Local start")}</Label><Input id={`${fieldId}-start`} type="datetime-local" value={startsLocal} readOnly={lockedWindow} onChange={event => { setStartsLocal(event.target.value); clearResourceSelection(); }} className="h-9 text-xs"/></div>
+      <div className="space-y-1"><Label htmlFor={`${fieldId}-end`} className="text-xs">{label(es, "Fin local", "Local end")}</Label><Input id={`${fieldId}-end`} type="datetime-local" value={endsLocal} readOnly={lockedWindow} onChange={event => { setEndsLocal(event.target.value); clearResourceSelection(); }} className="h-9 text-xs"/></div>
       {operationsMode && <div className="space-y-1"><Label htmlFor={`${fieldId}-quote`} className="text-xs">{label(es, "Cotización (opcional)", "Quote (optional)")}</Label><Input id={`${fieldId}-quote`} value={quoteId} onChange={event => { setQuoteId(event.target.value); clearResourceSelection(); }} placeholder={label(es, "ID de cotización", "Quote ID")} className="h-9 text-xs"/></div>}
-      {!!currentQuote && <div className="space-y-1"><Label className="text-xs">{label(es, "Método", "Method")}</Label><PlatformSelect className="h-9 w-full rounded-md border bg-background px-2 text-xs" value={method} onChange={event => setMethod(event.target.value as typeof method)}><option value="directAllocation">{label(es, "Asignación directa", "Direct allocation")}</option><option value="bidding">{label(es, "Ofertas", "Bidding")}</option></PlatformSelect></div>}
+      {!!currentQuote && !lockedWindow && <div className="space-y-1"><Label className="text-xs">{label(es, "Método", "Method")}</Label><PlatformSelect className="h-9 w-full rounded-md border bg-background px-2 text-xs" value={method} onChange={event => setMethod(event.target.value as typeof method)}><option value="directAllocation">{label(es, "Asignación directa", "Direct allocation")}</option><option value="bidding">{label(es, "Ofertas", "Bidding")}</option></PlatformSelect></div>}
     </div>
-    <p className="flex items-center gap-1 text-[11px] text-muted-foreground"><Clock3 className="h-3 w-3"/>{label(es, "Horas interpretadas en", "Times interpreted in")} <strong>{timezone}</strong></p>
+    <p className="flex items-center gap-1 text-[11px] text-muted-foreground"><Clock3 className="h-3 w-3"/>{label(es, "Horas interpretadas en", "Times interpreted in")} <strong>{timezone || label(es, "Falta zona horaria", "Timezone required")}</strong></p>
     {timeError && <p role="alert" className="text-xs text-destructive">{timeError}</p>}
-    <ClockOccurrenceChoice value={occurrence} onChange={value => { setOccurrence(value); clearResourceSelection(); }} es={es}/>
+    {!lockedWindow && <ClockOccurrenceChoice value={occurrence} onChange={value => { setOccurrence(value); clearResourceSelection(); }} es={es}/>}
     {operationsMode && !!currentQuote && <p className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-950">{label(es, "La solicitud usa el endpoint de cotización y sus permisos. No se usa la evaluación genérica como alternativa.", "This request uses the quote endpoint and its permissions. Generic assessment is not used as a fallback.")}</p>}
-    {!!currentQuote && assessment && <div className="rounded-md border border-[#e7d9c7] bg-[#fffaf4] p-2.5">
+    {!!currentQuote && assessment && !lockedWindow && <div className="rounded-md border border-[#e7d9c7] bg-[#fffaf4] p-2.5">
       <div className="flex items-center gap-2 text-xs font-semibold text-[#74451f]"><Truck className="h-3.5 w-3.5"/>{label(es, "Evaluar vehículos y grupo", "Evaluate vehicles and group")} <span className="font-normal text-muted-foreground">({selectedVehicles.length}/6)</span></div>
       <div className="mt-2 grid gap-1 sm:grid-cols-2">{vehicleOptions.map(vehicle => <label key={vehicle.id} className="flex min-w-0 cursor-pointer items-center gap-2 rounded border border-[#eee1d4] bg-white px-2 py-1.5 text-xs">
         <input type="checkbox" className="accent-[#ef7521]" checked={selectedVehicles.includes(vehicle.id)} disabled={!selectedVehicles.includes(vehicle.id) && selectedVehicles.length >= 6} onChange={() => toggle(selectedVehicles, vehicle.id, 6, setSelectedVehicles)}/>
@@ -281,16 +334,29 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
         <span className="whitespace-nowrap">{isRefreshing ? label(es, "Revisando…", "Rechecking…") : suitabilityQuery.isError ? label(es, "No se pudo actualizar", "Refresh failed") : label(es, "Consultado", "Checked")} · {fmt(assessment.checkedAt, assessment.timezone || timezone)}</span>
       </div>
       {capacityWindow && <p className="text-[11px] text-muted-foreground">{label(es, "Ventana solicitada", "Requested window")}: {fmt(capacityWindow.startsAt, assessment.timezone)} – {fmt(capacityWindow.endsAt, assessment.timezone)} <span className="px-1">·</span>{label(es, "Ventana ocupada", "Occupied window")}: {fmt(capacityWindow.occupiedStartsAt, assessment.timezone)} – {fmt(capacityWindow.occupiedEndsAt, assessment.timezone)}</p>}
+      {supplySummary && <div className="rounded-md border border-[#e5dce8] bg-[#fcfafc] p-2.5" data-testid="capacity-supply-summary">
+        <p className="mb-2 text-xs font-semibold text-[#382443]">{label(es, "Resumen agregado de capacidad y carga", "Aggregate capacity & load summary")}</p>
+        <div className="grid gap-x-4 gap-y-1 text-[11px] sm:grid-cols-2 xl:grid-cols-3">
+          <p>{label(es, "Vehículos evaluados", "Vehicles assessed")}: <strong>{supplySummary.vehiclesAssessed}</strong></p>
+          <p>{label(es, "Vehículos listos", "Ready vehicles")}: <strong>{supplySummary.readyVehicles}</strong></p>
+          <p>{label(es, "Combinaciones listas", "Ready combinations")}: <strong>{supplySummary.readyCombinations}</strong></p>
+          <p>{label(es, "Personal resuelto", "Resolved personnel")}: <strong>{supplySummary.resolvedPersonnel}</strong></p>
+          <p>{label(es, "Carga requerida", "Required load")}: <strong>{supplySummary.requiredKg == null ? "—" : `${supplySummary.requiredKg.toLocaleString()} kg`}</strong></p>
+          <p>{label(es, "Volumen requerido", "Required volume")}: <strong>{supplySummary.requiredM3 == null ? "—" : `${supplySummary.requiredM3.toLocaleString()} m³`}</strong></p>
+          <p>{label(es, "Personal requerido", "Personnel required")}: <strong>{supplySummary.requiredPersonnel ?? "—"}</strong></p>
+        </div>
+        <p className="mt-2 text-[10px] text-[#6d6075]">{label(es, "Solo totales agregados; no se muestran identidades de recursos.", "Aggregate totals only; resource identities are not shown.")}</p>
+      </div>}
       {assessment.serviceTimezones && <div className="grid gap-2 text-xs sm:grid-cols-2">
         <p>{label(es, "Origen", "Origin")} · {assessment.serviceTimezones.origin.city} · {assessment.serviceTimezones.origin.timezone}<br/>{fmt(assessment.window.startsAt, assessment.serviceTimezones.origin.timezone)}</p>
         <p>{label(es, "Destino", "Destination")} · {assessment.serviceTimezones.destination.city} · {assessment.serviceTimezones.destination.timezone}<br/>{fmt(assessment.window.endsAt, assessment.serviceTimezones.destination.timezone)}<br/><span className="text-muted-foreground">{label(es, "Fin de la ventana consultada, no cita de entrega.", "End of the queried window, not a delivery appointment.")}</span></p>
       </div>}
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{dimensionRows.map(([title, dimension]) => <Indicator key={title} title={title} dimension={dimension} es={es} stale={staleAssessment}/>)}</div>
-      {!!assessment.vehicles.length && <details className="rounded-lg border border-[#e5dce8] bg-white">
+      {!lockedWindow && !!assessment.vehicles.length && <details className="rounded-lg border border-[#e5dce8] bg-white">
         <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-[#382443]">{label(es, "Detalle de vehículos", "Vehicle details")} <span className="ml-1 font-mono text-muted-foreground">{assessment.vehicles.length}</span></summary>
         <div className="divide-y border-t">{assessment.vehicles.map(vehicle => <VehicleRow key={vehicle.id} vehicle={vehicle} es={es} timezone={assessment.timezone} stale={staleAssessment}/>)}</div>
       </details>}
-      {!!assessment.combinations.length && <details className="rounded-lg border border-[#e5dce8] bg-white">
+      {!lockedWindow && !!assessment.combinations.length && <details className="rounded-lg border border-[#e5dce8] bg-white">
         <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-[#382443]">{label(es, "Combinaciones evaluadas", "Evaluated combinations")} <span className="ml-1 font-mono text-muted-foreground">{assessment.combinations.length}</span></summary>
         <div className="space-y-2 border-t p-2">{assessment.combinations.map((combination, index) => <div key={`${combination.vehicleIds.join(",")}-${index}`} className="rounded-md bg-[#fbf9fb] p-2 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{combination.vehicleIds.map(id => vehicleOptions.find(vehicle => vehicle.id === id)?.name || id.slice(0, 8)).join(" · ") || label(es, "Sin vehículo", "No vehicle")}</span><StateMark state={combination.state} es={es} stale={staleAssessment}/></div>
@@ -302,7 +368,7 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
           <ReasonList reasons={combination.reasons || []} es={es}/>
         </div>)}</div>
       </details>}
-      {!!assessment.reasons.length && <div className="rounded-lg border border-[#e5dce8] p-2.5"><p className="text-xs font-semibold text-[#382443]">{label(es, "Motivos generales", "General reasons")}</p><ReasonList reasons={assessment.reasons} es={es}/></div>}
+      {!!assessment.reasons.length && <div className="rounded-lg border border-[#e5dce8] p-2.5"><p className="text-xs font-semibold text-[#382443]">{label(es, "Motivos generales", "General reasons")}</p><ReasonList reasons={lockedWindow ? assessment.reasons.map(reason => ({ code: reason.code })) : assessment.reasons} es={es}/></div>}
     </>}
   </section>;
 }

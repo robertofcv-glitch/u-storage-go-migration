@@ -15,6 +15,7 @@ import { assertPartnerEligibility } from "./services/partnerParticipation";
 import { selectDirect, respondDirect } from "./services/quoteSourcing";
 import { moverWork } from "./services/moverWork";
 import { readMoverFinance } from "./services/moverFinance";
+import { directCapacityFixture } from "./testSupport/directCapacityFixture";
 
 test.after(async () => { await closeAccountDatabase(); await pool.end(); });
 
@@ -94,8 +95,9 @@ test("one internal/external supply identity survives application, review, waiver
       homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch",
       estimatedCost: "1000", estimatedCostHigh: "1600", estimatedCurrency: "MXN", sourcingRequired: true }).returning();
     await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review" }).where(eq(quotes.id, q.id));
-    const live = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
     const startsAt = new Date(Date.now() + 10 * 86400000);
+    await directCapacityFixture(q.id, [id], root.id, startsAt, new Date(+startsAt + 3600000));
+    const live = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
     const commitment = await selectDirect(q.id, { key: randomUUID(), expectedVersion: live.sourcingVersion,
       expectedReviewVersion: live.quoteReviewVersion, expectedCommercialVersion: live.commercialVersion,
       moverProfileId: id, reason: "Explicit synthetic selection", terms: "Separate reviewed terms",

@@ -150,6 +150,7 @@ export function registerSourcingRouter() {
       const c = await db.query.sourcingCommitments.findFirst({ where: and(eq(sourcingCommitments.id, req.params.id),
         eq(sourcingCommitments.moverProfileId, req.company.id)) });
       if (!c) return res.status(404).json({ message: "Proposal not found" });
+      if (req.body?.commitmentId !== c.id) return res.status(409).json({ message: "Reopen the exact proposal before responding" });
       res.json(await respondDirect(c.quoteId, req.body, getActiveUserId(req)!, req.company.id, req.companyMembership.id));
     } catch (e) { errors(res, e); }
   });

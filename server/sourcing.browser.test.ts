@@ -44,7 +44,9 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       page.setDefaultTimeout(12000); page.setDefaultNavigationTimeout(45000);
       const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
       let current: any = null, failed = false, setupRequired = false, operation: any = null, staleSelection = true, holdSummary = true;
-      let directAllowed = true;
+      let directAllowed = true, capacityReady = false;
+      let protectedFulfillment = false;
+      const assessments: any[] = [];
       let uncertainSelection = true, uncertainBody: any = null;
       let releaseSummary!: () => void;
       const writes: any[] = [];
@@ -71,8 +73,27 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
           { id: "partner-b", companyName: "External Mover", isInternal: false, operatingTimezone: "America/Cancun", eligibleDirectAllocation: true, eligibleBidding: true },
           { id: "bid-only", companyName: "Bidding only Mover", eligibleDirectAllocation: false, eligibleBidding: true },
           { id: "disabled", companyName: "Disabled Mover", eligibleDirectAllocation: false, eligibleBidding: false }] } });
+        if (p.endsWith("/sourcing/suitability")) {
+          const body = request.postDataJSON(); assessments.push(body);
+          const ready = { state: "ready", reasons: [] };
+          return route.fulfill({ json: { companyId: body.moverProfileId, quoteId: "synthetic",
+            checkedAt: new Date().toISOString(), preliminary: true, holdsResources: false, timezone: "America/Mexico_City",
+            window: { startsAt: body.startsAt, endsAt: body.endsAt, occupiedStartsAt: body.startsAt, occupiedEndsAt: body.endsAt },
+            companyApproval: ready, methodEligibility: { directAllocation: ready, bidding: ready }, genericCapacity: ready,
+            quoteSuitability: capacityReady ? ready : { state: "unknown", reasons: [{ code: "buffers_not_configured" }] },
+            vehicles: [], combinations: [], reasons: [],
+            supplySummary: { vehiclesAssessed: 1, readyVehicles: 1, readyCombinations: capacityReady ? 1 : 0,
+              resolvedPersonnel: capacityReady ? 1 : 0, requiredKg: 500, requiredM3: 5, requiredPersonnel: 1 } } });
+        }
         if (p.endsWith("/sourcing/select")) {
           const body = request.postDataJSON();
+          if (protectedFulfillment) {
+            assert.deepEqual(body.fulfillment, { serviceId: "paid-manual-service", offerRevisionId: "frozen-manual-offer" });
+            assert.equal(body.startsAt, "2035-02-01T15:00:00.000Z");
+            writes.push(body);
+            current = { ...proposal(), ...body, packet: { ...packet, partner: { companyName: "Internal fleet", isInternal: true } } };
+            return route.fulfill({ json: current });
+          }
           if (staleSelection) {
             staleSelection = false;
             return route.fulfill({ status: 409, json: { message: "Quote or sourcing changed. Reload and compare before continuing." } });
@@ -92,8 +113,19 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
             code: "SOURCING_SETUP_REQUIRED", enabled: false, editable: false } });
           return route.fulfill(failed ? { status: 503, json: { message: "Could not verify sourcing" } }
           : { json: { enabled: true, required: true, version: current ? 1 : 0, reviewVersion: 0, commercialVersion: 0,
+             ...(protectedFulfillment ? { route: "manual", canConfirmInternal: true,
+               fulfillment: { serviceId: "paid-manual-service", offerRevisionId: "frozen-manual-offer",
+                 startsAt: "2035-02-01T15:00:00.000Z", timezone: "America/Mexico_City" },
+               routeChoice: { canChange: false, blocker: "Frozen paid customer offer", blockers: {} } } : {}),
             editable: true, current, issue: current?.issue || null, holdsEnabled: false, resourceReadiness: "not_reserved",
             state: current ? "direct_pending" : "not_started", history: current ? [current] : [] } });
+        }
+        if (p.endsWith("/sourcing/confirm-internal")) {
+          writes.push(request.postDataJSON());
+          current = { ...current, status: "accepted", respondedAt: new Date().toISOString(), confirmation: {
+            actorId: "synthetic-admin", authorityBasis: "platform-quote-administration", companyId: "partner-a",
+            confirmedAt: new Date().toISOString(), note: request.postDataJSON().note } };
+          return route.fulfill({ json: current });
         }
         if (p === "/api/partner/sourcing/proposals") {
           const company = request.headers()["x-partner-company"];
@@ -177,19 +209,32 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       await panel.locator("#end-synthetic").fill("2035-02-01T12:00");
       await panel.locator("#valid-synthetic").fill("2035-02-02T12:00");
       await panel.locator("#valid-evidence-synthetic").fill("Explicit agreed validity");
-      const submit = panel.getByRole("button", { name: lang === "es" ? "Registrar selección y enviar propuesta" : "Record selection and send proposal", exact: true });
+       const submit = panel.getByRole("button", { name: lang === "es" ? "Proponer términos" : "Propose terms", exact: true });
+       await panel.getByTestId("capacity-supply-summary").waitFor();
+       assert.equal(await submit.isEnabled(), false, "unknown buffers never authorize a proposal");
+       assert.equal(await panel.getByLabel(lang === "es" ? "Inicio local" : "Local start", { exact: true }).inputValue(), "2035-02-01T09:00");
+       assert.equal(await panel.getByLabel(lang === "es" ? "Inicio local" : "Local start", { exact: true }).getAttribute("readonly"), "");
+       assert.equal(assessments.at(-1).startsAt, "2035-02-01T15:00:00.000Z");
+       assert.equal(assessments.at(-1).endsAt, "2035-02-01T18:00:00.000Z");
+       assert.equal(assessments.at(-1).method, "directAllocation");
+       capacityReady = true;
+       await panel.getByRole("region", { name: lang === "es" ? "Evaluación preliminar de capacidad" : "Preliminary capacity assessment" })
+         .getByRole("button", { name: lang === "es" ? "Actualizar evaluación" : "Refresh assessment", exact: true }).click();
+       await submit.waitFor({ state: "visible" });
+       await page.waitForFunction(label => [...document.querySelectorAll("button")].some(b => b.textContent?.includes(label) && !b.disabled),
+         lang === "es" ? "Proponer términos" : "Propose terms");
       await submit.focus(); await page.keyboard.press("Enter");
       await panel.getByRole("alert").filter({ hasText: "Quote or sourcing changed" }).waitFor();
       assert.equal(writes.length, 0, "a stale selection never claims success");
       assert.equal(await panel.locator("#comp-synthetic").inputValue(), "800.00", "comparison input survives a version conflict");
-      await submit.click();
+       await submit.click();
       await panel.getByRole("alert").filter({ hasText: "Synthetic uncertain command result" }).waitFor();
       directAllowed = false;
       const retired = page.waitForResponse(response => response.url().endsWith("/sourcing/partners"));
       await page.evaluate(() => window.dispatchEvent(new Event("fixture-refresh-partners")));
       await retired;
       assert.equal(writes.length, 0);
-      await submit.click();
+       await panel.getByRole("button", { name: lang === "es" ? "Reintentar propuesta" : "Retry proposal", exact: true }).click();
       await page.getByText("Synthetic origin", { exact: false }).first().waitFor();
       assert.equal(writes[0].startsAt, "2035-02-01T15:00:00.000Z");
       assert.equal(writes[0].compensation, "800.00");
@@ -245,6 +290,24 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       failed = false;
       await panel.getByRole("button", { name: lang === "es" ? "Reintentar" : "Retry", exact: true }).click();
       await panel.locator("#partner-synthetic").waitFor();
+       if (lang === "en" && width === 1280 && internal) {
+         protectedFulfillment = true; directAllowed = true; current = null;
+         await page.goto(root);
+         await panel.locator("#partner-synthetic").waitFor();
+         assert.equal(await panel.locator("#start-synthetic").inputValue(), "2035-02-01T09:00", "paid manual appointment is preserved");
+         assert.equal(await panel.locator("#end-synthetic").inputValue(), "", "no invented service duration");
+         await selectPlatformOption(panel.locator("#partner-synthetic"), "partner-a");
+         for (const [id, value] of [["reason", "Resolve deferred service"], ["terms", "Reviewed protected terms"],
+           ["comp", "700.00"], ["end", "2035-02-01T12:00"], ["valid", "2035-02-02T12:00"], ["valid-evidence", "Explicit agreed validity"]])
+           await panel.locator(`#${id}-synthetic`).fill(value);
+         await panel.getByRole("button", { name: "Propose terms", exact: true }).click();
+         await panel.getByTestId("internal-confirmation-form").waitFor();
+         await panel.getByRole("checkbox").check();
+         await panel.getByRole("textbox", { name: "Internal confirmation note" }).fill("Explicitly reviewed protected fulfillment terms");
+         await panel.getByRole("button", { name: "Confirm internal terms", exact: true }).click();
+         await panel.getByTestId("internal-confirmation-audit").waitFor();
+         assert.equal(writes.at(-1).commitmentId, "commitment-a");
+       }
       assert.deepEqual(errors, []);
       await page.close();
     }

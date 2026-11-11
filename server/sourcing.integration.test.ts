@@ -22,6 +22,7 @@ import { moverWork } from "./services/moverWork";
 import { registerPartnerJobsRouter } from "./partnerJobsRouter";
 import { documentTypes } from "@shared/schema";
 import { setWaiverPolicy, scopedDocumentWaiver } from "./services/moverOnboarding";
+import { directCapacityFixture } from "./testSupport/directCapacityFixture";
 
 before(async () => {
   for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0064_direct_sourcing.sql", "0065_sourcing_bidding.sql"])
@@ -62,6 +63,8 @@ async function fixture(internal = false) {
     .onConflictDoUpdate({ target: sourcingLaunch.id, set: { directEnabled: true, reviewedBy: admin.id, evidenceReference: "synthetic release only" } });
   const startsAt = new Date(Date.now() + 10 * 86400_000);
   startsAt.setUTCHours(15, 0, 0, 0); // 09:00–12:00 in the explicitly accepted Mexico City zone.
+  const capacityResources = await directCapacityFixture(q.id, [partner.id, other.id], admin.id, startsAt, new Date(+startsAt + 3 * 3600000));
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   const body = { key: randomUUID(), expectedVersion: 0, expectedReviewVersion: q.quoteReviewVersion, expectedCommercialVersion: q.commercialVersion,
     moverProfileId: partner.id, reason: "Manual Commercial selection", terms: "Reviewed partner terms, not customer price",
     compensation: "800.00", currency: "MXN", startsAt,
@@ -75,7 +78,7 @@ async function fixture(internal = false) {
     key: randomUUID(), expectedVersion: 1, expectedReviewVersion: 0, expectedCommercialVersion: q.commercialVersion + (changes.expectedVersion || 1),
     expectedCompanyId: partner.id, commitmentId: c.id, response: "accepted", ...changes,
   });
-  return { admin, owner, outsider, viewer, partner, other, q, members, body, select, response };
+  return { admin, owner, outsider, viewer, partner, other, q, members, body, select, response, capacityResources };
 }
 
 test("internal and external use exact authorized acceptance, with no bookings, holds or customer send", async () => {
@@ -150,6 +153,41 @@ async function liveFields(quoteId: string) {
     expectedReviewVersion: q.quoteReviewVersion, expectedCommercialVersion: q.commercialVersion };
 }
 
+test("direct capacity is refreshed at proposal, external/internal acceptance and offer authorization without holds", async () => {
+  const f = await fixture();
+  await db.update(moverProfiles).set({ travelBufferMinutes: null }).where(eq(moverProfiles.id, f.partner.id));
+  await assert.rejects(f.select(), /capacity.*unknown.*buffers_not_configured/);
+  assert.equal((await sourcingSummary(f.q.id)).current, null);
+  await db.update(moverProfiles).set({ travelBufferMinutes: 0 }).where(eq(moverProfiles.id, f.partner.id));
+  const c = await f.select();
+  assert.equal(c.packet.capacity.preliminary, true);
+  assert.equal(c.packet.capacity.holdsResources, false);
+  assert.equal(c.packet.capacity.quoteSuitability.state, "ready");
+  assert.equal(c.packet.capacity.supplySummary.resolvedPersonnel, 1);
+  assert.deepEqual(c.packet.capacity.vehicles, [], "commercial evidence contains no private resource directory");
+  await db.update(partnerCrews).set({ licenseExpiresOn: "2000-01-01" }).where(eq(partnerCrews.id, f.capacityResources[0].driver.id));
+  await assert.rejects(() => respondDirect(f.q.id, f.response(c), f.owner.id, f.partner.id, f.members[0].id), /driver_license_expired/);
+  assert.equal((await sourcingSummary(f.q.id)).issue, "capacity_blocked");
+  await db.update(partnerCrews).set({ licenseExpiresOn: "2099-12-31" }).where(eq(partnerCrews.id, f.capacityResources[0].driver.id));
+  const response = f.response(c);
+  await respondDirect(f.q.id, response, f.owner.id, f.partner.id, f.members[0].id);
+  await db.update(partnerVehicles).set({ isActive: false }).where(eq(partnerVehicles.id, f.capacityResources[0].vehicle.id));
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  await assert.rejects(() => requireSourcingForOffer(db, q), /capacity_blocked/);
+  assert.equal((await respondDirect(f.q.id, response, f.owner.id, f.partner.id, f.members[0].id)).id, c.id, "exact retry retains its original receipt");
+  assert.equal((await db.select().from(assignmentReservations)).length, 0);
+
+  const internal = await fixture(true), ic = await internal.select();
+  await db.update(moverProfiles).set({ turnaroundBufferMinutes: null }).where(eq(moverProfiles.id, internal.partner.id));
+  await assert.rejects(async () => confirmInternalAllocation(internal.q.id, {
+    ...await liveFields(internal.q.id), commitmentId: ic.id, note: "Explicit internal terms cannot bypass missing buffers",
+  }, internal.admin.id), /buffers_not_configured/);
+  assert.equal((await sourcingSummary(internal.q.id)).current?.status, "pending");
+  await cancelDirect(internal.q.id, { ...await liveFields(internal.q.id), commitmentId: ic.id,
+    reason: "Resolve failed unaccepted proposal before assessing again" }, internal.admin.id);
+  assert.equal((await sourcingSummary(internal.q.id)).current?.status, "cancelled");
+});
+
 test("explicit internal administrator confirmation is audited, exact, idempotent and not company impersonation", async () => {
   const f = await fixture(true), c = await f.select();
   const input = { ...await liveFields(f.q.id), commitmentId: c.id, note: "Reviewed exact synthetic internal terms and job" };
@@ -219,8 +257,8 @@ test("route and pending customer price persist without payment; price-only revie
   assert.deepEqual(await chooseSourcingRoute(f.q.id, routeBody, f.admin.id), route);
   assert.equal((await sourcingSummary(f.q.id)).route, "direct");
   const c = await f.select(await liveFields(f.q.id));
-  const details = { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
-  const price = { amount: "1725.00", currency: "MXN", subtotal: "1500.00", baseSubtotal: "1500.00",
+  const details = { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "None" };
+  const price = { ...f.q.finalReview?.preparationDraft, amount: "1725.00", currency: "MXN", subtotal: "1500.00", baseSubtotal: "1500.00",
     taxes: "200.00", fees: "25.00", terms: "Precio revisado independiente", exclusions: "Ninguna" };
   await saveFinalReview(f.q.id, { expectedReviewVersion: 0, details, contactOutcome: "", validate: [], preparationDraft: price }, f.admin.id);
   let summary = await sourcingSummary(f.q.id);
@@ -445,11 +483,13 @@ test("decline, safe cancellation and expired proposal never leave holds; changed
   assert.equal((await sourcingSummary(f.q.id)).issue, "expired");
   assert.equal((await db.select().from(assignmentReservations)).length, 0);
   assert.equal((await sourcingSummary(f.q.id)).holdsEnabled, false);
-  const newer = await f.select({ key: randomUUID(), expectedVersion: 5 });
+  await assert.rejects(() => f.select({ key: randomUUID(), expectedVersion: 5 }), /Cancel the unresolved proposal/);
+  await cancelDirect(f.q.id, { ...await liveFields(f.q.id), commitmentId: fresh.id, reason: "Resolve expired unaccepted proposal" }, f.admin.id);
+  const newer = await f.select({ ...await liveFields(f.q.id) });
   await db.update(inventoryItems).set({ quantity: 2 }).where(eq(inventoryItems.quoteId, f.q.id));
-  await assert.rejects(() => respondDirect(f.q.id, f.response(newer, { expectedVersion: 6 }), f.owner.id, f.partner.id, f.members[0].id), /job changed/);
+  await assert.rejects(async () => respondDirect(f.q.id, { ...f.response(newer), ...await liveFields(f.q.id) }, f.owner.id, f.partner.id, f.members[0].id), /job changed/);
   await db.update(sourcingLaunch).set({ directEnabled: false }).where(eq(sourcingLaunch.id, "direct"));
-  await assert.rejects(() => f.select({ key: randomUUID(), expectedVersion: 6 }), /disabled/);
+  await assert.rejects(async () => f.select(await liveFields(f.q.id)), /disabled/);
 });
 
 test("final-offer gate requires selected accepted source; sent finance identity is not erased by supply failure", async (t) => {
@@ -507,8 +547,7 @@ test("final-offer gate requires selected accepted source; sent finance identity 
   await assert.rejects(() => proposeAssignment({ quoteId: q.id, moverProfileId: f.partner.id,
     vehicleIds: ["not-invented"], startsAt: f.body.startsAt, endsAt: f.body.endsAt, actorId: f.admin.id }));
   await db.update(partnerParticipation).set({ enabled: true }).where(eq(partnerParticipation.moverProfileId, f.partner.id));
-  const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: f.partner.id, name: "Declared unit only" }).returning();
-  await db.insert(vehicleAvailabilityWindows).values({ vehicleId: vehicle.id, startsAt: f.body.startsAt, endsAt: f.body.endsAt, isAvailable: true });
+  const { vehicle } = f.capacityResources[0];
   const allocation = { quoteId: q.id, moverProfileId: f.partner.id, vehicleIds: [vehicle.id],
     startsAt: f.body.startsAt, endsAt: f.body.endsAt, actorId: f.admin.id };
   const assignment = await proposeAssignment(allocation);
@@ -528,14 +567,11 @@ test("final-offer gate requires selected accepted source; sent finance identity 
   assert.equal(work.counts.upcoming, 1);
   assert.equal(work.facts.paidBookings, 1);
   assert.equal(work.items[0].href, `/mover/dashboard/jobs/${linked.id}`);
-  assert.equal((await sourcingSummary(q.id)).resourceReadiness, "pending_operations", "vehicle only does not invent personnel or claim secured");
-  const [person] = await db.insert(partnerCrews).values({ moverProfileId: f.partner.id,
-    name: "Synthetic committed driver", role: "driver", identityKind: "individual" }).returning();
-  await db.insert(assignmentCrews).values({ assignmentId: assignment.id, crewId: person.id });
-  await db.insert(crewAssignmentReservations).values({ assignmentId: assignment.id, crewId: person.id,
-    startsAt: f.body.startsAt, endsAt: f.body.endsAt, status: "tentative" });
-  await db.insert(crewAvailabilityWindows).values({ crewId: person.id,
-    startsAt: f.body.startsAt, endsAt: f.body.endsAt, isAvailable: true });
+  assert.equal((await sourcingSummary(q.id)).resourceReadiness, "confirmed", "real resolved driver and capacity support promotion");
+  // Releasing actual occupation must never be repaired by proposal evidence.
+  // A pending promotion still enforces sourcing expiry, unlike secured bookings.
+  await db.update(assignmentReservations).set({ status: "tentative" }).where(eq(assignmentReservations.assignmentId, assignment.id));
+  await db.update(crewAssignmentReservations).set({ status: "tentative" }).where(eq(crewAssignmentReservations.assignmentId, assignment.id));
   const validityBoundary = new Date(c.validUntil).getTime();
   await t.test("expired proposals still cannot promote tentative paid-service holds", async (clockTest) => {
     clockTest.mock.timers.enable({ apis: ["Date"], now: validityBoundary });

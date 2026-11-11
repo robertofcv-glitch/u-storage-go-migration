@@ -13,7 +13,7 @@ import { assertPartnerEligibility, lockPartnerParticipation } from "./partnerPar
 import { coversInterval, effectiveAvailability, lockCompany } from "./vehicleAvailability";
 import { validateRoster, PersonnelError } from "./personnel";
 import { rosterKey, type RosterEntry } from "@shared/personnel";
-import { currentSourcing, sourcingIssue } from "./quoteSourcing";
+import { currentSourcing, sourcingIssue, requireDirectCapacity } from "./quoteSourcing";
 
 export class DispatchError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -44,7 +44,7 @@ export async function proposeAssignment(input: {
     const sourcing = quote.sourcingRequired ? await currentSourcing(tx, quote.id) : null;
      await assertPartnerEligibility(input.moverProfileId, sourcing?.method === "bidding" ? "bidding" : "directAllocation", tx);
     if (quote.sourcingRequired && (!sourcing || sourcing.status !== "accepted" ||
-      sourcing.moverProfileId !== input.moverProfileId || await sourcingIssue(tx, quote, sourcing) ||
+      sourcing.moverProfileId !== input.moverProfileId || await sourcingIssue(tx, quote, sourcing, false, false) ||
       +sourcing.startsAt !== +input.startsAt || +sourcing.endsAt !== +input.endsAt))
       throw new DispatchError("Resolve the selected sourcing commitment and exact service window through Operations", 409);
     const activeAssignment = await tx.query.dispatchAssignments.findFirst({ where: and(
@@ -58,6 +58,8 @@ export async function proposeAssignment(input: {
     // Shared with schedule, closure and deactivation mutations. Acquire before
     // reading active/capacity evidence so a waiter cannot assign a stale vehicle.
     await lockCompany(tx, input.moverProfileId);
+    if (sourcing?.method === "direct") await requireDirectCapacity(tx, quote, { ...sourcing,
+      vehicleIds: input.vehicleIds, crewIds: input.crewIds });
     const vehicles = await tx.select({ vehicle: partnerVehicles, truckType: truckTypes }).from(partnerVehicles)
       .leftJoin(truckTypes, eq(partnerVehicles.truckTypeId, truckTypes.id))
       .where(inArray(partnerVehicles.id, input.vehicleIds));
@@ -194,6 +196,14 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
       await lockPartnerParticipation(tx, input.moverProfileId);
        const source = await currentSourcing(tx, pending.quoteId);
        await assertPartnerEligibility(input.moverProfileId, source?.method === "bidding" ? "bidding" : "directAllocation", tx);
+        if (source?.method === "direct") {
+          await lockCompany(tx, input.moverProfileId);
+          const q = await tx.query.quotes.findFirst({ where: eq(quotes.id, pending.quoteId) });
+          const vehicles = await tx.select().from(assignmentVehicles).where(eq(assignmentVehicles.assignmentId, pending.id));
+          const crews = await tx.select().from(assignmentCrews).where(eq(assignmentCrews.assignmentId, pending.id));
+          await requireDirectCapacity(tx, q, { ...source, vehicleIds: vehicles.map(v => v.vehicleId),
+            crewIds: crews.map(c => c.crewId), excludeAssignmentId: pending.id });
+        }
     }
     // Use the same quote lock as collection updates and assignment proposals.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + pending.quoteId}, 0))`);

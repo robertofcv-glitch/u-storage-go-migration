@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, ne } from "drizzle-orm";
 import { db } from "../db";
 import { companies, moverProfiles, partnerParticipation, partnerCrews, personnelAllocations,
   crewAssignmentReservations, quotes, quoteServices, truckTypes } from "@shared/schema";
@@ -17,20 +17,21 @@ import { partnerParticipationSchemaReady } from "./partnerParticipation";
 import { configuredAppointmentCity } from "./cityAppointments";
 import { bufferedInterval, resourceBuffers } from "@shared/resourceScheduling";
 
-type Input = { companyId: string; from: Date; to: Date; quoteId?: string; method?: "directAllocation" | "bidding";
-  vehicleIds?: string[]; crewIds?: string[] };
+export type PartnerCapacityInput = { companyId: string; from: Date; to: Date; quoteId?: string; method?: "directAllocation" | "bidding";
+  vehicleIds?: string[]; crewIds?: string[]; excludeAssignmentId?: string };
 const ready = () => dim("ready");
 /** Read-only, uncached evidence, never a hold, assignment or persisted winner.
  * All schedule resolution remains in the existing vehicle/personnel resolvers.
  * A bounded selected group supplements single vehicles; no exponential planner.
  */
-export async function assessPartnerCapacity(input: Input): Promise<CapacityAssessment> {
+export async function assessPartnerCapacity(input: PartnerCapacityInput, executor?: any): Promise<CapacityAssessment> {
   checkedRange(input.from, input.to);
   if (+input.to - +input.from > 7 * 86400000) throw new AvailabilityError("Maximum assessment window is seven days");
+  if (executor) return assessSnapshot(executor, input);
   return db.transaction(tx => assessSnapshot(tx, input), { isolationLevel: "repeatable read", accessMode: "read only" });
 }
 
-async function assessSnapshot(tx: any, input: Input): Promise<CapacityAssessment> {
+async function assessSnapshot(tx: any, input: PartnerCapacityInput): Promise<CapacityAssessment> {
   const p = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, input.companyId) });
   if (!p) throw new AvailabilityError("Mover not found", 404);
   const timezone = p.operatingTimezone || "America/Mexico_City";
@@ -84,8 +85,8 @@ async function assessSnapshot(tx: any, input: Input): Promise<CapacityAssessment
     ? dim("ready", "administrative_activation_exception") : docs("company");
   for (const method of ["directAllocation", "bidding"] as const)
     result.methodEligibility[method] = combineCapacity([result.companyApproval, result.methodEligibility[method], companyDocs]);
-  const calendar = await attempt("calendar", t => effectiveAvailability(from, to, p.id, t));
-  const personnel = await attempt("personnel", t => effectivePersonnel(t, p.id, from, to));
+  const calendar = await attempt("calendar", t => effectiveAvailability(from, to, p.id, t, undefined, input.excludeAssignmentId));
+  const personnel = await attempt("personnel", t => effectivePersonnel(t, p.id, from, to, input.excludeAssignmentId));
   if (!calendar || !personnel) {
     result.quoteSuitability = input.quoteId ? dim("unavailable", "resource_subsystem_unavailable") : result.quoteSuitability;
     return result;
@@ -97,6 +98,7 @@ async function assessSnapshot(tx: any, input: Input): Promise<CapacityAssessment
     const personIds = people.map((r: any) => r.id);
     const reservations = personIds.length ? await t.select().from(crewAssignmentReservations).where(and(
       inArray(crewAssignmentReservations.crewId, personIds), inArray(crewAssignmentReservations.status, ["tentative", "confirmed"]),
+      input.excludeAssignmentId ? ne(crewAssignmentReservations.assignmentId, input.excludeAssignmentId) : undefined,
       lt(crewAssignmentReservations.startsAt, new Date(+to + (buffers?.before || 0) * 60000)),
       gt(crewAssignmentReservations.endsAt, new Date(+from - (buffers?.after || 0) * 60000)))) : [];
     return { types, allocations, people, reservations };
@@ -164,7 +166,7 @@ async function assessSnapshot(tx: any, input: Input): Promise<CapacityAssessment
     if (capabilityRequirements.some(c => !capabilities.has(c)))
       quoteChecks.push(dim(capabilities.size ? "blocked" : "unknown", "capability_not_verified", capabilityRequirements.join(", ")));
     const special = quote.finalReview?.details?.specialRequirements?.trim();
-    if (!special || !/^(none|ningun[oa]s?|sin requisitos especiales)[.!]?$/i.test(special))
+    if (!special || !/^(none|no (additional )?special requirements|ningun[oa]s?|sin requisitos especiales)[.!]?$/i.test(special))
       quoteChecks.push(dim("unknown", "special_requirements_review"));
     if ([quote.requiredVehicleWeightKg, quote.requiredVehicleVolumeM3, quote.requiredCrewCount]
       .some(v => v == null || !Number.isFinite(Number(v)) || Number(v) < 0))
@@ -230,5 +232,13 @@ async function assessSnapshot(tx: any, input: Input): Promise<CapacityAssessment
       dim("unknown", "candidate_limit") : combineCapacity(combinations.length ? combinations : [dim("blocked", "no_vehicles")]);
     result.quoteSuitability = combineCapacity([result.methodEligibility[input.method || "directAllocation"], fit]);
   }
+  const readyCombinations = result.combinations.filter(c => c.state === "ready");
+  result.supplySummary = { vehiclesAssessed: result.vehicles.length,
+    readyVehicles: result.vehicles.filter(v => v.state === "ready").length,
+    readyCombinations: readyCombinations.length,
+    resolvedPersonnel: Math.max(0, ...readyCombinations.map(c => c.roster.length)),
+    requiredKg: quote?.requiredVehicleWeightKg == null ? null : Number(quote.requiredVehicleWeightKg),
+    requiredM3: quote?.requiredVehicleVolumeM3 == null ? null : Number(quote.requiredVehicleVolumeM3),
+    requiredPersonnel: quote?.requiredCrewCount == null ? null : Number(quote.requiredCrewCount) };
   return result;
 }

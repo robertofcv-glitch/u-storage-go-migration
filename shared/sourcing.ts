@@ -1,4 +1,7 @@
 export const SOURCING_LABELS: Record<string, { es: string; en: string }> = {
+  capacity_unknown: { es: "Capacidad sin verificar: revisa requisitos, horarios y márgenes en Operaciones", en: "Capacity unknown: review requirements, schedules and buffers with Operations" },
+  capacity_blocked: { es: "Capacidad en conflicto: solicita otra ventana o recursos a Operaciones", en: "Capacity conflict: ask Operations for another window or resources" },
+  capacity_unavailable: { es: "Evaluación no disponible: verifica la configuración y reintenta", en: "Assessment unavailable: verify setup and retry" },
   not_started: { es: "Sin iniciar", en: "Not started" },
   mover_pending: { es: "Mover pendiente", en: "Mover pending" },
   direct_pending: { es: "Propuesta directa pendiente", en: "Direct proposal pending" },

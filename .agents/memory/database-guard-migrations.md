@@ -3,6 +3,16 @@ name: Database guard migrations
 description: ORM schema generation does not reproduce database-enforced business guards or classify newly added history for clean launch.
 ---
 
+Keep pre-guard compatibility fixtures separate from current guard-backed command
+fixtures; do not weaken installed protections to retain an old fixture's shortcuts.
+
+**Why:** Installing current sourcing guards changes which synthetic cohort toggles
+are legal. Mixing old compatibility shortcuts with new guarded flows can produce
+test-order failures even when both intended contracts are valid.
+
+**How to apply:** Exercise legacy reads without fabricating current authority, and
+exercise new writes with the reviewed guards and genuine resource evidence.
+
 Schema installation and feature activation are separate approvals. Retained
 schema compatibility must move toward the latest reviewed destination, not
 standardize the application on an older model or fabricate missing evidence.

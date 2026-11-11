@@ -924,7 +924,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             </dl>}
           </section>}
           {commercialStage === "submitted_new" && <IntakeOperationalDetails quoteId={quoteId} quote={quote} lang={lang} />}
-          {quote?.workflowMode === "dispatch" && <div className="rounded-xl border border-[#4e2069]/15 bg-[#fffdfa] p-4"><QuoteSourcingPanel key={`history:${quoteId}`} quoteId={quoteId} lang={lang} editable={false} /></div>}
+          {quote?.workflowMode === "dispatch" && <div className="rounded-xl border border-[#4e2069]/15 bg-[#fffdfa] p-4"><QuoteSourcingPanel key={`history:${quoteId}`} quoteId={quoteId} lang={lang} editable={commercialStage === "confirmed" && !workspaceConflict} /></div>}
            <div className="flex flex-col gap-3 rounded-xl border border-[#4e2069]/15 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
              <div className="min-w-0">
                <p className="text-sm font-bold text-[#24152e]">{t(lang, "Espacio de revisión", "Reviewer workspace")}</p>

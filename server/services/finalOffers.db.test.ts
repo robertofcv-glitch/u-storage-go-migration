@@ -39,6 +39,10 @@ import { chooseManualSourcing, confirmManualSourcing, currentManualSourcing, man
 import { manualSourcingCommands, dispatchAssignments, sourcingCommitments, sourcingRounds } from "@shared/schema";
 import { renderFinalOfferPreview } from "./finalOffers";
 import { registerSourcingRouter } from "../sourcingRouter";
+import { directCapacityFixture } from "../testSupport/directCapacityFixture";
+import { moverProfiles, companies, partnerParticipation, sourcingLaunch } from "@shared/schema";
+import { selectDirect, sourcingSummary, confirmInternalAllocation, cancelDirect, chooseSourcingRoute } from "./quoteSourcing";
+import { proposeAssignment } from "./dispatchService";
 
 before(async () => {
   await seedCityTimeFixture(pool);
@@ -251,8 +255,18 @@ test("manual authority fails closed for missing guards, unreadable history, wron
   }
 });
 
-test("deferred paid handoff uses one normal service only after verified payment and customer acknowledgment", async () => {
-  const f = await manualFixture(); await f.save(); await f.confirm();
+async function verifyDeferredPaidFulfillment() {
+  for (const file of ["0064_direct_sourcing.sql", "0065_sourcing_bidding.sql"])
+    await pool.query(await readFile(`migrations/${file}`, "utf8"));
+  const f = await manualFixture();
+  const [partner] = await db.insert(moverProfiles).values({ userId: f.actor, companyName: "Synthetic deferred internal",
+    isInternal: true, partnerStatus: "active", onboardingComplete: true }).returning();
+  await db.insert(companies).values({ id: partner.id, moverProfileId: partner.id, ownerUserId: f.actor,
+    name: partner.companyName, classification: "partner" });
+  await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: f.actor });
+  const start = new Date(f.payload().agreedServiceStart), end = new Date(+start + 3 * 3600000);
+  const [resources] = await directCapacityFixture(f.q.id, [partner.id], f.actor, start, end);
+  await f.save(); await f.confirm();
   const offer = await prepareFinalOffer(f.q.id, f.payload(), f.actor);
   await sendFinalOffer(f.q.id, offer.id, f.actor, "es", acceptedTransport);
   const receipt: any = await financeCommand(f.q.id, { action: "receipt", key: crypto.randomUUID(),
@@ -276,7 +290,42 @@ test("deferred paid handoff uses one normal service only after verified payment 
   assert.equal((await db.select().from(dispatchAssignments).where(eq(dispatchAssignments.quoteId, f.q.id))).length, 0);
   assert.deepEqual(await (await import("./paidServiceReservations")).currentPaidReservation(db, services[0]),
     { status: "pending_operations", issues: ["missing_assignment"] });
-});
+  const frozenOffer = JSON.parse(JSON.stringify(offer.snapshot)), frozenService = services[0].snapshot;
+  await db.insert(sourcingLaunch).values({ id: "direct", directEnabled: true, reviewedBy: f.actor, evidenceReference: "Synthetic protected fulfillment only" })
+    .onConflictDoUpdate({ target: sourcingLaunch.id, set: { directEnabled: true, reviewedBy: f.actor, evidenceReference: "Synthetic only" } });
+  const summary = await sourcingSummary(f.q.id, f.actor);
+  assert.equal(summary.fulfillment?.serviceId, services[0].id);
+  const command = { ...f.fields(), ...{ expectedVersion: summary.version, expectedReviewVersion: summary.reviewVersion,
+    expectedCommercialVersion: summary.commercialVersion }, moverProfileId: partner.id, reason: "Resolve confirmed deferred service",
+    terms: "Explicit independently reviewed partner terms", compensation: "700", currency: "MXN",
+    startsAt: start, endsAt: end, timezone: "America/Mexico_City",
+    validUntil: new Date(+start + 86400000), validityEvidence: "Explicit synthetic approved deadline" };
+  await assert.rejects(selectDirect(f.q.id, command, f.actor), /Review first/);
+  await assert.rejects(selectDirect(f.q.id, { ...command, fulfillment: { serviceId: "unrelated", offerRevisionId: offer.id } }, f.actor), /Protected manual fulfillment/);
+  const fulfillment = { serviceId: services[0].id, offerRevisionId: offer.id };
+  await assert.rejects(selectDirect(f.q.id, { ...command, fulfillment, startsAt: new Date(+start + 60000) }, f.actor), /frozen customer appointment/);
+  const pending = await selectDirect(f.q.id, { ...command, fulfillment }, f.actor);
+  assert.deepEqual(await selectDirect(f.q.id, { ...command, fulfillment }, f.actor), pending);
+  const next = await sourcingSummary(f.q.id, f.actor);
+  const fields = { key: crypto.randomUUID(), expectedVersion: next.version, expectedReviewVersion: next.reviewVersion,
+    expectedCommercialVersion: next.commercialVersion };
+  await confirmInternalAllocation(f.q.id, { ...fields, commitmentId: pending.id, note: "Reviewed exact deferred service and compensation" }, f.actor);
+  const accepted = await sourcingSummary(f.q.id, f.actor);
+  assert.equal(accepted.route, "manual", "frozen commercial route stays manual");
+  assert.equal(accepted.current?.status, "accepted");
+  await assert.rejects(cancelDirect(f.q.id, { ...fields, key: crypto.randomUUID(), expectedVersion: accepted.version,
+    expectedCommercialVersion: accepted.commercialVersion, commitmentId: pending.id, reason: "Cannot cancel accepted fulfillment" }, f.actor), /Only unresolved/);
+  await assert.rejects(chooseSourcingRoute(f.q.id, { ...fields, key: crypto.randomUUID(), expectedVersion: accepted.version,
+    expectedCommercialVersion: accepted.commercialVersion, route: "direct", reason: "Cannot rewrite the frozen route" }, f.actor), /Review first/);
+  const assignment = await proposeAssignment({ quoteId: f.q.id, moverProfileId: partner.id, vehicleIds: [resources.vehicle.id],
+    startsAt: start, endsAt: end, actorId: f.actor });
+  assert.equal(assignment.sourcingCommitmentId, pending.id);
+  const retained = (await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id)));
+  assert.equal(retained.length, 1);
+  assert.equal(retained[0].id, services[0].id);
+  assert.deepEqual(retained[0].snapshot, frozenService);
+  assert.deepEqual((await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, offer.id) }))!.snapshot, frozenOffer);
+}
 
 test("manual confirmation API preserves actor, exact retry and version checks; uncertainty never authorizes another send", async () => {
   const f = await manualFixture(); await f.save();
@@ -1761,3 +1810,7 @@ test("customer APIs protect ownership, hide drafts and internal evidence, serve 
     assert.equal((await (await get("/final-offer")).json()).offer, null);
   } finally { await new Promise<void>((resolve, reject) => server.close(e => e ? reject(e) : resolve())); }
 });
+
+// Install the direct sourcing guards only for this modern-contract fixture,
+// after the retained pre-sourcing compatibility cases above.
+test("confirmed manual services receive protected exact sourcing without changing their offer or service identity", verifyDeferredPaidFulfillment);

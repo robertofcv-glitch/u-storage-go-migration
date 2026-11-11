@@ -1,6 +1,6 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
 import { formatQuantity, formatAmount } from "@shared/numberPresentation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { utcToWallClockInput, wallClockToUTC } from "@shared/timezone";
 import { sourcingLabel } from "@shared/sourcing";
@@ -39,6 +39,7 @@ type Summary = RouteChoiceSummary & {
   enabled: boolean; required: boolean; version: number; reviewVersion: number; commercialVersion: number;
   editable: boolean; current: Commitment | null; issue: string | null; holdsEnabled: false;
   resourceReadiness: string; state: string; history: Commitment[];
+  fulfillment?: { serviceId: string; offerRevisionId: string; startsAt?: string; timezone?: string } | null;
 };
 type Partner = { id: string; companyName: string; isInternal: boolean; operatingTimezone?: string | null; eligibleDirectAllocation?: boolean };
 const text = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
@@ -77,6 +78,8 @@ function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: strin
   const [confirmAcknowledged, setConfirmAcknowledged] = useState(false);
   const [confirmKey, setConfirmKey] = useState("");
   const [pendingConfirmation, setPendingConfirmation] = useState<Record<string, unknown> | null>(null);
+  const [assessmentGate, setAssessmentGate] = useState<{ state: string; windowKey: string }>({ state: "missing", windowKey: "" });
+  const seededFulfillment = useRef("");
   const summaryKey = ["/api/admin/quotes", quoteId, "sourcing"];
   const summary = useQuery({
     queryKey: summaryKey,
@@ -109,18 +112,34 @@ function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: strin
   }, [partners.isSuccess, partnerId, selectedPartner, pendingSelection]);
   const assessmentPartnerId = selectedPartner?.id || summary.data?.current?.moverProfileId;
   const assessmentPartnerName = selectedPartner?.companyName || summary.data?.current?.packet?.partner?.companyName;
-  const assessmentTimezone = timezone || selectedPartner?.operatingTimezone || summary.data?.current?.timezone || "America/Mexico_City";
-  const assessmentStart = selectedPartner ? startsAt : summary.data?.current?.startsAt ? utcToWallClockInput(summary.data.current.startsAt, assessmentTimezone) : "";
-  const assessmentEnd = selectedPartner ? endsAt : summary.data?.current?.endsAt ? utcToWallClockInput(summary.data.current.endsAt, assessmentTimezone) : "";
+  const assessmentTimezone = timezone || selectedPartner?.operatingTimezone || summary.data?.current?.timezone || "";
+  const assessmentStart = selectedPartner ? startsAt : summary.data?.current?.startsAt && assessmentTimezone ? utcToWallClockInput(summary.data.current.startsAt, assessmentTimezone) : "";
+  const assessmentEnd = selectedPartner ? endsAt : summary.data?.current?.endsAt && assessmentTimezone ? utcToWallClockInput(summary.data.current.endsAt, assessmentTimezone) : "";
+  const assessmentWindowKey = [assessmentPartnerId || "", assessmentStart, assessmentEnd, assessmentTimezone].join("|");
+  const receiveAssessment = useCallback((result: { state: string; windowKey: string }) => {
+    setAssessmentGate(result);
+  }, []);
   useEffect(() => {
     setPartnerId(""); setReason(""); setTerms(""); setCompensation(""); setCurrency("MXN");
     setStartsAt(""); setEndsAt(""); setTimezone(""); setValidUntil(""); setValidityEvidence("");
+    setAssessmentGate({ state: "missing", windowKey: "" });
     setSelectKey(""); setCancelKey(""); setCancelReason(""); setTimeError("");
     setPendingSelection(null); setPendingCancel(null);
+    seededFulfillment.current = "";
   }, [quoteId]);
   useEffect(() => {
+    if (summary.data?.route === "manual" && summary.data?.fulfillment?.startsAt && summary.data.fulfillment.timezone) {
+      const fulfillment = summary.data.fulfillment;
+      const seedKey = [quoteId, fulfillment.serviceId, fulfillment.offerRevisionId, fulfillment.startsAt, fulfillment.timezone].join("|");
+      if (seededFulfillment.current !== seedKey) {
+        seededFulfillment.current = seedKey;
+        setStartsAt(utcToWallClockInput(fulfillment.startsAt, fulfillment.timezone));
+        setTimezone(fulfillment.timezone || "");
+      }
+      return;
+    }
     if (selectedPartner?.operatingTimezone) setTimezone(selectedPartner.operatingTimezone);
-  }, [selectedPartner?.id, selectedPartner?.operatingTimezone]);
+  }, [quoteId, summary.data?.route, summary.data?.fulfillment?.serviceId, summary.data?.fulfillment?.offerRevisionId, summary.data?.fulfillment?.startsAt, summary.data?.fulfillment?.timezone, selectedPartner?.id, selectedPartner?.operatingTimezone]);
   useEffect(() => {
     // An acknowledgment belongs to one exact pending packet, never its replacement.
     setConfirmNote(""); setConfirmAcknowledged(false); setConfirmKey(""); setPendingConfirmation(null);
@@ -168,7 +187,7 @@ function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: strin
     },
   });
   const canSelect = !summary.isError && editable && summary.data?.editable && summary.data.enabled && summary.data.holdsEnabled === false &&
-    !summary.data.activeRoundId && summary.data.current?.status !== "accepted";
+    !summary.data.activeRoundId && summary.data.current?.status !== "accepted" && summary.data.current?.status !== "pending";
   const formReady = !!pendingSelection || (!!selectedPartner && !!reason.trim() && !!terms.trim() && !!compensation && !!currency.trim() &&
     !!startsAt && !!endsAt && !!timezone.trim() && !!validUntil && !!validityEvidence.trim());
   const panelTitle = summary.data?.current?.method === "bidding"
@@ -177,6 +196,9 @@ function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: strin
   const issueLabel = (issue?: string | null) => issue ? sourcingLabel(issue, lang) : "";
   const legacyRoute = !!summary.data && summary.data.route === undefined;
   const route = legacyRoute ? (summary.data?.current?.method === "bidding" ? "bidding" : "direct") : summary.data?.route;
+  const hasFulfillment = !!summary.data?.fulfillment?.serviceId && !!summary.data?.fulfillment?.offerRevisionId;
+  const directControlsAvailable = route === "direct" || (route === "manual" && hasFulfillment && !!summary.data?.editable);
+  const assessmentReady = assessmentGate.state === "ready" && assessmentGate.windowKey === assessmentWindowKey;
   const packet = summary.data?.current?.packet;
   const history = summary.data?.history || [];
   const submitInternalConfirmation = () => {
@@ -210,6 +232,10 @@ function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: strin
       moverProfileId: partnerId, reason: reason.trim(), terms: terms.trim(), compensation: compensation.trim(),
       currency: currency.trim().toUpperCase(), startsAt: start, endsAt: end, timezone,
       validUntil: valid, validityEvidence: validityEvidence.trim(),
+      ...(hasFulfillment ? { fulfillment: {
+        serviceId: summary.data.fulfillment!.serviceId,
+        offerRevisionId: summary.data.fulfillment!.offerRevisionId,
+      } } : {}),
     };
     if (!selectKey) setSelectKey(key);
     setPendingSelection(body);
@@ -245,14 +271,15 @@ function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: strin
       </div>
       <Badge variant="outline" className="border-[#d9d0df]">{tr("Sin retenciones", "No holds")}</Badge>
     </header>
-    {assessmentPartnerId && summary.data?.route !== "manual" && <PartnerCapacityAssessment
-      key={`${quoteId}:${assessmentPartnerId}:${assessmentTimezone}:${assessmentStart}:${assessmentEnd}`}
+    {assessmentPartnerId && (route !== "manual" || hasFulfillment) && <PartnerCapacityAssessment
       companyId={assessmentPartnerId}
       companyName={assessmentPartnerName}
       scope={`quote:${quoteId}`}
       es={lang === "es"}
       quoteId={quoteId}
       initialWindow={{ startsAt: assessmentStart, endsAt: assessmentEnd, timezone: assessmentTimezone }}
+      lockedWindow
+      onAssessment={receiveAssessment}
     />}
     {summary.isLoading && <div className="space-y-3 rounded-xl border border-[#d9d0df] bg-white p-5" aria-label={tr("Cargando asignación", "Loading sourcing")}><div className="h-4 w-40 animate-pulse rounded bg-[#eee7ef]" /><div className="h-3 w-full animate-pulse rounded bg-[#f3eef3]" /><div className="h-20 animate-pulse rounded-lg bg-[#f7f1f8]" /></div>}
     {summary.isError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e6b4ac] bg-[#fff8f6] p-4 text-sm text-[#8e352c]"><span>{(summary.error as Error).message}</span><Button variant="outline" size="sm" onClick={() => summary.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{tr("Reintentar", "Retry")}</Button></div>}
@@ -285,27 +312,31 @@ function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: strin
              <p className="mt-1">{summary.data.current.confirmation.note || tr("Nota no disponible", "Note unavailable")}</p>
              <p className="mt-1 text-xs">{summary.data.current.confirmation.confirmedAt ? localStamp(summary.data.current.confirmation.confirmedAt, summary.data.current.timezone, locale) : ""} · {summary.data.current.confirmation.actorId} · {summary.data.current.confirmation.authorityBasis} · {summary.data.current.confirmation.companyId}</p>
            </div>}
-           {route === "direct" && summary.data.current.status === "pending" &&
+            {directControlsAvailable && summary.data.current.status === "pending" &&
              summary.data.current.packet?.partner?.isInternal === true && summary.data.canConfirmInternal === true && editable &&
              summary.data.editable && !summary.data.issue && <div className="space-y-3 rounded-lg border border-[#ead8bf] bg-[#fffaf1] p-4" data-testid="internal-confirmation-form">
                <div><p className="font-semibold text-[#745321]">{tr("Confirmación administrativa de socio interno", "Administrator confirmation for internal partner")}</p><p className="mt-1 text-xs text-[#745321]">{tr("Confirma explícitamente los términos de esta propuesta directa. Esto no imita una respuesta de membresía ni crea pago o reserva.", "Explicitly confirm these direct proposal terms. This does not impersonate a membership response or create payment or a reservation.")}</p></div>
                <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmAcknowledged} onChange={event => setConfirmAcknowledged(event.target.checked)} className="mt-1" /><span>{tr("Revisé y acepto explícitamente los términos y la compensación mostrados arriba.", "I explicitly reviewed and acknowledge the terms and compensation shown above.")}</span></label>
                <Textarea value={confirmNote} maxLength={2000} onChange={event => setConfirmNote(event.target.value)} aria-label={tr("Nota de confirmación interna", "Internal confirmation note")} placeholder={tr("Nota obligatoria de auditoría", "Required audit note")} />
                <Button onClick={submitInternalConfirmation} disabled={!confirmAcknowledged || confirmNote.trim().length < 10 || confirmInternal.isPending}>{confirmInternal.isPending ? tr("Confirmando…", "Confirming…") : tr("Confirmar términos internos", "Confirm internal terms")}</Button>
-               {pendingConfirmation && confirmInternal.isError && <Button variant="outline" size="sm" onClick={() => confirmInternal.mutate(pendingConfirmation)}>{tr("Reintentar el mismo comando", "Retry the same command")}</Button>}
+               {pendingConfirmation && confirmInternal.isError && <Button variant="outline" size="sm" onClick={() => confirmInternal.mutate(pendingConfirmation)}>{tr("Reintentar comando", "Retry command")}</Button>}
                {confirmInternal.isError && <p role="alert" className="text-sm text-[#8e352c]">{(confirmInternal.error as Error).message}</p>}
              </div>}
           {proposalCanCancel && editable && <div className="grid gap-2 sm:grid-cols-[1fr_auto]"><Textarea value={cancelReason} maxLength={2000} onChange={event => setCancelReason(event.target.value)} placeholder={tr("Motivo obligatorio para cancelar esta propuesta", "Required reason to cancel this proposal")} aria-label={tr("Motivo de cancelación", "Cancellation reason")} /><Button variant="outline" disabled={!cancelReason.trim() || cancel.isPending || !summary.data.editable} onClick={submitCancel}>{cancel.isPending ? tr("Cancelando…", "Cancelling…") : tr("Cancelar propuesta", "Cancel proposal")}</Button></div>}
           {cancel.isError && <p role="alert" className="text-sm text-[#8e352c]">{(cancel.error as Error).message} {tr("La misma clave de comando se conserva para reintentos exactos.", "The same command key is retained for exact retries.")}</p>}
         </CardContent>
       </Card>}
-      {editable && route === "direct" && <Card className="border-[#d9d0df] bg-[#fffdfa]">
+      {editable && directControlsAvailable && <Card className="border-[#d9d0df] bg-[#fffdfa]">
         <CardContent className="space-y-4 p-4 sm:p-5">
           <div><h3 className="font-semibold text-[#24152e]">{tr("Proponer términos al socio", "Propose terms to partner")}</h3><p className="mt-1 text-xs text-[#6d6075]">{tr("Introduce vigencia y compensación explícitamente. No se inferirán plazos ni importes.", "Enter validity and compensation explicitly. No timeout or amount is inferred.")}</p></div>
           {!summary.data.enabled && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{tr("La asignación directa no está habilitada.", "Direct allocation is not enabled.")}</p>}
           {partners.isLoading && <div className="h-10 animate-pulse rounded bg-[#eee7ef]" />}
           {partners.isError && <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-[#e6b4ac] bg-[#fff8f6] p-3 text-sm text-[#8e352c]"><span>{(partners.error as Error).message}</span><Button size="sm" variant="outline" onClick={() => partners.refetch()}>{tr("Reintentar", "Retry")}</Button></div>}
-          {partners.data && <fieldset disabled={!canSelect || !!pendingSelection} className="grid gap-3 sm:grid-cols-2">
+          {partners.data && partners.data.partners.length === 0 && <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+            <p className="font-semibold">{tr("No hay socios elegibles", "No eligible partners")}</p>
+            <p className="mt-1">{tr("Operaciones debe revisar participación y preparación operativa antes de continuar. No se puede proponer ni lanzar una selección.", "Operations must review partner participation and operational readiness before continuing. A proposal cannot be made or launched.")}</p>
+          </div>}
+          {partners.data && partners.data.partners.length > 0 && <fieldset disabled={!canSelect || !!pendingSelection} className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5"><Label htmlFor={`partner-${quoteId}`}>{tr("Socio", "Partner")}</Label><PlatformSelect id={`partner-${quoteId}`} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={partnerId} onChange={event => setPartnerId(event.target.value)}><option value="">{tr("Selecciona un socio", "Choose a partner")}</option>{partners.data.partners.map(partner => <option key={partner.id} value={partner.id}>{partner.companyName}{partner.isInternal ? ` · ${tr("interno", "internal")}` : ""}</option>)}</PlatformSelect></div>
             <div className="space-y-1.5"><Label htmlFor={`timezone-${quoteId}`}>{tr("Zona horaria IANA del socio", "Partner IANA timezone")}</Label><Input id={`timezone-${quoteId}`} placeholder="America/Mexico_City" value={timezone} onChange={event => setTimezone(event.target.value)} /><p className="text-xs text-[#6d6075]">{tr("Las horas ingresadas se interpretan en", "Entered times are interpreted in")} <strong>{timezone || "—"}</strong>.</p></div>
             <div className="space-y-1.5 sm:col-span-2"><Label htmlFor={`reason-${quoteId}`}>{tr("Razón de selección", "Selection reason")}</Label><Textarea id={`reason-${quoteId}`} value={reason} maxLength={2000} onChange={event => setReason(event.target.value)} /></div>
@@ -319,7 +350,15 @@ function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: strin
           </fieldset>}
           {select.isError && <p role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff8f6] p-3 text-sm text-[#8e352c]">{(select.error as Error).message} {tr("Si el resultado de red es incierto, vuelve a intentar exactamente con la misma clave; no crees un comando nuevo.", "If the network outcome is uncertain, retry exactly with the same key; do not create a new command.")}</p>}
           {timeError && <p role="alert" className="text-sm text-[#8e352c]">{timeError}</p>}
-          {canSelect && <Button onClick={submitSelection} disabled={!formReady || select.isPending || partners.isLoading || !summary.data.editable}>{select.isPending ? tr("Enviando propuesta…", "Sending proposal…") : tr("Registrar selección y enviar propuesta", "Record selection and send proposal")}<ArrowRight className="ml-2 h-4 w-4" /></Button>}
+          {summary.data.current?.status === "pending" && !pendingSelection && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{tr("Cancela explícitamente los términos pendientes antes de reemplazarlos.", "Explicitly cancel pending terms before replacing them.")}</p>}
+          {directControlsAvailable && <div className="space-y-2">
+            <Button onClick={submitSelection} disabled={select.isPending || (!pendingSelection && (!canSelect || !formReady || !assessmentReady || partners.isLoading || partners.isError || !summary.data.editable || summary.data.current?.status === "pending" || !partners.data?.partners.length))}>
+              {pendingSelection ? tr("Reintentar propuesta", "Retry proposal") : select.isPending ? tr("Enviando…", "Sending…") : tr("Proponer términos", "Propose terms")}<ArrowRight className="ml-2 h-4 w-4" />
+            </Button>
+            {!pendingSelection && !!selectedPartner && !assessmentReady && <p role="status" className="text-xs text-[#6d6075]">{assessmentGate.state === "blocked"
+              ? tr("Capacidad bloqueada. Operaciones debe revisar flota, horarios y márgenes; revisa también la carga operativa en la cotización.", "Capacity is blocked. Operations should review fleet, schedules, and buffers; also review operational load in the quote.")
+              : tr("No hay evidencia lista para esta ventana exacta. Reintenta la evaluación; si sigue desconocida o en conflicto, Operaciones debe revisar flota, horarios y márgenes. Revisa la carga operativa en la cotización.", "There is no ready evidence for this exact window. Retry the assessment; if it remains unknown or conflicting, Operations should review fleet, schedules, and buffers. Review operational load in the quote.")}</p>}
+          </div>}
           {!summary.data.editable && <p className="text-xs text-[#6d6075]">{tr("La cotización ya no está en revisión. La selección es de solo lectura.", "Quote is no longer under review. Selection is read-only.")}</p>}
         </CardContent>
       </Card>}
