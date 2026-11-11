@@ -178,6 +178,7 @@ export async function replacePersonnel(input: { assignmentId: string; actorId: s
     const initial = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, input.assignmentId) });
     if (!initial) throw new PersonnelError("Assignment not found", 404);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + initial.quoteId}, 0))`);
+    await (await import("./partnerParticipation")).lockPartnerParticipation(tx, initial.moverProfileId);
     await lockCompany(tx, initial.moverProfileId);
     const assignment = (await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, initial.id) }))!;
     if (!["proposed", "accepted"].includes(assignment.status)) throw new PersonnelError("Assignment is no longer active");
@@ -196,6 +197,27 @@ export async function replacePersonnel(input: { assignmentId: string; actorId: s
     for (const id of [...new Set([...input.crewIds, ...before.map(p => p.crewId)])].sort().concat(vehicles.map(v => v.vehicleId).sort()))
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${id}, 0))`);
     const startsAt = input.startsAt || assignment.startsAt, endsAt = input.endsAt || assignment.endsAt;
+    // Roster replacement is not authority to amend accepted partner/customer
+    // appointments. Retain the exact interval until protected terms are resolved.
+    if (+startsAt !== +assignment.startsAt || +endsAt !== +assignment.endsAt) {
+      const { quotes, operationalServices } = await import("@shared/schema");
+      const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, assignment.quoteId) });
+      const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, assignment.quoteId) });
+      if (assignment.sourcingCommitmentId || quote?.commercialSentAt || quote?.commercialConfirmedAt || service)
+        throw new PersonnelError("Accepted or paid intervals require protected Commercial / Operations amendment; roster replacement cannot reschedule them");
+    }
+    const { currentSourcing, requireDirectCapacity, sourcingIssue } = await import("./quoteSourcing");
+    const { quotes } = await import("@shared/schema");
+    const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, assignment.quoteId) });
+    if (quote?.sourcingRequired) {
+      const source = await currentSourcing(tx, quote.id);
+      if (!source || source.id !== assignment.sourcingCommitmentId || source.status !== "accepted" ||
+        source.moverProfileId !== assignment.moverProfileId || +source.startsAt !== +startsAt || +source.endsAt !== +endsAt ||
+        await sourcingIssue(tx, quote, source, false, false))
+        throw new PersonnelError("Resolve the current accepted sourcing commitment before replacing resources");
+      await requireDirectCapacity(tx, quote, { ...source, vehicleIds: vehicles.map(v => v.vehicleId),
+        crewIds: input.crewIds, excludeAssignmentId: assignment.id });
+    }
     const roster = await validateRoster(tx, { moverProfileId: assignment.moverProfileId, vehicleIds: vehicles.map(v => v.vehicleId),
       startsAt, endsAt, crewIds: input.crewIds, requiredCount: assignment.crewCountRequired || 0 }, assignment.id);
     if (roster.conflicts.length) throw new PersonnelError(roster.conflicts.join("; "));
@@ -219,6 +241,14 @@ export async function replacePersonnel(input: { assignmentId: string; actorId: s
       action: "service.roster_replaced", reason: input.reason, evidence: { before, after: roster.roster,
         expectedUpdatedAt: input.expectedUpdatedAt, updatedAt: updated.updatedAt,
         oldInterval: { startsAt: assignment.startsAt, endsAt: assignment.endsAt }, startsAt, endsAt } });
+    // An explicit staffing repair may finish a paid handoff which previously
+    // had no individual personnel. Reuse promotion; never manufacture holds.
+    const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, assignment.quoteId) });
+    if (quote && service?.assignmentId === updated.id && updated.status === "accepted") {
+      const evidence = await (await import("./quoteLifecycle")).commercialEvidence(tx, quote);
+      if (evidence.fullyPaid)
+        await (await import("./paidServiceReservations")).promotePaidReservations(tx, quote, service, evidence.offer);
+    }
     return updated;
   });
 }

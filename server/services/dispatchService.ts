@@ -41,6 +41,10 @@ export async function proposeAssignment(input: {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
     if (!quote) throw new DispatchError("Quote not found", 404);
+     const serviceBefore = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
+     if (serviceBefore && (serviceBefore.startedAt || serviceBefore.completedAt || serviceBefore.cancelledAt ||
+       ["en_route", "in_progress", "service_performed", "finished", "closed", "cancelled"].includes(serviceBefore.stage)))
+       throw new DispatchError("Service execution or closure requires protected Operations resolution", 409);
     const sourcing = quote.sourcingRequired ? await currentSourcing(tx, quote.id) : null;
      await assertPartnerEligibility(input.moverProfileId, sourcing?.method === "bidding" ? "bidding" : "directAllocation", tx);
     if (quote.sourcingRequired && (!sourcing || sourcing.status !== "accepted" ||
@@ -196,11 +200,14 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
       await lockPartnerParticipation(tx, input.moverProfileId);
        const source = await currentSourcing(tx, pending.quoteId);
        await assertPartnerEligibility(input.moverProfileId, source?.method === "bidding" ? "bidding" : "directAllocation", tx);
-        if (source) {
+     if (source) {
           await lockCompany(tx, input.moverProfileId);
           const q = await tx.query.quotes.findFirst({ where: eq(quotes.id, pending.quoteId) });
           const vehicles = await tx.select().from(assignmentVehicles).where(eq(assignmentVehicles.assignmentId, pending.id));
           const crews = await tx.select().from(assignmentCrews).where(eq(assignmentCrews.assignmentId, pending.id));
+           if (source.id !== pending.sourcingCommitmentId || source.status !== "accepted" ||
+             source.moverProfileId !== pending.moverProfileId || +source.startsAt !== +pending.startsAt || +source.endsAt !== +pending.endsAt)
+             throw new DispatchError("Assignment differs from the accepted company or exact interval; Operations must resolve it", 409);
           await requireDirectCapacity(tx, q, { ...source, vehicleIds: vehicles.map(v => v.vehicleId),
             crewIds: crews.map(c => c.crewId), excludeAssignmentId: pending.id });
         }

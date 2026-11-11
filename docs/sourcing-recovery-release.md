@@ -1,3 +1,9 @@
+# Connected Operations handoff
+
+The [Operations acceptance checklist](operations-fulfillment-acceptance.md)
+documents the connected service-screen controls and separate current resource
+reservations. Application tests do not complete Task #537 or activate production.
+
 # Mover proposals: development repair and production review
 
 ## Participation and connected-route repair — 2026-11-10 23:34 UTC

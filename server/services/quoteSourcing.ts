@@ -452,7 +452,7 @@ export async function sourcingSummary(quoteId: string, actorId?: string) {
       if (error instanceof SourcingError) return null;
       throw error;
     }) : null;
-  const issue = manual ? null : current && !participationReady ? "participation_setup_required" :
+  const issue = current ? !participationReady ? "participation_setup_required" : await sourcingIssue(db, q, current, true) : manual ? null :
     !current && q.finalReview?.sourcingRoute === "manual" ? "manual_confirmation_required" : await sourcingIssue(db, q, current, true);
   const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) });
   const reservation = service ? await (await import("./paidServiceReservations")).currentPaidReservation(db, service) : null;

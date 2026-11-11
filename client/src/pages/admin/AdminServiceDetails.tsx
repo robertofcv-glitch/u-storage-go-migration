@@ -23,6 +23,9 @@ import { hasCommercialConfirmation } from "@shared/quoteLifecycle";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { PartnerServiceReports } from "@/components/admin/PartnerServiceReports";
 import { ServicePreparationControls } from "@/components/admin/ServicePreparationControls";
+import { AdminDispatchConsole } from "@/components/dispatch/AdminDispatchConsole";
+import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
+import { intervalLabel } from "@shared/quoteDateDisplay";
 
 type Checklist = { key: string; label?: string; labelEs?: string; completed: boolean; notes?: string | null; required?: boolean };
 type Service = { id: string; serviceNumber?: string | null; quote?: any; snapshot?: any; collection?: any; collections?: any[]; checklist?: Checklist[]; assignment?: any; resources?: any; stage?: string; readinessStatus?: string; timeline?: any[]; feedback?: any; paymentDeadline?: string | null; alerts?: string[]; [key: string]: any };
@@ -117,6 +120,8 @@ export default function AdminServiceDetails() {
   const permissions = (identity.data?.isImpersonated ? identity.data.operatorAccess : identity.data?.user)?.effectivePermissions || [];
   const canExecute = hasPlatformPermission(permissions, PLATFORM_CAPABILITIES.SERVICE_OPERATIONS_EXECUTE);
   const canFinance = hasPlatformPermission(permissions, "module:payments");
+  const canFulfill = !identity.data?.isImpersonated && hasPlatformPermission(permissions, "module:quotes") &&
+    hasPlatformPermission(permissions, "action:quotes:manage");
   const [note, setNote] = useState(""); const [reason, setReason] = useState(""); const [evidence, setEvidence] = useState(""); const [transfer, setTransfer] = useState({ amount: "", currency: "MXN", reference: "", evidenceReference: "", notes: "" }); const [review, setReview] = useState<Record<string, string>>({});
   const query = useQuery({ queryKey: [`/api/admin/services/${id}`], enabled: !!id, queryFn: async () => read(await request(`/api/admin/services/${id}`, "GET")) });
   const mutate = useMutation({
@@ -199,11 +204,35 @@ export default function AdminServiceDetails() {
       {!service.assignmentId && <p>{lang === "es" ? "Mover, vehículo y personal pendientes de asignación." : "Mover, vehicle and personnel assignment pending."}</p>}
     </CardContent></Card>
     <Card><CardHeader><CardTitle>{lang === "es" ? "Asignación operativa actual" : "Current operational assignment"}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
+      <p role="status">{service.fulfillment?.currentReservation?.status === "confirmed"
+        ? (lang === "es" ? "Recursos reservados" : "Resources reserved")
+        : (lang === "es" ? "Pendiente de Operaciones" : "Pending Operations")}</p>
+      <p>{lang === "es" ? "Ruta" : "Route"}: {service.fulfillment?.route || "—"}</p>
+      {service.fulfillment?.commitment && <div>
+        <p>{lang === "es" ? "Compromiso del Mover" : "Mover commitment"}: {service.fulfillment.commitment.companyName || service.fulfillment.commitment.moverProfileId} · {service.fulfillment.commitment.status}</p>
+        <p>{intervalLabel(service.fulfillment.commitment.startsAt, service.fulfillment.commitment.endsAt, service.fulfillment.commitment.timezone, lang)}</p>
+      </div>}
+      {service.assignment && <p>{lang === "es" ? "Intervalo asignado" : "Assigned interval"}: {intervalLabel(service.assignment.startsAt, service.assignment.endsAt, service.fulfillment?.commitment?.timezone || accepted.timezone, lang)} · {service.assignment.status}</p>}
       <p>Mover: {service.mover?.companyName || (lang === "es" ? "Sin asignación" : "Unassigned")}</p>
       <p>{lang === "es" ? "Vehículos" : "Vehicles"}: {vehicles.length ? vehicles.map((v: any) => v.name || v.licensePlate || v.id).join(", ") : (lang === "es" ? "Pendientes" : "Pending")}</p>
       <p>{lang === "es" ? "Personal" : "Personnel"}: {service.personnel?.length ? service.personnel.map((p: any) => p.name || p.id).join(", ") : (lang === "es" ? "Pendiente" : "Pending")}</p>
       <p className="text-muted-foreground">{lang === "es" ? "Los vínculos de recursos no acreditan por sí solos una reserva vigente; consulta la preparación." : "Resource links alone do not prove a current reservation; check readiness."}</p>
+      {service.fulfillment?.currentReservation?.issues?.map((issue: string) => <p key={issue}>{issue.replace(/_/g, " ")}</p>)}
+      {(["vehicleReservations", "personnelReservations"] as const).map(kind => <div key={kind}>
+        <p className="font-semibold">{kind === "vehicleReservations" ? (lang === "es" ? "Reservas de vehículos" : "Vehicle reservations") : (lang === "es" ? "Reservas de personal" : "Personnel reservations")}</p>
+        {service.fulfillment?.[kind]?.filter((r: any) => r.status !== "released").map((r: any) => <p key={r.id}>{kind === "vehicleReservations" ? vehicles.find((v: any) => v.id === r.vehicleId)?.name || r.vehicleId : service.personnel?.find((p: any) => p.id === r.crewId)?.name || r.crewId} · {r.status} · {intervalLabel(r.startsAt, r.endsAt, accepted.timezone, lang)}</p>)}
+      </div>)}
+      <details><summary>{lang === "es" ? "Evidencia original de confirmación" : "Original confirmation evidence"}</summary>
+        <p>{service.fulfillment?.originalReservation?.status || (lang === "es" ? "Sin evidencia histórica" : "No historical evidence")}</p>
+        <p>{lang === "es" ? "No cambia con la asignación actual." : "Does not change with current assignment."}</p>
+      </details>
     </CardContent></Card>
+    {canFulfill && service.quoteId && !service.startedAt && !service.completedAt && !service.cancelledAt &&
+      ["confirmed", "preparing"].includes(service.stage || "") && <section className="space-y-4" aria-label={lang === "es" ? "Resolver asignación" : "Resolve fulfillment"}>
+        {service.fulfillment?.route === "manual" && !service.assignmentId &&
+          <QuoteSourcingPanel key={`sourcing-${service.id}`} quoteId={service.quoteId} lang={lang} />}
+        <AdminDispatchConsole key={service.id} quoteId={service.quoteId} quote={liveQuote} lang={lang} />
+      </section>}
     {settledAmendments.length > 0 && <Card><CardHeader><CardTitle>{lang === "es" ? "Ajustes aprobados · evidencia financiera separada" : "Approved amendments · separate financial evidence"}</CardTitle></CardHeader><CardContent className="space-y-3 text-sm">
       {settledAmendments.map((item: any) => <div key={item.id} className="rounded border p-3">
         <p>{item.reference || item.id} · {item.settlementStatus} · {item.revisedTotal} {item.currency}</p>

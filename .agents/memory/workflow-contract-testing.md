@@ -94,7 +94,10 @@ navigation, falsely suggesting the presentation change broke the workflow.
 
 **How to apply:** Match the real read contract and run the fixture in an isolated
 test server. Keep application readiness checks and React-error assertions intact;
-do not weaken them to compensate for an incomplete fixture.
+do not weaken them to compensate for an incomplete fixture. Include the shared
+shell's complete synthetic identity, not just permission bits. When a control
+times out, inspect page errors first: a shell identity render failure can blank
+the page after its initial heading appeared.
 
 Company-mismatch tests must pin the request's company scope independently of
 the body's expected company, and supply explicit scope for protected mutations.

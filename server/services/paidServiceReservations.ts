@@ -21,12 +21,20 @@ export async function currentPaidReservation(tx: any, service: any): Promise<Res
   if (quote?.sourcingRequired) {
     const sourcing = await currentSourcing(tx, quote.id);
     if (!sourcing || sourcing.id !== assignment.sourcingCommitmentId || sourcing.status !== "accepted" ||
-      sourcing.moverProfileId !== assignment.moverProfileId)
+      sourcing.moverProfileId !== assignment.moverProfileId ||
+      +sourcing.startsAt !== +assignment.startsAt || +sourcing.endsAt !== +assignment.endsAt)
       issues.push("sourcing_requires_operations_review");
   }
   if (assignment.status !== "accepted") issues.push("partner_acceptance_pending");
   const vehicles = await tx.select().from(assignmentReservations).where(and(eq(assignmentReservations.assignmentId, assignment.id), inArray(assignmentReservations.status, ["tentative", "confirmed"])));
   const crews = await tx.select().from(crewAssignmentReservations).where(and(eq(crewAssignmentReservations.assignmentId, assignment.id), inArray(crewAssignmentReservations.status, ["tentative", "confirmed"])));
+  const vehicleLinks = await tx.select().from(assignmentVehicles).where(eq(assignmentVehicles.assignmentId, assignment.id));
+  const crewLinks = await tx.select().from(assignmentCrews).where(eq(assignmentCrews.assignmentId, assignment.id));
+  const exactInterval = (r: any) => +r.startsAt === +assignment.startsAt && +r.endsAt === +assignment.endsAt;
+  if (vehicleLinks.length !== vehicles.length || vehicleLinks.some((l: any) => !vehicles.some((r: any) => r.vehicleId === l.vehicleId && exactInterval(r))))
+    issues.push("vehicle_reservation_links_require_review");
+  if (crewLinks.length !== crews.length || crewLinks.some((l: any) => !crews.some((r: any) => r.crewId === l.crewId && exactInterval(r))))
+    issues.push("crew_reservation_links_require_review");
   const people = crews.length ? await tx.select().from(partnerCrews).where(inArray(partnerCrews.id, crews.map((r: any) => r.crewId))) : [];
   if (people.some((p: any) => p.identityKind !== "individual" || !p.isActive)) issues.push("personnel_requires_review");
   if (!vehicles.length || vehicles.some((r: any) => r.status !== "confirmed" || r.releasedAt)) issues.push("vehicle_reservation_not_confirmed");
@@ -53,7 +61,9 @@ export async function promotePaidReservations(tx: any, quote: any, service: any,
   if (quote.sourcingRequired && !committed) {
     const sourcing = await currentSourcing(tx, quote.id);
     if (!sourcing || sourcing.id !== assignment.sourcingCommitmentId || sourcing.status !== "accepted" ||
-      sourcing.moverProfileId !== assignment.moverProfileId || await sourcingIssue(tx, quote, sourcing)) {
+      sourcing.moverProfileId !== assignment.moverProfileId ||
+      +sourcing.startsAt !== +assignment.startsAt || +sourcing.endsAt !== +assignment.endsAt ||
+      await sourcingIssue(tx, quote, sourcing)) {
       issues.push("sourcing_requires_operations_review");
       return result("pending_operations");
     }

@@ -44,6 +44,9 @@ test("paid handoff renders truthful payment, dual readiness, completion and reci
     if (!p.startsWith("/api/")) return route.continue();
     if (p === "/api/admin/services/numbering-compatibility")
       return route.fulfill({ json: { total: 2, numbered: 1, historical_unnumbered: 1, installed: true, sequence_installed: true, automaticHistoricalAssignment: false } });
+    if (p === "/api/admin/dispatch/quotes/handoff-quote/detail")
+      return route.fulfill({ json: { quote, assignments: [] } });
+    if (p === "/api/admin/dispatch/fleet") return route.fulfill({ json: [] });
     if (p === "/api/admin/services") return route.fulfill({ json: { services: [
       { id: "paid-service", serviceNumber: "USG-000042", quoteId: quote.id, quoteNumber: quote.quoteNumber, stage: "service_performed", customerName: "Accepted customer", snapshot: {} },
       { id: "historical-service", serviceNumber: null, quoteId: "old-quote", quoteNumber: "OLD-QUOTE-42", stage: "closed", snapshot: {} },

@@ -833,13 +833,32 @@ export async function getServiceDetail(serviceId: string) {
     .where(eq(assignmentCrews.assignmentId, assignment.id)) : [];
   const mover = assignment ? await db.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, assignment.moverProfileId),
     columns: { id: true, companyName: true } }) : null;
+  const confirmation = await db.query.serviceConfirmations.findFirst({ where: eq(serviceConfirmations.serviceId, serviceId) });
+  const currentReservation = await (await import("./paidServiceReservations")).currentPaidReservation(db, service);
+  const vehicleReservations = assignment ? await db.select().from(assignmentReservations)
+    .where(eq(assignmentReservations.assignmentId, assignment.id)) : [];
+  const personnelReservations = assignment ? await db.select().from(crewAssignmentReservations)
+    .where(eq(crewAssignmentReservations.assignmentId, assignment.id)) : [];
+  const sourcingAvailable = !quote?.sourcingRequired || await (await import("./sourcingReadSchema")).sourcingReadSchemaReady();
+  const sourcing = quote?.sourcingRequired && sourcingAvailable
+    ? await (await import("./quoteSourcing")).currentSourcing(db, service.quoteId) : null;
+  const sourcingMover = sourcing ? await db.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, sourcing.moverProfileId),
+    columns: { companyName: true } }) : null;
+  const fulfillment = {
+    sourcingAvailable,
+    route: (service.snapshot as any)?.commercialTerms?.snapshot?.fulfillment?.mode === "deferred_mover"
+      ? "manual" : sourcing?.method || quote?.finalReview?.sourcingRoute || null,
+    commitment: sourcing ? { id: sourcing.id, moverProfileId: sourcing.moverProfileId, companyName: sourcingMover?.companyName || null, status: sourcing.status,
+      startsAt: sourcing.startsAt, endsAt: sourcing.endsAt, timezone: sourcing.timezone, validUntil: sourcing.validUntil } : null,
+    currentReservation, vehicleReservations, personnelReservations,
+    originalReservation: confirmation?.reservation || null,
+  };
   let readiness = "incomplete";
   const paymentDeadline = collection?.deadline || null;
   const alerts = [
     ...(collection && ["pending", "awaiting_validation"].includes(collection.status) ? ["Payment pending"] : []),
     ...(paymentDeadline && new Date(paymentDeadline) < new Date() && !["verified", "waived", "deferred"].includes(collection?.status || "") ? ["Payment deadline expired"] : []),
   ];
-  const confirmation = await db.query.serviceConfirmations.findFirst({ where: eq(serviceConfirmations.serviceId, serviceId) });
   const completion = await db.query.quoteServiceCompletions.findFirst({ where: eq(quoteServiceCompletions.serviceId, serviceId) });
   const preparation = await db.transaction(async tx => {
     const { readinessReport } = await import("./serviceExecution");
@@ -852,8 +871,7 @@ export async function getServiceDetail(serviceId: string) {
   // A stale persisted readiness label never appears as a current green light.
   const displayedStage = service.stage === "ready_for_service" && !preparation.ready && !preparation.departedAt ? "preparing" : service.stage;
   if (confirmation) {
-    const reservation = await (await import("./paidServiceReservations")).currentPaidReservation(db, service);
-    if (reservation.status === "pending_operations") alerts.push("Paid booking: Operations must resolve resource assignment");
+    if (currentReservation.status === "pending_operations") alerts.push("Paid booking: Operations must resolve resource assignment");
     if (confirmation.status !== "provider_accepted") alerts.push(`Customer confirmation: ${confirmation.status}`);
   }
   const timeEvidence = service.snapshot as any;
@@ -875,7 +893,7 @@ export async function getServiceDetail(serviceId: string) {
     preparation, physicalCompletion, completion, amendments,
     lifecycle: { ...serviceLifecycleForRecord({ ...service, stage: displayedStage }),
       operationsApproval: preparation.teams.operations.approval, cxApproval: preparation.teams.cx.approval },
-    service: { ...service, stage: displayedStage, lifecycle: serviceLifecycleForRecord({ ...service, stage: displayedStage }), ...queueFields, quote, customer, collection, checklist, assignment, mover, resources, personnel, readinessStatus: readiness, paymentDeadline, alerts },
+    service: { ...service, fulfillment, stage: displayedStage, lifecycle: serviceLifecycleForRecord({ ...service, stage: displayedStage }), ...queueFields, quote, customer, collection, checklist, assignment, mover, resources, personnel, readinessStatus: readiness, paymentDeadline, alerts },
     quote, customer, collection, checklist, assignment, resources, readinessStatus: readiness, paymentDeadline, alerts, timeline, feedback, offerRevisions, customerDecisions,
   };
 }

@@ -153,7 +153,7 @@ export function AdminDispatchConsole({ quoteId, quote, lang }: { quoteId: string
       return api(`/api/admin/dispatch/quotes/${quoteId}/assignments`, { method: "POST", body: JSON.stringify(body) });
     },
     onMutate: () => ({ quoteId }),
-    onSuccess: (_, __, context) => { if (context?.quoteId !== quoteIdRef.current) return; setError(""); qc.invalidateQueries({ queryKey: [`/api/admin/dispatch/quotes/${quoteId}/detail`] }); qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }); toast({ title: t.success }); },
+    onSuccess: (_, __, context) => { if (context?.quoteId !== quoteIdRef.current) return; setError(""); qc.invalidateQueries({ queryKey: [`/api/admin/dispatch/quotes/${quoteId}/detail`] }); qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }); qc.invalidateQueries({ queryKey: ["/api/admin/services"] }); qc.invalidateQueries({ predicate: q => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith("/api/admin/services/") }); toast({ title: t.success }); },
     onError: (e: Error, _, context) => { if (context?.quoteId !== quoteIdRef.current) return; setError(e.message); toast({ title: t.error, description: e.message, variant: "destructive" }); },
   });
   const previewMutation = useMutation({
@@ -171,7 +171,7 @@ export function AdminDispatchConsole({ quoteId, quote, lang }: { quoteId: string
       return api(`/api/admin/dispatch/assignments/${assignment.id}/personnel`, { method: "POST", body: JSON.stringify({ crewIds: crewIds.filter(id => id !== EMPTY_ROSTER_SENTINEL), ...(replacementDates.startsAt ? { startsAt: wallClockToUTC(replacementDates.startsAt, assignmentTimezone).toISOString() } : {}), ...(replacementDates.endsAt ? { endsAt: wallClockToUTC(replacementDates.endsAt, assignmentTimezone).toISOString() } : {}), reason: replacementDates.reason.trim(), expectedUpdatedAt: assignment.updatedAt }) });
     },
     onMutate: variables => ({ quoteId, assignmentId: variables.assignment.id }),
-    onSuccess: (_, __, context) => { if (context?.quoteId !== quoteIdRef.current || context.assignmentId !== editingRosterRef.current) return; setEditingRosterId(""); setReplacementCrewIds([]); setReplacementDates({ startsAt: "", endsAt: "", reason: "" }); qc.invalidateQueries({ queryKey: [`/api/admin/dispatch/quotes/${quoteId}/detail`] }); toast({ title: lang === "es" ? "Personal actualizado" : "Personnel updated" }); },
+    onSuccess: (_, __, context) => { if (context?.quoteId !== quoteIdRef.current || context.assignmentId !== editingRosterRef.current) return; setEditingRosterId(""); setReplacementCrewIds([]); setReplacementDates({ startsAt: "", endsAt: "", reason: "" }); qc.invalidateQueries({ queryKey: [`/api/admin/dispatch/quotes/${quoteId}/detail`] }); qc.invalidateQueries({ predicate: q => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith("/api/admin/services") }); toast({ title: lang === "es" ? "Personal actualizado" : "Personnel updated" }); },
     onError: (e: Error, _, context) => { if (context?.quoteId !== quoteIdRef.current || context.assignmentId !== editingRosterRef.current) return; setError(e.message); toast({ title: t.error, description: e.message, variant: "destructive" }); },
   });
 

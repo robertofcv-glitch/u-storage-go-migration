@@ -711,18 +711,18 @@ async function activateUnfinishedFixture(f: Awaited<ReturnType<typeof fixture>>)
   return stored;
 }
 
-test("activated internal, external and bidding review-to-paid journeys retain one source, service and staffed assignment", async () => {
+test("cross-portal direct, winning-bid and zero-bid fallback paid fulfillment retain one service and staffed assignment", async () => {
   const [missing] = await db.insert(documentTypes).values({ key: `paid-activation-${randomUUID()}`,
     nameEs: "Documento de empresa faltante", nameEn: "Missing company document", scope: "company", isRequired: true }).returning();
   try {
-  for (const method of ["internal_direct", "external_direct", "bidding"]) {
+  for (const method of ["internal_direct", "external_direct", "bidding", "zero_bid_fallback"]) {
     const internal = method === "internal_direct";
     const f = await fixture(1, true);
     const partner = f.partners[0];
     await activateUnfinishedFixture(f);
     await db.update(moverProfiles).set({ isInternal: internal }).where(eq(moverProfiles.id, partner.id));
     await db.update(partnerParticipation).set({ directAllocation: true }).where(eq(partnerParticipation.moverProfileId, partner.id));
-    await db.update(sourcingLaunch).set({ biddingEnabled: method === "bidding" }).where(eq(sourcingLaunch.id, "bidding"));
+    await db.update(sourcingLaunch).set({ biddingEnabled: method === "bidding" || method === "zero_bid_fallback" }).where(eq(sourcingLaunch.id, "bidding"));
     await db.insert(userRoles).values({ userId: f.viewer.id, role: "client" });
     const selection = { ...await f.versions(), moverProfileId: partner.id, reason: "Synthetic direct-first launch",
       compensation: "700", currency: "MXN", terms: "Explicit reviewed partner terms, not payout authorization",
@@ -734,7 +734,16 @@ test("activated internal, external and bidding review-to-paid journeys retain on
       await f.expire(round);
       const body = await f.selectBody(round, bid);
       chosen = await Promise.all([selectBid(f.q.id, body, f.admin.id), selectBid(f.q.id, body, f.admin.id)]);
-    } else chosen = await Promise.all([selectDirect(f.q.id, selection, f.admin.id), selectDirect(f.q.id, selection, f.admin.id)]);
+    } else {
+      if (method === "zero_bid_fallback") {
+        const round = await f.open(1800);
+        await f.expire(round);
+        await fallbackToDirect(f.q.id, { ...await f.versions(), roundId: round.id, reasonType: "no_bids",
+          reason: "No bids received; explicitly review direct fulfillment" }, f.admin.id);
+        Object.assign(selection, await f.versions());
+      }
+      chosen = await Promise.all([selectDirect(f.q.id, selection, f.admin.id), selectDirect(f.q.id, selection, f.admin.id)]);
+    }
     assert.equal(chosen[0].id, chosen[1].id);
     const c = chosen[0];
     assert.equal(c.packet.partner.isInternal, internal);
@@ -823,6 +832,14 @@ test("activated internal, external and bidding review-to-paid journeys retain on
       assert.equal(rows.length, 1); assert.equal(rows[0].status, "confirmed");
     }
     assert.equal((await sourcingSummary(q.id)).resourceReadiness, "confirmed");
+    const { getServiceDetail } = await import("./services/serviceOperations");
+    const operations = (await getServiceDetail(linked.id))!;
+    assert.equal(operations.service.fulfillment.currentReservation.status, "confirmed");
+    assert.equal(operations.service.fulfillment.commitment?.moverProfileId, partner.id);
+    assert.equal(+operations.service.fulfillment.commitment!.startsAt, +f.start);
+    assert.equal(+operations.service.fulfillment.commitment!.endsAt, +f.end);
+    assert.equal(operations.service.fulfillment.vehicleReservations.filter(r => r.status === "confirmed").length, 1);
+    assert.equal(operations.service.fulfillment.personnelReservations.filter(r => r.status === "confirmed").length, 1);
     await assert.rejects(cancelDirect(q.id, { ...await f.versions(), commitmentId: c.id, reason: "Cannot erase paid work" }, f.admin.id),
       /sent|Sent|paid/);
     assert.equal((await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }))!.id, linked.id);

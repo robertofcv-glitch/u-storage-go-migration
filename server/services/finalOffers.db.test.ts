@@ -42,7 +42,7 @@ import { registerSourcingRouter } from "../sourcingRouter";
 import { directCapacityFixture } from "../testSupport/directCapacityFixture";
 import { moverProfiles, companies, partnerParticipation, sourcingLaunch } from "@shared/schema";
 import { selectDirect, sourcingSummary, confirmInternalAllocation, cancelDirect, chooseSourcingRoute } from "./quoteSourcing";
-import { proposeAssignment } from "./dispatchService";
+import { proposeAssignment, respondToAssignment, releaseAssignment } from "./dispatchService";
 
 before(async () => {
   await seedCityTimeFixture(pool);
@@ -317,9 +317,37 @@ async function verifyDeferredPaidFulfillment() {
     expectedCommercialVersion: accepted.commercialVersion, commitmentId: pending.id, reason: "Cannot cancel accepted fulfillment" }, f.actor), /Only unresolved/);
   await assert.rejects(chooseSourcingRoute(f.q.id, { ...fields, key: crypto.randomUUID(), expectedVersion: accepted.version,
     expectedCommercialVersion: accepted.commercialVersion, route: "direct", reason: "Cannot rewrite the frozen route" }, f.actor), /Review first/);
-  const assignment = await proposeAssignment({ quoteId: f.q.id, moverProfileId: partner.id, vehicleIds: [resources.vehicle.id],
-    startsAt: start, endsAt: end, actorId: f.actor });
+  assert.equal(accepted.issue, null, "paid manual authority is now the current accepted sourcing, not a missing review approval");
+  const { getServiceDetail } = await import("./serviceOperations");
+  const original = (await getServiceDetail(services[0].id))!;
+  assert.equal(original.service.fulfillment.route, "manual");
+  assert.equal(original.service.fulfillment.currentReservation.status, "pending_operations");
+  const allocation = { quoteId: f.q.id, moverProfileId: partner.id, vehicleIds: [resources.vehicle.id],
+    crewIds: [resources.driver.id], startsAt: start, endsAt: end, actorId: f.actor };
+  await assert.rejects(proposeAssignment({ ...allocation, endsAt: new Date(+end + 60000) }), /exact service window/);
+  const proposals = await Promise.allSettled([proposeAssignment(allocation), proposeAssignment(allocation)]);
+  assert.equal(proposals.filter(r => r.status === "fulfilled").length, 1);
+  const first = (proposals.find(r => r.status === "fulfilled") as PromiseFulfilledResult<any>).value;
+  await releaseAssignment(first.id);
+  assert.equal((await getServiceDetail(services[0].id))!.service.fulfillment.currentReservation.status, "pending_operations");
+  const assignment = await proposeAssignment(allocation);
   assert.equal(assignment.sourcingCommitmentId, pending.id);
+  await respondToAssignment({ assignmentId: assignment.id, moverProfileId: partner.id, response: "accepted", actorId: f.actor });
+  await assert.rejects(respondToAssignment({ assignmentId: assignment.id, moverProfileId: partner.id, response: "accepted", actorId: f.actor }), /no longer awaiting/);
+  const resolved = (await getServiceDetail(services[0].id))!;
+  assert.equal(resolved.service.fulfillment.currentReservation.status, "confirmed");
+  assert.equal(resolved.service.fulfillment.vehicleReservations.filter(r => r.status === "confirmed").length, 1);
+  assert.equal(resolved.service.fulfillment.personnelReservations.filter(r => r.status === "confirmed").length, 1);
+  assert.deepEqual(resolved.service.fulfillment.originalReservation, original.service.fulfillment.originalReservation);
+  const { replacePersonnel } = await import("./personnel");
+  const currentAssignment = (await db.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, assignment.id) }))!;
+  await assert.rejects(replacePersonnel({ assignmentId: assignment.id, actorId: f.actor, crewIds: [resources.driver.id],
+    expectedUpdatedAt: currentAssignment.updatedAt, startsAt: new Date(+start + 60000), reason: "Cannot rewrite paid appointment" }), /protected.*amendment/);
+  const repair = { assignmentId: assignment.id, actorId: f.actor, crewIds: [resources.driver.id],
+    expectedUpdatedAt: currentAssignment.updatedAt, reason: "Explicit same-interval staffing review" };
+  const repaired = await replacePersonnel(repair);
+  assert.equal((await replacePersonnel(repair)).id, repaired.id, "the same protected replacement is replay-safe");
+  assert.equal((await getServiceDetail(services[0].id))!.service.fulfillment.currentReservation.status, "confirmed");
   const retained = (await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id)));
   assert.equal(retained.length, 1);
   assert.equal(retained[0].id, services[0].id);

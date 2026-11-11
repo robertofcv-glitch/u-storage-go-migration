@@ -19,6 +19,8 @@ import { serviceReference } from "@shared/serviceIdentity";
 import { SERVICE_LIFECYCLE, serviceLifecycleForRecord } from "@shared/serviceLifecycle";
 
 type Service = {
+  assignmentId?: string | null;
+  fulfillment?: { currentReservation?: { status: string } };
   snapshot?: any;
   lifecycle?: { stage: string | null };
   id: string; serviceNumber?: string | null; quoteId?: string; quoteNumber?: string | null; customerName?: string | null;
@@ -91,7 +93,7 @@ export default function AdminServices() {
            <td className="whitespace-nowrap p-3"><span className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{pickupLabel(s.snapshot?.commercialTerms?.snapshot || s.snapshot, lang)}</span></td>
            <td className="p-3"><Badge variant={s.collectionStatus === "verified" || s.collectionStatus === "paid" ? "default" : "outline"}>{s.collectionStatus || "—"}</Badge></td>
            <td className="p-3"><Badge variant={s.readinessStatus === "ready" ? "default" : "outline"}>{s.readinessStatus || "—"}</Badge></td>
-    <td className="p-3"><span className="flex items-center gap-1"><Truck className="h-3.5 w-3.5" />{s.resourceStatus || (s.resources ? `${Array.isArray(s.resources) ? s.resources.length : s.resources.vehicles?.length || 0}` : (lang === "es" ? "Pendientes" : "Pending"))}</span></td><td className="p-3"><Badge variant="secondary">{SERVICE_LIFECYCLE.find(item => item.key === serviceLifecycleForRecord(s).stage)?.[lang] || (lang === "es" ? "Sin clasificar" : "Unclassified")}</Badge></td>
+    <td className="p-3"><span className="flex items-center gap-1"><Truck className="h-3.5 w-3.5" />{s.fulfillment?.currentReservation?.status === "confirmed" ? (lang === "es" ? "Reservados" : "Reserved") : (lang === "es" ? "Pendiente de Operaciones" : "Pending Operations")}</span>{!s.assignmentId && <span className="text-xs">{lang === "es" ? "Mover pendiente" : "Mover pending"}</span>}</td><td className="p-3"><Badge variant="secondary">{SERVICE_LIFECYCLE.find(item => item.key === serviceLifecycleForRecord(s).stage)?.[lang] || (lang === "es" ? "Sin clasificar" : "Unclassified")}</Badge></td>
            <td className="p-3">{s.alerts?.length ? <Badge className="bg-amber-100 text-amber-900"><AlertTriangle className="mr-1 h-3 w-3" />{s.alerts.length}</Badge> : "—"}</td>
          </tr>})}</tbody></table></div>}
      </CardContent></Card>

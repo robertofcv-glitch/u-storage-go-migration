@@ -1,3 +1,9 @@
+# Operations fulfillment acceptance
+
+See [the screen-based fulfillment checklist](operations-fulfillment-acceptance.md)
+for manual deferred, direct, winning-bid and zero-bid fallback handoffs, synthetic
+evidence boundaries and the existing production-prerequisite ownership.
+
 # Shared partner sourcing: verification and release handoff
 
 For the cross-feature supply validation and reconciled target-specific approval
