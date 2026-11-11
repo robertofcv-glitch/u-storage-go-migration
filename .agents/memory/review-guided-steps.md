@@ -44,3 +44,14 @@ loop. Requested availability and the agreed appointment are different evidence.
 availability and sourcing window. Bind price/date completion and unsent previews
 to the exact saved appointment, current calculation and selection separately.
 Even an identical-range recalculation requires renewed price/date evidence.
+
+The final agreement should show the preliminary price range and requested
+schedule from earlier sections, then ask for an explicit final amount and exact
+date/time before the quote can be sent.
+
+**Why:** The owner requested the earlier context alongside final confirmation,
+rather than blank price/date fields disconnected from the previous steps.
+
+**How to apply:** Keep preliminary/requested values distinct from confirmed
+commercial values, reuse one agreement editor, and make the final preview and
+sending use the exact saved agreement without inventing an unknown time.
