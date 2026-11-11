@@ -58,7 +58,7 @@ export async function proposeAssignment(input: {
     // Shared with schedule, closure and deactivation mutations. Acquire before
     // reading active/capacity evidence so a waiter cannot assign a stale vehicle.
     await lockCompany(tx, input.moverProfileId);
-    if (sourcing?.method === "direct") await requireDirectCapacity(tx, quote, { ...sourcing,
+    if (sourcing) await requireDirectCapacity(tx, quote, { ...sourcing,
       vehicleIds: input.vehicleIds, crewIds: input.crewIds });
     const vehicles = await tx.select({ vehicle: partnerVehicles, truckType: truckTypes }).from(partnerVehicles)
       .leftJoin(truckTypes, eq(partnerVehicles.truckTypeId, truckTypes.id))
@@ -196,7 +196,7 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
       await lockPartnerParticipation(tx, input.moverProfileId);
        const source = await currentSourcing(tx, pending.quoteId);
        await assertPartnerEligibility(input.moverProfileId, source?.method === "bidding" ? "bidding" : "directAllocation", tx);
-        if (source?.method === "direct") {
+        if (source) {
           await lockCompany(tx, input.moverProfileId);
           const q = await tx.query.quotes.findFirst({ where: eq(quotes.id, pending.quoteId) });
           const vehicles = await tx.select().from(assignmentVehicles).where(eq(assignmentVehicles.assignmentId, pending.id));

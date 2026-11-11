@@ -36,7 +36,7 @@ test("ES/EN Commercial and invited Mover bidding, comparison, explicit selection
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(45000);
       const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
-      const packet = { quote: { id: "synthetic", quoteNumber: "SYN-1", fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
+      const packet: any = { quote: { id: "synthetic", quoteNumber: "SYN-1", fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
         moveDate: "2035-02-01T00:00:00Z", requiredCrewCount: 2, requiredVehicleWeightKg: 100, requiredVehicleVolumeM3: 2 },
         inventory: [{ itemName: "Synthetic sofa", quantity: 1 }], services: [], addOns: [], details: { agreedHours: "09:00–12:00" },
         preliminaryRange: { low: "1000.00", high: "1600.00", currency: "MXN", calculation: { fingerprint: "synthetic-reviewed-hash", calculatedAt: "2030-01-01T12:00:00Z" } } };
@@ -46,10 +46,24 @@ test("ES/EN Commercial and invited Mover bidding, comparison, explicit selection
       const writes: Array<{ path: string; body: any }> = [];
       await page.route("**/api/**", async route => {
         const req = route.request(), p = new URL(req.url()).pathname;
+        if (p.endsWith("/sourcing/suitability")) {
+          const b = req.postDataJSON();
+          assert.equal(b.method, "bidding");
+          const ready = { state: "ready", reasons: [] };
+          return route.fulfill({ json: { checkedAt: new Date().toISOString(), preliminary: true, holdsResources: false,
+            companyId: b.moverProfileId, quoteId: "synthetic", timezone: "America/Mexico_City",
+            window: { startsAt: b.startsAt, endsAt: b.endsAt, occupiedStartsAt: b.startsAt, occupiedEndsAt: b.endsAt },
+            companyApproval: ready, methodEligibility: { directAllocation: { state: "blocked", reasons: [{ code: "method_not_enabled" }] }, bidding: ready },
+            genericCapacity: ready, quoteSuitability: ready, vehicles: [], combinations: [], reasons: [] } });
+        }
         if (req.method() === "POST") {
           const b = req.postDataJSON(); writes.push({ path: p, body: b });
           if (p.endsWith("/open")) round = { id: "round-a", quoteId: "synthetic", current: true, status: "open", packet,
             jobHash: b.expectedJobHash, deadline: b.deadline, timezone: b.timezone, invitations, bids: [], responses: 0, nonresponders: 2 };
+          if (p.endsWith("/open")) {
+            round.packet = { ...packet, proposedInterval: { startsAt: b.startsAt, endsAt: b.endsAt, timezone: b.serviceTimezone },
+              biddingTerms: { terms: b.invitationTerms, validUntil: b.bidValidUntil, validityEvidence: b.validityEvidence } };
+          }
           if (p.endsWith("/respond")) {
             assert.equal(req.headers()["x-partner-company"], "partner-a");
             bid = { id: "bid-a", moverProfileId: "partner-a", status: "submitted", amount: b.amount, currency: b.currency,
@@ -71,7 +85,7 @@ test("ES/EN Commercial and invited Mover bidding, comparison, explicit selection
         if (p === "/api/partner/sourcing/bidding") {
           const company = req.headers()["x-partner-company"];
           return route.fulfill({ json: { invitations: company === "partner-b" ? [] : [{
-            id: "invite-a", quoteId: "synthetic", roundId: round.id, packet, jobHash: round.jobHash,
+            id: "invite-a", quoteId: "synthetic", roundId: round.id, packet: round.packet, jobHash: round.jobHash,
             deadline: round.deadline, timezone: round.timezone, roundStatus: round.status, status: "invited", bid: bid ? {
               ...bid, startsAt: bid.availabilityStart, endsAt: bid.availabilityEnd, ...bid.bidTerms } : null,
           }] } });
@@ -89,14 +103,22 @@ test("ES/EN Commercial and invited Mover bidding, comparison, explicit selection
       assert.equal(await page.getByLabel("Mover B").count(), 0, "ineligible partners are not selectable");
       assert.equal(await page.getByLabel("Both methods Mover", { exact: true }).count(), 1);
       assert.equal(await page.getByLabel("Disabled Mover", { exact: true }).count(), 0);
-      await page.getByRole("checkbox").first().check();
       await page.getByLabel("Mover A").check();
       await page.getByLabel(lang === "es" ? "Zona IANA explícita" : "Explicit IANA timezone").fill("America/Mexico_City");
       await page.getByLabel(lang === "es" ? "Cierre en esa zona" : "Deadline in that timezone").fill("2035-01-31T12:00");
-      await page.getByRole("button", { name: lang === "es" ? "Abrir ronda con este trabajo revisado" : "Open round with this reviewed job" }).focus();
+      await page.getByLabel(lang === "es" ? "Zona del servicio" : "Service timezone", { exact: true }).fill("America/Mexico_City");
+      await page.getByLabel(lang === "es" ? "Inicio propuesto" : "Proposed start", { exact: true }).fill("2035-02-01T09:00");
+      await page.getByLabel(lang === "es" ? "Fin propuesto" : "Proposed end", { exact: true }).fill("2035-02-01T12:00");
+      await page.getByLabel(lang === "es" ? "Términos de invitación" : "Invitation terms", { exact: true }).fill("Reviewed independent compensation, no reservation");
+      await page.getByLabel(lang === "es" ? "Vigencia requerida" : "Required bid validity", { exact: true }).fill("2035-02-02T12:00");
+      await page.getByLabel(lang === "es" ? "Evidencia de vigencia" : "Validity evidence", { exact: true }).fill("Reviewed explicit validity");
+      await page.getByRole("checkbox").first().check();
+      await page.getByRole("button", { name: lang === "es" ? "Abrir ronda" : "Open round", exact: true }).focus();
       await page.keyboard.press("Enter");
       await page.getByRole("timer").waitFor();
       assert.equal(writes[0].body.deadline, "2035-01-31T18:00:00.000Z");
+      assert.equal(writes[0].body.startsAt, "2035-02-01T15:00:00.000Z");
+      assert.equal(writes[0].body.endsAt, "2035-02-01T18:00:00.000Z");
       assert.equal(await page.getByRole("button", { name: /Close after deadline|Cerrar al vencer/ }).isDisabled(), true);
       assert.equal(writes.filter(w => /final-offers|payment|send/.test(w.path)).length, 0);
 
@@ -132,11 +154,27 @@ test("ES/EN Commercial and invited Mover bidding, comparison, explicit selection
       assert.equal(selection.body.compensation, "700");
       assert.equal(selection.body.bidId, "bid-a");
       assert.equal(writes.some(w => w.path.includes("/final-offers")), false);
+      round.selection = { id: "winning-commitment", status: "accepted", current: true };
+      round.fallbackBlocker = "Accepted partner terms require Operations";
+      await page.goto(base); await expand();
+      await page.getByText(/Winner accepted|Ganador aceptó/).waitFor();
+      assert.equal(await page.getByRole("button", { name: /Withdraw invitations and switch|Retirar invitaciones y cambiar/ }).count(), 0);
+      round.selection.status = "declined"; round.fallbackBlocker = null;
+      await page.goto(base); await expand();
       await page.getByLabel(/Switch explanation|Explicación del cambio/).fill("Unsuitable operational availability; choose direct");
       await page.getByRole("button", { name: /Withdraw invitations and switch|Retirar invitaciones y cambiar/ }).click();
       await page.getByText(lang === "es" ? "Cambiada a asignación directa" : "Switched to direct allocation", { exact: true }).waitFor();
       assert.equal(writes.at(-1)!.body.reasonType, "other");
       assert.equal(await page.getByRole("button", { name: /Select and request|Seleccionar y solicitar/ }).count(), 0);
+      round.current = true; round.status = "closed"; round.bids = []; round.responses = 0; round.nonresponders = 2;
+      await page.goto(base); await expand();
+      await page.getByText(/No bids received\.|No llegaron propuestas\./).waitFor();
+      await page.getByLabel(/Reason for switching to direct|Motivo del cambio a directa/).click();
+      await page.getByRole("option", { name: lang === "es" ? "No llegaron propuestas" : "No bids received", exact: true }).click();
+      await page.getByLabel(/Switch explanation|Explicación del cambio/).fill("Deadline closed with no responses");
+      await page.getByRole("button", { name: /Withdraw invitations and switch|Retirar invitaciones y cambiar/ }).click();
+      await page.getByText(lang === "es" ? "Cambiada a asignación directa" : "Switched to direct allocation", { exact: true }).waitFor();
+      assert.equal(writes.at(-1)!.body.reasonType, "no_bids");
       assert.deepEqual(errors, []);
       await page.close();
     }

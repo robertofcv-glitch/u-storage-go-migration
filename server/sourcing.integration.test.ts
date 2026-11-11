@@ -236,8 +236,9 @@ test("internal designation does not bypass external response, eligibility, stale
   await db.update(partnerParticipation).set({ enabled: true }).where(eq(partnerParticipation.moverProfileId, f.partner.id));
   await db.update(inventoryItems).set({ quantity: 99 }).where(eq(inventoryItems.quoteId, f.q.id));
   await assert.rejects(() => confirmInternalAllocation(f.q.id, input, f.admin.id), /job changed/);
-  const expired = await fixture(true), ec = await expired.select({ validUntil: new Date(Date.now() + 100) });
-  await new Promise(resolve => setTimeout(resolve, 150));
+  const expired = await fixture(true), expiry = new Date(Date.now() + 1500);
+  const ec = await expired.select({ validUntil: expiry });
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, +expiry - Date.now()) + 20));
   await assert.rejects(async () => confirmInternalAllocation(expired.q.id, {
     ...await liveFields(expired.q.id), commitmentId: ec.id, note: "Expired terms cannot be confirmed",
   }, expired.admin.id), /expired/);
@@ -429,7 +430,9 @@ test("manual is audited versioned intent, independent of optional setup and neve
     set: { biddingEnabled: true, reviewedBy: f.admin.id, evidenceReference: "Synthetic independent bidding configuration" } });
   const { openRound } = await import("./services/sourcingBidding");
   await assert.rejects(async () => openRound(f.q.id, { ...await liveFields(f.q.id), expectedJobHash: "synthetic",
-    partnerIds: [f.partner.id], deadline: new Date(Date.now() + 86400_000), timezone: "America/Mexico_City" }, f.admin.id),
+    partnerIds: [f.partner.id], deadline: new Date(Date.now() + 86400_000), timezone: "America/Mexico_City",
+    startsAt: f.body.startsAt, endsAt: f.body.endsAt, serviceTimezone: "America/Mexico_City",
+    invitationTerms: "Explicit scope", bidValidUntil: new Date(Date.now() + 86400_000), validityEvidence: "Explicit validity" }, f.admin.id),
   /Choose bidding before opening a round/);
   const fields = await liveFields(f.q.id);
   const changes = await Promise.allSettled([

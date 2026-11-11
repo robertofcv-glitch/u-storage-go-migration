@@ -5,6 +5,13 @@ import { z } from "zod";
 /** Route selection records intent only; manual sending requires separate evidence. */
 export const sourcingRouteSchema = z.enum(["manual", "direct", "bidding"]);
 export type SourcingRoute = z.infer<typeof sourcingRouteSchema>;
+/** Explicit round policy, stored inside the immutable packet, never inferred
+ * from a legacy invitation or from the customer's requested schedule. */
+export const biddingContractInput = z.object({
+  startsAt: z.coerce.date(), endsAt: z.coerce.date(), serviceTimezone: z.string().min(1),
+  invitationTerms: z.string().trim().min(1).max(6000),
+  bidValidUntil: z.coerce.date(), validityEvidence: z.string().trim().min(1).max(2000),
+});
 export const sourcingRouteChoiceInput = z.object({
   key: z.string().min(8).max(160),
   expectedVersion: z.number().int().nonnegative(),

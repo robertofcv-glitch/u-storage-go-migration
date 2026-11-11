@@ -317,11 +317,11 @@ export async function respondDirect(quoteId: string, input: unknown, actorId: st
       fail("Proposal expired or job changed. Ask Commercial for a new proposal.");
     if (!fulfillment) await protect(tx, q);
     if (b.response === "accepted") {
-      if (c.method === "direct") {
-        if (!await directLaunchEnabled(tx)) fail("Direct allocation launch is disabled");
-        await lockCompany(tx, companyId);
-        await requireDirectCapacity(tx, q, c);
-      }
+      if (c.method === "direct" && !await directLaunchEnabled(tx)) fail("Direct allocation launch is disabled");
+      if (c.method === "bidding" && !await (await import("./sourcingBidding")).biddingLaunchEnabled(tx))
+        fail("New bidding is independently disabled");
+      await lockCompany(tx, companyId);
+      await requireDirectCapacity(tx, q, c);
       await lockPartnerParticipation(tx, companyId);
       await assertPartnerEligibility(companyId, c.method === "bidding" ? "bidding" : "directAllocation", tx);
       if (c.method === "bidding") {
@@ -379,9 +379,11 @@ export async function retireUnacceptedSourcingForLoss(tx: any, q: any, actorId: 
     metadata: { commitmentIds: commitments.map((c: any) => c.id), roundIds: rounds.map((r: any) => r.id) },
   });
 }
+/** Shared preliminary capacity contract. The historical name is retained for
+ * direct-allocation callers; bidding always checks its own participation method. */
 export async function requireDirectCapacity(tx: any, q: any, c: any) {
   const capacity = await assessPartnerCapacity({ companyId: c.moverProfileId, quoteId: q.id,
-    from: new Date(c.startsAt), to: new Date(c.endsAt), method: "directAllocation", vehicleIds: c.vehicleIds, crewIds: c.crewIds,
+     from: new Date(c.startsAt), to: new Date(c.endsAt), method: c.method === "bidding" ? "bidding" : "directAllocation", vehicleIds: c.vehicleIds, crewIds: c.crewIds,
     excludeAssignmentId: c.excludeAssignmentId }, tx);
   if (capacity.quoteSuitability.state !== "ready")
     fail(`Review preliminary capacity (${capacity.quoteSuitability.state}): ${[...new Set(capacity.quoteSuitability.reasons.map(r => r.code))].join(", ")}. Review quote requirements or ask Operations to resolve resources, schedules and buffers.`);
@@ -404,7 +406,7 @@ export async function sourcingIssue(tx: any, q: any, c: any, readOnly = false, c
     const { selectedBidIssue } = await import("./sourcingBidding");
     if (await selectedBidIssue(tx, q, c)) return "bid_changed";
   }
-  if (c.method === "direct" && capacityCheck) {
+  if (capacityCheck) {
     // Once resources are reserved, their own occupation is not a new conflict.
     // Dispatch/promotion validate that assignment's exact resources separately.
     const assignment = await tx.query.dispatchAssignments.findFirst({ where: and(
@@ -412,7 +414,7 @@ export async function sourcingIssue(tx: any, q: any, c: any, readOnly = false, c
       inArray(dispatchAssignments.status, ["proposed", "accepted"])) });
     if (!assignment) {
       const capacity = await assessPartnerCapacity({ companyId: c.moverProfileId, quoteId: q.id,
-        from: new Date(c.startsAt), to: new Date(c.endsAt), method: "directAllocation" }, tx);
+        from: new Date(c.startsAt), to: new Date(c.endsAt), method: c.method === "bidding" ? "bidding" : "directAllocation" }, tx);
       if (capacity.quoteSuitability.state !== "ready") return `capacity_${capacity.quoteSuitability.state}`;
     }
   }
@@ -431,7 +433,7 @@ export async function requireSourcingForOffer(tx: any, q: any, expectedId?: stri
   if (manualId) fail("Manual authority belongs to another sourcing route");
   const c = await currentSourcing(tx, q.id);
   if (c && tx !== db) await lockPartnerParticipation(tx, c.moverProfileId);
-  if (c?.method === "direct" && tx !== db) await lockCompany(tx, c.moverProfileId);
+  if (c && tx !== db) await lockCompany(tx, c.moverProfileId);
   const issue = await sourcingIssue(tx, q, c);
   if (issue || !c || c.status !== "accepted") fail(`Resolve partner sourcing before preparing/sending: ${issue || "partner_acceptance_pending"}`);
   if (expectedId && c.id !== expectedId) fail("Prepared offer references another selection. Prepare a new revision.");

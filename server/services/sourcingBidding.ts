@@ -4,7 +4,8 @@ import { z } from "zod";
 import { db } from "../db";
 import { biddingSchemaReady } from "./biddingSchemaReadiness";
 import { quotes, sourcingRounds, quoteInvitations, quoteBids, sourcingCommitments,
-  moverProfiles, partnerCompanyMemberships, companies, users } from "@shared/schema";
+  moverProfiles, partnerCompanyMemberships, companies, users, quoteServices, quoteAddOns,
+  services, addOns } from "@shared/schema";
 import { companyPermission } from "../companyAuthorization";
 import { moneyMinor } from "@shared/quoteLifecycle";
 import { finalReviewContext } from "./finalOffers";
@@ -16,8 +17,14 @@ import { setAuditActor } from "./quoteLifecycle";
 import { emailFrame } from "./emailPresentation";
 import { requireSpanish, SpanishContentError } from "./communicationLanguage";
 import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
+import { biddingContractInput } from "@shared/sourcingSchema";
+import { requestedAgreementSchedule } from "@shared/reviewPreparation";
+import { routeCityReview } from "./routeCityReview";
+import { assessPartnerCapacity } from "./partnerCapacity";
+import { commercialCapacityView } from "@shared/partnerCapacity";
+import { lockCompany } from "./vehicleAvailability";
 import { SourcingError, commandFields, directSelectionInput, sourcingHash as hash, lockedQuote,
-  versions, protect, replay, record, sourcingJob, currentSourcing, requireSourcingStaffAuthority } from "./quoteSourcing";
+  versions, protect, replay, record, sourcingJob, currentSourcing, requireSourcingStaffAuthority, requireDirectCapacity } from "./quoteSourcing";
 
 function fail(message: string): never { throw new SourcingError(message); }
 const zone = (v: string) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); } catch { fail("Valid IANA timezone required"); } };
@@ -25,6 +32,7 @@ export const roundInput = z.object({
   ...commandFields, expectedJobHash: z.string().min(1),
   partnerIds: z.array(z.string().min(1)).min(1).max(100),
   deadline: z.coerce.date(), timezone: z.string().min(1),
+  ...biddingContractInput.shape,
 }).strict();
 export const roundCommand = z.object({ ...commandFields, roundId: z.string().min(1) }).strict();
 export const fallbackInput = roundCommand.extend({
@@ -90,6 +98,8 @@ async function matchingRound(tx: any, q: any, id: string) {
   return closeDueRound(tx, r);
 }
 async function roundCurrent(tx: any, q: any, r: any) {
+  if (!r.packet?.proposedInterval || !r.packet?.biddingTerms)
+    fail("Historical round requires a new reviewed interval and explicit bidding terms; use reasoned fallback");
   if (r.jobHash !== hash(await sourcingJob(tx, q)))
     fail("Reviewed job or preliminary range changed; resolve the round");
 }
@@ -98,12 +108,26 @@ function reviewStage(q: any) {
       normalizeQuoteStage(q.workflowStatus) !== QUOTE_STAGE.UNDER_REVIEW)
     fail("Open the submitted dispatch quote in Review first");
 }
+/** Names belong to the invitation preview, not a changed shared sourcing hash:
+ * adding disclosure labels must not invalidate accepted historical obligations. */
+async function biddingPacket(tx: any, q: any) {
+  const job = await sourcingJob(tx, q);
+  const serviceRows = await tx.select({ serviceId: quoteServices.serviceId, name: services.name, nameEs: services.nameEs })
+    .from(quoteServices).leftJoin(services, eq(services.id, quoteServices.serviceId))
+    .where(eq(quoteServices.quoteId, q.id)).orderBy(quoteServices.serviceId);
+  const addOnRows = await tx.select({ addOnId: quoteAddOns.addOnId, name: addOns.name, nameEs: addOns.nameEs })
+    .from(quoteAddOns).leftJoin(addOns, eq(addOns.id, quoteAddOns.addOnId))
+    .where(eq(quoteAddOns.quoteId, q.id)).orderBy(quoteAddOns.addOnId);
+  return { job, packet: { ...job, services: serviceRows, addOns: addOnRows } };
+}
 export async function biddingPreview(quoteId: string) {
   return db.transaction(async tx => {
     const q = await lockedQuote(tx, quoteId);
-    const packet = await sourcingJob(tx, q);
+    const { packet } = await biddingPacket(tx, q);
     const c = await finalReviewContext(tx, q);
+    const city = await routeCityReview(tx, q);
     return { packet, jobHash: hash(packet), ready: !c.missing.length && c.calculated,
+      requestedSchedule: requestedAgreementSchedule(q, "timezone" in city.pickup ? city.pickup.timezone || "" : ""),
       missing: c.missing };
   });
 }
@@ -120,7 +144,11 @@ export async function openRound(quoteId: string, input: unknown, actorId: string
     if (q.finalReview?.sourcingRoute && q.finalReview.sourcingRoute !== "bidding") fail("Choose bidding before opening a round");
     const now = await nowAtDatabase(tx);
     zone(b.timezone);
+    zone(b.serviceTimezone);
     if (b.deadline <= now) fail("An explicit future bidding deadline is required");
+    if (b.startsAt <= b.deadline || b.startsAt >= b.endsAt || +b.endsAt - +b.startsAt > 7 * 86400000 ||
+        b.bidValidUntil <= b.deadline)
+      fail("Review an exact future service interval of at most seven days and explicit bid validity after the deadline; no default duration is approved");
     const c = await finalReviewContext(tx, q);
     if (c.missing.length || !c.calculated)
       fail("Saved job or range is incomplete or stale; save the complete current job and applicable preliminary low–high range first");
@@ -130,14 +158,20 @@ export async function openRound(quoteId: string, input: unknown, actorId: string
     if (!reviewed || low !== moneyMinor(reviewed.low) || high !== moneyMinor(reviewed.high) ||
         q.estimatedCurrency !== reviewed.currency)
       fail("Validate the current preliminary range against the approved estimate");
-    const packet = await sourcingJob(tx, q);
-    if (hash(packet) !== b.expectedJobHash) fail("Invitation preview is stale; review the exact job again");
+    const { job, packet: disclosure } = await biddingPacket(tx, q);
+    if (hash(disclosure) !== b.expectedJobHash) fail("Invitation preview is stale; review the exact job again");
+    const packet = { ...disclosure, proposedInterval: { startsAt: b.startsAt.toISOString(), endsAt: b.endsAt.toISOString(), timezone: b.serviceTimezone },
+      biddingTerms: { terms: b.invitationTerms, validUntil: b.bidValidUntil.toISOString(), validityEvidence: b.validityEvidence } };
     if (new Set(b.partnerIds).size !== b.partnerIds.length) fail("Choose distinct partners");
+    const capacities = new Map();
     for (const id of [...b.partnerIds].sort()) {
       await lockPartnerParticipation(tx, id); await assertPartnerEligibility(id, "bidding", tx);
+      await lockCompany(tx, id);
+      capacities.set(id, await requireDirectCapacity(tx, q, { moverProfileId: id, startsAt: b.startsAt, endsAt: b.endsAt, method: "bidding" }));
     }
+    if (b.deadline <= await nowAtDatabase(tx)) fail("Deadline passed while checking invitees; review a new deadline");
     const [r] = await tx.insert(sourcingRounds).values({
-      quoteId, reviewVersion: q.quoteReviewVersion, jobHash: hash(packet), packet,
+      quoteId, reviewVersion: q.quoteReviewVersion, jobHash: hash(job), packet,
       deadline: b.deadline, timezone: b.timezone, openedBy: actorId,
     }).returning();
     const mailbox = await mailboxStatus();
@@ -158,7 +192,7 @@ export async function openRound(quoteId: string, input: unknown, actorId: string
         emailStatus: recipient && !contentError ? delivery : "suppressed",
         deliveryEvidence: { recipient, language: "es", communicationVersion: 2, reason: recipient ? mailbox.reason : "missing_recipient",
           subject: `${String(q.quoteNumber || q.id).replace(/[\r\n]/g, " ")} — Invitación a licitar`,
-          body, contentError, jobHash: r.jobHash },
+          body, contentError, jobHash: r.jobHash, capacity: capacities.get(moverProfileId) },
       });
     }
     return record(tx, q, "open_round", b, actorId, payloadHash, r);
@@ -173,9 +207,12 @@ export function invitationMessage(r: any) {
     <p>Rango preliminar de referencia; no es oferta final, límite de propuesta ni pago prometido.</p>
     <p>${escape(r.packet.quote.fromAddress)} → ${escape(r.packet.quote.toAddress)}</p>
     <p>Servicio: ${escape(r.packet.quote.moveDate)} · ${escape(r.packet.details?.agreedHours)}</p>
+    <p>Intervalo propuesto: ${escape(r.packet.proposedInterval?.startsAt)} — ${escape(r.packet.proposedInterval?.endsAt)} · ${escape(r.packet.proposedInterval?.timezone)}</p>
+    <p>Términos: ${escape(r.packet.biddingTerms?.terms)} · Vigencia requerida: ${escape(r.packet.biddingTerms?.validUntil)}</p>
+    <p>${escape(r.packet.biddingTerms?.validityEvidence)}</p>
     <p>Inventario: ${(r.packet.inventory || []).map((i: any) => `${escape(i.quantity)} × ${escape(i.itemName)}`).join("; ")}</p>
     <p>Servicios requeridos: ${(r.packet.services || []).map((s: any) => escape(requireSpanish(s.nameEs, "nombre del servicio"))).join("; ")}</p>
-    <p>Adicionales: ${(r.packet.ancillarySelections || []).map((s: any) => escape(requireSpanish(s.nameEs, "nombre del adicional"))).join("; ")}</p>
+    <p>Adicionales: ${[...(r.packet.addOns || []), ...(r.packet.ancillarySelections || [])].map((s: any) => escape(requireSpanish(s.nameEs, "nombre del adicional"))).join("; ")}</p>
     <p>${escape(r.packet.details?.specialRequirements)}</p>
     <p>${escape(new Date(r.deadline).toISOString())} · ${escape(r.timezone)}</p>
     <p>Consulta el trabajo revisado en tu cuenta de Mover.</p>`);
@@ -239,6 +276,12 @@ export async function respondBid(quoteId: string, input: unknown, actorId: strin
       const { serviceDayProblem } = await import("@shared/reviewPreparation");
       const problem = serviceDayProblem(q, b.startsAt!, b.timezone!);
       if (problem) fail(problem);
+      const interval = r.packet.proposedInterval, policy = r.packet.biddingTerms;
+      if (+b.startsAt! !== +new Date(interval.startsAt) || +b.endsAt! !== +new Date(interval.endsAt) ||
+          b.timezone !== interval.timezone || b.validUntil! < new Date(policy.validUntil))
+        fail("Preserve the reviewed invitation interval, timezone and required bid validity");
+      await lockCompany(tx, companyId);
+      const capacity = await requireDirectCapacity(tx, q, { moverProfileId: companyId, startsAt: b.startsAt, endsAt: b.endsAt, method: "bidding" });
       const values = { amount: b.amount!, currency: b.currency!, status: "submitted", submittedAt: new Date(),
         crewSize: b.crewSize ?? null, vehiclesNeeded: b.vehiclesNeeded ?? null, estimatedHours: b.estimatedHours ?? null,
         availabilityStart: b.startsAt!, availabilityEnd: b.endsAt!, validUntil: b.validUntil!,
@@ -248,7 +291,7 @@ export async function respondBid(quoteId: string, input: unknown, actorId: strin
           ...(b.estimatedHours !== undefined ? { estimatedHours: b.estimatedHours } : {}),
           ...(b.vehicleInformation !== undefined ? { vehicleInformation: b.vehicleInformation } : {}),
           ...(b.exceptions !== undefined ? { exceptions: b.exceptions } : {}),
-          validityEvidence: b.validityEvidence, requiredServicesAccepted: true, jobHash: r.jobHash, actorId, membershipId } };
+          validityEvidence: b.validityEvidence, requiredServicesAccepted: true, capacity, jobHash: r.jobHash, actorId, membershipId } };
       [result] = old
         ? await tx.update(quoteBids).set(values).where(eq(quoteBids.id, old.id)).returning()
         : await tx.insert(quoteBids).values({ ...values, quoteId, roundId: r.id, invitationId: invitation.id, moverProfileId: companyId,
@@ -269,12 +312,13 @@ export async function selectedBidIssue(tx: any, q: any, c: any) {
   if (!await biddingSchemaReady(tx)) return "bidding_schema_unavailable";
   const r = c.roundId && await tx.query.sourcingRounds.findFirst({ where: eq(sourcingRounds.id, c.roundId) });
   const bid = c.bidId && await tx.query.quoteBids.findFirst({ where: eq(quoteBids.id, c.bidId) });
-  return !r?.current || r.status !== "selected" || r.selectedBidId !== c.bidId || !bid ||
+  return !r?.packet?.proposedInterval || !r.packet?.biddingTerms || !r?.current || r.status !== "selected" || r.selectedBidId !== c.bidId || !bid ||
     bid.status !== "submitted" || bid.moverProfileId !== c.moverProfileId || bid.roundId !== r.id ||
     !bid.validUntil || bid.validUntil <= new Date() || bid.bidTerms?.jobHash !== c.jobHash ||
     hash(c.packet.bid) !== hash({ id: bid.id, amount: bid.amount, currency: bid.currency, ...bid.bidTerms }) ||
     +c.startsAt !== +bid.availabilityStart || +c.endsAt !== +bid.availabilityEnd || c.validUntil > bid.validUntil ||
-    r.jobHash !== c.jobHash ? "bid_changed" : null;
+    +c.startsAt !== +new Date(r.packet.proposedInterval.startsAt) || +c.endsAt !== +new Date(r.packet.proposedInterval.endsAt) ||
+    c.timezone !== r.packet.proposedInterval.timezone || r.jobHash !== c.jobHash ? "bid_changed" : null;
 }
 export async function selectBid(quoteId: string, input: unknown, actorId: string) {
   const b = bidSelectionInput.parse(input), payloadHash = hash({ b, actorId, kind: "select_bid" });
@@ -294,13 +338,22 @@ export async function selectBid(quoteId: string, input: unknown, actorId: string
       b.timezone !== bid.bidTerms.timezone || b.validUntil > bid.validUntil || b.validUntil <= new Date() || b.startsAt <= new Date())
       fail("Selection must preserve submitted window and documented unexpired bid validity");
     await lockPartnerParticipation(tx, bid.moverProfileId); await assertPartnerEligibility(bid.moverProfileId, "bidding", tx);
+    if (b.currency !== bid.currency) fail("Selection currency must preserve the bid currency; no conversion policy is approved");
+    if (+b.startsAt !== +new Date(r.packet.proposedInterval.startsAt) || +b.endsAt !== +new Date(r.packet.proposedInterval.endsAt) ||
+        b.timezone !== r.packet.proposedInterval.timezone)
+      fail("Selection must preserve the reviewed invitation interval and timezone");
+    await lockCompany(tx, bid.moverProfileId);
+    const capacity = await requireDirectCapacity(tx, q, { ...b, moverProfileId: bid.moverProfileId, method: "bidding" });
+    const now = await nowAtDatabase(tx);
+    if (b.startsAt <= now || b.validUntil <= now || bid.validUntil <= now)
+      fail("Bid expired while checking capacity; review new evidence");
     if (await currentSourcing(tx, q.id)) fail("Resolve conflicting sourcing selection first");
     const partner = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, bid.moverProfileId) });
     if (!partner) fail("Partner no longer exists");
     const [c] = await tx.insert(sourcingCommitments).values({
       quoteId, moverProfileId: bid.moverProfileId, method: "bidding", roundId: r.id, bidId: bid.id,
       version: q.sourcingVersion + 1, reviewVersion: q.quoteReviewVersion, jobHash: r.jobHash,
-      packet: { ...r.packet, partner: { id: partner.id, companyName: partner.companyName, isInternal: partner.isInternal },
+      packet: { ...r.packet, capacity, partner: { id: partner.id, companyName: partner.companyName, isInternal: partner.isInternal },
         bid: { id: bid.id, amount: bid.amount, currency: bid.currency, ...bid.bidTerms } },
       terms: b.terms, compensation: b.compensation, currency: b.currency, startsAt: b.startsAt, endsAt: b.endsAt,
       timezone: b.timezone, validUntil: b.validUntil, validityEvidence: b.validityEvidence, selectedBy: actorId, reason: b.reason,
@@ -324,7 +377,7 @@ export async function fallbackToDirect(quoteId: string, input: unknown, actorId:
     const bids = await tx.select().from(quoteBids).where(eq(quoteBids.roundId, r.id));
     if (b.reasonType === "no_bids" && (r.status !== "closed" || bids.length))
       fail("No-bid fallback requires a closed round with no bid submissions; otherwise record another reason");
-    if (c) await tx.update(sourcingCommitments).set({ current: false }).where(eq(sourcingCommitments.id, c.id));
+    if (c) await tx.update(sourcingCommitments).set({ current: false, ...(c.status === "pending" ? { status: "cancelled" } : {}) }).where(eq(sourcingCommitments.id, c.id));
     await tx.update(quoteInvitations).set({ status: "withdrawn" }).where(eq(quoteInvitations.roundId, r.id));
     const [retired] = await tx.update(sourcingRounds).set({
       current: false, status: "switched_direct", closedAt: r.closedAt || new Date(), fallbackReason: `${b.reasonType}: ${b.reason}`,
@@ -337,6 +390,12 @@ export async function biddingSummary(quoteId: string) {
   return db.transaction(async tx => {
     const q = await lockedQuote(tx, quoteId);
     const rounds = await tx.select().from(sourcingRounds).where(eq(sourcingRounds.quoteId, quoteId)).orderBy(desc(sourcingRounds.openedAt));
+    let protectedReason: string | null = null;
+    try { await protect(tx, q); }
+    catch (error) {
+      if (!(error instanceof SourcingError)) throw error;
+      protectedReason = error.message;
+    }
     const rows = [];
     for (const original of rounds) {
       // A GET projects an elapsed deadline; only commands persist closure.
@@ -346,9 +405,13 @@ export async function biddingSummary(quoteId: string) {
       const invitations = await tx.select({ invitation: quoteInvitations, companyName: moverProfiles.companyName })
         .from(quoteInvitations).innerJoin(moverProfiles, eq(moverProfiles.id, quoteInvitations.moverProfileId)).where(eq(quoteInvitations.roundId, r.id));
       const bids = await tx.select().from(quoteBids).where(eq(quoteBids.roundId, r.id));
+      const selection = await tx.query.sourcingCommitments.findFirst({ where: eq(sourcingCommitments.roundId, r.id) });
       const nonresponders = invitations.filter((x: any) => !x.invitation.respondedAt).length;
       rows.push({ ...r, invitations, bids, nonresponders, responses: invitations.length - nonresponders,
-        issue: r.jobHash !== hash(await sourcingJob(tx, q)) ? "job_changed" : null,
+        selection: selection ? { id: selection.id, status: selection.status, current: selection.current } : null,
+        fallbackBlocker: protectedReason || (selection?.status === "accepted" ? "Accepted partner terms require explicit Operations replacement" : null),
+        issue: !r.packet.proposedInterval || !r.packet.biddingTerms ? "historical_review_required" :
+          r.jobHash !== hash(await sourcingJob(tx, q)) ? "job_changed" : null,
         state: r.status === "open" ? "awaiting_bids" : r.status === "closed" ? "needs_action" : r.status });
     }
     return { enabled: await biddingLaunchEnabled(tx), version: q.sourcingVersion, reviewVersion: q.quoteReviewVersion,
@@ -368,8 +431,17 @@ export async function partnerBidInvitations(companyId: string) {
     const r = await db.query.sourcingRounds.findFirst({ where: eq(sourcingRounds.id, i.roundId!) });
     if (!r) continue;
     const bid = await db.query.quoteBids.findFirst({ where: and(eq(quoteBids.roundId, r.id), eq(quoteBids.moverProfileId, companyId)) });
+    const q = await db.query.quotes.findFirst({ where: eq(quotes.id, i.quoteId) });
+    const interval = r.packet.proposedInterval;
+    const currentIssue = issue || (!interval || !r.packet.biddingTerms ? "historical_review_required" :
+      !q || r.jobHash !== hash(await sourcingJob(db, q)) ? "job_changed" : null);
+    const capacity = interval && r.current && !currentIssue ? commercialCapacityView(await assessPartnerCapacity({
+      companyId, quoteId: i.quoteId, from: new Date(interval.startsAt), to: new Date(interval.endsAt), method: "bidding",
+    })) : null;
     // Explicit DTO: no invitee list, competitors, internal selection/compensation or staff identity.
-    rows.push({ id: i.id, quoteId: i.quoteId, roundId: r.id, status: i.status, issue, packet: r.packet, jobHash: r.jobHash,
+    rows.push({ id: i.id, quoteId: i.quoteId, roundId: r.id, status: i.status,
+      issue: currentIssue || (capacity && capacity.quoteSuitability.state !== "ready" ? `capacity_${capacity.quoteSuitability.state}` : null),
+      capacity, packet: r.packet, jobHash: r.jobHash,
       deadline: r.deadline, timezone: r.timezone,
       roundStatus: !r.current ? "switched_direct" : r.status === "open" && r.deadline <= new Date() ? "closed" : r.status,
       bid: bid ? { id: bid.id, amount: bid.amount, currency: bid.currency, status: bid.status,
@@ -392,6 +464,7 @@ export async function sendBidInvitation(quoteId: string, invitationId: string, t
     const i = await tx.query.quoteInvitations.findFirst({ where: and(eq(quoteInvitations.id, invitationId), eq(quoteInvitations.quoteId, quoteId)) });
     if (!i?.roundId) fail("New round invitation not found");
     const r = await matchingRound(tx, q, i!.roundId!);
+    await requireSourcingStaffAuthority(tx, actorId || r.openedBy);
     if (r.status !== "open" || r.deadline <= new Date()) fail("Round no longer open");
     reviewStage(q); await protect(tx, q);
     await roundCurrent(tx, q, r);
@@ -415,10 +488,14 @@ export async function sendBidInvitation(quoteId: string, invitationId: string, t
       const delivery = await tx.query.quoteInvitations.findFirst({ where: eq(quoteInvitations.id, claim.id) });
       if (delivery?.emailStatus !== "sending") fail("Interrupted dispatch was retired; do not send");
       const r = await matchingRound(tx, q, claim.roundId);
+      await requireSourcingStaffAuthority(tx, actorId || r.openedBy);
       if (r.status !== "open" || r.deadline <= new Date()) fail("Round closed before dispatch");
       reviewStage(q); await protect(tx, q);
       await roundCurrent(tx, q, r);
       await lockPartnerParticipation(tx, claim.moverProfileId); await assertPartnerEligibility(claim.moverProfileId, "bidding", tx);
+      await lockCompany(tx, claim.moverProfileId);
+      await requireDirectCapacity(tx, q, { moverProfileId: claim.moverProfileId, method: "bidding",
+        startsAt: r.packet.proposedInterval.startsAt, endsAt: r.packet.proposedInterval.endsAt });
       if (r.deadline <= await nowAtDatabase(tx)) fail("Deadline passed before invitation transport");
       const e = claim.deliveryEvidence;
       attempted = true;

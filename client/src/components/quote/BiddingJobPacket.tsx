@@ -10,11 +10,14 @@ export function BiddingJobPacket({ packet, lang }: { packet: any; lang: "es" | "
     <p>{t("Rango preliminar de referencia, no oferta final, límite de propuesta ni pago prometido.", "Preliminary reference range, not a final offer, bid cap or promised payout.")}</p>
     <p>{q.fromAddress} → {q.toAddress}</p>
     <p>{t("Fecha del trabajo", "Job date")}: {String(q.moveDate || "—").slice(0, 10)} · {packet.details?.agreedHours}</p>
+    {packet.proposedInterval && <p>{t("Intervalo propuesto, no cita final", "Proposed interval, not final appointment")}: {packet.proposedInterval.startsAt} — {packet.proposedInterval.endsAt} · {packet.proposedInterval.timezone}</p>}
+    {packet.biddingTerms && <><p>{t("Términos de invitación", "Invitation terms")}: {packet.biddingTerms.terms}</p>
+      <p>{t("Vigencia requerida", "Required bid validity")}: {packet.biddingTerms.validUntil} · {packet.biddingTerms.validityEvidence}</p></>}
     <p>{t("Capacidad requerida", "Required capacity")}: {formatQuantity(q.requiredVehicleWeightKg, lang)} kg · {formatQuantity(q.requiredVehicleVolumeM3, lang)} m³ · {q.requiredCrewCount ?? "—"} {t("personas", "people")}</p>
     <details><summary className="cursor-pointer font-semibold">{t("Revisar inventario, servicios y acceso", "Review inventory, services and access")}</summary>
       <ul className="my-2 list-disc pl-5">{packet.inventory?.map((i: any, n: number) => <li key={n}>{i.quantity} × {i.itemName}</li>)}</ul>
       <p>{t("Servicios", "Services")}: {packet.services?.map((s: any) => (lang === "es" ? s.nameEs : s.name) || s.serviceId).join(", ") || t("Ninguno", "None")}</p>
-      <p>{t("Adicionales", "Add-ons")}: {packet.ancillarySelections?.map((s: any) => (lang === "es" ? s.nameEs : s.name) || s.id).join(", ") || packet.addOns?.map((s: any) => s.addOnId).join(", ") || t("Ninguno", "None")}</p>
+      <p>{t("Adicionales", "Add-ons")}: {[...(packet.addOns || []), ...(packet.ancillarySelections || [])].map((s: any) => (lang === "es" ? s.nameEs : s.name) || s.addOnId || s.id).join(", ") || t("Ninguno", "None")}</p>
       <p>{t("Acceso de origen", "Origin access")}: {packet.details?.originAccess}</p>
       <p>{t("Acceso de destino", "Destination access")}: {packet.details?.destinationAccess}</p>
       <p>{t("Requisitos especiales", "Special requirements")}: {packet.details?.specialRequirements}</p>

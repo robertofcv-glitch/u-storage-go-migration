@@ -21,7 +21,8 @@ import { configurePartnerParticipation, listOperationsPartners, initializeActiva
   lockPartnerParticipation } from "./services/partnerParticipation";
 import { users, userRoles, adminPermissions, quotes, inventoryItems, moverProfiles, companies,
   partnerCompanyMemberships, partnerParticipation, sourcingLaunch, sourcingRounds, sourcingCommitments,
-  quoteBids, quoteInvitations, quoteOfferRevisions, quoteCustomerDecisions, quoteFinalOfferStates, dispatchAssignments, assignmentReservations } from "@shared/schema";
+   quoteBids, quoteInvitations, quoteOfferRevisions, quoteCustomerDecisions, quoteFinalOfferStates, dispatchAssignments, assignmentReservations,
+   quoteServices, quoteAddOns, services, addOns } from "@shared/schema";
 import { REVIEW_KEYS } from "@shared/finalOffer";
 import { estimateInputs } from "@shared/estimateEvidence";
 import { finalReviewContext, prepareFinalOffer, sendFinalOffer, assertFinalOfferCurrent, saveFinalReview } from "./services/finalOffers";
@@ -29,10 +30,9 @@ import { cityAppointmentFixture, seedCityTimeFixture } from "./testSupport/cityT
 import { localInput } from "@shared/cityTime";
 import { sourcingSummary, respondDirect, selectDirect, cancelDirect, requireSourcingForOffer, confirmInternalAllocation, chooseSourcingRoute } from "./services/quoteSourcing";
 import { openRound, closeRound, selectBid, respondBid, fallbackToDirect, biddingPreview, biddingSummary,
-  partnerBidInvitations, sendBidInvitation, biddingLaunchEnabled, parkBidInvitation } from "./services/sourcingBidding";
+   partnerBidInvitations, sendBidInvitation, biddingLaunchEnabled, parkBidInvitation, invitationMessage } from "./services/sourcingBidding";
 import { DefinitiveRejection } from "./services/durableDelivery";
 import { storage } from "./storage";
-import { lockPartnerParticipation, listOperationsPartners } from "./services/partnerParticipation";
 import { setMoverOperatingAccess } from "./services/moverOperatingAccess";
 import { readMoverFinance } from "./services/moverFinance";
 import { documentTypes } from "@shared/schema";
@@ -125,7 +125,9 @@ test("direct service commands and replay cannot use historical root flags after 
   await assert.rejects(cancelDirect(f.q.id, { ...versions, key: randomUUID(), commitmentId: selected.id, reason: "No current authority" }, f.admin.id), /authority/);
   await assert.rejects(confirmInternalAllocation(f.q.id, { ...versions, key: randomUUID(), commitmentId: selected.id, note: "No current authority remains" }, f.admin.id), /authority/);
   await assert.rejects(openRound(f.q.id, { ...versions, key: randomUUID(), expectedJobHash: "synthetic",
-    partnerIds: [f.partners[0].id], deadline: f.valid, timezone: "America/Mexico_City" }, f.admin.id), /authority/);
+    partnerIds: [f.partners[0].id], deadline: f.valid, timezone: "America/Mexico_City",
+    startsAt: f.start, endsAt: f.end, serviceTimezone: "America/Mexico_City",
+    invitationTerms: "Reviewed scope", bidValidUntil: f.valid, validityEvidence: "Reviewed validity" }, f.admin.id), /authority/);
 });
 async function fixture(count = 2, unfinished = false) {
   const [admin, owner, other, viewer] = await db.insert(users).values(["admin", "owner", "other", "viewer"].map(name =>
@@ -193,6 +195,9 @@ async function fixture(count = 2, unfinished = false) {
   // headroom while still exercising the real database deadline via expire().
   const open = async (ms = 5000, extra: any = {}) => openRound(q.id, { ...await versions(),
     expectedJobHash: (await biddingPreview(q.id)).jobHash, partnerIds: partners.slice(0, count).map(p => p.id),
+    startsAt: start, endsAt: end, serviceTimezone: "America/Mexico_City",
+    invitationTerms: "Explicit reviewed scope; independent bid amount, no reservation",
+    bidValidUntil: valid, validityEvidence: "Explicit synthetic round validity",
     deadline: new Date(Date.now() + ms), timezone: "America/Mexico_City", ...extra }, admin.id);
   const bidBody = (r: any, extra: any = {}) => ({
     key: randomUUID(), roundId: r.id, expectedCompanyId: partners[0].id, expectedJobHash: r.jobHash, expectedBidVersion: 0,
@@ -272,6 +277,95 @@ test("reviewed immutable range, independent rollout, no premature customer/payme
   await assert.rejects(selectDirect(f.q.id, { ...await f.versions(), moverProfileId: f.partners[0].id, reason: "Bypass",
     compensation: "700", currency: "MXN", terms: "Explicit terms", startsAt: f.start, endsAt: f.end,
     timezone: "America/Mexico_City", validUntil: f.valid, validityEvidence: "Explicit" }, f.admin.id), /fallback/);
+});
+test("invitation freezes explicit interval and policy and refuses unchecked capacity without creating a round", async () => {
+  const f = await fixture(1);
+  await assert.rejects(f.open(30000, { invitationTerms: undefined }), /invitationTerms/);
+  await assert.rejects(f.open(30000, { endsAt: new Date(+f.start + 8 * 86400000) }), /seven days/);
+  await db.update(moverProfiles).set({ travelBufferMinutes: null }).where(eq(moverProfiles.id, f.partners[0].id));
+  await assert.rejects(f.open(30000), /capacity.*unknown.*buffers_not_configured/i);
+  assert.equal((await biddingSummary(f.q.id)).rounds.length, 0);
+  await db.update(moverProfiles).set({ travelBufferMinutes: 0 }).where(eq(moverProfiles.id, f.partners[0].id));
+  const r = await f.open(30000);
+  assert.deepEqual(r.packet.proposedInterval, { startsAt: f.start.toISOString(), endsAt: f.end.toISOString(), timezone: "America/Mexico_City" });
+  assert.equal(r.packet.biddingTerms.validUntil, f.valid.toISOString());
+  const [i] = await db.select().from(quoteInvitations).where(eq(quoteInvitations.roundId, r.id));
+  assert.equal((i.deliveryEvidence as any).capacity.holdsResources, false);
+  await assert.rejects(f.bid(r, { endsAt: new Date(+f.end + 60000) }), /reviewed invitation interval/);
+  await assert.rejects(f.bid(r, { validUntil: new Date(+f.valid - 60000) }), /required bid validity/);
+  const bid = await f.bid(r);
+  assert.equal(bid.bidTerms.capacity.quoteSuitability.state, "ready");
+  assert.deepEqual(bid.bidTerms.capacity.vehicles, []);
+});
+test("bidding previews disclose Spanish service and add-on names without catalog prices or altering historical source hashes", async () => {
+  const f = await fixture(1);
+  const [service] = await db.insert(services).values({ name: "Packing", nameEs: "Empaque",
+    description: "Synthetic service", basePrice: "98765" }).returning();
+  const [addOn] = await db.insert(addOns).values({ name: "Boxes", nameEs: "Cajas",
+    description: "Synthetic extra", price: "87654" }).returning();
+  await db.insert(quoteServices).values({ quoteId: f.q.id, serviceId: service.id });
+  await db.insert(quoteAddOns).values({ quoteId: f.q.id, addOnId: addOn.id });
+  const preview = await biddingPreview(f.q.id);
+  assert.equal(preview.packet.services[0].nameEs, "Empaque");
+  assert.equal(preview.packet.addOns[0].nameEs, "Cajas");
+  const html = invitationMessage({ quoteId: f.q.id, packet: preview.packet, deadline: f.valid, timezone: "America/Mexico_City" });
+  assert.match(html, /Empaque/); assert.match(html, /Cajas/);
+  assert.doesNotMatch(JSON.stringify(preview.packet), /98765|87654|basePrice/);
+  assert.doesNotMatch(html, /Packing|Boxes|secret-customer/);
+});
+test("bidding rechecks own fit, selection, acceptance and offer capacity without reserving supply", async () => {
+  const f = await fixture(1), r = await f.open(1800), bid = await f.bid(r);
+  const vehicle = f.capacityResources[0].vehicle;
+  await db.update(partnerVehicles).set({ isActive: false }).where(eq(partnerVehicles.id, vehicle.id));
+  const own = (await partnerBidInvitations(f.partners[0].id)).invitations[0];
+  assert.equal(own.issue, "capacity_blocked");
+  assert.ok(own.capacity?.quoteSuitability.reasons.some(reason => reason.code === "vehicle_inactive"));
+  assert.deepEqual(own.capacity?.vehicles, []);
+  await assert.rejects(f.bid(r, { expectedBidVersion: 1 }), /capacity.*blocked/i);
+  await f.expire(r);
+  await assert.rejects(selectBid(f.q.id, await f.selectBody(r, bid), f.admin.id), /capacity.*blocked/i);
+  await db.update(partnerVehicles).set({ isActive: true }).where(eq(partnerVehicles.id, vehicle.id));
+  await assert.rejects(selectBid(f.q.id, await f.selectBody(r, bid, { currency: "USD" }), f.admin.id), /currency/);
+  const c = await selectBid(f.q.id, await f.selectBody(r, bid), f.admin.id);
+  assert.equal(c.packet.capacity.holdsResources, false);
+  await db.update(partnerVehicles).set({ isActive: false }).where(eq(partnerVehicles.id, vehicle.id));
+  const response = { ...await f.versions(), commitmentId: c.id, response: "accepted", expectedCompanyId: f.partners[0].id };
+  await assert.rejects(respondDirect(f.q.id, response, f.owner.id, f.partners[0].id, f.members[0].id), /capacity.*blocked/i);
+  assert.equal((await sourcingSummary(f.q.id)).current!.status, "pending");
+  await db.update(partnerVehicles).set({ isActive: true }).where(eq(partnerVehicles.id, vehicle.id));
+  await respondDirect(f.q.id, response, f.owner.id, f.partners[0].id, f.members[0].id);
+  await db.update(partnerVehicles).set({ isActive: false }).where(eq(partnerVehicles.id, vehicle.id));
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  await assert.rejects(requireSourcingForOffer(db, q), /capacity_blocked/);
+  await assert.rejects(fallbackToDirect(q.id, { ...await f.versions(), roundId: r.id,
+    reasonType: "other", reason: "Unavailable after acceptance" }, f.admin.id), /Accepted/);
+  for (const table of [dispatchAssignments, operationalServices])
+    assert.equal((await db.select().from(table).where(eq(table.quoteId, f.q.id))).length, 0);
+  for (const table of [assignmentReservations, crewAssignmentReservations])
+    assert.equal((await db.select().from(table)).length, 0);
+});
+test("company invitation read exposes stale work without disclosing other companies or upgrading legacy rounds", async () => {
+  const f = await fixture(1), r = await f.open(30000);
+  await db.update(inventoryItems).set({ quantity: 7 }).where(eq(inventoryItems.quoteId, f.q.id));
+  const own = (await partnerBidInvitations(f.partners[0].id)).invitations[0];
+  assert.equal(own.issue, "job_changed");
+  assert.equal(own.capacity, null);
+  assert.equal((await partnerBidInvitations(f.partners[1].id)).invitations.length, 0);
+  await assert.rejects(f.bid(r), /changed/);
+  const g = await fixture(1), preview = await biddingPreview(g.q.id);
+  const [old] = await db.insert(sourcingRounds).values({ quoteId: g.q.id, reviewVersion: g.q.quoteReviewVersion,
+    jobHash: preview.jobHash, packet: preview.packet, deadline: new Date(Date.now() + 30000),
+    timezone: "America/Mexico_City", openedBy: g.admin.id }).returning();
+  const [i] = await db.insert(quoteInvitations).values({ quoteId: g.q.id, roundId: old.id,
+    moverProfileId: g.partners[0].id, invitedBy: g.admin.id, emailStatus: "queued" }).returning();
+  assert.equal((await biddingSummary(g.q.id)).rounds[0].issue, "historical_review_required");
+  assert.equal((await partnerBidInvitations(g.partners[0].id)).invitations[0].issue, "historical_review_required");
+  let calls = 0;
+  await assert.rejects(sendBidInvitation(g.q.id, i.id, (async () => { calls++; return { state: "accepted" }; }) as any), /Historical round/);
+  assert.equal(calls, 0);
+  await fallbackToDirect(g.q.id, { ...await g.versions(), roundId: old.id, reasonType: "other",
+    reason: "Review current scope through direct allocation; preserve old packet" }, g.admin.id);
+  assert.equal((await biddingSummary(g.q.id)).rounds[0].current, false);
 });
 test("missing, unreviewed and stale ranges cannot be fabricated from suggestedPrice", async () => {
   for (const changes of [{ estimatedCostHigh: null, suggestedPrice: "1500" }, { finalReview: {} }, { estimatedCostHigh: "2000" }]) {
@@ -474,9 +568,9 @@ test("a bid waiting on an eligibility lock cannot cross the deadline; expired bi
   const rejection = assert.rejects(waiting, /deadline|Deadline|closed/);
   await f.expire(r); release(); await held; await rejection;
   assert.equal((await db.select().from(quoteBids).where(eq(quoteBids.roundId, r.id))).length, 0);
-  const g = await fixture(), s = await g.open();
-  const b = await g.bid(s, { validUntil: new Date(+new Date(s.deadline) + 100) });
-  await delay(Math.max(0, +new Date(s.deadline) - Date.now()) + 120);
+  const g = await fixture(), expiry = new Date(Date.now() + 4000), s = await g.open(2500, { bidValidUntil: expiry });
+  const b = await g.bid(s, { validUntil: expiry });
+  await delay(Math.max(0, +expiry - Date.now()) + 20);
   await assert.rejects(selectBid(g.q.id, await g.selectBody(s, b), g.admin.id), /expired/);
 });
 
@@ -612,23 +706,30 @@ async function activateUnfinishedFixture(f: Awaited<ReturnType<typeof fixture>>)
   return stored;
 }
 
-test("activated unfinished internal and external review-to-paid journeys retain one source, service and staffed assignment", async () => {
+test("activated internal, external and bidding review-to-paid journeys retain one source, service and staffed assignment", async () => {
   const [missing] = await db.insert(documentTypes).values({ key: `paid-activation-${randomUUID()}`,
     nameEs: "Documento de empresa faltante", nameEn: "Missing company document", scope: "company", isRequired: true }).returning();
   try {
-  for (const internal of [true, false]) {
+  for (const method of ["internal_direct", "external_direct", "bidding"]) {
+    const internal = method === "internal_direct";
     const f = await fixture(1, true);
     const partner = f.partners[0];
     await activateUnfinishedFixture(f);
     await db.update(moverProfiles).set({ isInternal: internal }).where(eq(moverProfiles.id, partner.id));
     await db.update(partnerParticipation).set({ directAllocation: true }).where(eq(partnerParticipation.moverProfileId, partner.id));
-    await db.update(sourcingLaunch).set({ biddingEnabled: false }).where(eq(sourcingLaunch.id, "bidding"));
+    await db.update(sourcingLaunch).set({ biddingEnabled: method === "bidding" }).where(eq(sourcingLaunch.id, "bidding"));
     await db.insert(userRoles).values({ userId: f.viewer.id, role: "client" });
     const selection = { ...await f.versions(), moverProfileId: partner.id, reason: "Synthetic direct-first launch",
       compensation: "700", currency: "MXN", terms: "Explicit reviewed partner terms, not payout authorization",
       startsAt: f.start, endsAt: f.end, timezone: "America/Mexico_City", validUntil: f.valid,
       validityEvidence: "Synthetic explicitly agreed validity" };
-    const chosen = await Promise.all([selectDirect(f.q.id, selection, f.admin.id), selectDirect(f.q.id, selection, f.admin.id)]);
+    let chosen;
+    if (method === "bidding") {
+      const round = await f.open(1800), bid = await f.bid(round);
+      await f.expire(round);
+      const body = await f.selectBody(round, bid);
+      chosen = await Promise.all([selectBid(f.q.id, body, f.admin.id), selectBid(f.q.id, body, f.admin.id)]);
+    } else chosen = await Promise.all([selectDirect(f.q.id, selection, f.admin.id), selectDirect(f.q.id, selection, f.admin.id)]);
     assert.equal(chosen[0].id, chosen[1].id);
     const c = chosen[0];
     assert.equal(c.packet.partner.isInternal, internal);
@@ -652,6 +753,8 @@ test("activated unfinished internal and external review-to-paid journeys retain 
       agreedServiceStart: f.start.toISOString(), agreedServiceLocal: localInput(f.start, "America/Mexico_City"),
       serviceTimezone: "America/Mexico_City",
       paymentInstructions: "Synthetic authorized transfer instructions", paymentAuthorization: "Synthetic fixture only",
+      ...(method === "bidding" ? { hostedUrl: "https://payments.example.com/bidding-synthetic-only",
+        linkVerification: "Synthetic exact recipient amount currency and expiry reviewed" } : {}),
       deadline: new Date(Date.now() + 86400_000),
     }), f.admin.id);
     assert.equal(offer.snapshot!.sourcingCommitmentId, c.id);
@@ -698,6 +801,7 @@ test("activated unfinished internal and external review-to-paid journeys retain 
     assert.equal(assignments.filter(x => x.status === "fulfilled").length, 1);
     const assignment = (assignments.find(x => x.status === "fulfilled") as PromiseFulfilledResult<any>).value;
     assert.equal(assignment.sourcingCommitmentId, c.id);
+    assert.equal(c.method, method === "bidding" ? "bidding" : "direct");
     await respondToAssignment({ assignmentId: assignment.id, moverProfileId: partner.id, actorId: f.owner.id,
       companyId: partner.id, membershipId: f.members[0].id, response: "accepted" });
     const linked = (await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }))!;

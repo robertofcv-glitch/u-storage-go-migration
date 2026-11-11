@@ -43,9 +43,9 @@ function PartnerBidForm({ invitation: i, companyId, lang }: { invitation: any; c
   const request = usePartnerRequest(), qc = useQueryClient();
   const [amount, setAmount] = useState(i.bid?.amount || ""), [terms, setTerms] = useState(i.bid?.terms || "");
   const [basis, setBasis] = useState(i.bid?.amountBasis || "");
-  const [timezone, setTimezone] = useState(i.bid?.timezone || i.timezone);
-  const [startsAt, setStartsAt] = useState(i.bid?.startsAt ? utcToWallClockInput(i.bid.startsAt, timezone) : "");
-  const [endsAt, setEndsAt] = useState(i.bid?.endsAt ? utcToWallClockInput(i.bid.endsAt, timezone) : "");
+  const [timezone, setTimezone] = useState(i.bid?.timezone || i.packet?.proposedInterval?.timezone || i.timezone);
+  const [startsAt, setStartsAt] = useState(i.bid?.startsAt || i.packet?.proposedInterval?.startsAt ? utcToWallClockInput(i.bid?.startsAt || i.packet.proposedInterval.startsAt, timezone) : "");
+  const [endsAt, setEndsAt] = useState(i.bid?.endsAt || i.packet?.proposedInterval?.endsAt ? utcToWallClockInput(i.bid?.endsAt || i.packet.proposedInterval.endsAt, timezone) : "");
   const [validUntil, setValidUntil] = useState(i.bid?.validUntil ? utcToWallClockInput(i.bid.validUntil, timezone) : "");
   const [validityEvidence, setValidityEvidence] = useState(i.bid?.validityEvidence || "");
   const [crewSize, setCrewSize] = useState(i.bid?.crewSize?.toString() || "");
@@ -86,7 +86,9 @@ function PartnerBidForm({ invitation: i, companyId, lang }: { invitation: any; c
     <BiddingJobPacket packet={i.packet} lang={lang} />
     {i.bid && <div className="rounded border p-3 text-sm"><p>{t("Tu propuesta", "Your bid")}: {formatQuantity(i.bid.amount, lang)} {i.bid.currency} · {sourcingLabel(i.bid.status, lang)}</p>
       <p>{i.bid.terms} · {i.bid.amountBasis}</p></div>}
-    {i.issue && <p role="status">{t("La empresa no está habilitada para responder a esta licitación. Consulta a Operaciones.", "This company is not eligible to respond to this round. Contact Operations.")}</p>}
+    {i.issue && <p role="status">{t("No se puede responder con la evidencia actual. Revisa con Comercial u Operaciones.", "Current evidence does not allow a response. Review with Commercial or Operations.")} · {i.issue}</p>}
+    {i.capacity && <p className="text-sm">{t("Capacidad preliminar propia, sin reserva", "Own preliminary capacity, no reservation")}: {i.capacity.quoteSuitability.state}
+      {i.capacity.quoteSuitability.reasons.map((r: any) => r.code).join(", ")}</p>}
     {open && !i.issue && <details><summary className="cursor-pointer font-semibold">{i.bid ? t("Editar / retirar propuesta", "Edit / withdraw bid") : t("Preparar propuesta", "Prepare bid")}</summary>
       <fieldset className="mt-3 space-y-3" disabled={!!pending || submit.isPending}>
         <label className="block text-sm">{t("Importe de propuesta", "Bid amount")} ({i.packet.preliminaryRange.currency})<Input value={amount} onChange={e => setAmount(e.target.value)} /></label>
@@ -112,6 +114,6 @@ function PartnerBidForm({ invitation: i, companyId, lang }: { invitation: any; c
       </fieldset>
     </details>}
     {(submit.error || error) && <p role="alert" className="text-destructive">{submit.error?.message || error}</p>}
-    {pending && !submit.isPending && !i.issue && <Button onClick={() => submit.mutate(pending)}>{t("Reintentar exactamente esta respuesta", "Retry this exact response")}</Button>}
+    {pending && !submit.isPending && <Button onClick={() => submit.mutate(pending)}>{t("Reintentar exactamente esta respuesta", "Retry this exact response")}</Button>}
   </article>;
 }

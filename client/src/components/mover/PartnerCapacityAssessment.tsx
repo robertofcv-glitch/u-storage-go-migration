@@ -22,6 +22,7 @@ type Props = {
   initialWindow?: { startsAt?: string; endsAt?: string; timezone?: string };
   operationsMode?: boolean;
   lockedWindow?: boolean;
+  lockedMethod?: "directAllocation" | "bidding";
   onAssessment?: (result: { state: "ready" | "blocked" | "unknown" | "error" | "missing" | "checking"; windowKey: string }) => void;
 };
 const label = (es: boolean, spanish: string, english: string) => es ? spanish : english;
@@ -134,7 +135,7 @@ async function assessmentJson(response: Response): Promise<CapacityAssessment> {
   return { ...parsed.data, ...(safeSupplySummary ? { supplySummary: safeSupplySummary } : {}) } as CapacityAssessment;
 }
 
-export function PartnerCapacityAssessment({ companyId, companyName, scope, es, quoteId: initialQuoteId, initialWindow, operationsMode = false, lockedWindow = false, onAssessment }: Props) {
+export function PartnerCapacityAssessment({ companyId, companyName, scope, es, quoteId: initialQuoteId, initialWindow, operationsMode = false, lockedWindow = false, lockedMethod = "directAllocation", onAssessment }: Props) {
   const fieldId = useId();
   const timezone = lockedWindow ? (initialWindow?.timezone || "") : (initialWindow?.timezone || "America/Mexico_City");
   const defaults = useMemo(() => lockedWindow ? { startsAt: "", endsAt: "" } : defaultWindow(timezone), [timezone, lockedWindow]);
@@ -187,7 +188,7 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
   }, [lockedWindow, initialWindow?.startsAt, initialWindow?.endsAt, initialWindow?.timezone]);
   const vehicleIds = lockedWindow ? [] : [...selectedVehicles].sort();
   const crewIds = lockedWindow ? [] : [...selectedCrew].sort();
-  const assessmentMethod = lockedWindow ? "directAllocation" : method;
+  const assessmentMethod = lockedWindow ? lockedMethod : method;
   const suitabilityQuery = useQuery<CapacityAssessment>({
     queryKey: ["partner-capacity-assessment", scope, activeCompanyId, resolvedQuoteId || "generic", window?.from || "", window?.to || "", assessmentMethod, vehicleIds.join(","), crewIds.join(",")],
     enabled: Boolean(activeCompanyId && window && (!operationsMode || !resolvedQuoteId || resolvedQuoteId.length > 0)),
@@ -272,13 +273,13 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
     else if (assessment && window && assessment.companyId === companyId && assessment.quoteId === resolvedQuoteId &&
       Date.parse(assessment.window.startsAt) === Date.parse(window.from) &&
       Date.parse(assessment.window.endsAt) === Date.parse(window.to)) {
-      const dimensions = [assessment.companyApproval, assessment.methodEligibility.directAllocation, assessment.genericCapacity, assessment.quoteSuitability];
+      const dimensions = [assessment.companyApproval, assessment.methodEligibility[assessmentMethod], assessment.genericCapacity, assessment.quoteSuitability];
       state = dimensions.some(dimension => dimension.state === "blocked" || dimension.state === "unavailable")
         ? "blocked"
         : dimensions.every(dimension => dimension.state === "ready") ? "ready" : "unknown";
     } else state = "unknown";
     onAssessment({ state, windowKey });
-  }, [onAssessment, lockedWindow, startsLocal, endsLocal, timezone, timeError, suitabilityQuery.isError, suitabilityQuery.isFetching, suitabilityQuery.isLoading, assessment, window, windowKey, companyId, resolvedQuoteId]);
+  }, [onAssessment, lockedWindow, startsLocal, endsLocal, timezone, timeError, suitabilityQuery.isError, suitabilityQuery.isFetching, suitabilityQuery.isLoading, assessment, window, windowKey, companyId, resolvedQuoteId, assessmentMethod]);
 
   return <section className="space-y-3 rounded-xl border border-[#e4dbe7] bg-white p-3 sm:p-4" aria-label={label(es, "Evaluación preliminar de capacidad", "Preliminary capacity assessment")}>
     <header className="flex flex-wrap items-start justify-between gap-2 border-l-[3px] border-[#ef7521] pl-3">

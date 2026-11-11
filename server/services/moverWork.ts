@@ -133,8 +133,8 @@ export async function moverWork(companyId: string, internal = false): Promise<Mo
         !["withdrawn", "declined"].includes(i.status || "");
       const unresolved = !!r?.current && ["open", "closed"].includes(r.status) && !["withdrawn", "declined"].includes(i.status || "");
       const q = quoteById.get(i.quoteId);
-      const issue = !r ? "legacy_evidence" : !eligibility.bidding ? "partner_ineligible"
-        : q && (r.reviewVersion !== q.quoteReviewVersion || r.jobHash !== sourcingHash(await sourcingJob(tx, q))) ? "job_changed"
+      const issue = !r || !r.packet.proposedInterval || !r.packet.biddingTerms ? "legacy_evidence" : !eligibility.bidding ? "partner_ineligible"
+        : q && r.jobHash !== sourcingHash(await sourcingJob(tx, q)) ? "job_changed"
         : bid?.validUntil && bid.validUntil <= new Date() ? "expired" : null;
       const row: MoverWorkItem = { ...base(i.quoteId), id: i.id, invitationId: i.id, bidId: bid?.id || null,
         kind: "invitation", group: unresolved ? "bidding" : "history",
