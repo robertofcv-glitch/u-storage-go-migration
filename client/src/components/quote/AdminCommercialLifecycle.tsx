@@ -366,6 +366,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const reviewMutation = useMutation({
     mutationFn: async () => {
       if (workspaceConflict) throw new Error(t(lang, "La cotización cambió. Descarta los cambios para cargar la revisión vigente.", "The quote changed. Discard edits to load the current revision."));
+      const routeOnly = workspaceOpen && workspaceEditorMode === "route";
       const savedInventory = inventoryDraft.map(({ id, quoteId: _quoteId, ...item }) => ({
         ...item,
         ...(id && !String(id).startsWith("draft-") ? { id } : {}),
@@ -374,7 +375,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         ? Object.fromEntries(Object.entries(intake).filter(([key]) =>
           !["contactName", "contactEmail", "contactPhone"].includes(key)))
         : intake;
-      for (const measurement of [intake.storageExistingAreaM2, intake.storageExistingHeightM, intake.storageSizeM2]) {
+      for (const measurement of routeOnly && !storagePresent ? [] : [intake.storageExistingAreaM2, intake.storageExistingHeightM, intake.storageSizeM2]) {
         if (measurement.trim() && positiveStorageMeasurement(measurement) === null)
           throw new Error(t(lang, "Las medidas deben ser números finitos mayores que cero.", "Measurements must be finite numbers greater than zero."));
       }
@@ -405,10 +406,19 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
        const addOnQuantities = Object.fromEntries(selectedAddOnIds
          .filter(id => Object.keys(selectedAddOnQuantities[id] || {}).length > 0)
          .map(id => [id, selectedAddOnQuantities[id]]));
+       // Route corrections must not serialize hidden date, service or inventory
+       // forms: a date-only input would truncate an unchanged saved instant.
+       const routeKeys = ["fromAddress", "toAddress", "fromPlaceId", "toPlaceId", "fromBranchId", "toBranchId",
+         ...(storagePresent ? ["storageExistingAreaM2", "storageExistingHeightM", "storageSizeLabel", "storageSizeM2",
+           "storageContractStatus", "storageRentalIntent"] : [])];
+       const scopedIntake = routeOnly ? Object.fromEntries(Object.entries(normalizedIntake)
+         .filter(([key]) => routeKeys.includes(key))) : normalizedIntake;
        const response = await fetch(`/api/admin/quotes/${quoteId}/review-workspace`, { method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" },
          // Legacy base-service links are saved scope, not editable extras. Omission
          // preserves every association, including inactive services, on the server.
-         body: JSON.stringify({ expectedReviewVersion: draftReviewVersion.current, reason: workspaceReason || undefined, intake: normalizedIntake, inventoryItems: savedInventory, addOnIds: selectedAddOnIds, addOnQuantities, reconfirmUnavailableIds }) });
+         body: JSON.stringify({ expectedReviewVersion: draftReviewVersion.current, reason: workspaceReason || undefined,
+           intake: scopedIntake, ...(routeOnly ? {} : { inventoryItems: savedInventory, addOnIds: selectedAddOnIds,
+             addOnQuantities, reconfirmUnavailableIds }) }) });
        if (!response.ok) {
          const problem=await response.json().catch(()=>null);
          if(problem?.code?.startsWith("COVERAGE_")) setCoverageFailure({...problem,ok:false});
@@ -826,10 +836,6 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               <FinalQuoteReview key={`${quoteId}:contact`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="contact" />
             </div>;
             if (stepId === "route") return <div className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3"><p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Origen", "Origin")}</p><p className="mt-1 break-words font-medium">{quote?.fromAddress || "—"}</p><p className="mt-1 text-xs">{quote?.fromBranchId ? t(lang, "Sucursal U-Storage seleccionada", "U-Storage branch selected") : t(lang, "Sin sucursal vinculada", "No branch linked")}</p></div>
-                <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3"><p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Destino", "Destination")}</p><p className="mt-1 break-words font-medium">{quote?.toAddress || "—"}</p><p className="mt-1 text-xs">{quote?.toBranchId ? t(lang, "Sucursal U-Storage seleccionada", "U-Storage branch selected") : t(lang, "Sin sucursal vinculada", "No branch linked")}</p></div>
-              </div>
               {storagePresent && <div className="rounded-lg border border-[#d9d0df] bg-[#f7f1f8] p-3">
                 <p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{t(lang, "Bodega", "Storage")}</p>
                 <p className="mt-1 font-medium">{quote?.storageBranchName || quote?.storageOption || t(lang, "Sucursal no especificada", "Branch not specified")}</p>
@@ -1189,7 +1195,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               invalidCatalogQuantitySelections.length > 0 && { message: t(lang, "Corrige las cantidades del catálogo.", "Correct the catalog quantities.") },
               (!intake.fromAddress.trim() || !intake.toAddress.trim()) && { message: t(lang, "Completa las direcciones de origen y destino.", "Complete both origin and destination addresses.") },
             ]} />
-            <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => { resetWorkspaceDraft(); setWorkspaceOpen(false); }}><X className="mr-2 h-4 w-4" />{t(lang, "Cancelar", "Cancel")}</Button><Button onClick={() => reviewMutation.mutate()} disabled={!editable || reviewMutation.isPending || addOnCatalog.isLoading || addOnCatalog.isError || unconfirmedUnavailableIds.length > 0 || invalidCatalogQuantitySelections.length > 0 || !intake.fromAddress.trim() || !intake.toAddress.trim()}>{reviewMutation.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Guardar cambios", "Save changes")}</Button></div>
+            <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => { resetWorkspaceDraft(); setWorkspaceOpen(false); }}><X className="mr-2 h-4 w-4" />{t(lang, "Cancelar", "Cancel")}</Button><Button onClick={() => reviewMutation.mutate()} disabled={!editable || reviewMutation.isPending || workspaceConflict || (workspaceEditorMode !== "route" && (addOnCatalog.isLoading || addOnCatalog.isError || unconfirmedUnavailableIds.length > 0 || invalidCatalogQuantitySelections.length > 0)) || !intake.fromAddress.trim() || !intake.toAddress.trim()}>{reviewMutation.isPending ? t(lang, "Guardando…", "Saving…") : t(lang, "Guardar cambios", "Save changes")}</Button></div>
          </DialogContent>
        </Dialog>
        <Dialog open={inventoryOpen} onOpenChange={setInventoryOpen}>

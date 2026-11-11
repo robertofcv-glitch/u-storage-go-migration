@@ -155,21 +155,26 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await summary.getByText("Comment saved", { exact: false }).waitFor();
     assert.equal(callRecords.size, 2, "later notes append history rather than replacing it");
     await open("route");
+     state.appointmentSetup.needsReview = true;
+     await page.reload();
+     assert.equal(await page.getByRole("combobox", { name: "Origin city", exact: true }).count(), 0,
+       "transient appointment flags do not force valid saved cities to be reselected");
     assert.equal(patches.length, 1);
     await Promise.all([
       page.waitForResponse(response => response.url().endsWith("/final-review") && response.request().method() === "GET"),
-      page.getByRole("checkbox", { name: "Route confirmed", exact: true }).click(),
+       page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).click(),
     ]);
-    await page.waitForFunction(() => (document.querySelector('[aria-label="Route confirmed"]') as HTMLInputElement)?.checked);
+     await page.waitForFunction(() => (document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
     assert.equal(patches.at(-1).guidedStep, "route");
-    await page.getByTestId("guided-review-content-route").locator("textarea").first().fill("Floor 1, elevator yes, parking available, entry clear");
-    assert.equal(await page.getByRole("checkbox", { name: "Route confirmed", exact: true }).isDisabled(), true);
+     await page.getByRole("button", { name: "Edit origin and destination access notes", exact: true }).click();
+     await page.getByLabel("Origin access", { exact: true }).fill("Floor 1, elevator yes, parking available, entry clear");
+     assert.equal(await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).isDisabled(), true);
     await page.getByRole("button", { name: "Save changes", exact: true }).click();
     await page.getByRole("button", { name: "Save changes", exact: true }).waitFor({ state: "hidden" });
     assert.equal(patches.at(-1).guidedStep, undefined, "saving details is not confirmation");
-    assert.equal(await page.getByRole("checkbox", { name: "Route confirmed", exact: true }).isChecked(), false);
-    await page.getByRole("checkbox", { name: "Route confirmed", exact: true }).click();
-    await page.waitForFunction(() => (document.querySelector('[aria-label="Route confirmed"]') as HTMLInputElement)?.checked);
+     assert.equal(await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).isChecked(), false);
+     await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).click();
+     await page.waitForFunction(() => (document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
     await open("inventory");
     await Promise.all([
       page.waitForResponse(response => response.url().endsWith("/final-review") && response.request().method() === "GET"),
@@ -223,6 +228,20 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.getByRole("textbox", { name: "Comentario general de llamada", exact: true }).fill("Se revisó toda la oportunidad; próximo contacto el miércoles.");
     await page.getByRole("button", { name: "Guardar comentario", exact: true }).click();
     await page.getByText("Comentario guardado", { exact: false }).waitFor();
+     for (const lang of ["es", "en"]) {
+       await page.goto(`http://127.0.0.1:${address.port}/?guidedStep=route&lang=${lang}`);
+       const label = lang === "es" ? "Direcciones confirmadas" : "Addresses confirmed";
+       await page.getByRole("checkbox", { name: label, exact: true }).waitFor();
+       assert.ok(await page.getByRole("checkbox", { name: label, exact: true }).isChecked());
+       assert.equal(await page.getByRole("textbox", { name: lang === "es" ? "Acceso en origen" : "Origin access", exact: true }).count(), 0);
+       await page.getByRole("button", { name: lang === "es" ? "Editar notas de acceso de origen y destino" : "Edit origin and destination access notes", exact: true }).click();
+       const note = page.getByRole("textbox", { name: lang === "es" ? "Acceso en origen" : "Origin access", exact: true });
+       const saved = await note.inputValue();
+       await note.fill("Temporary edit");
+       await page.getByRole("button", { name: lang === "es" ? "Cancelar edición de notas de acceso" : "Cancel access notes editing", exact: true }).click();
+       assert.equal(state.details.originAccess, saved);
+       assert.ok(await page.getByRole("checkbox", { name: label, exact: true }).isChecked());
+     }
     assert.deepEqual(errors, []);
   } finally {
     await context.close(); await browser.close(); await vite.close(); server.closeAllConnections();

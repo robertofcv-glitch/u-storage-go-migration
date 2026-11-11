@@ -14,6 +14,7 @@ import { DEFAULT_AI_MODEL } from "./aiProvider";
 import { renderFinalOfferPreview } from "./services/finalOffers";
 import { seedCityTimeFixture, cityAppointmentFixture } from "./testSupport/cityTimeFixture";
 import { seedReviewPricingFixture } from "./testSupport/reviewPricingFixture";
+import { renderedRouteReview } from "./testSupport/renderedRouteReview";
 
 test("review save, Clara proposals, stale range, deliberate calculation, audit and immutable final preview", { timeout: 120000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -60,6 +61,7 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
   let providerFailure = false;
   try {
     const root = (await ok(await request("/api/impersonate/current"))).user;
+     await renderedRouteReview(app, server, root.id);
     await ok(await request("/api/impersonate/current", "GET", undefined, "customer"));
     mock.method(storage, "getAiAgentConfig", async () => ({ active: true, model: DEFAULT_AI_MODEL, maxTokens: 2048 }));
     mock.method(globalThis, "fetch", async (input: any, init?: any) => {

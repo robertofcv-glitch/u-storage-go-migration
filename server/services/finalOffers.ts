@@ -76,7 +76,11 @@ async function context(tx: any, q: any, frozen?: any) {
   const checklist = Object.fromEntries(REVIEW_KEYS.map(k => [k, checks[k]?.fingerprint === fingerprints[k]]));
   const missing: string[] = [];
   if (!inventory.length || inventory.some((x: any) => !x.itemName || x.quantity <= 0)) missing.push("inventory");
-  if (!q.fromAddress?.trim() || !q.toAddress?.trim() || !accessIsDocumented(details.originAccess || "") || !accessIsDocumented(details.destinationAccess || "")) missing.push("route: floor, elevator, parking and access required");
+   if (!q.fromAddress?.trim() || !q.toAddress?.trim()) missing.push("route: saved origin and destination addresses required");
+   // Address acknowledgement is not verification of unknown operational facts.
+   // Keep the existing operational prerequisite at offer preparation, independently.
+   if (!accessIsDocumented(details.originAccess || "") || !accessIsDocumented(details.destinationAccess || ""))
+     missing.push("operational_access: floor, elevator, parking and access required before preparing an offer");
   const guidedScheduleSaved = q.finalReview?.guidedPriceEvidence &&
     q.finalReview?.preparationDraft?.agreedServiceStart && q.finalReview?.preparationDraft?.serviceTimezone;
   if ((!q.moveDate || !details.agreedHours?.trim()) && !guidedScheduleSaved) missing.push("timing: agreed date and hours required");
@@ -175,12 +179,26 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     if (e.service || e.hasFundsOrUncertainty || e.hasSentCommitment || e.hasOutcomeEvidence || await retainedReviewOfferLocked(tx, q))
       fail("Existing commitments remain protected; review ownership does not authorize editing them");
     const selectedCities = body.preparationDraft || q.finalReview?.preparationDraft;
+    if (body.preparationDraft) {
+      for (const key of ["originCityId", "destinationCityId"] as const) {
+        const id = body.preparationDraft[key];
+        if (id && (body.guidedStep === "route" || id !== q.finalReview?.preparationDraft?.[key])) {
+          try { await configuredAppointmentCity(tx, id); }
+          catch { fail(`${key}: select an active configured city with a valid timezone before saving.`); }
+        }
+      }
+    }
     const materialDetails = Object.keys(body.details).filter(key =>
       body.details[key as keyof typeof body.details] !== (q.finalReview?.details?.[key] ?? ""));
     // Do not turn an absent/empty review shape into job drift merely by saving price.
     // Keep existing frozen job hashes compatible; real changed details still invalidate scope.
     const details = materialDetails.length ? body.details : q.finalReview?.details;
-    const finalReview = { ...q.finalReview, fingerprintVersion: Math.max(selectedCities?.originCityId && selectedCities?.destinationCityId ? 3 : 2, q.finalReview?.fingerprintVersion || 1), details,
+    const citiesChanged = body.preparationDraft && ["originCityId", "destinationCityId"].some(key =>
+      (body.preparationDraft as any)[key] !== (q.finalReview?.preparationDraft?.[key] ?? undefined));
+    const newEvidence = materialDetails.length > 0 || body.guidedStep || body.validate.length > 0 || citiesChanged;
+    const finalReview = { ...q.finalReview, fingerprintVersion: newEvidence
+      ? Math.max(selectedCities?.originCityId && selectedCities?.destinationCityId ? 3 : 2, q.finalReview?.fingerprintVersion || 1)
+      : q.finalReview?.fingerprintVersion || 1, details,
       // Legacy clients cannot overwrite independently recorded call evidence.
       ...(!q.finalReview?.callSummary && body.contactOutcome !== undefined ? { contactOutcome: body.contactOutcome } : {}),
       ...(body.guidedStep === "contact" || body.validate.includes("contact") ? { contactDataOnly: true } : {}),

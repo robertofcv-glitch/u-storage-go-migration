@@ -16,6 +16,7 @@ import { TokuError, canonicalOrigin, runtimeGate } from "./services/toku/adapter
 import { mailboxStatus } from "./services/supportMailboxControl";
 import { finalOfferShare } from "@shared/finalOfferDelivery";
 import { configuredAppointmentCity } from "./services/cityAppointments";
+import { routeCityReview } from "./services/routeCityReview";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import { commercialReadSchemaReady } from "./services/quoteReadSchema";
 import { reviewInventoryConversation } from "./services/reviewInventoryConversation";
@@ -59,6 +60,10 @@ export function registerFinalOfferRouter() {
       const sentOffer = offers.find(o => o.acceptedAt && !o.supersededAt);
       res.json({ quoteReviewVersion: q.quoteReviewVersion, sourcingRequired: q.sourcingRequired, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
         callSummary: q.finalReview?.callSummary || null,
+        routeCities: await routeCityReview(db, c.quote).catch(() => ({
+          pickup: { issue: "unavailable" }, destination: { issue: "unavailable" },
+        })),
+        routeAddresses: { fromAddress: q.fromAddress, toAddress: q.toAddress },
         appointmentSetup: await (async () => {
           try {
             const draft = q.finalReview?.preparationDraft;
