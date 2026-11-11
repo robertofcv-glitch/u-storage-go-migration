@@ -27,6 +27,7 @@ import { checkCoverage, type CoverageResult } from "@/components/coverage/covera
 import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
 import { CoverageCommercialContact } from "@/components/coverage/CoverageCommercialContact";
 import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
+import { validSubmissionInventory } from "@shared/quoteSubmission";
 import { storageRentalIntentForQuote } from "@shared/storageRentalIntent";
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
 import { ExistingStorageAssessment } from "./ExistingStorageAssessment";
@@ -1275,6 +1276,12 @@ export function QuoteWizard({
     if (currentStepType === 'inventory') {
       const isValid = await form.trigger(['homeSize'], { shouldFocus: true });
       if (!stillCurrent() || !isValid) return;
+      if (!validSubmissionInventory(latestInventory.current)) {
+        setShowStepWarning(isSpanish
+          ? "Agrega al menos un artículo al inventario y usa cantidades enteras mayores que cero antes de continuar."
+          : "Add at least one inventory item and use positive whole-number quantities before continuing.");
+        return;
+      }
       setInventoryVolumeEstimate(null);
       const requestedInventory = JSON.stringify(inventoryItems);
       const requestedFrom = form.getValues('fromAddress');
@@ -1520,6 +1527,13 @@ export function QuoteWizard({
     if (isSubmitting || advancingStep.current || retryLock.current) return;
     // Enter in an earlier input is Next, never an early final submission.
     if (step < totalSteps) { await advanceOnce(); return; }
+    if (!validSubmissionInventory(latestInventory.current)) {
+      setShowStepWarning(isSpanish
+        ? "Completa el inventario antes de enviar: agrega al menos un artículo con una cantidad entera mayor que cero."
+        : "Complete inventory before submitting: add at least one item with a positive whole-number quantity.");
+      setStep(stepOrder.indexOf("inventory") + 1);
+      return;
+    }
     if (ancillaryState.loading || ancillaryState.error || ancillaryState.missing) {
       setShowStepWarning(isSpanish
         ? "No se puede enviar hasta cargar el catálogo y resolver servicios no disponibles."

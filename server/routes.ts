@@ -195,7 +195,7 @@ import { accountNameParts } from "@shared/accountNames";
 import { prospectAdminMetadata, prospectIntakeContext } from "./services/clientProspects";
 import { previewReviewContact, saveReviewContact } from "./services/reviewContacts";
 import { commercialCustomerContacts } from "./services/customerCommercialContact";
-import { validQuoteSubmission, quoteContactEmailSchema } from "@shared/quoteSubmission";
+import { validQuoteSubmission, validSubmissionInventory, quoteContactEmailSchema } from "@shared/quoteSubmission";
 import { guestQuoteSubmissions } from "@shared/schema";
 import { meteredQuoteBudget, boundedQuoteAi, sendQuoteBudgetError, reuseQuoteCalculation, inspectQuoteBudgetReadiness } from "./services/quoteAbuseBudgets";
 import { internalQuoteScope } from "./services/internalQuoteScope";
@@ -4371,6 +4371,10 @@ export async function registerRoutes(
         throw new AssistedDraftError("INVALID_DRAFT", 400, "Complete route and availability before submitting");
       }
       const inventory = await storage.getInventoryByQuote(quote.id);
+      if (!validSubmissionInventory(inventory)) {
+        throw new AssistedDraftError("ASSISTED_INVENTORY_REQUIRED", 400,
+          "Add at least one inventory item with a positive whole-number quantity before submitting.");
+      }
       if (!validQuoteSubmission(quote, inventory, false)) {
         throw new AssistedDraftError("INVALID_DRAFT", 400,
           "Complete valid route, dates, inventory and storage decisions before submitting.");

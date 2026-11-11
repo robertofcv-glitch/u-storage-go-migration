@@ -130,6 +130,16 @@ test("assisted capture requires its role-owned action independently of Sales vie
         for (const key of ["needsPacking", "needsUnpacking", "needsInsurance", "needsBox"])
           assert.equal(saved[key], false, key);
         assert.equal(saved.inventoryItems[0].quantity, 2);
+        assert.equal((await request(`${prefix}/drafts/${quote.id}`, "PATCH",
+          { inventoryItems: [] }, continuationActor)).status, 200);
+        const emptyInventory = await request(`${prefix}/drafts/${quote.id}/finalize`, "POST", undefined, continuationActor);
+        assert.equal(emptyInventory.status, 400);
+        assert.equal((await emptyInventory.json()).code, "ASSISTED_INVENTORY_REQUIRED");
+        const retained = await request(`${prefix}/drafts/${quote.id}/resume`, "POST", undefined, continuationActor);
+        assert.equal((await retained.json()).quote.isPartial, true, "rejected submission retains the same draft");
+        assert.equal((await request(`${prefix}/drafts/${quote.id}`, "PATCH", {
+          inventoryItems: [{ name: "Synthetic chair", quantity: 2, room: "living", category: "chairs" }],
+        }, continuationActor)).status, 200);
         const finalized = await request(`${prefix}/drafts/${quote.id}/finalize`, "POST", undefined, continuationActor);
         assert.equal(finalized.status, 200, await finalized.clone().text());
         const submitted = (await finalized.json()).quote;

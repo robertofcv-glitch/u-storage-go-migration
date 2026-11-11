@@ -34,6 +34,11 @@ export function quoteVerificationErrorCopy(error: unknown, language: "es" | "en"
   return codes.some(code => /rate|too_many/.test(code)) ? copy.throttled : copy.codeError;
 }
 
+export function validSubmissionInventory(inventory: Array<{ quantity: number | null }>): boolean {
+  return inventory.length > 0 &&
+    inventory.every(item => Number.isInteger(item.quantity) && (item.quantity ?? 0) > 0);
+}
+
 /** Validate persisted state, not browser claims about wizard completion. */
 export function validQuoteSubmission(quote: {
   fromAddress: string; toAddress: string; homeSize: string; contactEmail?: string | null;
@@ -52,7 +57,7 @@ export function validQuoteSubmission(quote: {
       preferredDates: quote.preferredMoveDates,
       blockedDates: quote.blockedMoveDates,
     }).success
-    && inventory.length > 0 && inventory.every(item => Number.isInteger(item.quantity) && (item.quantity ?? 0) > 0)
+    && validSubmissionInventory(inventory)
     && (quote.storageMoveType !== "into_storage" || ["existing", "needs_unit"].includes(quote.storageContractStatus || ""))
     && (quote.storageMoveType !== "out_of_storage" || quote.storageContractStatus === "existing")
     && (quote.storageMoveType !== "into_storage" || quote.storageContractStatus !== "existing"

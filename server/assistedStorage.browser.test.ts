@@ -124,6 +124,19 @@ test("routed assisted storage: bilingual ownership, scraped sizes, override, fit
         await next.click();
         await page.locator("#storage-contract-existing").waitFor({ state: "attached" });
       };
+      // Route-only estimates must not let an empty assisted inventory reach
+      // finalization and masquerade as an uncertain submission.
+      const originalInventory = draft.inventoryItems;
+      draft = { ...draft, inventoryItems: [] };
+      await page.goto(`http://127.0.0.1:${address.port}/__assisted-storage`);
+      await next.click();
+      await next.click();
+      await page.getByText(language === "es"
+        ? "Agrega al menos un artículo al inventario y usa cantidades enteras mayores que cero antes de continuar."
+        : "Add at least one inventory item and use positive whole-number quantities before continuing.", { exact: true }).waitFor();
+      assert.equal(await page.locator("#storage-contract-existing").count(), 0, "empty inventory stays on its step");
+      assert.equal(submitted, null, "an empty draft cannot submit");
+      draft = { ...draft, inventoryItems: originalInventory };
       coverageMode="outside";
       await page.goto(`http://127.0.0.1:${address.port}/__assisted-storage`);
       await next.click(); await next.click();

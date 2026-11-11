@@ -160,6 +160,14 @@ function AssistedQuoteFlow() {
         toast({ variant: "destructive", title: isSpanish ? "Medidas sin guardar" : "Measurements not saved", description: message });
         return;
       }
+      if (caught.code === "ASSISTED_INVENTORY_REQUIRED") {
+        const message = isSpanish
+          ? "La cotización sigue como borrador. Regresa a Inventario, agrega al menos un artículo con cantidad válida y envía esta misma cotización."
+          : "The quote is still a draft. Return to Inventory, add at least one item with a valid quantity, and submit this same quote.";
+        setError(message);
+        toast({ variant: "destructive", title: isSpanish ? "Completa el inventario" : "Complete inventory", description: message });
+        return;
+      }
       const message = isSpanish ? "No pudimos confirmar el envío. Reintenta con esta misma cotización; si ya se guardó, recuperaremos su confirmación sin crear otra solicitud." : "We couldn't confirm submission. Retry this same quote; if it was saved, we'll recover its receipt without creating another request.";
       setError(message);
       toast({

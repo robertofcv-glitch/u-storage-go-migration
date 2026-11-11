@@ -138,3 +138,15 @@ history. Keep missing evidence explicit, require the complete reviewed protectio
 for new history writes, and separate source/build tests, actual preview reads and
 real signed-in published recovery. Never promote a partial installation into
 write readiness or migrate a target just to restore basic quote visibility.
+
+Distinguish deterministic submission validation from an ambiguous save outcome.
+An estimate based on a route is not evidence that the required inventory exists.
+
+**Why:** An empty assisted inventory could reach final review, where the server
+correctly rejected submission but the client reported an unconfirmed save.
+That wording sent the employee toward retries rather than completing the draft.
+
+**How to apply:** Share inventory eligibility between capture and finalization,
+block progression with a specific correction, and preserve the existing draft.
+Keep uncertain-outcome recovery for transport/server ambiguity; never turn a
+validation failure into a successful submission or a replacement quote.
