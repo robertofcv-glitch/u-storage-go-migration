@@ -13,6 +13,7 @@ import { platformAuthorityReconciliationRouter } from "./platformAuthorityReconc
 import { currentRoleActionPermissions } from "./authMiddleware";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { getLastRecordedActivityByUserIds } from "./services/userRecordedActivity";
 import { isSalesDraft } from "@shared/quoteSalesWorkspace";
 import { requireQuoteViewing, requireQuoteOwnerOrViewing, requireQuoteOwnerOrManagement } from "./quoteViewingAccess";
 import { reservationSummaryRouter } from "./reservationSummaryRouter";
@@ -4570,8 +4571,8 @@ export async function registerRoutes(
       const { password, ...safeUser } = user;
       
       // Get last activity for this user
-      const lastActiveMap = await storage.getLastActiveByUserIds([userId]);
-      const lastActiveAt = lastActiveMap.get(userId)?.toISOString() || user.lastLoginAt || user.createdAt;
+      const lastActiveMap = await getLastRecordedActivityByUserIds([userId]);
+      const lastActiveAt = lastActiveMap.get(userId)?.toISOString() ?? null;
       
       const profileMetadata = await prospectAdminMetadata(db);
       res.json({ user: { ...safeUser, lastActiveAt, ...profileMetadata(userId) } });

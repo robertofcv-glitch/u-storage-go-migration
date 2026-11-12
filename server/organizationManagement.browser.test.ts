@@ -31,7 +31,7 @@ test("organization workspace renders navigation, creation, two-way membership ch
   const context = await browser.newContext();
   const owner = { id: "owner", fullName: "Ana Account Owner", email: "ana@example.test", isActive: true };
   const person = { id: "person", fullName: "Patricia Multiple Profiles", email: "patricia@example.test", isActive: true,
-    createdAt: "2026-10-01T12:00:00Z", userType: "client", preferredLanguage: "es", clientAccessState: "verified" };
+    createdAt: "2026-10-01T12:00:00Z", lastActiveAt: "2026-11-02T18:45:00Z", userType: "client", preferredLanguage: "es", clientAccessState: "verified" };
   const companies: any[] = Array.from({ length: 15 }, (_, i) => ({
     id: `company-${i}`, name: `Company ${String(i).padStart(2, "0")}`, classification: i === 0 ? "both" : "client",
     ownerUserId: owner.id, owner, status: "active", isActive: true, memberCount: 2,
@@ -172,6 +172,15 @@ test("organization workspace renders navigation, creation, two-way membership ch
     await page.getByRole("link", { name: new RegExp(person.fullName) }).waitFor();
     const registeredRow = page.locator("article").filter({ hasText: person.fullName });
     assert.equal(await registeredRow.count(), 1);
+    await registeredRow.getByText("Last activity", { exact: true }).waitFor();
+    assert.deepEqual(await registeredRow.locator("time").evaluateAll(nodes => nodes.map(node => node.getAttribute("datetime"))),
+      [person.createdAt, person.lastActiveAt].map(value => new Date(value).toISOString()));
+    assert.ok((await registeredRow.innerText()).includes("12:45"));
+    await registeredRow.getByText("America/Mexico_City", { exact: true }).waitFor();
+    await page.getByText("Latest recorded activity; this is not live online status or a complete browsing history.", { exact: true }).waitFor();
+    await page.locator("article").filter({ hasText: colleague.fullName }).getByText("No activity recorded", { exact: true }).waitFor();
+    await mkdir("generated-artifacts/organization", { recursive: true });
+    await page.screenshot({ path: "generated-artifacts/organization/activity-desktop.jpg", animations: "disabled" });
     await registeredRow.getByText("Registered account", { exact: true }).waitFor();
     await registeredRow.getByText("Client", { exact: true }).waitFor();
     const reviewRow = page.locator("article").filter({ hasText: "Synthetic Review Contact" });
@@ -239,6 +248,9 @@ test("organization workspace renders navigation, creation, two-way membership ch
     await page.getByRole("tab", { name: "Users", exact: true }).click();
     await page.getByRole("link", { name: /Patricia Multiple Profiles/ }).click();
     await page.getByTestId("card-user-identity-summary").waitFor();
+    const detailDates = page.getByTestId("user-activity-dates");
+    await detailDates.getByText("Last activity", { exact: true }).waitFor();
+    assert.ok((await detailDates.innerText()).includes("12:45"));
     await page.getByTestId("button-edit-user").click();
     await page.getByTestId("input-firstname").fill("Ana María");
     await page.getByTestId("input-lastname").fill("De la Cruz García");
@@ -329,6 +341,34 @@ test("organization workspace renders navigation, creation, two-way membership ch
     assert.equal(await page.getByRole("tab", { name: /Administration/ }).count(), 0);
     assert.equal(await page.getByRole("tab", { name: /Companies/ }).count(), 0);
     assert.deepEqual(protectedReads, []);
+    // Language variants, missing/invalid evidence and mobile geometry on both views.
+    await visit("?tab=users&lang=es-MX");
+    const spanishRow = page.locator("article").filter({ hasText: person.fullName });
+    await spanishRow.getByText("Última actividad", { exact: true }).waitFor();
+    assert.ok((await spanishRow.innerText()).includes("12:45"));
+    await page.locator("article").filter({ hasText: colleague.fullName }).getByText("Sin actividad registrada", { exact: true }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.screenshot({ path: "generated-artifacts/organization/activity-directory-mobile.jpg", animations: "disabled" });
+    await page.getByRole("link", { name: new RegExp(person.fullName) }).click();
+    // Deep links carry interface language through the fixture's explicit selector.
+    const detailUrl = new URL(page.url()); detailUrl.searchParams.set("lang", "es-MX");
+    await page.goto(detailUrl.toString());
+    await page.getByTestId("user-activity-dates").getByText("Última actividad", { exact: true }).waitFor();
+    await page.screenshot({ path: "generated-artifacts/organization/activity-detail-mobile.jpg", animations: "disabled" });
+    Object.assign(person, { createdAt: "invalid", lastActiveAt: null });
+    await page.reload();
+    await page.getByTestId("user-activity-dates").getByText("Sin actividad registrada", { exact: true }).waitFor();
+    await page.getByTestId("user-activity-dates").getByText("Fecha no disponible", { exact: true }).waitFor();
+    Object.assign(person, { lastActiveAt: "invalid" });
+    await page.reload();
+    await page.getByTestId("user-activity-dates").getByText("Sin actividad registrada", { exact: true }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await visit("?tab=users&lang=es");
+    const invalidRow = page.locator("article").filter({ hasText: person.fullName });
+    await invalidRow.getByText("Sin actividad registrada", { exact: true }).waitFor();
+    await invalidRow.getByText("Fecha no disponible", { exact: true }).waitFor();
+    await mkdir("generated-artifacts/organization", { recursive: true });
+    await page.screenshot({ path: "generated-artifacts/organization/activity-mobile.jpg", animations: "disabled" });
     assert.deepEqual(errors, []);
   } catch (error) {
     await mkdir("generated-artifacts/organization", { recursive: true });

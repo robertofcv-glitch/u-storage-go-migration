@@ -36,6 +36,7 @@ import { AccountIdentity } from "@/components/AccountIdentity";
 import { organizationMembershipRoles, organizationRoleLabel } from "@shared/organization";
 import { MembershipStatusControl } from "@/components/admin/MembershipStatusControl";
 import { DirectInternalAccess } from "@/components/admin/DirectInternalAccess";
+import { UserActivityDates, userActivityHint } from "@/components/admin/UserActivityDates";
 
 interface UserDetails {
   id: string;
@@ -51,6 +52,7 @@ interface UserDetails {
   preferredLanguage: string | null;
   isActive: boolean | null;
   lastLoginAt: string | null;
+  lastActiveAt: string | null;
   createdAt: string;
   updatedAt: string | null;
   profileImageUrl: string | null;
@@ -161,8 +163,8 @@ export default function AdminUserDetails() {
   const deletionReturn = useDeletionReturn();
   const [match, params] = useRoute("/admin/dashboard/users/:userId");
   const userId = params?.userId;
-  const locale = i18n.language === 'es' ? es : enUS;
-  const lang = i18n.language === 'es' ? 'es' : 'en';
+  const locale = i18n.language.toLowerCase().startsWith('es') ? es : enUS;
+  const lang = i18n.language.toLowerCase().startsWith('es') ? 'es' : 'en';
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const identity = useCurrentIdentity();
@@ -663,13 +665,8 @@ export default function AdminUserDetails() {
                       <Globe className="h-4 w-4 text-muted-foreground" />
                       <span>{user.preferredLanguage === 'es' ? 'Español' : 'English'}</span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Calendar className="h-4 w-4 text-muted-foreground" />
-                      <span>
-                        {lang === 'es' ? 'Registrado: ' : 'Registered: '}
-                        {format(new Date(user.createdAt), 'PP', { locale })}
-                      </span>
-                    </div>
+                    <UserActivityDates createdAt={user.createdAt} lastActiveAt={user.lastActiveAt} />
+                    <p className="text-xs text-muted-foreground">{userActivityHint(lang === 'es')}</p>
                   </div>
                   <div className="flex items-center gap-2 mt-2">
                     <Badge variant={user.isActive ? 'default' : 'secondary'}>

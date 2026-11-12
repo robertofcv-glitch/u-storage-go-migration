@@ -20,6 +20,7 @@
     "test:staging": "node scripts/run-isolated-tests.mjs --production-smoke",
     "test:mover-supply": "node scripts/validate-mover-supply.mjs",
     "check": "tsc && npm run check:dropdowns",
+    "test:user-activity": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/organizationManagement.integration.test.ts server/organizationManagement.browser.test.ts server/userRecordedActivity.integration.test.ts server/platformAdmin.test.ts",
     "check:dropdowns": "node scripts/check-platform-dropdowns.mjs",
     "test:dropdowns": "node scripts/run-isolated-tests.mjs server/platformDropdowns.audit.test.ts server/platformDropdowns.browser.test.ts server/organizationManagement.browser.test.ts server/personnel.browser.test.ts client/src/pages/mover/MoverTeam.browser.test.ts server/vehicleAvailability.browser.test.ts server/sourcing.browser.test.ts server/quoteFunnel.browser.test.ts server/quoteFinance.browser.test.ts client/src/components/quote/SentQuoteFollowup.browser.test.ts server/clientWorkspace.browser.test.ts server/repeatQuote.browser.test.ts server/accountIdentity.browser.test.ts",
     "check:move-dates": "node scripts/check-move-date-ui.mjs",

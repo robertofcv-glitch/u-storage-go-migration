@@ -40,6 +40,31 @@ test("organization management: explicit creation, two-way access, invitations, l
     { name: `Synthetic ${classification}`, classification, ownerUserId: owner, ...extra });
   let client: any, mover: any, dual: any, personMembership: any;
   try {
+    await t.test("recorded activity uses only audited actors, never signup, login fields or account targets", async () => {
+      const registered = new Date("2026-01-01T12:00:00Z");
+      const latest = new Date("2026-02-03T18:45:00Z");
+      await db.update(users).set({ createdAt: registered, lastLoginAt: new Date("2026-12-01T12:00:00Z") }).where(eq(users.id, person));
+      await db.insert(activityLogs).values([
+        { userId: person, action: "client.company.created", createdAt: new Date("2026-02-01T12:00:00Z") },
+        { userId: person, action: "rating.submitted", createdAt: latest },
+        { userId: admin, action: "user.account.updated", entityType: "user", entityId: person, createdAt: new Date("2026-03-01T12:00:00Z") },
+        { userId: person, actorRole: "system", action: "storage_catalog.synced", createdAt: new Date("2026-04-01T12:00:00Z") },
+        { userId: person, action: "password_reset.requested", createdAt: new Date("2026-05-01T12:00:00Z") },
+        { userId: person, action: "user.registered", createdAt: new Date("2026-06-01T12:00:00Z") },
+        { userId: person, action: "unknown.historical", createdAt: new Date("2026-07-01T12:00:00Z") },
+        { userId: null, action: "rating.submitted", createdAt: new Date("2026-08-01T12:00:00Z") },
+      ]);
+      for (const viewer of [admin, restricted]) {
+        const response = await request("/admin/organization/users", "GET", undefined, viewer);
+        assert.equal(response.status, 200);
+        const row = response.body.users.find((u: any) => u.id === person);
+        assert.equal(row.createdAt, registered.toISOString());
+        assert.equal(row.lastActiveAt, latest.toISOString());
+        assert.equal(response.body.users.find((u: any) => u.id === owner).lastActiveAt, null);
+        assert.equal(response.body.users.filter((u: any) => u.id === person).length, 1);
+      }
+      assert.equal((await request("/admin/organization/users", "GET", undefined, person)).status, 403);
+    });
     await t.test("client creation has only one company, owner relation and audit, with no Mover or role side effects", async () => {
       const profilesBefore = await db.select().from(moverProfiles);
       const rolesBefore = await db.select().from(userRoles).where(eq(userRoles.userId, owner));

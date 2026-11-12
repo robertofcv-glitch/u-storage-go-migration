@@ -26,6 +26,7 @@ import { hasRevokedPartnerProfile } from "./companyAuthorization";
 import { partnerMembershipAccountColumns } from "./accountSchemaContract";
 import { recordMoverApplication } from "./services/moverLifecycle";
 import { companyOperationalAccess } from "@shared/companyOperationalAccess";
+import { getLastRecordedActivityByUserIds } from "./services/userRecordedActivity";
 
 const roles = ["owner", "admin", "operative", "dispatcher", "fleet_manager", "accountant", "viewer"] as const;
 const statuses = ["invited", "active", "suspended", "revoked"] as const;
@@ -397,6 +398,7 @@ export function registerCompanyRouter() {
       eligibleMoverUserIds(),
     ]);
     const rolesByUser = new Map<string, string[]>();
+    const lastActivity = await getLastRecordedActivityByUserIds(rows.map(row => row.user.id));
     const profileMetadata = await prospectAdminMetadata(db);
     for (const row of roleRows) rolesByUser.set(row.userId, [...(rolesByUser.get(row.userId) || []), row.role]);
     const grouped = new Map<string, any>();
@@ -404,6 +406,8 @@ export function registerCompanyRouter() {
       const activeRoles = rolesByUser.get(row.user.id) || [];
       const value = grouped.get(row.user.id) || {
         ...safeUser(row.user),
+        createdAt: row.user.createdAt,
+        lastActiveAt: lastActivity.get(row.user.id)?.toISOString() ?? null,
         ...profileMetadata(row.user.id),
         status: row.user.isActive === false ? "suspended" : "active",
         profiles: [...activeRoles.filter((role) => ["client", "admin"].includes(role)), ...(moverUsers.has(row.user.id) ? ["mover"] : [])],
