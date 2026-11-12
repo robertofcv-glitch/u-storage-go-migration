@@ -72,7 +72,8 @@ test("full assisted shell and public quote: responsive Clara and catalog states"
           let data: unknown = {};
           if (p === "/api/impersonate/current") data = { user: assisted ? {
             id: "synthetic-sales", fullName: "Synthetic sales", email: "sales@example.test", roles: [{ role: "admin" }],
-            platformRoles: ["commercial"], activePlatformRole: "commercial", effectivePermissions: ["module:quotes"],
+            platformRoles: ["ventas_us"], activePlatformRole: "ventas_us",
+            effectivePermissions: ["module:quotes", "capability:quotes:assisted"],
           } : null, isImpersonated: false };
           else if (p === "/api/admin/workspace-layout") data = { layout: DEFAULT_ADMIN_WORKSPACE_LAYOUT };
           else if (p === "/api/partner/companies" || p === "/api/client/companies") data = { companies: [], activeCompanyId: null };
@@ -113,6 +114,33 @@ test("full assisted shell and public quote: responsive Clara and catalog states"
           return route.fulfill({ json: data });
         });
         const url = `${origin}${assisted ? "/admin/dashboard/quotes/assisted/layout-draft" : "/quote"}?lang=${language}`;
+        if (assisted) {
+          const draftPattern = "**/api/admin/assisted-quotes/drafts/layout-draft/resume";
+          await context.route(draftPattern, route =>
+            route.fulfill({ json: { quote: { ...draft, fromAddress: "", toAddress: "",
+              storageBranchId: null, storageBranchSnapshot: null, storageMoveType: null,
+              storageContractStatus: null, moveAvailabilityStart: "", moveAvailabilityEnd: "",
+              preferredMoveDates: [], blockedMoveDates: [] } } }));
+          await page.goto(url);
+          const calendar = page.getByTestId("button-move-availability-calendar");
+          try { await calendar.waitFor(); }
+          catch (error) { console.error("Date-first capture screen", await page.locator("body").innerText()); throw error; }
+          assert.equal(await calendar.isEnabled(), true, "sales staff can choose dates before either address");
+          await page.getByTestId("button-next").click();
+          const summary = page.getByTestId("quote-validation-summary");
+          await summary.waitFor();
+          assert.match(await summary.innerText(), language === "es" ? /Origen:.*Destino:.*Fecha inicial:.*Fecha final:/s : /Pickup:.*Destination:.*Start date:.*End date:/s);
+          await calendar.click();
+          const day = page.locator('.move-booking-calendar button[data-day]').last();
+          await day.click();
+          await page.getByTestId("button-move-date-single").click();
+          const chosenDates = await calendar.innerText();
+          await page.getByTestId("button-next").click();
+          assert.match(await summary.innerText(), language === "es" ? /Origen:.*Destino:/s : /Pickup:.*Destination:/s);
+          assert.doesNotMatch(await summary.innerText(), language === "es" ? /Fecha inicial:|Fecha final:/ : /Start date:|End date:/);
+          assert.equal(await calendar.innerText(), chosenDates, "failed continuation preserves dates selected before addresses");
+          await context.unroute(draftPattern);
+        }
         await page.goto(url);
         const next = page.getByTestId("button-next");
         await page.getByTestId("input-quote-from-address").waitFor();

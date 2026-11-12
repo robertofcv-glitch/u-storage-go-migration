@@ -38,6 +38,7 @@ import { CommercialActionGuidance } from "./CommercialActionGuidance";
 import { useReportedStorageSizes } from "@/hooks/useReportedStorageSizes";
 import { quoteRecoveryKind, quoteRecoveryMessage } from "@shared/quoteLimitRecovery";
 import { quoteRequest } from "@/lib/quoteRequest";
+import { quoteValidationMessages, quoteValidationStep, quoteDateIssueMessage, availabilityIsPast } from "@/lib/quoteValidation";
 import { AncillaryServicePicker, type AncillaryService } from "@/components/admin/AncillaryServices";
 import { fallbackAncillaryServices, legacyAncillaryServices, restoreAncillaryIds } from "@shared/ancillaryServices";
 import { applyClaraAncillaryChanges } from "@shared/claraAncillary";
@@ -189,6 +190,7 @@ export function QuoteWizard({
   const [step, setStep] = useState(1);
   const [highestVisitedStep, setHighestVisitedStep] = useState(1);
   const [showStepWarning, setShowStepWarning] = useState<string | null>(null);
+  const [calendarTimezone, setCalendarTimezone] = useState<string | null>(null);
   const advancingStep = useRef(false);
   const advancingSignature = useRef("");
   const [isAdvancingStep, setIsAdvancingStep] = useState(false);
@@ -640,14 +642,14 @@ export function QuoteWizard({
   const currentStepType = stepOrder[step - 1];
 
   const formSchema = z.object({
-    fromAddress: z.string().min(5, t('quote.form.validation.minChars', { count: 5 })),
-    toAddress: z.string().min(5, t('quote.form.validation.minChars', { count: 5 })),
+    fromAddress: z.string().trim().min(5, isSpanish ? "Ingresa la dirección completa de origen (mínimo 5 caracteres)." : "Enter the full pickup address (at least 5 characters)."),
+    toAddress: z.string().trim().min(5, isSpanish ? "Ingresa la dirección completa de destino (mínimo 5 caracteres)." : "Enter the full destination address (at least 5 characters)."),
     date: z.string().default(""),
-    availabilityStart: z.string().min(1, t('quote.form.validation.required')),
-    availabilityEnd: z.string().min(1, t('quote.form.validation.required')),
+    availabilityStart: z.string().min(1, isSpanish ? "Selecciona la fecha inicial de disponibilidad." : "Select the first available date."),
+    availabilityEnd: z.string().min(1, isSpanish ? "Completa la fecha final del rango o confirma un solo día." : "Complete the end of the range or confirm a single day."),
     preferredDates: z.array(z.string()),
     blockedDates: z.array(z.string()).default([]),
-    homeSize: z.string().min(1, t('quote.form.validation.required')),
+    homeSize: z.string().min(1, isSpanish ? "Selecciona el tamaño de la mudanza." : "Select the move size."),
     storage: z.enum(["none", "need", "ustorage", "other"]).optional(),
     needsInsurance: z.boolean().default(false),
     needsPacking: z.boolean().default(false),
@@ -667,13 +669,11 @@ export function QuoteWizard({
       preferredDates: values.preferredDates,
       blockedDates: values.blockedDates,
     });
-    if (!result.success) {
-      context.addIssue({
+    if (!result.success && values.availabilityStart && values.availabilityEnd) {
+      for (const issue of result.error.issues) context.addIssue({
         code: "custom",
-        path: ["preferredDates"],
-        message: isSpanish
-          ? "El rango debe ser de máximo 14 días y todas las preferencias deben estar dentro del rango."
-          : "The range must be at most 14 days and every preference must be within it.",
+        path: [String(issue.path[0] || "availabilityStart")],
+        message: quoteDateIssueMessage(issue.message, isSpanish),
       });
     }
   });
@@ -1241,6 +1241,15 @@ export function QuoteWizard({
         setCoverageFailureCode(undefined);
         setCoverageEvidence(null);
         setVerifiedOriginCity(coverage.from ? { name: coverage.from.cityName, timezone: coverage.from.timezone } : null);
+        const pickupTimezone = coverage.from?.timezone || calendarTimezone;
+        if (availabilityIsPast(form.getValues("availabilityStart"), pickupTimezone)) {
+          const message = isSpanish
+            ? "La fecha inicial ya pasó en la zona horaria del origen. Selecciona una fecha disponible desde hoy; tus direcciones se conservan."
+            : "The start date is in the past in the pickup time zone. Choose an available date from today; your addresses are preserved.";
+          form.setError("availabilityStart", { type: "manual", message });
+          setShowStepWarning(message);
+          return;
+        }
       } catch (err) {
         console.error('Error validating storage address:', err);
         const code = (err as { code?: string })?.code;
@@ -1534,7 +1543,6 @@ export function QuoteWizard({
       setShowStepWarning(isSpanish 
         ? `Completa los pasos anteriores para llegar a "${stepLabel}"`
         : `Complete previous steps to reach "${stepLabel}"`);
-      setTimeout(() => setShowStepWarning(null), 3000);
     }
   };
 
@@ -1864,7 +1872,11 @@ export function QuoteWizard({
         
         <CardContent className={`quote-wizard__body min-w-0 ${assistedMode ? "p-3 sm:p-4" : "p-4 sm:p-8"}`}>
           <Form {...form}>
-            <form onSubmit={form.handleSubmit(handleFormSubmit)} className={assistedMode ? "space-y-4" : "space-y-8"}>
+            <form onSubmit={form.handleSubmit(handleFormSubmit, errors => {
+              setShowStepWarning(quoteValidationMessages(errors, isSpanish).join(" "));
+              const invalidStep = stepOrder.indexOf(quoteValidationStep(Object.keys(errors)[0]) as StepType);
+              if (invalidStep >= 0) setStep(invalidStep + 1);
+            })} className={assistedMode ? "space-y-4" : "space-y-8"}>
               {persistenceError && (
                 <div
                   className="mb-6 flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive sm:flex-row sm:items-center sm:justify-between"
@@ -2090,6 +2102,7 @@ export function QuoteWizard({
                     )}
 
                     <MoveDatePreferences
+                      onTimezoneChange={setCalendarTimezone}
                       originAddress={form.watch("fromAddress")}
                       originPlaceId={selectedBranches.from?.googlePlaceId || originPlaceId}
                       originBranchId={selectedBranches.from?.id}
@@ -2112,7 +2125,8 @@ export function QuoteWizard({
                       }}
                       isSpanish={isSpanish}
                       primaryColor={primaryColor}
-                      error={form.formState.errors.preferredDates?.message}
+                      error={form.formState.errors.availabilityStart?.message || form.formState.errors.availabilityEnd?.message ||
+                        form.formState.errors.preferredDates?.message || form.formState.errors.blockedDates?.message}
                     />
                   </motion.div>
                 )}
@@ -3040,7 +3054,11 @@ export function QuoteWizard({
                 )}
               </AnimatePresence>
 
-              {Object.keys(form.formState.errors).length > 0 && <p role="alert" className="text-sm text-destructive">{isSpanish ? "Revisa los campos indicados antes de continuar. Tus datos se conservan." : "Check the indicated fields before continuing. Your entries are preserved."}</p>}
+              {Object.keys(form.formState.errors).length > 0 && <div role="alert" data-testid="quote-validation-summary" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+                <p className="font-semibold">{isSpanish ? "Para continuar, corrige lo siguiente:" : "To continue, fix the following:"}</p>
+                <ul className="mt-1 list-disc space-y-1 pl-5">{quoteValidationMessages(form.formState.errors, isSpanish).map((message, index) => <li key={index}>{message}</li>)}</ul>
+                <p className="mt-2">{isSpanish ? "Tus datos se conservan." : "Your entries are preserved."}</p>
+              </div>}
               <CommercialActionGuidance lang={isSpanish ? "es" : "en"} blockers={[
                 (addressValidating || routeCalculating) && { message: isSpanish ? "Verificación pendiente. Espera el resultado." : "Verification pending. Wait for the result." },
                 (isAdvancingStep || retryingMeasurements) && { message: isSpanish ? "Guardado pendiente. Espera el resultado." : "Save pending. Wait for the result." },

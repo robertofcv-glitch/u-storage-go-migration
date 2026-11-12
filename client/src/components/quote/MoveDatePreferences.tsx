@@ -29,6 +29,7 @@ interface MoveDatePreferencesProps {
   isSpanish: boolean;
   primaryColor: string;
   error?: string;
+  onTimezoneChange?: (timezone: string | null) => void;
 }
 
 const toIsoDate = (date: Date) => format(date, "yyyy-MM-dd");
@@ -49,6 +50,7 @@ export function MoveDatePreferences({
   isSpanish,
   primaryColor,
   error,
+  onTimezoneChange,
 }: MoveDatePreferencesProps) {
   const [cities, setCities] = useState<SchedulingCity[] | null>(null);
   const [placeDetails, setPlaceDetails] = useState<{ key: string; components: Record<string, string> } | null>(null);
@@ -57,6 +59,7 @@ export function MoveDatePreferences({
   const [cityError, setCityError] = useState(false);
   const [cityAttempt, setCityAttempt] = useState(0);
   useEffect(()=>{
+    if (!originAddress.trim()) { setCoverage(null); return; }
     let active=true;
     const timer=setTimeout(()=>{
       checkCoverage({fromAddress:originAddress,fromPlaceId:originPlaceId,fromBranchId:originBranchId})
@@ -101,9 +104,13 @@ export function MoveDatePreferences({
     ? geographicCity ? {name:geographicCity.cityName,timezone:geographicCity.timezone}:null
     : currentCoverage?.result?.enabled===false ? verifiedOriginCity || selectedCity:null;
   const timezone = originCity?.timezone && isValidTimezone(originCity.timezone) ? originCity.timezone : null;
+  useEffect(() => { onTimezoneChange?.(timezone); }, [timezone, onTimezoneChange]);
   useEffect(() => { setCalendarOpen(false); setRangeError(false); }, [originKey, timezone]);
   // Date objects below are DayPicker calendar carriers, never stored instants.
   const cityToday = timezone ? parseISO(dayInZone(new Date(), timezone)) : null;
+  // These are calendar days, not instants. Before pickup is known, allow
+  // provisional selection without inventing an origin timezone or minimum day.
+  const calendarToday = cityToday || startOfToday();
   const locale = isSpanish ? es : enUS;
   const statusDescriptionId = useId();
   const priorityDescriptionId = useId();
@@ -264,9 +271,9 @@ export function MoveDatePreferences({
         <p className="text-xs text-muted-foreground">{timezone ? `${originCity?.name} · ${timezone}. ` : ""}{isSpanish ? "Días de disponibilidad en origen; no son citas ni fechas de entrega. La recolección se acuerda después en hora local del origen." : "Origin availability days, not appointments or delivery dates. Pickup is agreed later in the origin's local time."}</p>
         {currentCoverage?.failed && <p role="status" className="text-xs text-amber-900">{isSpanish?"No pudimos verificar el área del origen. Revisa la dirección o reintenta.":"We couldn't verify the origin service area. Check the address or retry."} <button type="button" className="underline" onClick={()=>setCityAttempt(n=>n+1)}>{isSpanish?"Reintentar":"Retry"}</button></p>}
         {cityError && <p role="alert" className="text-sm text-destructive">{isSpanish ? "No se pudieron cargar las ciudades." : "Could not load city settings."} <button type="button" className="underline" onClick={() => setCityAttempt(value => value + 1)}>{isSpanish ? "Reintentar" : "Retry"}</button></p>}
-        {(!cityError && cities && !timezone) && <p role="status" className="text-xs text-amber-900">{selectedCity
-          ? (isSpanish ? "La zona horaria del origen necesita configuración. Contacta a soporte para continuar." : "The origin timezone needs configuration. Contact support to continue.")
-          : (isSpanish ? "Selecciona o completa la dirección de origen para determinar su calendario local. Si no se reconoce, contacta a soporte." : "Select or complete the pickup address to determine its local calendar. If it is not recognized, contact support.")}</p>}
+        {!timezone && <p role="status" data-testid="date-selection-provisional" className="text-xs text-amber-900">{isSpanish
+          ? "Puedes elegir las fechas antes de las direcciones. Para continuar, completa origen, destino y fechas; validaremos los días con la zona horaria del origen sin cambiar tu selección."
+          : "You can choose dates before the addresses. To continue, complete pickup, destination and dates; we will validate the days in the pickup time zone without changing your selection."}</p>}
         <div className="text-sm font-medium">
           {isSpanish ? "Fecha o rango disponible" : "Available date or range"}
         </div>
@@ -274,14 +281,13 @@ export function MoveDatePreferences({
           setCalendarOpen(open);
           if (open) {
             setRangeError(false);
-            setCalendarMonth(startOfMonth(availabilityStart ? parseISO(availabilityStart) : cityToday!));
+            setCalendarMonth(startOfMonth(availabilityStart ? parseISO(availabilityStart) : calendarToday));
           }
         }}>
           <PopoverTrigger asChild>
             <Button
               ref={calendarTriggerRef}
               type="button"
-              disabled={!cityToday}
               variant="outline"
               className={cn(
                 "h-12 w-full justify-start bg-white px-4 text-left font-normal",
@@ -355,8 +361,8 @@ export function MoveDatePreferences({
                 fixedWeeks
                 selected={selectedRange}
                 onSelect={(_range, clickedDate) => handleCalendarDayClick(clickedDate)}
-                today={cityToday || undefined}
-                disabled={cityToday ? { before: cityToday } : true}
+                today={calendarToday}
+                disabled={cityToday ? { before: cityToday } : undefined}
                 locale={locale}
                 initialFocus
                 className="move-booking-calendar"

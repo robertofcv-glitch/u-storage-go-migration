@@ -327,26 +327,40 @@ test("final review saves and rehydrates the server preparation draft without loc
           assert.deepEqual(JSON.parse(await screen.getByTestId("serialized-appointment").innerText()), { instant: "2030-07-16T06:45:00.000Z", day: "2030-07-15" });
           // Tokyo is already on the 16th. Tijuana is still on the 15th.
           assert.equal(await screen.getByRole("combobox", { name: lang === "es" ? "Ciudad de origen para el calendario" : "Origin city for this calendar" }).count(), 0);
+          await screen.getByTestId("date-selection-provisional").waitFor({ state: "hidden" });
           await screen.getByTestId("button-move-availability-calendar").click();
           await screen.locator(".move-booking-calendar").waitFor();
           assert.equal(await screen.getByLabel("Requested calendar day").inputValue(), "2030-07-15");
           assert.equal(await screen.locator('.move-booking-calendar [data-today="true"]').getAttribute("data-day"), "2030-07-15");
           await screen.keyboard.press("Escape");
           await screen.getByLabel("Calendar pickup address").fill("Calle Primera 100, Cancún, Quintana Roo, México");
+          await screen.getByTestId("date-selection-provisional").waitFor({ state: "hidden" });
           await screen.getByTestId("button-move-availability-calendar").click();
           assert.equal(await screen.locator('.move-booking-calendar [data-today="true"]').getAttribute("data-day"), "2030-07-16");
           await screen.keyboard.press("Escape");
           await screen.getByLabel("Calendar pickup address").fill("Calle sin ciudad");
-          assert.equal(await screen.getByTestId("button-move-availability-calendar").isDisabled(), true);
+          assert.equal(await screen.getByTestId("button-move-availability-calendar").isDisabled(), false);
           assert.equal(await screen.getByLabel("Requested calendar day").inputValue(), "2030-07-15", "address inference never rewrites saved calendar days");
           await screen.getByLabel("Calendar pickup address").fill("Sucursal Centro");
           await screen.getByLabel("Calendar pickup place ID").fill("calendar-origin");
-          await screen.clock.runFor(250);
+          await screen.clock.runFor(500);
+          await screen.getByTestId("date-selection-provisional").waitFor({ state: "hidden" });
           await screen.getByTestId("button-move-availability-calendar").click();
           assert.equal(await screen.locator('.move-booking-calendar [data-today="true"]').getAttribute("data-day"), "2030-07-15", "selected branch/place details determine the origin even without a city in its label");
           await screen.getByLabel("Calendar pickup address").fill("");
           await screen.locator(".move-booking-calendar").waitFor({ state: "hidden" });
-          assert.equal(await screen.getByTestId("button-move-availability-calendar").isDisabled(), true, "old place details cannot survive a cleared origin");
+          assert.equal(await screen.getByTestId("button-move-availability-calendar").isDisabled(), false, "date-only selection does not require an origin");
+          await screen.getByTestId("date-selection-provisional").waitFor();
+          await screen.getByTestId("button-move-availability-calendar").click();
+          const provisionalDay = screen.locator('.move-booking-calendar [data-day="2030-07-18"] button');
+          await provisionalDay.click();
+          await provisionalDay.click();
+          assert.equal(await screen.locator('.move-booking-calendar [data-selected="true"]').count(), 1, "provisional single day is visibly selected");
+          await screen.getByTestId("button-move-date-confirm").click();
+          assert.equal(await screen.getByLabel("Requested calendar day").inputValue(), "2030-07-18");
+          await screen.getByLabel("Calendar pickup address").fill("Calle Primera 100, Tijuana, México");
+          await screen.getByTestId("date-selection-provisional").waitFor({ state: "hidden" });
+          assert.equal(await screen.getByLabel("Requested calendar day").inputValue(), "2030-07-18", "resolving the origin preserves previously chosen calendar days");
         } finally { await viewer.close(); }
       }
     }
