@@ -833,7 +833,57 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.reload();
     await page.getByText("No valid dates were saved to display.", { exact: true }).waitFor();
     assert.equal(await page.locator(".requested-schedule-calendar").count(), 0);
+    // A checked manual subsection plus the saved agreement prepares directly;
+    // missing contracts remain editable inside the guided journey.
+    Object.assign(state, structuredClone(initialState), {
+      calculated: true, calculationState: "fresh", offers: [],
+      checklist: { contact: true, route: true, inventory: true, scope: true, pricing: true, timing: true },
+      lastCalculation: { result: { low: 900, high: 1500, currency: "MXN" } },
+      guidedPriceEvidence: null,
+    });
+    state.preparationDraft = { ...state.preparationDraft, terms: "", exclusions: "",
+      termsConfirmed: false, policyVersion: "", paymentInstructions: "", paymentAuthorization: "" };
+    state.estimateApplicability = { state: "recalculated_current", range: { low: 900, high: 1500, currency: "MXN" }, evidenceId: "manual-calculation", changes: [] };
+    sourcingState = { route: "manual", required: true, issue: "manual_confirmation_required", readiness: [], current: null };
+    const manualStatus: any = { route: "manual", ready: true, editable: true, blocker: null,
+      version: 1, reviewVersion: state.quoteReviewVersion, commercialVersion: 1, authority: null,
+      confirmation: { id: "method", reason: "Asignación coordinada fuera de la plataforma" },
+      reviewConfirmation: { id: "method-check", actorId: "synthetic-admin", at: "2030-01-01T12:00:00Z" } };
+    await context.route("**/manual-sourcing", route => route.fulfill({ json: manualStatus }));
+    await open("delivery");
+    await page.getByText("Save approved contractual terms.", { exact: false }).waitFor();
+    assert.equal(await page.getByTestId("guided-prepare-offer").isDisabled(), true);
+    await open("price");
+    await page.getByLabel("Approved terms", { exact: true }).fill("Condiciones aprobadas expresamente para este servicio.");
+    await page.getByLabel("Exclusions or none", { exact: true }).fill("Sin exclusiones adicionales.");
+    await page.getByRole("checkbox", { name: "I explicitly reviewed the terms, exclusions and current policy.", exact: true }).check();
+    await page.getByRole("button", { name: "Confirm agreement", exact: true }).click();
+    await page.getByTestId("guided-agreement-confirmed").waitFor();
+    assert.equal(state.preparationDraft.termsConfirmed, true);
+    assert.equal(state.preparationDraft.policyVersion, "approved-commercial-v1");
+    await open("delivery");
+    await page.getByTestId("guided-prepare-offer").waitFor();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="guided-prepare-offer"]') as HTMLButtonElement)?.disabled === false);
+    assert.equal(await page.getByTestId("guided-prepare-offer").isEnabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Authorize agreement", exact: true }).count(), 0);
+    await page.getByText("Preparing authorizes this saved total", { exact: false }).waitFor();
+    manualStatus.reviewConfirmation = null;
+    await page.reload();
+    await page.getByText("Save the note and check Assignment confirmed.", { exact: false }).waitFor();
+    assert.equal(await page.getByTestId("guided-prepare-offer").isDisabled(), true);
+    manualStatus.reviewConfirmation = { id: "method-check" };
+    await page.reload();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="guided-prepare-offer"]') as HTMLButtonElement)?.disabled === false);
+    await page.getByTestId("guided-prepare-offer").focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Review email", exact: true }).waitFor();
+    assert.equal(preparations.at(-1).manualAgreementId, state.guidedPriceEvidence.id);
+    assert.equal(preparations.at(-1).terms, "Condiciones aprobadas expresamente para este servicio.");
+    assert.equal(preparations.at(-1).paymentInstructions, "");
     assert.deepEqual(errors, []);
+  } catch (error) {
+    console.log("Synthetic guided review state", await page.locator("body").innerText());
+    throw error;
   } finally {
     await context.close(); await browser.close(); await vite.close(); server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));

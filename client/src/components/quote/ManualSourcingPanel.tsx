@@ -81,8 +81,8 @@ export function ManualSourcingPanel({ quoteId, lang, editable, authorizeAgreemen
   return <section data-testid="manual-sourcing-panel" className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
     <h3 className="font-semibold">{authorizeAgreement ? tr("Autorizar acuerdo exacto", "Authorize exact agreement") : tr("Asignación manual", "Manual assignment")}</h3>
     <p>{tr("La asignación del servicio se gestiona de forma manual, fuera de la plataforma.", "Service assignment is managed manually, outside the platform.")}</p>
-    <p>{tr("No se registra aceptación de un Mover de la plataforma ni reserva de recursos. Recursos no reservados. Confirmar la asignación no autoriza preparar ni enviar; el pago y el consentimiento siguen siendo obligatorios.",
-      "No platform Mover acceptance or resource reservation is recorded. Resources not reserved. Assignment confirmation does not authorize preparation or sending; payment and customer acknowledgment remain required.")}</p>
+    <p>{tr("No se registra aceptación de un Mover de la plataforma ni reserva de recursos. Recursos no reservados. La casilla revisa el método y la nota; Preparar cotización autoriza el acuerdo exacto guardado y no envía correo. El pago verificado y el consentimiento siguen siendo necesarios para confirmar el servicio.",
+      "No platform Mover acceptance or resource reservation is recorded. Resources not reserved. The checkbox reviews the method and note; Prepare quote authorizes the exact saved agreement without sending email. Verified payment and customer acknowledgment remain required to confirm the service.")}</p>
     {status.isError && <p role="alert">{tr("No se pudo verificar la autorización. No se habilita el envío.", "Authority could not be verified. Sending remains blocked.")}</p>}
     {blocker && <p role="status">{blocker}</p>}
     {s?.installation && !s.installation.ready && <p role="status">

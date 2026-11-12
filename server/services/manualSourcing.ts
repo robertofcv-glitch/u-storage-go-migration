@@ -141,6 +141,15 @@ export async function confirmManualSourcing(quoteId: string, input: unknown, act
     const q = await lockManualQuote(tx, quoteId);
     const prior = await replay(tx, quoteId, b, actorId, "confirm"); if (prior) return prior;
     versions(q, b); review(q); await protect(tx, q); await assertNoMoverObligations(tx, q);
+    return authorizeManualPreparation(tx, q, b, actorId);
+  });
+}
+
+/** Called inside preparation's commercial transaction. The deliberate prepare
+ * command authorizes this exact saved agreement, never a future price or job. */
+export async function authorizeManualPreparation(tx: any, q: any, b: any, actorId: string) {
+    await requireSourcingStaffAuthority(tx, actorId); await schema(tx);
+    review(q); await protect(tx, q); await assertNoMoverObligations(tx, q);
     const { finalReviewContext, currentGuidedPriceEvidence } = await import("./finalOffers");
     const agreement = currentGuidedPriceEvidence(q, await finalReviewContext(tx, q));
     if (q.finalReview?.sourcingRoute !== "manual" || !agreement || agreement.id !== b.agreementId)
@@ -151,7 +160,9 @@ export async function confirmManualSourcing(quoteId: string, input: unknown, act
     if (!assignmentCheck) throw new SourcingError("Marca Asignación confirmada antes de autorizar el acuerdo.", 400);
     const reason = b.reason || confirmation?.evidence.reason;
     if (!reason) throw new SourcingError("Confirma Asignación manual con una nota antes de autorizar el acuerdo.", 400);
-    return receipt(tx, q, b, actorId, "confirm", {
+    const command = b.key.startsWith("prepare-agreement:")
+      ? { ...b, key: `${b.key}:${assignmentCheck.id}` } : b;
+    return receipt(tx, q, command, actorId, "confirm", {
       authorityBasis: "platform-quote-administration:module-and-manage-or-wildcard",
       reason, assignmentConfirmationId: confirmation?.id || null, assignmentCheckId: assignmentCheck.id,
       acknowledged: true, agreementId: agreement.id,
@@ -163,7 +174,6 @@ export async function confirmManualSourcing(quoteId: string, input: unknown, act
       scheduleDifferenceReason: draft.scheduleDifferenceReason || null,
       mover: "pending", resources: "not_reserved",
     });
-  });
 }
 
 /** Saves the method and note only. Explicit review and agreement authority are

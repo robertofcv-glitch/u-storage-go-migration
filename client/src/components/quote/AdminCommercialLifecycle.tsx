@@ -1,4 +1,6 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { accessIsDocumented } from "@shared/finalOffer";
+import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
 import { inventoryEstimateCopy, validSubmissionInventory } from "@shared/quoteSubmission";
 import { formatAmount, formatQuantity } from "@shared/numberPresentation";
 import { formatAppointment, formatCalendarDate } from "@shared/cityTime";
@@ -328,6 +330,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     details?: { originAccess?: string; destinationAccess?: string; agreedHours?: string; specialRequirements?: string };
     contactOutcome?: string; callSummary?: { text?: string }; checklist?: Record<string, boolean>; checkEvidence?: Record<string, any>;
     guidedPriceEvidence?: { actorId?: string | null; actorName?: string | null; at?: string | null };
+    missing?: string[];
+    preparationDraft?: { terms?: string; exclusions?: string; termsConfirmed?: boolean; policyVersion?: string };
     estimateApplicability?: EstimateApplicability;
   }>({
     queryKey: [`/api/admin/quotes/${quoteId}/final-review`],
@@ -705,7 +709,11 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     guidedManual.data.reviewVersion === guidedSourcing.data.reviewVersion;
   const guidedReviewSteps: GuidedStep[] = [
     { id: "contact", complete: !!reviewDetails.data?.checklist?.contact, evidence: guidedEvidence.contact },
-    { id: "route", complete: !!reviewDetails.data?.checklist?.route, evidence: guidedEvidence.route },
+    { id: "route", complete: !!reviewDetails.data?.checklist?.route &&
+      accessIsDocumented(reviewDetails.data?.details?.originAccess || "") &&
+      accessIsDocumented(reviewDetails.data?.details?.destinationAccess || ""), evidence: guidedEvidence.route,
+      summary: reviewDetails.data?.missing?.some((item: string) => item.startsWith("operational_access:"))
+        ? t(lang, "Completa piso, elevador, estacionamiento y restricciones en ambos accesos.", "Complete floor, elevator, parking and restrictions at both addresses.") : undefined },
     { id: "inventory", complete: !!reviewDetails.data?.checklist?.inventory && !!reviewDetails.data?.checklist?.scope,
       evidence: guidedEvidence.inventory || guidedEvidence.scope },
     { id: "estimate", complete: !!reviewDetails.data?.checklist?.pricing,
@@ -721,7 +729,10 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         actorName: typeof currentSourcing?.respondedBy === "object" ? currentSourcing.respondedBy?.name : undefined,
         at: currentSourcing?.confirmation?.confirmedAt || currentSourcing?.respondedAt,
       } },
-    { id: "price", complete: !!reviewDetails.data?.guidedPriceEvidence,
+    { id: "price", complete: !!reviewDetails.data?.guidedPriceEvidence &&
+      !!reviewDetails.data?.preparationDraft?.terms?.trim() && !!reviewDetails.data?.preparationDraft?.exclusions?.trim() &&
+      reviewDetails.data?.preparationDraft?.termsConfirmed === true &&
+      reviewDetails.data?.preparationDraft?.policyVersion === COMMERCIAL_POLICY.version,
       evidence: reviewDetails.data?.guidedPriceEvidence },
     { id: "delivery", complete: stage === QUOTE_STAGE.SENT || !!(quote?.offers || quote?.offerHistory || []).some((offer: any) =>
       !offer.supersededAt && ["accepted", "accepted_by_provider", "sent"].includes(String(offer.deliveryState || "").toLowerCase())),

@@ -9,7 +9,9 @@ completes by an explicit manual check (1–4) or by its evidence/action (accepte
 selection, saved price/date, sending). Estimate applicability is separate from manual approval:
 retaining an eligible range and recalculating both require “Estimación confirmada”.
 Every new successful calculation requires renewed approval, even with identical amounts.
-Secondary content belongs in Detalles completos or Finanzas.
+Only secondary content belongs in Detalles completos or Finanzas. Required access
+facts, approved terms, explicit exclusions/none and current policy confirmation
+must have owning controls in the guided route and price sections.
 
 **Why:** Owner rejected the stacked, repetitive workspace ("as clean as possible"; one subsection
 per step; leave unnecessary content in full details).
@@ -160,3 +162,15 @@ preliminary range. Approved contractual terms remain required at preparation,
 not at price/date agreement save. Payment setup is optional for quotation sending;
 see [No-link quotation policy](no-link-quotation-policy.md). Agreement editing is
 deliberate and requires reconfirmation, even when the same values are retained.
+
+Saved-versus-unsaved comparisons must use the same optional-field shape during
+hydration and editing, independent of the arrival order of assignment queries.
+
+**Why:** A manual agreement with no schedule exception was permanently treated as
+dirty because hydration added absent optional acknowledgments to only one side
+of the comparison. All substantive review evidence was current but preparation
+remained disabled.
+
+**How to apply:** Test manual agreements both with and without schedule exceptions,
+including reloads and delayed sibling reads. Do not normalize absent optional
+values into a user edit or broaden the exact saved agreement to hide a mismatch.

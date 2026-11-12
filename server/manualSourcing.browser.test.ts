@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { resolveLocalTime } from "@shared/cityTime";
 
-test("rendered manual deferral confirms deliberately, retains exact uncertain retry, and unlocks only the saved revision", { timeout: 180_000 }, async (t) => {
+test("rendered manual preparation authorizes deliberately, retains exact uncertain retry, and unlocks only the saved revision", { timeout: 180_000 }, async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "manual-sourcing-browser-"));
   const app = express(), server = createServer(app);
   const vite = await (await import("vite")).createServer({
@@ -143,13 +143,18 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     }
     if (p.endsWith("/final-review")) return route.fulfill({ json: review });
     if (p.endsWith("/final-offers") && route.request().method() === "POST") {
-      assert.ok(status.authority);
       const body = route.request().postDataJSON(); commands.push(body);
-      offers.push({ id: "synthetic-offer", version: 1, amount: "1500.00", currency: "MXN", guided: true, guidedCurrent: true,
+      assert.equal(body.manualAgreementId, status.agreementId);
+      assert.ok(status.reviewConfirmation);
+      if (!offers.length) {
+        status.authority = { id: "manual-receipt", actorId: "real-administrator", at: "2030-01-01T12:00:00Z", reason: status.confirmation.reason };
+        offers.push({ id: "synthetic-offer", version: 1, amount: "1500.00", currency: "MXN", guided: true, guidedCurrent: true,
         paymentReadiness: { state: "no_link", ready: false, dispatchReady: true },
         deadline: "2031-02-02T15:15:00Z", snapshot: { ...body, terms: draft.terms, exclusions: draft.exclusions,
           quote: { contactEmail: quote.contactEmail }, fulfillment: { mode: "deferred_mover", mover: "pending", resources: "not_reserved" } } });
-      status.commercialVersion++;
+        status.commercialVersion++;
+      }
+      if (uncertain) { uncertain = false; return route.fulfill({ status: 503, json: { message: "Respuesta perdida después de preparar" } }); }
       return route.fulfill({ json: offers[0] });
     }
     if (p.endsWith("/final-offers")) return route.fulfill({ json: offers });
@@ -286,29 +291,20 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     assert.equal(review.requestedSchedule.availabilityEnd, "2031-01-02");
     await openStep("delivery");
     const prepare = page.getByTestId("guided-prepare-offer"); await prepare.waitFor();
-    assert.equal(await prepare.isDisabled(), true, "saved agreement alone does not authorize manual sending");
+    assert.equal(await prepare.isDisabled(), false, "checked assignment and saved agreement suffice for deliberate preparation");
     assert.match(await page.getByTestId("guided-step-allocation").innerText(), /Listo/, "price save does not require return to Allocation");
-    const authorizationPanel = page.getByTestId("guided-step-delivery").locator("..").getByTestId("manual-sourcing-panel");
-    const authorize = authorizationPanel.getByRole("button", { name: "Autorizar acuerdo", exact: true });
-    assert.equal(await authorize.isDisabled(), true);
-    await authorizationPanel.getByRole("checkbox").check(); await authorize.click();
-    await authorizationPanel.getByRole("button", { name: "Reintentar comando", exact: true }).waitFor();
-    const first = commands.at(-1);
-    assert.ok(await page.evaluate(() => sessionStorage.getItem("manual-sourcing-command:manual-fixture")));
-    await page.reload();
-    await openStep("delivery");
-    await authorizationPanel.waitFor();
-    await authorizationPanel.getByRole("button", { name: "Reintentar comando", exact: true }).click();
-    // The parent may advance to delivery when the final allocation evidence
-    // arrives. The audit remains in the mounted, collapsed allocation section.
-    await page.getByTestId("manual-sourcing-audit").waitFor({ state: "attached" });
-    assert.deepEqual(commands.at(-1), first, "reload retains the exact uncertain command key and payload");
-    await openStep("delivery");
-    await page.waitForFunction(() => !(document.querySelector('[data-testid="guided-prepare-offer"]') as HTMLButtonElement)?.disabled);
-    assert.equal(await prepare.isDisabled(), false, "own authority works without optional sourcing setup");
-    assert.match(await authorizationPanel.textContent() || "", /real-administrator/);
-    assert.match(await authorizationPanel.textContent() || "", /Recursos no reservados/);
+    const deliveryPanel = page.getByTestId("guided-review-content-delivery");
+    assert.equal(await deliveryPanel.getByRole("button", { name: "Autorizar acuerdo", exact: true }).count(), 0);
+    assert.match(await deliveryPanel.textContent() || "", /No registra aceptación de un Mover, pago, reserva de recursos/);
+    assert.match(await deliveryPanel.textContent() || "", /1,500.00 MXN/);
+    assert.equal(status.authority, null);
     await prepare.click();
+    await deliveryPanel.getByRole("alert").filter({ hasText: "servicio no está disponible" }).first().waitFor();
+    const first = commands.at(-1);
+    await prepare.click();
+    assert.deepEqual(commands.at(-1), first, "uncertain preparation retries the exact saved agreement");
+    assert.equal(offers.length, 1);
+    await page.reload(); await openStep("delivery");
     await page.getByRole("button", { name: "Revisar correo", exact: true }).click();
     await page.locator('iframe[title="Vista previa del correo de cotización"]').waitFor();
     assert.equal(sends, 0, "preparation and preview do not send");
@@ -319,7 +315,8 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     await page.getByTestId("confirm-offer-send").click();
     await page.waitForFunction(() => document.body.textContent?.includes("acept"));
     assert.equal(sends, 1);
-    status.authority = null; status.reviewVersion++; review.quoteReviewVersion++;
+    status.authority = null; status.reviewConfirmation = null; status.reviewVersion++; review.quoteReviewVersion++;
+    review.guidedPriceEvidence = null;
     offers[0].guidedCurrent = false;
     await page.reload(); await openStep("delivery"); await prepare.waitFor();
     assert.equal(await prepare.isDisabled(), true, "stale exact agreement is not send authority");

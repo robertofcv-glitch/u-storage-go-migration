@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { and, eq, desc, inArray } from "drizzle-orm";
 import { db } from "./db";
@@ -33,7 +34,7 @@ import rateLimit from "express-rate-limit";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
-  fields: e instanceof z.ZodError ? [...new Set(e.issues.map(issue => issue.path.join(".")))] : undefined,
+  fields: e instanceof z.ZodError ? [...new Set(e.issues.map(issue => issue.path.join(".")))] : e instanceof FinalOfferError ? e.fields : undefined,
   message: e instanceof z.ZodError ? e.issues.map(x => x.message).join("; ") : e instanceof FinalOfferError ? e.message : e instanceof TokuError ? `Payment operation unavailable: ${e.code}` : "Final offer operation failed; review durable send state before retrying",
 });
 export function registerFinalOfferRouter() {
@@ -183,6 +184,9 @@ export function registerFinalOfferRouter() {
       if (!readiness.dispatchReady) throw new FinalOfferError("Resuelve el bloqueo del enlace existente antes de enviar; no se sustituye por un envío sin enlace.");
       res.json({ html: finalOfferMessage(outgoing, "es"), subject: finalOfferSubject(outgoing),
         recipient: offer.snapshot.quote.contactEmail, version: offer.version, language: "es",
+        attachment: { filename: `Cotizacion_final_v${offer.version}.pdf`,
+          url: `/api/admin/quotes/${q.id}/final-offers/${offer.id}/pdf?language=es`,
+          sha256: createHash("sha256").update(Buffer.from(outgoingPdf(state, "es"), "base64")).digest("hex") },
         paymentLinkPending: !outgoing.paymentRequest?.hostedUrl, dispatchReady: readiness.dispatchReady });
     } catch (e) { errors(res, e); }
   });

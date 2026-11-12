@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test, { before, after, mock } from "node:test";
 import { readFile } from "node:fs/promises";
 import { eq, and, sql } from "drizzle-orm";
@@ -397,6 +398,101 @@ test("manual deferral requires separate exact confirmation, rejects uncertain di
   for (const table of [sourcingCommitments, sourcingRounds, dispatchAssignments, operationalServices])
     assert.equal((await db.select().from(table).where(eq(table.quoteId, f.q.id))).length, 0);
   await assert.rejects(f.confirm(), /changed|Review|protected|obligations/);
+});
+
+test("deliberate guided preparation authorizes the checked exact manual agreement atomically and replays a lost response", async () => {
+  const f = await manualFixture();
+  await f.save();
+  assert.equal(await currentManualSourcing(db, f.q), null, "subsection check is not agreement authority");
+  const body = { ...f.payload(), manualAgreementId: f.q.finalReview!.guidedPriceEvidence.id };
+  await assert.rejects(prepareFinalOffer(f.q.id, { ...body, manualAgreementId: crypto.randomUUID() }, f.actor), /acuerdo cambió/);
+  await assert.rejects(prepareFinalOffer(f.q.id, body, f.customer), /authority/);
+  await assert.rejects(prepareFinalOffer(f.q.id, { ...body, amount: "9999.00", subtotal: "9999.00" }, f.actor), /Save the current/);
+  assert.equal(await currentManualSourcing(db, f.q), null, "rejected preparation rolls back its receipt");
+  const [offer, duplicate] = await Promise.all([
+    prepareFinalOffer(f.q.id, body, f.actor), prepareFinalOffer(f.q.id, body, f.actor),
+  ]);
+  assert.equal(offer.id, duplicate.id);
+  const current = await f.reload();
+  const authority = await currentManualSourcing(db, current, undefined, offer.id);
+  assert.equal(authority!.id, offer.snapshot.manualSourcingAuthorityId);
+  assert.equal(authority!.evidence.assignmentCheckId, (await currentManualAssignmentCheck(db, current))!.id);
+  assert.equal(authority!.evidence.amount, offer.amount);
+  assert.equal(authority!.evidence.appointmentInstant, offer.snapshot.agreedServiceStart);
+  assert.equal(authority!.evidence.resources, "not_reserved");
+  const retry = await prepareFinalOffer(f.q.id, body, f.actor);
+  assert.equal(retry.id, offer.id, "exact lost-response retry reuses both revision and authority");
+  assert.equal((await db.select().from(manualSourcingCommands).where(and(
+    eq(manualSourcingCommands.quoteId, f.q.id), eq(manualSourcingCommands.kind, "confirm")))).length, 1);
+  await assertFinalOfferCurrent(db, current, offer.id);
+  await checkManualAssignment(f.q.id, { ...f.fields(), assignmentId: (await currentManualAssignment(db, current))!.id, checked: false }, f.actor);
+  await f.reload();
+  await assert.rejects(prepareFinalOffer(f.q.id, { ...body, expectedReviewVersion: f.q.quoteReviewVersion }, f.actor), /Asignación confirmada/);
+  await assert.rejects(assertFinalOfferCurrent(db, f.q, offer.id), /not a send authorization/);
+});
+
+test("manual preparation cannot freeze missing contracts, access or stale agreement evidence", async () => {
+  const f = await manualFixture();
+  for (const overrides of [{ terms: "" }, { exclusions: "" }, { termsConfirmed: false }, { policyVersion: "old-policy" }]) {
+    await f.save(overrides);
+    const body = { ...f.payload(), ...overrides, manualAgreementId: f.q.finalReview!.guidedPriceEvidence.id };
+    await assert.rejects(prepareFinalOffer(f.q.id, body, f.actor));
+    assert.equal(await currentManualSourcing(db, f.q), null);
+  }
+  await f.save();
+  const old = { ...f.payload(), manualAgreementId: f.q.finalReview!.guidedPriceEvidence.id };
+  await f.save({ amount: "1600.00", subtotal: "1600.00", baseSubtotal: "1600.00", baseAmount: "1600.00" });
+  await assert.rejects(prepareFinalOffer(f.q.id, { ...old, expectedReviewVersion: f.q.quoteReviewVersion }, f.actor), /acuerdo cambió/);
+  await db.update(quotes).set({ finalReview: { ...f.q.finalReview, details: { ...details, originAccess: "" } } }).where(eq(quotes.id, f.q.id));
+  await f.reload();
+  await assert.rejects(prepareFinalOffer(f.q.id, { ...f.payload(), manualAgreementId: f.q.finalReview!.guidedPriceEvidence.id }, f.actor), /Save and review|vigente|current|scope/);
+});
+
+test("checked manual review prepares, previews the real email and exact PDF, and sends only through explicit synthetic transport", async () => {
+  const f = await manualFixture();
+  const contract = { terms: "Condiciones revisadas expresamente para esta mudanza.", exclusions: "Sin exclusiones adicionales.",
+    paymentInstructions: "", paymentAuthorization: "" };
+  await f.save(contract);
+  const o = await prepareFinalOffer(f.q.id, { ...f.payload(), ...contract, paymentAuthorization: undefined,
+    manualAgreementId: f.q.finalReview!.guidedPriceEvidence.id }, f.actor);
+  assert.equal(o.snapshot.communicationVersion, 4);
+  let sends = 0;
+  const captured: any[] = [];
+  const app = express();
+  app.use((req, _res, next) => { (req as any).clerkLocalUserId = req.get("x-fixture-user"); next(); });
+  app.use("/api", registerFinalOfferRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  try {
+    const preview = await fetch(`${base}/api/admin/quotes/${f.q.id}/final-offers/${o.id}/email-preview`,
+      { headers: { "x-fixture-user": f.actor } });
+    assert.equal(preview.status, 200);
+    const email = await preview.json();
+    assert.equal(email.recipient, f.q.contactEmail);
+    assert.match(email.html, /Mover pendiente de asignación/);
+    assert.match(email.html, /Condiciones revisadas expresamente/);
+    const pdf = await fetch(`${base}${email.attachment.url}`, { headers: { "x-fixture-user": f.actor } });
+    assert.equal(pdf.status, 200);
+    const bytes = Buffer.from(await pdf.arrayBuffer());
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), email.attachment.sha256);
+    assert.equal(sends, 0);
+    const transport = (async (...args: any[]) => { sends++; captured.push(args); return acceptedTransport(); }) as any;
+    await sendFinalOffer(f.q.id, o.id, f.actor, "en", transport);
+    assert.equal(sends, 1);
+    assert.equal(captured[0][0], email.recipient);
+    assert.equal(captured[0][1], email.subject);
+    assert.equal(captured[0][2], email.html, "actual delivery uses the reviewed Spanish renderer");
+    assert.equal(captured[0][3].filename, email.attachment.filename);
+    assert.equal(captured[0][3].data, bytes.toString("base64"), "actual attachment is the reviewed PDF byte for byte");
+    await sendFinalOffer(f.q.id, o.id, f.actor, "es", transport);
+    assert.equal(sends, 1);
+    const q = await f.reload();
+    assert.equal(q.commercialStage, "sent");
+    assert.equal(q.commercialConfirmedAt, null);
+    for (const table of [dispatchAssignments, operationalServices])
+      assert.equal((await db.select().from(table).where(eq(table.quoteId, q.id))).length, 0);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
 test("manual schedule acknowledges blocked/outside-window differences without rewriting preferences; edits retire authority and binding", async () => {
@@ -2123,6 +2219,12 @@ test("no-link quotation freezes its PDF and send evidence, advances only to sent
     assert.equal(body.paymentLinkPending, true);
     assert.equal(body.dispatchReady, true);
     assert.equal(body.html, captured[0][2]);
+    const attachmentResponse = await fetch(`${base.replace(/\/api$/, "")}${body.attachment.url}`, { headers: { "x-fixture-user": f.actor } });
+    assert.equal(attachmentResponse.status, 200);
+    const attachment = Buffer.from(await attachmentResponse.arrayBuffer());
+    assert.equal(body.attachment.sha256, createHash("sha256").update(attachment).digest("hex"));
+    assert.equal(attachment.toString("base64"), outgoingPdf((await db.query.quoteFinalOfferStates.findFirst({
+      where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }))!, "es"));
     const clientHeaders = { "x-fixture-user": f.customer };
     const customer = await fetch(`${base}/client/quotes/${q.id}/final-offer`, { headers: clientHeaders });
     assert.equal(customer.status, 200);

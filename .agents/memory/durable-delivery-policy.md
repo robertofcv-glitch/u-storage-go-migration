@@ -50,3 +50,14 @@ obligation could incorrectly permit commercial closure or reissue.
 **How to apply:** When adding closure, reactivation or replacement actions, keep
 display suppression separate from proof that provider links have been retired.
 Missing readiness is uncertainty, not evidence that collection is impossible.
+
+Version customer email renderers when changing presentation; retain the original
+renderer for frozen revisions that already have durable delivery identities.
+
+**Why:** Even a layout-only change changes the exact dispatch payload. Re-rendering
+historical work with today's layout can invalidate a safe retry or misrepresent
+what a customer previously received.
+
+**How to apply:** Give newly prepared quotations the new renderer version without
+rewriting existing snapshots. Preview, dispatch, retry and reconciliation must
+agree on the renderer and exact PDF for the selected revision.

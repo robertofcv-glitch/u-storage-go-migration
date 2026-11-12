@@ -41,10 +41,18 @@ export function GuidedReviewSteps({ lang, steps, children, resetKey }: {
       setVisited(current => new Set([...current, step]));
       setOpenId(step);
       requestAnimationFrame(() => {
+        // Newly visited sections mount after the initial reveal event. Let their
+        // owning editor open before focusing the requested field.
+        document.dispatchEvent(new CustomEvent("commercial-field-request", { detail: { fieldId } }));
+        requestAnimationFrame(() => {
         const target = (fieldId ? document.getElementById(fieldId) : null) ||
           document.querySelector<HTMLElement>(`[data-testid="guided-step-${step}"]`);
+        for (let parent = target?.parentElement; parent; parent = parent.parentElement) {
+          if (parent instanceof HTMLDetailsElement) parent.open = true;
+        }
         target?.scrollIntoView({ block: "center" });
         target?.focus();
+        });
       });
     };
     document.addEventListener("commercial-reveal-step", reveal);
@@ -88,7 +96,7 @@ export function GuidedReviewSteps({ lang, steps, children, resetKey }: {
           ? `${es ? "Listo" : "Done"}${actor ? ` · ${actor}` : ""}${at ? ` · ${dateLabel(at)}` : ""}`
           : es ? "Pendiente" : "Pending";
         return <li key={definition.id} className={`min-w-0 overflow-hidden rounded-xl border bg-[#fffdfa] ${open ? "border-[#4e2069]/35 shadow-sm" : "border-[#d9d0df]"}`}>
-          <button type="button" aria-expanded={open} data-testid={`guided-step-${definition.id}`} onClick={() => {
+          <button type="button" id={`guided-step-${definition.id}`} aria-expanded={open} data-testid={`guided-step-${definition.id}`} onClick={() => {
             userSelected.current = true;
             setVisited(current => new Set([...current, definition.id]));
             setOpenId(open ? null : definition.id);

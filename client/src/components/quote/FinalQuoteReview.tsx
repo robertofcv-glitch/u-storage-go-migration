@@ -32,6 +32,7 @@ import { RequestedScheduleContext } from "./RequestedScheduleContext";
 import { ManualSourcingPanel, useManualSourcing, manualSourcingKey } from "./ManualSourcingPanel";
 import { inventoryEstimateCopy, validSubmissionInventory } from "@shared/quoteSubmission";
 import { utcToWallClockInput } from "@shared/timezone";
+import { COMMERCIAL_POLICY, paymentPolicyText } from "@shared/quoteFinance";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
@@ -308,19 +309,33 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
     "details.originAccess": { id: "route-origin-access", label: tx(lang, "Acceso en origen", "Origin access"), step: "route" },
     "details.destinationAccess": { id: "route-destination-access", label: tx(lang, "Acceso en destino", "Destination access"), step: "route" },
     "pricingAgreement.reason": { id: "guided-price-reason", label: tx(lang, "Justificación del precio", "Pricing explanation"), step: "price" },
+    terms: { id: review.data?.guidedPriceEvidence ? "guided-edit-agreement" : "guided-terms", label: tx(lang, "Términos aprobados", "Approved terms"), step: "price" },
+    exclusions: { id: review.data?.guidedPriceEvidence ? "guided-edit-agreement" : "guided-exclusions", label: tx(lang, "Exclusiones", "Exclusions"), step: "price" },
+    policyVersion: { id: review.data?.guidedPriceEvidence ? "guided-edit-agreement" : "guided-policy", label: tx(lang, "Política vigente", "Current policy"), step: "price" },
+    manualAgreementId: { id: "guided-step-allocation", label: tx(lang, "Asignación confirmada", "Assignment confirmed"), step: "allocation" },
+    guidedAgreement: { id: "guided-step-price", label: tx(lang, "Acuerdo guardado", "Saved agreement"), step: "price" },
+    deadlineOverrideReason: { id: "guided-validity-reason", label: tx(lang, "Excepción de vigencia", "Validity exception"), step: "price" },
+    paymentAuthorization: { id: "guided-payment-authorization", label: tx(lang, "Autorización de pago", "Payment authorization"), step: "price" },
+    hostedUrl: { id: "guided-payment-url", label: tx(lang, "Enlace de pago", "Payment link"), step: "price" },
+    inventory: { id: "guided-step-inventory", label: tx(lang, "Inventario", "Inventory"), step: "inventory" },
+    scope: { id: "guided-step-inventory", label: tx(lang, "Alcance", "Scope"), step: "inventory" },
+    route: { id: "guided-step-route", label: tx(lang, "Direcciones", "Addresses"), step: "route" },
+    contact: { id: "guided-step-contact", label: tx(lang, "Cliente", "Customer"), step: "contact" },
+    timing: { id: "guided-step-price", label: tx(lang, "Horario", "Schedule"), step: "price" },
+    pricing: { id: "guided-step-estimate", label: tx(lang, "Estimación", "Estimate"), step: "estimate" },
   };
   function handleActionError(cause: unknown) {
     const error = cause as Error & { status?: number; fields?: string[] };
-    const known = error.status === 400 ? (error.fields || []).filter(field => !!fieldTargets[field]) : [];
+    const known = error.status === 400 || error.status === 409 ? (error.fields || []).filter(field => !!fieldTargets[field]) : [];
     setServerFields(known);
     setActionError(error.status && error.status >= 500
       ? tx(lang, "El servicio no está disponible. Tus cambios se conservan. Verifica el estado antes de reintentar.", "The service is unavailable. Your edits are preserved. Verify the state before retrying.")
       : error.status === 403 || error.status === 401
       ? tx(lang, "La acción no está autorizada. Verifica tu acceso; tus cambios se conservan.", "The action is not authorized. Check your access; your edits are preserved.")
+      : known.length
+      ? error.message
       : error.status === 409
       ? tx(lang, "La evidencia o la versión ya no permite esta acción. Revisa los requisitos actuales; tus cambios se conservan.", "Current evidence or version no longer permits this action. Review the current requirements; your edits are preserved.")
-      : known.length
-      ? tx(lang, "Corrige los datos indicados y vuelve a intentarlo.", "Correct the indicated details and try again.")
        : error.message);
     if (known.length) {
       const target = fieldTargets[known[0]];
@@ -364,7 +379,9 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   const guidedOutsideRange = guidedComparable &&
     (guidedServiceAmount < estimateLow || guidedServiceAmount > estimateHigh);
   const preparationDraft = {
-    ...(scheduleDifferenceReason || scheduleDifferenceAcknowledged || review.data?.preparationDraft?.scheduleDifferenceAcknowledged !== undefined
+    ...(scheduleDifferenceReason || scheduleDifferenceAcknowledged ||
+      review.data?.preparationDraft?.scheduleDifferenceAcknowledged !== undefined ||
+      review.data?.preparationDraft?.scheduleDifferenceReason !== undefined
       ? { scheduleDifferenceReason, scheduleDifferenceAcknowledged } : {}),
     amount, currency, terms, exclusions, subtotal, baseSubtotal, taxes, fees, paymentInstructions, paymentProvider,
     paymentAuthorization, hostedUrl, linkVerification, deadline, deadlineOverrideReason,
@@ -481,7 +498,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
       policyVersion: value("policyVersion") || standard.policyVersion || "", termsConfirmed: draft.termsConfirmed === true,
       appliedAncillaryBase: value("appliedAncillaryBase"), baseAmount: value("baseAmount"),
       maneuverAdjustment: value("maneuverAdjustment"), pricingReason: value("pricingReason"),
-      ...(manual.data?.route === "manual" ? { scheduleDifferenceReason: String(draft.scheduleDifferenceReason || ""),
+      ...(draft.scheduleDifferenceAcknowledged !== undefined || draft.scheduleDifferenceReason !== undefined
+        ? { scheduleDifferenceReason: String(draft.scheduleDifferenceReason || ""),
         scheduleDifferenceAcknowledged: draft.scheduleDifferenceAcknowledged === true } : {}),
     };
   }, [review.data, preparationEdited, reviewChangesDirty]);
@@ -632,6 +650,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
       return request(`/api/admin/quotes/${quoteId}/final-offers`, "POST", {
         expectedReviewVersion: review.data?.quoteReviewVersion ?? 0,
         ...(guided ? { guided: true } : {}),
+        ...(guided && manual.data?.route === "manual" ? { manualAgreementId: review.data?.guidedPriceEvidence?.id } : {}),
         amount: guided ? savedText("amount", "") : amount,
         currency: guided ? savedText("currency", "MXN") : currency,
         terms: guided ? savedText("terms", "") : terms,
@@ -686,7 +705,10 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
       setDeadlineOverrideEvidence("");
       return refresh();
     },
-    onError: handleActionError,
+    onError: async error => {
+      handleActionError(error);
+      if ((error as Error & { status?: number }).status === 409) await refresh();
+    },
   });
   const deactivate = useMutation({
     mutationFn: (id: string) => request(`/api/admin/quotes/${quoteId}/final-offers/${id}/deactivate`, "POST", { evidence: deactivateEvidence.trim() }),
@@ -804,16 +826,19 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   const agreementBaseValid = ((Number(maneuverAdjustment) || 0) === 0 ? (!baseAmount || validDecimal(baseAmount)) : validDecimal(baseAmount)) && effectiveBaseAmount >= 0;
   const sourcingRequired = data?.sourcingRequired === true || sourcing.data?.required === true;
   const manualAuthorized = manual.isSuccess && manual.data.route === "manual" && !!manual.data.authority && !manual.data.blocker;
-  const sourcingAccepted = manualAuthorized || !!sourcing.data?.current && sourcing.data.current.status === "accepted";
-  const sourcingBlocksOffer = !manualAuthorized && (sourcing.data?.availability === "setup_required" ||
+  const manualReviewed = manual.isSuccess && manual.data.route === "manual" && manual.data.ready &&
+    !!manual.data.reviewConfirmation && !manual.data.blocker;
+  const manualPreparationReady = manualAuthorized || guidedPreparationMode && manualReviewed;
+  const sourcingAccepted = manualPreparationReady || !!sourcing.data?.current && sourcing.data.current.status === "accepted";
+  const sourcingBlocksOffer = !manualPreparationReady && (sourcing.data?.availability === "setup_required" ||
     sourcingRequired && (!sourcing.isSuccess || !sourcingAccepted || !!sourcing.data?.issue));
   const guidedTotalValid = Number.isFinite(guidedTotal) && guidedTotal > 0 && validDecimal(amount) &&
     !!applicableRange && currency === estimateCurrency &&
     ancillaryCurrenciesMatch && !ancillaryUnavailableNeedsReconfirmation && (!hasAncillaryItems || !!guidedAncillaryBreakdown);
-  const canCreate = canPrepare && !preparationBlocker && !linkedService && !sourcingBlocksOffer && !data?.missing?.includes("general_call_summary") && data?.calculated && allValidated &&
+  const canCreate = canPrepare && !data?.readOnly && !reviewSavePending && !contactEditsPending && !preparationBlocker && !linkedService && !sourcingBlocksOffer && !data?.missing?.includes("general_call_summary") && data?.calculated && allValidated &&
     (guidedPreparationMode ? guidedTotalValid && guidedEvidenceCurrent : totalMatches) && !preparationDirty && !reviewChangesDirty && !versionConflict &&
     adjustmentValid && agreementEvidenceValid && agreementBaseValid && Number(exactBaseSubtotal) >= 0 &&
-    terms.trim().length > 0 && exclusions.trim().length > 0 && termsConfirmed && policyVersion.trim().length > 0 &&
+    terms.trim().length > 0 && exclusions.trim().length > 0 && termsConfirmed && policyVersion === COMMERCIAL_POLICY.version &&
      (guidedPreparationMode || deadline) && agreedServiceStart && serviceTimezoneValid && guidedScheduleValid && originCityId && destinationCityId && isValidTimezone(destinationZone) && (guidedPreparationMode || deadlineOverrideComplete) && accessValid && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
     (paymentProvider === "toku" ? currency === "MXN" : hostedUrl.trim() ? linkVerification.trim().length >= 10 : !paymentInstructions.trim() || paymentAuthorization.trim().length >= 10) &&
     ancillaryCurrenciesMatch &&
@@ -830,22 +855,28 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   const preparationBlockers: Array<CommercialBlocker | false> = [
     ...commonBlockers,
     preparationBlocker || false,
+    data?.readOnly === true && { message: tx(lang, "Preparación no disponible técnicamente: este entorno está en modo de solo lectura.", "Preparation is technically unavailable: this environment is read-only.") },
+    (reviewSavePending || contactEditsPending) && { message: tx(lang, "Guarda los cambios pendientes antes de preparar.", "Save pending edits before preparing.") },
     ...groups.filter(group => !data?.checklist?.[group.key]).map(group => ({
       message: tx(lang, `Falta confirmar: ${group.es}.`, `Confirmation required: ${group.en}.`),
       step: ({ contact: "contact", route: "route", inventory: "inventory", scope: "inventory", pricing: "estimate", timing: "price" } as const)[group.key],
     })),
     !data?.calculated && { message: data?.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : tx(lang, "Recalcula la estimación y confírmala en esta sección.", "Recalculate the estimate, then confirm it in this section."), step: "estimate" },
     data?.missing?.includes("general_call_summary") === true && { message: tx(lang, "Guarda el comentario general de llamada.", "Save the general call comment."), fieldId: `call-summary-${quoteId}` },
-    sourcingBlocksOffer && { message: tx(lang, "Revisa la asignación vigente y la aceptación del Mover.", "Review the current allocation and Mover acceptance."), step: "allocation" },
+    sourcingBlocksOffer && { message: manual.isError || sourcing.isError
+      ? tx(lang, "La asignación no pudo verificarse por un problema técnico. Abre Asignación y reintenta; no falta una aceptación conocida.", "Allocation could not be verified due to a technical problem. Open Allocation and retry; this is not a known missing acceptance.")
+      : manual.data?.route === "manual"
+      ? tx(lang, "Guarda la nota y marca Asignación confirmada. Si no se puede verificar el registro protegido, reintenta en Asignación.", "Save the note and check Assignment confirmed. If the protected record cannot be verified, retry in Allocation.")
+      : tx(lang, "Revisa la asignación vigente y la aceptación del Mover.", "Review the current allocation and Mover acceptance."), step: "allocation" },
     !accessValid && { message: tx(lang, "Antes de preparar la oferta, documenta piso, elevador, estacionamiento y restricciones en las notas de acceso. Esto no impide confirmar las direcciones.", "Before preparing the offer, document floor, elevator, parking and entry restrictions in access notes. This does not prevent confirming addresses."), step: "route", fieldId: "route-origin-access" },
     (!originCityId || !destinationCityId || !isValidTimezone(destinationZone)) && { message: tx(lang, "Guarda las ciudades y sus zonas horarias.", "Save the cities and their timezones."), step: "route" },
     (!agreedServiceStart || !serviceTimezoneValid || !guidedScheduleValid) && { message: tx(lang, "Completa una fecha y hora válidas del servicio.", "Complete a valid service date and time."), step: "price", fieldId: "guided-service-start" },
     (guidedPreparationMode ? !guidedTotalValid : !totalMatches) && { message: tx(lang, "Revisa el importe, desglose y moneda.", "Review the amount, breakdown and currency."), step: "price", fieldId: "guided-service-amount" },
     (!adjustmentValid || !agreementEvidenceValid || !agreementBaseValid) && { message: tx(lang, "Completa la justificación del precio y su evidencia.", "Complete the pricing explanation and evidence."), step: "price", fieldId: "guided-price-reason" },
-    !terms.trim() && { message: tx(lang, "Guarda los términos contractuales aprobados en Detalles completos.", "Save approved contractual terms in Full details.") },
-    !exclusions.trim() && { message: tx(lang, "Guarda las exclusiones aprobadas o indica expresamente que no hay en Detalles completos.", "Save approved exclusions or explicitly state none in Full details.") },
-    (!termsConfirmed || !policyVersion.trim()) && { message: tx(lang, "Confirma los términos y la versión de política vigente en Detalles completos.", "Confirm terms and the current policy version in Full details.") },
-    (paymentProvider === "toku" ? currency !== "MXN" : hostedUrl.trim() ? linkVerification.trim().length < 10 : !!paymentInstructions.trim() && paymentAuthorization.trim().length < 10) && { message: tx(lang, "Verifica los datos de pago suministrados o retíralos para enviar sin enlace. No se requiere configurar pagos.", "Verify supplied payment details or remove them to send without a link. Payment setup is not required.") },
+    !terms.trim() && { message: tx(lang, "Guarda los términos contractuales aprobados.", "Save approved contractual terms."), step: "price", fieldId: fieldTargets.terms.id },
+    !exclusions.trim() && { message: tx(lang, "Guarda exclusiones aprobadas o indica expresamente que no hay.", "Save approved exclusions or explicitly state none."), step: "price", fieldId: fieldTargets.exclusions.id },
+    (!termsConfirmed || policyVersion !== COMMERCIAL_POLICY.version) && { message: tx(lang, "Confirma los términos y la política vigente.", "Confirm terms and the current policy."), step: "price", fieldId: fieldTargets.policyVersion.id },
+    (paymentProvider === "toku" ? currency !== "MXN" : hostedUrl.trim() ? linkVerification.trim().length < 10 : !!paymentInstructions.trim() && paymentAuthorization.trim().length < 10) && { message: tx(lang, "Verifica los datos de pago suministrados. No se requiere configurar pagos si no se suministran.", "Verify supplied payment details. Payment setup is not required when none are supplied."), step: "price", fieldId: "guided-payment-instructions" },
     (!guidedPreparationMode && (!deadline || !deadlineOverrideComplete)) && { message: tx(lang, "Completa la vigencia y la evidencia de excepción si corresponde.", "Complete the deadline and exception evidence when applicable.") },
     (!ancillaryCurrenciesMatch || ancillaryUnavailableNeedsReconfirmation || (!guidedPreparationMode && hasAncillaryItems && !ancillarySubtotalCurrent)) && { message: tx(lang, "Revisa y guarda adicionales, cantidades y moneda.", "Review and save add-ons, quantities and currency."), step: "inventory" },
     unresolved && { message: tx(lang, "El envío está pendiente o sin resolver. Concílialo; no vuelvas a enviar.", "Delivery is pending or unresolved. Reconcile it; do not resend.") },
@@ -1037,7 +1068,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           {!destinationCityReady && <label className="text-sm">{tx(lang, "Ciudad de destino", "Destination city")}<PlatformSelect className="mt-1 block w-full rounded border p-2" disabled={!canPrepare || versionConflict || saveReview.isPending || !cityQuery.isSuccess} value={destinationCityId} onChange={event => { setDestinationCityId(event.target.value); setDestinationCityExplicitlyReviewed(true); }}><option value="">{tx(lang, "Seleccionar ciudad configurada", "Select configured city")}</option>{cityQuery.data?.filter(city => city.isActive && typeof city.timezone === "string" && isValidTimezone(city.timezone)).map(city => <option key={city.id} value={city.id}>{city.name} · {city.timezone}</option>)}</PlatformSelect></label>}
           {(cityQuery.isError || data.routeCities?.pickup.issue === "unavailable" || data.routeCities?.destination.issue === "unavailable") && <p role="alert" className="text-xs text-[#8e352c] sm:col-span-2">{tx(lang, "No se pudo cargar el catálogo de ciudades.", "City settings could not be loaded.")} <Button variant="link" onClick={() => { void cityQuery.refetch(); void review.refetch(); }}>{tx(lang, "Reintentar", "Retry")}</Button></p>}
         </section>}
-        <p className="text-xs text-[#6d6075]">{tx(lang, "Confirmas ambas direcciones guardadas. Las notas de acceso pueden completarse después; no se verifican datos desconocidos.", "Confirm both saved addresses. Access notes can be completed later; unknown details are not verified.")}</p>
+        <p className="text-xs text-[#6d6075]">{tx(lang, "La confirmación de direcciones es independiente. Para completar este paso, guarda también piso, elevador, estacionamiento y restricciones en ambos accesos; no se verifican datos desconocidos.", "Address confirmation is independent. To complete this step, also save floor, elevator, parking and restrictions at both addresses; unknown details are not verified.")}</p>
         {checkButton("route", tx(lang, "Direcciones confirmadas", "Addresses confirmed"), !!data.checklist?.route)}
       </section>}
       {guidedStep === "inventory" && <section className="space-y-3">
@@ -1121,6 +1152,36 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           : tx(lang, "Guarda direcciones e inventario válidos antes de calcular; no es necesario confirmar otras secciones.", "Save valid addresses and inventory before calculating; other section approvals are not required.")}</p>}
       </section>}
       {guidedStep === "price" && <section className="space-y-4">
+        <fieldset className="space-y-3 rounded-lg border border-[#d9d0df] p-3"
+          disabled={!canPrepare || data.readOnly || versionConflict || saveReview.isPending || !!data.guidedPriceEvidence}>
+          <legend className="px-1 font-semibold">{tx(lang, "Contrato revisado", "Reviewed contract")}</legend>
+          <p className="text-xs text-[#6d6075]">{tx(lang, "Captura solo términos aprobados y exclusiones reales, o indica expresamente que no hay. Esta revisión administrativa no registra aceptación del cliente. Para modificar un acuerdo confirmado, usa Editar acuerdo.", "Enter only approved terms and actual exclusions, or explicitly state none. This staff review does not record customer acceptance. Use Edit agreement to change a confirmed agreement.")}</p>
+          <div><Label htmlFor="guided-terms">{tx(lang, "Términos aprobados", "Approved terms")}</Label>
+            <Textarea id="guided-terms" value={terms} rows={4} onChange={e => { setTerms(e.target.value); setTermsConfirmed(false); }} /></div>
+          <div><Label htmlFor="guided-exclusions">{tx(lang, "Exclusiones o ninguna", "Exclusions or none")}</Label>
+            <Textarea id="guided-exclusions" value={exclusions} rows={2} onChange={e => { setExclusions(e.target.value); setTermsConfirmed(false); }} /></div>
+          <p className="text-sm">{tx(lang, "Política vigente", "Current policy")}: {COMMERCIAL_POLICY.version}</p>
+          <p className="text-sm text-[#514657]">{paymentPolicyText(lang)}</p>
+          <label className="flex items-start gap-2 text-sm"><input id="guided-policy" type="checkbox"
+            checked={termsConfirmed && policyVersion === COMMERCIAL_POLICY.version}
+            onChange={e => { setTermsConfirmed(e.target.checked); setPolicyVersion(e.target.checked ? COMMERCIAL_POLICY.version : ""); }} />
+            {tx(lang, "Revisé expresamente los términos, exclusiones y la política vigente.", "I explicitly reviewed the terms, exclusions and current policy.")}</label>
+          <details className="text-sm"><summary>{tx(lang, "Pago opcional", "Optional payment")}</summary>
+            <p className="my-2 text-xs">{tx(lang, "Sin instrucciones ni enlace, la cotización puede enviarse sin configurar pagos. Un enlace suministrado conserva sus verificaciones y bloqueos.", "Without instructions or a link, the quote can be sent without payment setup. A supplied link retains its verification and holds.")}</p>
+            <Label htmlFor="guided-payment-instructions">{tx(lang, "Instrucciones autorizadas", "Authorized instructions")}</Label>
+            <Textarea id="guided-payment-instructions" value={paymentInstructions} onChange={e => setPaymentInstructions(e.target.value)} />
+            <Label htmlFor="guided-payment-authorization">{tx(lang, "Evidencia de autorización", "Authorization evidence")}</Label>
+            <Textarea id="guided-payment-authorization" value={paymentAuthorization} onChange={e => setPaymentAuthorization(e.target.value)} />
+            <Label htmlFor="guided-payment-provider">{tx(lang, "Proveedor", "Provider")}</Label>
+            <PlatformSelect id="guided-payment-provider" value={paymentProvider} onChange={e => setPaymentProvider(e.target.value)}>
+              <option value="existing">{tx(lang, "Existente o sin enlace", "Existing or no link")}</option><option value="toku">Toku</option>
+            </PlatformSelect>
+            <Label htmlFor="guided-payment-url">{tx(lang, "Enlace existente", "Existing link")}</Label>
+            <Input id="guided-payment-url" value={hostedUrl} onChange={e => setHostedUrl(e.target.value)} />
+            <Label htmlFor="guided-payment-verification">{tx(lang, "Verificación del enlace", "Link verification")}</Label>
+            <Textarea id="guided-payment-verification" value={linkVerification} onChange={e => setLinkVerification(e.target.value)} />
+          </details>
+        </fieldset>
         <header><h3 className="font-semibold text-[#24152e]">{tx(lang, "Fecha y hora", "Date and time")}</h3>
           <p className="text-xs text-[#6d6075]">{tx(lang, "Consulta la solicitud y confirma una cita exacta en la hora local del origen.", "Review the request and confirm an exact appointment in the origin's local time.")}</p></header>
         <RequestedScheduleContext schedule={requestedSchedule} lang={lang} />
@@ -1218,7 +1279,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           {!guidedEvidenceCurrent && <p role="alert" className="text-xs text-amber-950">{tx(lang, "Los campos guardados no coinciden con evidencia vigente. El acuerdo no está confirmado para preparar; usa Editar acuerdo y confirma de nuevo.", "Saved fields do not match current evidence. This agreement is not confirmed for preparation; use Edit agreement and confirm again.")}</p>}
           <p className="text-xs">{tx(lang, "Confirmado por", "Confirmed by")} {savedEvidence?.actorName || savedEvidence?.actorId || tx(lang, "actor registrado", "recorded actor")}
             {guidedEvidenceCurrent && savedEvidence?.at ? ` · ${new Date(savedEvidence.at).toLocaleString(lang)}` : ""}</p>
-          <Button type="button" variant="outline" size="sm" disabled={!canPrepare || versionConflict || editAgreement.isPending}
+          <Button id="guided-edit-agreement" type="button" variant="outline" size="sm" disabled={!canPrepare || versionConflict || editAgreement.isPending}
             onClick={() => { setActionError(""); editAgreement.mutate(); }}>
             {editAgreement.isPending ? tx(lang, "Abriendo edición…", "Opening edit…") : tx(lang, "Editar acuerdo", "Edit agreement")}
           </Button>
@@ -1311,8 +1372,9 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
             )}>{tx(lang, "Revisar acuerdo", "Review agreement")}</Button>
           </div>
         </div>
-        {manual.data?.route === "manual" && <ManualSourcingPanel quoteId={quoteId} lang={lang}
-          editable={canPrepare && !preparationBlocker && !contactEditsPending} authorizeAgreement />}
+        {manual.data?.route === "manual" && <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
+          {tx(lang, "Al preparar autorizas este total, moneda y cita guardados con asignación manual fuera de la plataforma. No registra aceptación de un Mover, pago, reserva de recursos ni confirmación del servicio. Preparar no envía el correo.", "Preparing authorizes this saved total, currency and appointment with assignment managed manually outside the platform. It records no Mover acceptance, payment, reserved resources or confirmed service. Preparing does not send email.")}
+        </p>}
         {!offerSendable ? <div role={currentOffer ? "alert" : "status"} data-testid={currentOffer ? "guided-stale-offer" : "guided-prepare-offer-panel"}
           className={`space-y-3 rounded-lg border p-4 ${currentOffer ? "border-amber-300 bg-amber-50" : "border-[#d9d0df] bg-[#fbf9fb]"}`}>
           <div><p className="font-semibold text-[#24152e]">{currentOffer

@@ -10,6 +10,7 @@ import express from "express";
 import { chromium } from "playwright";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { renderFinalOfferPreview } from "./services/finalOffers";
 
 test("final-offer orchestration shows honest approval, binding, send, ambiguity and manual-share states on desktop/mobile", { timeout: 120000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "final-offer-browser-"));
@@ -30,11 +31,27 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       const page = await browser.newPage({ viewport: lang === "es" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
       const offer: any = { id: "offer", version: 3, deadline: new Date(Date.now() + 86400000).toISOString(),
         paymentRequest: { method: "toku_pending" }, paymentReadiness: { state: "awaiting_request", ready: false, dispatchReady: true },
-        deliveryState: "prepared", emailReady: true, snapshot: { quote: { contactEmail: "fixture@example.test" } } };
-      let requests = 0, binds = 0, sends = 0, shares = 0;
+        deliveryState: "prepared", emailReady: true, amount: "8475.35", currency: "MXN",
+        snapshot: { communicationVersion: 4, taxInclusiveTotal: true,
+          quote: { quoteNumber: "UG-FIXTURE", contactEmail: "fixture@example.test", fromAddress: "Calle de origen 12", toAddress: "Avenida de destino 24" },
+          terms: "Términos aprobados para esta revisión.", exclusions: "No incluye renta de bodega.",
+          agreedServiceStart: "2035-03-06T15:00:00Z", serviceTimezone: "America/Mexico_City",
+          customerDashboardUrl: "https://example.test/dashboard/quotes/fixture",
+          fulfillment: { mode: "deferred_mover", resources: "not_reserved" }, inventory: [{ itemName: "Caja", quantity: 8 }] } };
+      let requests = 0, binds = 0, sends = 0, shares = 0, previews = 0, pdfs = 0;
       await page.route("**/fixture-state", route => route.fulfill({ json: offer }));
       await page.route("**/api/admin/quotes/fixture/final-offers/offer/**", async route => {
         const url = new URL(route.request().url());
+        if (url.pathname.endsWith("/email-preview")) {
+          previews++;
+          return route.fulfill({ json: { html: renderFinalOfferPreview(offer, "es"), subject: "Cotización UG-FIXTURE · v3",
+            recipient: "fixture@example.test", version: 3, language: "es", paymentLinkPending: true,
+            attachment: { filename: "Final_v3.pdf", url: "/api/admin/quotes/fixture/final-offers/offer/pdf?language=es", sha256: "synthetic" } } });
+        }
+        if (url.pathname.endsWith("/pdf")) {
+          pdfs++;
+          return route.fulfill({ contentType: "application/pdf", body: Buffer.from("%PDF-1.4\n% isolated synthetic attachment\n") });
+        }
         if (url.pathname.endsWith("/request")) {
           requests++; offer.paymentReadiness.state = "approval_required";
           return route.fulfill({ json: { state: "approval_required" } });
@@ -60,6 +77,24 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       const bind = page.getByRole("button", { name: lang === "es" ? "Vincular enlace" : "Bind link", exact: true });
       const send = page.getByRole("button", { name: lang === "es" ? "Enviar correo" : "Send email", exact: true });
       await request.waitFor();
+      await page.getByRole("button", { name: lang === "es" ? "Revisar correo" : "Review email", exact: true }).focus();
+      await page.keyboard.press("Enter");
+      const emailDialog = page.getByRole("dialog");
+      await emailDialog.getByText("Cotización UG-FIXTURE · v3", { exact: false }).waitFor();
+      assert.equal(previews, 1); assert.equal(sends, 0, "reviewing actual rendered HTML never sends");
+      const email = page.frameLocator("iframe");
+      await email.getByText("Tu cotización final", { exact: true }).waitFor();
+      await email.getByText("8475.35 MXN", { exact: true }).waitFor();
+      assert.equal(await email.locator("html").evaluate(el => el.scrollWidth <= (el.ownerDocument.defaultView?.innerWidth || 0)), true,
+        "production email fits the mobile preview iframe");
+      const pdfLink = emailDialog.getByRole("link", { name: /PDF/ });
+      assert.match((await pdfLink.getAttribute("href"))!, /offer\/pdf\?language=es/);
+      assert.equal(await page.evaluate(async () => (await fetch("/api/admin/quotes/fixture/final-offers/offer/pdf?language=es")).status), 200);
+      assert.equal(pdfs, 1);
+      await emailDialog.getByRole("button", { name: lang === "es" ? "Enviar cotización" : "Send quotation", exact: true }).click();
+      await page.getByTestId("offer-send-confirmation").waitFor();
+      assert.equal(sends, 0, "email review proceeds to confirmation, never sends automatically");
+      await page.keyboard.press("Escape");
       assert.equal(await send.isDisabled(), false, "optional payment link does not block explicit quotation sending");
       await send.click();
       const noLinkConfirmation = page.getByTestId("offer-send-confirmation");

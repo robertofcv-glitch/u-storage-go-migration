@@ -76,7 +76,11 @@ export function RouteAddressSummary({
       if (fieldId === "route-origin-access" || fieldId === "route-destination-access") setEditing(true);
     };
     document.addEventListener("commercial-reveal-step", reveal);
-    return () => document.removeEventListener("commercial-reveal-step", reveal);
+    document.addEventListener("commercial-field-request", reveal);
+    return () => {
+      document.removeEventListener("commercial-reveal-step", reveal);
+      document.removeEventListener("commercial-field-request", reveal);
+    };
   }, []);
   const text = copy[lang];
 

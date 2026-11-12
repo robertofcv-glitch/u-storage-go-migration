@@ -31,9 +31,10 @@ import { safeMailText } from "./supportInboxMime";
 import { reviewEstimateEvidence } from "./reviewEstimateEvidence";
 import { estimateApprovalBinding, estimateInputs, estimateIsConfirmed } from "@shared/estimateEvidence";
 import { localRoutePreparation } from "./routeCityReview";
+import { legacyFinalOfferEmail } from "./legacyFinalOfferEmail";
 
 export class FinalOfferError extends Error {
-  constructor(message: string, public status = 409) { super(message); }
+  constructor(message: string, public status = 409, public fields?: string[]) { super(message); }
 }
 const hash = (v: any) => createHash("sha256").update(canonical(v)).digest("hex");
 const fail = (message: string) => { throw new FinalOfferError(message); };
@@ -486,6 +487,22 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       fail("Existing frozen commitments remain protected; use controlled reopening before replacing an offer");
     const {revalidateQuoteCoverage}=await import("./serviceCoverage");
     await revalidateQuoteCoverage(q,tx);
+    if (b.guided && q.finalReview?.sourcingRoute === "manual" && b.manualAgreementId) {
+      const authority = await import("./manualSourcing");
+      if (b.manualAgreementId !== q.finalReview?.guidedPriceEvidence?.id)
+        throw new FinalOfferError("El acuerdo cambió. Revisa el total y la cita guardados antes de preparar.", 409, ["guidedAgreement"]);
+      try {
+        if (!await authority.currentManualSourcing(tx, q)) {
+          await authority.authorizeManualPreparation(tx, q, {
+            key: `prepare-agreement:${b.manualAgreementId}`, agreementId: b.manualAgreementId,
+            acknowledged: true,
+          }, actorId);
+        }
+      } catch (e) {
+        if (e instanceof SourcingError) throw new FinalOfferError(e.message, e.status, ["manualAgreementId"]);
+        throw e;
+      }
+    }
     let sourcing;
     try { sourcing = await requireSourcingForOffer(tx, q); }
     catch (e) { if (e instanceof SourcingError) fail(e.message); throw e; }
@@ -508,13 +525,14 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       fail("GENERAL_CALL_REQUIRED: Save the general call comment above the review steps before preparing the offer.");
     if (!c.calculated || !c.checklist.pricing)
       fail("Confirma el rango vigente con Estimación confirmada en Estimación antes de preparar.");
-    if (b.guided && !currentGuidedPriceEvidence(q, c)) fail("Guarda el precio y la fecha del alcance vigente antes de preparar.");
+    if (b.guided && !currentGuidedPriceEvidence(q, c))
+      throw new FinalOfferError("Guarda el precio y la fecha del alcance vigente antes de preparar.", 409, ["guidedAgreement"]);
     if (b.guided) {
       const draft = q.finalReview.preparationDraft;
       const defaults = guidedStandardDefaults(q);
       if (!defaults || Object.keys(defaults).some(key => (b as any)[key] !== defaults[key] &&
           !((b as any)[key] === undefined && defaults[key] === "")))
-        fail("Confirma los términos y exclusiones aprobados y la versión de política vigente en Detalles completos antes de preparar. Los datos de pago suministrados deben conservar su autorización.");
+        fail("Confirma los términos, exclusiones y política vigente en Precio y fecha antes de preparar. Los datos de pago suministrados deben conservar su autorización.");
       if (moneyMinor(b.taxes) !== 0n || moneyMinor(b.fees) !== 0n ||
           moneyMinor(b.pricingAgreement?.maneuverAdjustment || "0") !== 0n ||
           moneyMinor(b.baseSubtotal ?? b.subtotal) !== moneyMinor(draft.baseSubtotal) ||
@@ -533,8 +551,14 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     }
     if (c.missing.includes("general_call_summary"))
       fail("GENERAL_CALL_REQUIRED: Save the general call comment above the review steps before preparing the offer.");
-    if (c.missing.length || !c.calculated || REVIEW_KEYS.some(k => !c.checklist[k]))
-      fail(`Complete customer validation and current calculation/approval before finalizing: ${c.missing.join(", ")}`);
+    if (c.missing.length || !c.calculated || REVIEW_KEYS.some(k => !c.checklist[k])) {
+      const fields = [
+        ...(!accessIsDocumented(c.details.originAccess || "") ? ["details.originAccess"] : []),
+        ...(!accessIsDocumented(c.details.destinationAccess || "") ? ["details.destinationAccess"] : []),
+        ...REVIEW_KEYS.filter(k => !c.checklist[k]),
+      ];
+      throw new FinalOfferError(`Complete customer validation and current calculation/approval before finalizing: ${c.missing.join(", ")}`, 409, fields);
+    }
     const low = moneyMinor(q.estimatedCost), high = moneyMinor(q.estimatedCostHigh), total = moneyMinor(b.amount);
     if (b.currency !== q.estimatedCurrency || low === null || high === null || total === null)
       fail("Final customer price must use the latest valid calculated currency and range");
@@ -594,7 +618,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     if (serviceStart <= new Date()) fail("Agreed service start must be in the future");
     const expires = Math.min(Date.now() + 48 * 3600_000, serviceStart.getTime() - 24 * 3600_000);
     if (b.guided && !b.deadlineLocal && !b.deadlineOverrideReason && !b.deadlineOverrideEvidence) {
-      if (expires <= Date.now()) fail("Servicio urgente: revisa la excepción de vigencia autorizada en Finanzas.");
+      if (expires <= Date.now()) throw new FinalOfferError("Servicio urgente: revisa la excepción de vigencia autorizada en Finanzas.", 409, ["deadlineOverrideReason"]);
       b.deadline = new Date(expires);
     }
     if (b.deadline.getTime() <= Date.now() || b.deadline >= serviceStart) fail("Deadline must be after sending and before explicitly agreed service start");
@@ -635,7 +659,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
         guidedSourcingVersion: q.sourcingVersion } : {}),
       ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
       editorial: await loadEditorial("reviewed_final_quote", tx),
-      communicationVersion: 3, customerDashboardUrl: dashboardUrl, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
+      communicationVersion: 4, customerDashboardUrl: dashboardUrl, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
       agreedServiceStart: serviceStart.toISOString(), serviceTimezone: b.serviceTimezone,
       appointmentContext: { version: 1, pickup: { ...pickup!, local: b.agreedServiceLocal || null,
         disambiguation: b.serviceDisambiguation || null }, destination: destination!,
@@ -721,64 +745,84 @@ export function finalOfferMessage(o: any, language: "es" | "en") {
   return renderFinalOfferPreview(o, deliveryLanguage(language));
 }
 export function renderFinalOfferPreview(o: any, language: "es" | "en") {
+  if ((o.snapshot?.communicationVersion || 1) < 4) return legacyFinalOfferEmail(o, language);
   const es = language === "es";
+  const snapshot = o.snapshot || {};
+  const paymentRequest = o.paymentRequest || {};
   if (es) {
-    requireSpanish(o.snapshot.terms, "términos");
-    requireSpanish(o.snapshot.exclusions, "exclusiones");
-    if (o.paymentRequest.hostedUrl && o.paymentRequest.instructions) requireSpanish(o.paymentRequest.instructions, "instrucciones de pago");
+    requireSpanish(snapshot.terms, "términos");
+    requireSpanish(snapshot.exclusions, "exclusiones");
+    if (paymentRequest.hostedUrl && paymentRequest.instructions) requireSpanish(paymentRequest.instructions, "instrucciones de pago");
   }
-  const quote = o.snapshot.quote || {};
-  const scopeUnits = Array.isArray(o.snapshot.inventory)
-    ? o.snapshot.inventory.reduce((sum: number, item: any) => sum + (Number(item.quantity) || 0), 0) : null;
-  const scopeServices = [...(o.snapshot.services || []), ...(o.snapshot.addOns || [])]
+  const quote = snapshot.quote || {};
+  const inventory = Array.isArray(snapshot.inventory) ? snapshot.inventory : null;
+  const scopeUnits = inventory
+    ? inventory.reduce((sum: number, item: any) => sum + (Number(item.quantity) || 0), 0) : null;
+  const scopeServices = [...(snapshot.services || []), ...(snapshot.addOns || [])]
     .map((item: any) => es ? item.nameEs || item.name : item.name || item.nameEs).filter(Boolean).join(", ");
-  const pickup = o.snapshot.appointmentContext?.pickup || { timezone: o.snapshot.serviceTimezone };
-  const reference = quote.quoteNumber || o.quoteId;
+  const pickup = snapshot.appointmentContext?.pickup || { timezone: snapshot.serviceTimezone };
+  const reference = quote.quoteNumber || o.quoteId || "";
   const nl = (value: unknown) => escape(value).replace(/\n/g, "<br>");
-  const intro = editorialText(o.snapshot.editorial, language, "intro");
-  const closing = editorialText(o.snapshot.editorial, language, "closing");
-  const guided = o.snapshot.communicationVersion >= 3;
-  return emailFrame(`${intro ? `<p>${nl(intro)}</p>` : ""}<h1 style="margin:0 0 8px;color:#4E2069;font-size:26px;line-height:1.2">${es ? "Tu cotización final" : "Your final quote"}</h1>
-    <p style="margin:0 0 22px;color:#62576A">${es ? "Revisa los datos acordados antes de responder." : "Review the agreed details before replying."}</p>
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:0 0 22px;background:#F4EFF7;border-left:4px solid #FF6C00">
+  const intro = editorialText(snapshot.editorial, language, "intro");
+  const closing = editorialText(snapshot.editorial, language, "closing");
+  const guided = snapshot.communicationVersion >= 3;
+  const inventoryRows = inventory?.map((item: any) => `<li style="padding:3px 0;color:#24152E">${escape(item.itemName || item.name || (es ? "Artículo" : "Item"))} <span style="color:#62576A">· ${escape(item.quantity)} ${es ? "unidades" : "units"}</span></li>`).join("") || "";
+  const storageDetails = [
+    quote.storageBranchName,
+    quote.storageBranchAddress,
+    quote.storageSizeLabel,
+    quote.storageSizeM2 ? `${quote.storageSizeM2} m²` : "",
+    quote.storageExistingAreaM2 ? `${quote.storageExistingAreaM2} m² × ${quote.storageExistingHeightM || "—"} m` : "",
+  ].filter(Boolean).map(escape).join(" · ");
+  const hostedPayment = Boolean(paymentRequest.hostedUrl);
+  const dashboard = guided && snapshot.customerDashboardUrl
+    ? `<p style="margin:0 0 8px">${emailButton(snapshot.customerDashboardUrl, es ? "Abrir mi cotización" : "Open my quote")}</p><p style="margin:0 0 20px;color:#62576A;font-size:13px">${es ? "Requiere iniciar sesión como cliente autorizado. Contacto de esta revisión" : "Authorized customer sign-in required. This revision's contact"}: ${escape(quote.contactName)} · ${escape(quote.contactEmail)} · ${escape(quote.contactPhone)}</p>`
+    : "";
+  return emailFrame(`${intro ? `<p style="margin:0 0 18px">${nl(intro)}</p>` : ""}<h1 style="margin:0 0 8px;color:#4E2069;font-size:28px;line-height:1.2">${es ? "Tu cotización final" : "Your final quote"}</h1>
+    <p style="margin:0 0 22px;color:#62576A">${es ? "Una revisión para consultar y responder; no confirma una reserva." : "A reviewed quotation to consider and reply to; it does not confirm a booking."}</p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:0 0 24px;background:#F4EFF7;border-left:4px solid #FF6C00;border-radius:8px">
       <tr><td style="padding:18px 20px">
-        <div style="color:#62576A;font-size:13px;letter-spacing:.04em;text-transform:uppercase">${o.snapshot.taxInclusiveTotal
+        <div style="color:#62576A;font-size:12px;letter-spacing:.06em;text-transform:uppercase">${snapshot.taxInclusiveTotal
           ? (es ? "Total final · impuestos incluidos" : "Final total · taxes included")
           : (es ? "Importe exacto · referencia · revisión" : "Exact amount · reference · revision")}</div>
-        <div style="margin-top:5px;color:#4E2069;font-size:25px;font-weight:700">${escape(o.amount)} ${escape(o.currency)}</div>
-        <div style="margin-top:4px;color:#24152E">${es ? "Referencia" : "Reference"}: <strong>${escape(reference)}</strong> &nbsp;·&nbsp; ${es ? "Revisión" : "Revision"}: <strong>v${escape(o.version)}</strong></div>
+        <div style="margin-top:5px;color:#4E2069;font-size:28px;line-height:1.2;font-weight:700;overflow-wrap:anywhere">${escape(o.amount)} ${escape(o.currency)}</div>
+        <div style="margin-top:10px;color:#24152E">${es ? "Referencia" : "Reference"}: <strong>${escape(reference)}</strong></div>
+        <div style="margin-top:3px;color:#24152E">${es ? "Revisión" : "Revision"}: <strong>v${escape(o.version)}</strong></div>
       </td></tr>
     </table>
-    <h2 style="margin:0 0 8px;color:#4E2069;font-size:17px">${es ? "Ruta y servicio acordados" : "Agreed route and service"}</h2>
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin-bottom:20px">
-      <tr><td style="padding:7px 0;color:#62576A;width:34%;vertical-align:top">${es ? "Origen" : "Origin"}</td><td style="padding:7px 0;color:#24152E">${escape(quote.fromAddress)}</td></tr>
-      <tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Destino" : "Destination"}</td><td style="padding:7px 0;color:#24152E">${escape(quote.toAddress)}</td></tr>
-      ${guided ? `<tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Bodega" : "Storage"}</td><td style="padding:7px 0;color:#24152E">${escape(quote.storageBranchName || (es ? "No aplica" : "Not applicable"))}${quote.storageBranchAddress ? ` · ${escape(quote.storageBranchAddress)}` : ""}${quote.storageSizeLabel ? ` · ${escape(quote.storageSizeLabel)}` : ""}${quote.storageSizeM2 ? ` · ${escape(quote.storageSizeM2)} m²` : ""}${quote.storageExistingAreaM2 ? ` · ${escape(quote.storageExistingAreaM2)} m² × ${escape(quote.storageExistingHeightM || "—")} m` : ""}</td></tr>` : ""}
-      <tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Servicio · hora local del origen" : "Service · origin local time"}</td><td style="padding:7px 0;color:#24152E">${escape(formatAppointment(o.snapshot.agreedServiceStart, pickup, language))}</td></tr>
-      ${o.snapshot.fulfillment?.mode === "deferred_mover" ? `<tr><td colspan="2" style="padding:7px 0;color:#62576A">${es ? "Mover pendiente de asignación. Flota y personal no reservados; hora de término no acordada." : "Mover assignment pending. Fleet and personnel are not reserved; service end time is not agreed."}</td></tr>` : ""}
-      <tr><td style="padding:7px 0;color:#62576A;vertical-align:top">${es ? "Vigencia · hora local del origen" : "Valid until · origin local time"}</td><td style="padding:7px 0;color:#24152E">${escape(formatAppointment(o.deadline, pickup, language))}</td></tr>
+    <h2 style="margin:0 0 12px;color:#4E2069;font-size:18px">${es ? "Ruta y servicio acordados" : "Agreed route and service"}</h2>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:0 0 22px">
+      <tr><td style="padding:9px 12px 3px;background:#F4EFF7;color:#62576A;font-size:13px">${es ? "Origen" : "Origin"}</td></tr><tr><td style="padding:0 12px 10px;background:#F4EFF7;color:#24152E;overflow-wrap:anywhere">${escape(quote.fromAddress)}</td></tr>
+      <tr><td style="padding:9px 12px 3px;background:#F4EFF7;color:#62576A;font-size:13px">${es ? "Destino" : "Destination"}</td></tr><tr><td style="padding:0 12px 10px;background:#F4EFF7;color:#24152E;overflow-wrap:anywhere">${escape(quote.toAddress)}</td></tr>
+      ${guided ? `<tr><td style="padding:9px 12px 3px;background:#F4EFF7;color:#62576A;font-size:13px">${es ? "Bodega" : "Storage"}</td></tr><tr><td style="padding:0 12px 10px;background:#F4EFF7;color:#24152E;overflow-wrap:anywhere">${storageDetails || escape(quote.storageBranchName || (es ? "No aplica" : "Not applicable"))}</td></tr>` : ""}
+      <tr><td style="padding:9px 12px 3px;background:#F4EFF7;color:#62576A;font-size:13px">${es ? "Servicio · hora local del origen" : "Service · origin local time"}</td></tr><tr><td style="padding:0 12px 10px;background:#F4EFF7;color:#24152E">${escape(formatAppointment(snapshot.agreedServiceStart, pickup, language))}</td></tr>
+      ${snapshot.fulfillment?.mode === "deferred_mover" ? `<tr><td style="padding:9px 12px;background:#F4EFF7;color:#62576A">${es ? "Mover pendiente de asignación. Flota y personal no reservados; hora de término no acordada." : "Mover assignment pending. Fleet and personnel are not reserved; service end time is not agreed."}</td></tr>` : ""}
+      <tr><td style="padding:9px 12px 3px;background:#F4EFF7;color:#62576A;font-size:13px">${es ? "Vigencia · hora local del origen" : "Valid until · origin local time"}</td></tr><tr><td style="padding:0 12px 12px;background:#F4EFF7;color:#24152E">${escape(formatAppointment(o.deadline, pickup, language))}</td></tr>
     </table>
-    <p style="margin:0 0 20px;padding:12px 14px;border:1px solid #D9D0DF;border-radius:8px;color:#4E2069">${escape(paymentPolicyText(language))}</p>
-    <h2 style="margin:0 0 6px;color:#4E2069;font-size:17px">${es ? "Alcance de esta revisión" : "This revision's scope"}</h2>
-    <p style="margin:0 0 18px">${scopeUnits === null
-      ? (es ? "Consulta el inventario y el alcance acordados en el PDF de esta revisión." : "See this revision's PDF for the agreed inventory and scope.")
-      : `${escape(scopeUnits)} ${es ? "unidades de inventario; detalle completo en el PDF adjunto." : "inventory units; complete detail in the attached PDF."}`}
-      ${scopeServices ? `<br>${es ? "Servicios y complementos" : "Services and add-ons"}: ${escape(scopeServices)}` : ""}
-      ${guided ? `<br>${es ? "Recursos estimados, no reservados" : "Estimated resources, not reserved"}: ${escape(o.snapshot.calculationSummary?.truckCount ?? "—")} ${es ? "camiones" : "trucks"} · ${escape(o.snapshot.calculationSummary?.loaders ?? quote.requiredCrewCount ?? "—")} ${es ? "cargadores" : "loaders"} · ${escape(o.snapshot.calculationSummary?.hours ?? "—")} h · ${escape(o.snapshot.calculationSummary?.volumeM3 ?? quote.requiredVehicleVolumeM3 ?? "—")} m³ · ${escape(o.snapshot.calculationSummary?.weightKg ?? quote.requiredVehicleWeightKg ?? "—")} kg
-        ${(o.snapshot.ancillaryBreakdown?.lines || []).map((line: any) => `<br>${escape(es ? line.nameEs || line.name : line.name)}: ${(line.itemLines || []).map((item: any) => `${escape(item.quantity)} × ${escape(es ? item.nameEs || item.name : item.name)}`).join("; ") || escape(line.quantity || 1)}`).join("")}` : ""}
-      ${o.snapshot.details?.specialRequirements ? `<br>${es ? "Requisitos acordados" : "Agreed requirements"}: ${nl(o.snapshot.details.specialRequirements)}` : ""}</p>
-    <h2 style="margin:0 0 6px;color:#4E2069;font-size:17px">${es ? "Términos aprobados" : "Approved terms"}</h2>
-    <p style="margin:0 0 18px">${nl(o.snapshot.terms)}</p>
-    <h2 style="margin:0 0 6px;color:#4E2069;font-size:17px">${es ? "Exclusiones" : "Exclusions"}</h2>
-    <p style="margin:0 0 18px">${nl(o.snapshot.exclusions)}</p>
-    <p style="margin:0 0 12px">${es ? "El pago verificado del 100% en la moneda cotizada es necesario para confirmar. Responder con aceptación o enviar un comprobante no confirma el servicio." : "Verified payment of 100% in the quoted currency is required to confirm. Replying with acceptance or sending a receipt does not confirm the service."}</p>
-    <p style="margin:0 0 12px">${nl(o.paymentRequest.hostedUrl ? o.paymentRequest.instructions : separatePaymentLinkText(language))}</p>
-    ${o.paymentRequest.hostedUrl ? `<p style="margin:0 0 18px">${emailButton(o.paymentRequest.hostedUrl, es ? "Abrir enlace de pago" : "Open payment link")}</p>` : ""}
-    ${guided ? `<p>${emailButton(o.snapshot.customerDashboardUrl, es ? "Abrir mi cotización" : "Open my quote")}</p><p style="font-size:13px">${es ? "Requiere iniciar sesión como cliente autorizado. Contacto de esta revisión" : "Authorized customer sign-in required. This revision's contact"}: ${escape(quote.contactName)} · ${escape(quote.contactEmail)} · ${escape(quote.contactPhone)}</p>` : ""}
-    <p style="margin:0 0 12px">${es ? "Responde a este correo para dejar constancia de tu aceptación de esta revisión; la aceptación no sustituye el pago verificado." : "Reply to this email to record your acceptance of this revision; acceptance does not replace verified payment."}</p>
-    <p style="margin:0;padding-top:14px;border-top:1px solid #D9D0DF;color:#62576A;font-size:14px">${es
+    <h2 style="margin:0 0 8px;color:#4E2069;font-size:18px">${es ? "Alcance de esta revisión" : "This revision's scope"}</h2>
+    <div style="margin:0 0 22px;padding:14px 16px;border:1px solid #D9D0DF;border-radius:8px">
+      ${scopeUnits === null
+        ? `<p style="margin:0 0 8px">${es ? "Consulta el inventario y el alcance acordados en el PDF de esta revisión." : "See this revision's PDF for the agreed inventory and scope."}</p>`
+        : `<p style="margin:0 0 8px;color:#4E2069;font-weight:600">${escape(scopeUnits)} ${es ? "unidades de inventario" : "inventory units"}</p><ul style="margin:0 0 12px;padding-left:20px">${inventoryRows}</ul>`}
+      ${scopeServices ? `<p style="margin:0 0 8px"><strong>${es ? "Servicios y complementos" : "Services and add-ons"}:</strong> ${escape(scopeServices)}</p>` : ""}
+      ${guided ? `<p style="margin:0 0 8px"><strong>${es ? "Recursos estimados, no reservados" : "Estimated resources, not reserved"}:</strong> ${escape(snapshot.calculationSummary?.truckCount ?? "—")} ${es ? "camiones" : "trucks"} · ${escape(snapshot.calculationSummary?.loaders ?? quote.requiredCrewCount ?? "—")} ${es ? "cargadores" : "loaders"} · ${escape(snapshot.calculationSummary?.hours ?? "—")} h · ${escape(snapshot.calculationSummary?.volumeM3 ?? quote.requiredVehicleVolumeM3 ?? "—")} m³ · ${escape(snapshot.calculationSummary?.weightKg ?? quote.requiredVehicleWeightKg ?? "—")} kg</p>
+        ${(snapshot.ancillaryBreakdown?.lines || []).map((line: any) => `<p style="margin:0 0 6px">${escape(es ? line.nameEs || line.name : line.name)}: ${(line.itemLines || []).map((item: any) => `${escape(item.quantity)} × ${escape(es ? item.nameEs || item.name : item.name)}`).join("; ") || escape(line.quantity || 1)}</p>`).join("")}` : ""}
+      ${snapshot.details?.specialRequirements ? `<p style="margin:8px 0 0"><strong>${es ? "Requisitos acordados" : "Agreed requirements"}:</strong> ${nl(snapshot.details.specialRequirements)}</p>` : ""}
+    </div>
+    <h2 style="margin:0 0 8px;color:#4E2069;font-size:18px">${es ? "Términos aprobados" : "Approved terms"}</h2>
+    <div style="margin:0 0 18px;padding:14px 16px;background:#F4EFF7;border-radius:8px;overflow-wrap:anywhere">${nl(snapshot.terms)}</div>
+    <h2 style="margin:0 0 8px;color:#4E2069;font-size:18px">${es ? "Exclusiones" : "Exclusions"}</h2>
+    <div style="margin:0 0 22px;padding:14px 16px;border:1px solid #D9D0DF;border-radius:8px;overflow-wrap:anywhere">${nl(snapshot.exclusions)}</div>
+    <h2 style="margin:0 0 8px;color:#4E2069;font-size:18px">${es ? "Pago y confirmación" : "Payment and confirmation"}</h2>
+    <p style="margin:0 0 12px">${es ? "El pago verificado del 100% en la moneda cotizada y la aceptación expresa de esta revisión son necesarios para confirmar. Esta cotización no es una reserva. Responder con aceptación o enviar un comprobante no confirma el servicio." : "Verified payment of 100% in the quoted currency and explicit acceptance of this revision are required to confirm. This quotation is not a booking. Replying with acceptance or sending a receipt does not confirm the service."}</p>
+    ${hostedPayment && paymentRequest.instructions ? `<p style="margin:0 0 12px">${nl(paymentRequest.instructions)}</p>` : ""}
+    ${hostedPayment ? `<p style="margin:0 0 12px">${emailButton(paymentRequest.hostedUrl, es ? "Abrir enlace de pago" : "Open payment link")}</p>` : `<p style="margin:0 0 12px">${nl(separatePaymentLinkText(language))}</p>`}
+    <p style="margin:0 0 20px;padding:14px 16px;background:#F4EFF7;border-left:3px solid #FF6C00;color:#4E2069;font-size:14px">${escape(paymentPolicyText(language))}</p>
+    ${dashboard}
+    <p style="margin:0 0 18px">${es ? "Responde a este correo para dejar constancia de tu aceptación de esta revisión; la aceptación no sustituye el pago verificado." : "Reply to this email to record your acceptance of this revision; acceptance does not replace verified payment."}</p>
+    <p style="margin:0;padding-top:14px;border-top:1px solid #D9D0DF;color:#62576A;font-size:14px;overflow-wrap:anywhere">${es
       ? `El PDF adjunto corresponde a la referencia ${escape(reference)}, revisión v${escape(o.version)}. Es el documento de esta oferta y conserva el mismo importe, alcance, horario, términos y exclusiones. Consulta ese PDF y verifica la vigencia antes de proceder.`
-      : `The attached PDF is for reference ${escape(reference)}, revision v${escape(o.version)}. It is the document for this offer and preserves the same amount, scope, timing, terms and exclusions. Consult that PDF and check its validity before proceeding.`}</p>${closing ? `<p>${nl(closing)}</p>` : ""}`, language);
+      : `The attached PDF is for reference ${escape(reference)}, revision v${escape(o.version)}. It is the document for this offer and preserves the same amount, scope, timing, terms and exclusions. Consult that PDF and check its validity before proceeding.`}</p>${closing ? `<p style="margin:18px 0 0">${nl(closing)}</p>` : ""}`, language);
 }
 export function finalOfferSubject(o: any, language: "es" | "en" = "es") {
   return `${language === "es" ? "Cotización final" : "Final quote"} ${o.snapshot.quote.quoteNumber || o.quoteId} · v${o.version} — ${o.amount} ${o.currency}`.replace(/[\r\n]/g, " ");
@@ -857,7 +901,7 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
     const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
     if (s.deactivationEvidence) fail("Payment request was deactivated/reconciled; prepare a new offer");
     if (s.acceptedAt) { prepared = { accepted: true }; return; }
-    if (s.deliveryLanguage && ![2, 3].includes(o.snapshot?.communicationVersion))
+    if (s.deliveryLanguage && ![2, 3, 4].includes(o.snapshot?.communicationVersion))
       fail("Contenido histórico inmutable: prepara una nueva revisión autorizada en español.");
     if (s.deliveryLanguage) assertFrozenSpanish(s.deliveryLanguage);
     const {revalidateQuoteCoverage}=await import("./serviceCoverage");

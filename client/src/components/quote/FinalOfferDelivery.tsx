@@ -32,7 +32,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
   const [handoff, setHandoff] = useState<{ message: string; waUrl: string | null } | null>(null);
   const [notice, setNotice] = useState("");
   const [sendConfirmationOpen, setSendConfirmationOpen] = useState(false);
-  const [emailPreview, setEmailPreview] = useState<{ html: string; subject: string; recipient: string; version: number; language: "es"; paymentLinkPending: boolean } | null>(null);
+   const [emailPreview, setEmailPreview] = useState<{ html: string; subject: string; recipient: string; version: number; language: "es"; paymentLinkPending: boolean; attachment?: { filename: string; url: string; sha256: string } } | null>(null);
   const sendLock = useRef(false);
   const sendTriggerRef = useRef<HTMLButtonElement>(null);
   const actionSlot = useCommercialActionSlot();
@@ -159,10 +159,16 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
           {emailPreview.paymentLinkPending && <p role="status" className="rounded-lg border border-[#ead8bf] bg-[#fffaf1] p-3 text-sm text-[#745321]">{es
             ? "El enlace de pago aún no está listo para esta revisión y se omite del correo. No es necesario un pago para salir de En revisión."
             : "The payment link is not ready for this revision and is omitted from the email. Payment is not required to leave Under review."}</p>}
+          <a className="inline-flex min-h-11 items-center rounded-md border border-[#d9d0df] px-4 py-2 text-sm font-semibold text-[#4e2069] underline"
+            href={emailPreview.attachment?.url || `/api/admin/quotes/${quoteId}/final-offers/${offer.id}/pdf?language=es`}
+            target="_blank" rel="noopener noreferrer">{es ? "Revisar PDF adjunto" : "Review attached PDF"} · {emailPreview.attachment?.filename || `Cotizacion_final_v${emailPreview.version}.pdf`}</a>
           <iframe title={es ? "Vista previa del correo de cotización" : "Quote email preview"} srcDoc={emailPreview.html} sandbox="" referrerPolicy="no-referrer"
             className="h-[58dvh] min-h-[360px] w-full rounded-lg border border-[#d9d0df] bg-white" />
         </div>}
-        <DialogFooter><Button variant="outline" onClick={() => setEmailPreview(null)}>{es ? "Cerrar vista previa" : "Close preview"}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => setEmailPreview(null)}>{es ? "Cerrar vista previa" : "Close preview"}</Button>
+          <Button disabled={!canPrepare || locked || !dispatchReady || !delivery?.email.ready || unresolved || !!offer.acceptedAt || action.isPending}
+            onClick={() => { setEmailPreview(null); setSendConfirmationOpen(true); }}>{es ? "Enviar cotización" : "Send quotation"}</Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
     <Dialog open={sendConfirmationOpen} onOpenChange={open => { if (!action.isPending) setSendConfirmationOpen(open); }}>
