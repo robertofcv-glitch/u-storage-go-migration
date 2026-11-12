@@ -13,6 +13,17 @@ test("existing invitation entry uses current permissions, never a legacy label o
   assert.equal(currentStaffWorkspace({ roles: [{ role: "admin" }] }), null);
   assert.equal(currentStaffWorkspace({ ...sales, effectivePermissions: ["module:users"] }), "/admin/dashboard/usuarios");
 });
+test("Vendedor U-Storage enters Sales and assisted capture with its exact two grants", () => {
+  const seller = { roles: [{ role: "client" }, { role: "ventas_us" }],
+    platformRoles: ["ventas_us"], effectivePermissions: ["capability:quotes:assisted", "module:quotes"] };
+  assert.equal(currentStaffWorkspace(seller), "/admin/dashboard/quotes");
+  assert.equal(postSignInPath(seller, null), "/admin/dashboard/quotes");
+  assert.equal(postSignInPath(seller, "/admin/dashboard/assisted-sales"), "/admin/dashboard/assisted-sales");
+  assert.equal(postSignInPath(seller, "/admin/dashboard/quotes/assisted"), "/admin/dashboard/quotes/assisted");
+  assert.equal(postSignInPath(seller, "/admin/dashboard/roles"), "/admin/dashboard/quotes");
+  assert.equal(postSignInPath(seller, "/admin/dashboard/users"), "/admin/dashboard/quotes");
+  assert.equal(currentStaffWorkspace({ ...seller, effectivePermissions: ["capability:quotes:assisted"] }), null);
+});
 test("signed-in destinations honor active roles and effective module permissions", () => {
   assert.equal(roleDashboard(root), "/admin/dashboard");
   assert.equal(roleDashboard(sales), "/admin/dashboard/quotes");

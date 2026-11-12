@@ -26,7 +26,7 @@ test("real invitation components save before sending, show lifecycle recovery, a
       `;
       if (id.includes("/client/src/hooks/useAuth.")) return `
         const root={id:"synthetic-root",email:"employee@u-storage.com.mx",roles:[{role:"client"}],platformRoles:["super_admin"],effectivePermissions:["*"]};
-        const sales={...root,roles:[{role:"admin"},{role:"client"}],platformRoles:["ventas"],effectivePermissions:["module:quotes"]};
+        const sales={...root,roles:[{role:"ventas_us"},{role:"client"}],platformRoles:["ventas_us"],effectivePermissions:["module:quotes","capability:quotes:assisted"]};
         const invitee={...root,platformRoles:[],effectivePermissions:[]};
         const existing=new URLSearchParams(location.search).get("existing");
         const user=location.pathname==="/admin-invitation"

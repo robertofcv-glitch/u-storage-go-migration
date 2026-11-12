@@ -284,6 +284,20 @@ test("assisted capture requires its role-owned action independently of Sales vie
     assert.equal((await activate(viewer.slug)).status, 200);
     assert.ok(!(await identity()).effectivePermissions.includes("module:quotes"), "a legacy capability alone cannot grant the quotes workspace");
     await reads(403);
+    // Exact owner-specified custom role: its two stored grants are sufficient.
+    // No broad management action or historical administrator marker is needed.
+    const [ustorageSeller] = await db.insert(platformRoles).values({
+      slug: "ventas_us", name: "Vendedor U-Storage",
+    }).returning();
+    await db.insert(platformRoleModules).values(full.map(moduleKey => ({ roleId: ustorageSeller.id, moduleKey })));
+    await db.insert(userRoles).values({ userId: identities.sales, role: ustorageSeller.slug });
+    assert.equal((await activate("ventas_us")).status, 200);
+    assert.deepEqual((await identity()).effectivePermissions.sort(), [...full].sort());
+    await reads(200);
+    await createAndResume();
+    assert.equal((await request("/api/admin/platform-roles", "POST", {
+      slug: "unauthorized_seller_role", name: "Not allowed", modules: full,
+    }, "sales")).status, 403, "Ventas capture authority does not grant role management");
   } finally {
     mock.restoreAll();
     await new Promise<void>(resolve => server.close(() => resolve()));
