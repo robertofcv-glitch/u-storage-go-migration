@@ -43,6 +43,7 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
   const status: any = { ready: true, blocker: null, editable: true, route: null, version: 0,
     reviewVersion: 5, commercialVersion: 6, agreementId: null, appointment: null, timezone: "America/Mexico_City",
     amount: "1500.00", currency: "MXN", authority: null };
+  let routeSetupMissing = true;
   const draft: any = { amount: "1500.00", subtotal: "1500.00", baseSubtotal: "1500.00", baseAmount: "1500.00",
     currency: "MXN", taxes: "0", fees: "0", maneuverAdjustment: "0", pricingReason: "",
     originCityId: "origin", destinationCityId: "destination", agreedServiceStart: "",
@@ -131,7 +132,11 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     if (p.endsWith("/sourcing")) return route.fulfill({ json: {
       route: status.route, required: true, version: status.version, reviewVersion: status.reviewVersion,
       commercialVersion: status.commercialVersion, editable: true, enabled: true, history: [], current: null,
-      routeChoice: { canChange: true, blocker: null, blockers: { manual: null, direct: null, bidding: null } },
+      routeChoice: { canSelect: true, canChange: !routeSetupMissing,
+        blocker: routeSetupMissing ? "manual_authority_setup_required" : null,
+        blockers: { manual: routeSetupMissing ? "manual_authority_setup_required" : null,
+          direct: routeSetupMissing ? "direct_setup_disabled" : null,
+          bidding: routeSetupMissing ? "bidding_setup_disabled" : null } },
       holdsEnabled: false, readiness: [], state: "not_started", resourceReadiness: "not_reserved",
     } });
     if (p.endsWith("/sourcing/partners")) return route.fulfill({ json: { partners: [] } });
@@ -146,6 +151,19 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     assert.equal(await page.getByTestId("manual-sourcing-panel").count(), 0, "no unrelated manual warning before route choice");
     assert.equal(await assignment.getByText("Proponer términos al socio", { exact: true }).count(), 0);
     const selector = assignment.locator("#sourcing-route-manual-fixture");
+    assert.equal(await selector.isEnabled(), true, "missing installation cannot block local route exploration");
+    for (const label of ["Envío sin Mover", "Asignación directa", "Licitación"]) {
+      await selector.click();
+      await page.getByRole("option", { name: label, exact: true }).click();
+      assert.equal(await assignment.getByRole("button", { name: "Guardar ruta", exact: true }).isDisabled(), true);
+      assert.match(await assignment.getByTestId("saved-sourcing-route").innerText(), /Aún no elegido/);
+      assert.equal(status.authority, null);
+      assert.equal(commands.length, 0, "exploration never sends a route or authorization command");
+    }
+    await assignment.getByRole("button", { name: "Descartar cambios", exact: true }).click();
+    routeSetupMissing = false;
+    await assignment.getByRole("button", { name: "Verificar estado", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('[data-testid="sourcing-route-choice"]')?.textContent?.includes("no se puede guardar"));
     for (const [value, label] of [["direct", "Asignación directa"], ["bidding", "Licitación"]]) {
       await selector.click();
       await page.getByRole("option", { name: label, exact: true }).click();

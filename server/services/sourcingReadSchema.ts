@@ -40,6 +40,6 @@ export async function sourcingWorkspaceSetup(quoteId: string, actorId?: string) 
     enabled: false, editable, route: quote.finalReview?.sourcingRoute || null,
     required: quote.sourcingRequired, version: quote.sourcingVersion, reviewVersion: quote.quoteReviewVersion,
     commercialVersion: quote.commercialVersion,
-    routeChoice: { canChange: editable && staff && !blocker, blocker,
+    routeChoice: { canSelect: editable && staff, canChange: editable && staff && !blocker, blocker,
       blockers: { manual: blocker, direct: "partner_history_setup_required", bidding: "partner_history_setup_required" } } };
 }

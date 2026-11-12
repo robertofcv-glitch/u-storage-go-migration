@@ -26,9 +26,12 @@ export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh }: 
   const selected = draft.route || data.route || "";
   const conflict = !!draft.route && draft.base !== versions(data) && !draft.pending;
   const allowed = editable && data.routeChoice?.canChange === true;
+  // Exploring a local choice is not a protected database command. The server
+  // separately supplies present role/stage authority; unknown authority fails closed.
+  const canSelect = editable && (data.routeChoice?.canSelect ?? data.routeChoice?.canChange) === true;
   const labels: Record<SourcingRoute, string> = { manual: tr("Envío sin Mover", "Send before Mover"), direct: tr("Asignación directa", "Direct allocation"), bidding: tr("Licitación", "Bidding") };
   const blockerText = (value: string) => ({
-    manual_authority_setup_required: tr("Falta verificar la instalación de autorización manual. Pide al responsable de lanzamiento revisar sus columnas, índices y protección inmutable; después reintenta.", "Manual authority installation must be verified. Ask the release administrator to review its columns, indexes and immutable guard, then retry."),
+    manual_authority_setup_required: tr("Envío sin Mover no se puede guardar: falta completar o verificar su registro protegido. Puedes revisar las rutas; no se ha autorizado ningún envío.", "Send before Mover cannot be saved: its protected record is incomplete or unverified. You can review the routes; no sending has been authorized."),
     partner_history_setup_required: tr("Falta verificar el historial de Movers para esta ruta.", "Mover history setup must be verified for this route."),
     "Manual authority setup or protected sourcing history cannot be verified; no override was authorized.": tr("No se pudo verificar el historial protegido de Movers. Comercial debe resolver la configuración antes de autorizar el envío sin Mover.", "Protected Mover history could not be verified. Commercial must resolve setup before authorizing sending without a Mover."),
     "Resolve existing partner terms and retained Mover obligations before manual deferral; accepted terms require Operations.": tr("Resuelve las obligaciones del Mover antes de usar Envío sin Mover; los términos aceptados requieren Operaciones.", "Resolve retained Mover obligations first; accepted terms require Operations."),
@@ -63,7 +66,7 @@ export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh }: 
   });
   const submit = () => {
     if (draft.pending) { mutation.mutate(draft.pending); return; }
-    if (!allowed || conflict || !selected || selected === data.route) return;
+    if (!allowed || conflict || !selected || selected === data.route || data.routeChoice?.blockers[selected as SourcingRoute]) return;
     const command: Command = { key: crypto.randomUUID(), route: selected as SourcingRoute, reason: draft.reason.trim(),
       expectedVersion: data.version, expectedReviewVersion: data.reviewVersion, expectedCommercialVersion: data.commercialVersion };
     update({ ...draft, pending: command });
@@ -73,13 +76,13 @@ export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh }: 
     <p className="font-semibold">{tr("Método comercial", "Commercial route")}</p>
     <p className="text-sm" data-testid="saved-sourcing-route">{tr("Ruta registrada", "Recorded route")}: {data.route ? labels[data.route] : tr("Aún no elegido", "Not selected yet")}</p>
     <PlatformSelect id={`sourcing-route-${quoteId}`} aria-label={tr("Método comercial", "Commercial route")} value={selected}
-      disabled={!allowed || !!draft.pending || mutation.isPending}
+      disabled={!canSelect || !!draft.pending || mutation.isPending}
       onChange={event => update({ ...draft, route: event.target.value, base: draft.route ? draft.base : versions(data) })}>
       <option value="">{tr("Elige una ruta", "Choose a route")}</option>
-      {(["manual", "direct", "bidding"] as const).map(route => <option key={route} value={route}
-        disabled={!!data.routeChoice?.blockers[route]}>{labels[route]}</option>)}
+      {(["manual", "direct", "bidding"] as const).map(route => <option key={route} value={route}>{labels[route]}</option>)}
     </PlatformSelect>
     <p className="text-xs text-[#6d6075]">{tr("Elegir una ruta no confirma un Mover ni autoriza enviar. No crea pago, servicio o reserva de recursos.", "Choosing a route neither confirms a Mover nor authorizes sending. It creates no payment, service or resource reservation.")}</p>
+    {draft.route && <p className="text-xs" role="status">{tr("Selección sin guardar. Revisa los requisitos de esta ruta antes de guardarla.", "Unsaved selection. Review this route's requirements before saving it.")}</p>}
     {data.routeChoice?.blocker && <div className="space-y-2"><p role="status" className="text-sm text-amber-900">{blockerText(data.routeChoice.blocker)}</p>
       <Button size="sm" variant="outline" onClick={() => void refresh()}>{tr("Verificar estado", "Verify state")}</Button></div>}
     {selected && data.routeChoice?.blockers[selected as SourcingRoute] &&

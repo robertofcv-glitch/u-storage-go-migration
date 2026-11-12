@@ -23,7 +23,7 @@ export const sourcingRouteChoiceInput = z.object({
 export type SourcingRouteCommand = z.infer<typeof sourcingRouteChoiceInput>;
 export type RouteChoiceSummary = {
   route?: SourcingRoute | null; version: number; reviewVersion: number; commercialVersion: number;
-  routeChoice?: { canChange: boolean; blocker: string | null; blockers: Record<SourcingRoute, string | null> };
+  routeChoice?: { canSelect?: boolean; canChange: boolean; blocker: string | null; blockers: Record<SourcingRoute, string | null> };
 };
 
 /** Deployment/configuration review owns activation. No implicit timeout/hold policy. */

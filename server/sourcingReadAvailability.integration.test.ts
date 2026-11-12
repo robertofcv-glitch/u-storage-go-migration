@@ -22,7 +22,7 @@ test("optional sourcing reads expose setup honestly without writes, fake history
   await db.insert(adminPermissions).values({ userId: admin.id, isSuperAdmin: true, canManageQuotes: true });
   const [quote] = await db.insert(quotes).values({ fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
     homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch",
-    isPartial: false, commercialStage: "under_review", sourcingRequired: true }).returning();
+    isPartial: false, commercialStage: "under_review", workflowStatus: "under_review", sourcingRequired: true }).returning();
   const app = express();
   app.use((req: any, _res, next) => {
     if (!req.header("x-without-user")) req.clerkLocalUserId = admin.id;
@@ -53,6 +53,7 @@ test("optional sourcing reads expose setup honestly without writes, fake history
       assert.equal(setup.availability, "setup_required");
       assert.equal(setup.enabled, false);
       assert.equal(setup.routeChoice.canChange, false, "retained required sourcing cannot be assumed empty");
+      assert.equal(setup.routeChoice.canSelect, true, "authorized staff may explore locally without authorizing a write");
       assert.ok(setup.routeChoice.blockers.manual);
       assert.equal(setup.current, undefined, "unverified history must not be fabricated");
       assert.equal(setup.history, undefined);

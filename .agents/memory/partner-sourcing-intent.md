@@ -17,6 +17,18 @@ Choosing Manual and approving deferred sourcing are separate actions. Route
 selection records intent only; it must not complete Asignación or authorize
 preparing/sending in place of the separate audited confirmation.
 
+Local exploration of the three route options must remain separate from saving
+the route. Missing installation may block protected persistence, but must not
+disable the entire menu for otherwise authorized Review staff.
+
+**Why:** The owner asked to remove safeguards applied at the wrong step, after
+missing manual setup repeatedly made the shared route selector unusable.
+
+**How to apply:** Require current role and stage authority even for exploration.
+Show the chosen route's blocker without sending a command or changing the
+recorded route. Keep immutable receipts, retained-obligation checks and exact
+manual sending approval enforced at their write/authorization boundaries.
+
 Asignación must start with one commercial route choice and only then expose the
 selected path. The manual route must remain usable when optional participation,
 direct-launch or bidding setup is unavailable, provided actual retained

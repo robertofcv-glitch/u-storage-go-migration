@@ -496,7 +496,9 @@ export async function sourcingSummary(quoteId: string, actorId?: string) {
     finalAppointment: q.finalReview?.guidedPriceEvidence?.appointmentInstant ? {
       instant: q.finalReview.guidedPriceEvidence.appointmentInstant, timezone: draft?.serviceTimezone || null,
     } : null,
-    routeChoice: { canChange: !routeBlocker && staffAuthority && q.workflowMode === "dispatch" && !q.isPartial &&
+    routeChoice: { canSelect: staffAuthority && q.workflowMode === "dispatch" && !q.isPartial &&
+      q.commercialStage === "under_review" && normalizeQuoteStage(q.workflowStatus) === QUOTE_STAGE.UNDER_REVIEW,
+      canChange: !routeBlocker && staffAuthority && q.workflowMode === "dispatch" && !q.isPartial &&
       q.commercialStage === "under_review" && normalizeQuoteStage(q.workflowStatus) === QUOTE_STAGE.UNDER_REVIEW, blocker: routeBlocker,
       blockers: { manual: manualBlocker, direct: moverRouteBlocker || (!participationReady ? "participation_setup_required" : !enabled ? "direct_setup_disabled" : null),
         bidding: moverRouteBlocker || (!participationReady ? "participation_setup_required" : !biddingEnabled ? "bidding_setup_disabled" : null) } },

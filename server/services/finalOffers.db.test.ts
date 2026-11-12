@@ -222,6 +222,8 @@ test("manual authority fails closed for missing guards, unreadable history, wron
   try {
     assert.equal(await manualSourcingSchemaReady(), false);
     assert.equal(await manualRouteBlocker(db, f.q), "manual_authority_setup_required");
+    await assert.rejects(chooseManualSourcing(f.q.id, { ...f.fields(), route: "manual",
+      reason: "Local exploration must not bypass protected persistence" }, f.actor), (e: any) => e.status === 503);
     await assert.rejects(f.confirm(), (e: any) => e.status === 503);
   } finally { await pool.query("ALTER TABLE manual_sourcing_commands ENABLE TRIGGER manual_sourcing_command_guard"); }
   await pool.query("ALTER TABLE sourcing_rounds RENAME TO fixture_unreadable_sourcing_rounds");
