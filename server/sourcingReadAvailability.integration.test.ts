@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
+import { readFile } from "node:fs/promises";
 import { db, pool } from "./db";
 import { users, userRoles, adminPermissions, quotes } from "@shared/schema";
 import { registerSourcingRouter } from "./sourcingRouter";
@@ -9,6 +10,8 @@ import { assertIsolatedTestTarget } from "./testSupport/databaseTarget";
 
 test("optional sourcing reads expose setup honestly without writes, fake history or masked outages", { timeout: 90_000 }, async () => {
   assertIsolatedTestTarget(process.env);
+  for (const file of ["0064_direct_sourcing.sql", "0065_sourcing_bidding.sql"])
+    await pool.query(await readFile(`migrations/${file}`, "utf8"));
   const [admin] = await db.insert(users).values({ isActive: true }).returning();
   // Explicit current role authority is required; legacy permission flags alone
   // do not establish the synthetic super administrator used by this test.
@@ -46,8 +49,13 @@ test("optional sourcing reads expose setup honestly without writes, fake history
       const response = await get(suffix);
       assert.equal(response.status, 200, await response.clone().text());
       assert.equal(response.headers.get("cache-control"), "no-store");
-      assert.deepEqual(await response.json(), { availability: "setup_required", code: "SOURCING_SETUP_REQUIRED",
-        enabled: false, editable: false }, "unverified history and selection must be absent, not fabricated empty arrays");
+      const setup = await response.json();
+      assert.equal(setup.availability, "setup_required");
+      assert.equal(setup.enabled, false);
+      assert.equal(setup.routeChoice.canChange, false, "retained required sourcing cannot be assumed empty");
+      assert.ok(setup.routeChoice.blockers.manual);
+      assert.equal(setup.current, undefined, "unverified history must not be fabricated");
+      assert.equal(setup.history, undefined);
       assert.equal((await get(suffix, "nonexistent-quote")).status, 404);
       assert.ok([401, 403].includes((await get(suffix, quote.id, { "x-without-user": "true" })).status));
     }

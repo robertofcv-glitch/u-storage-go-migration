@@ -214,10 +214,14 @@ test("manual allocation authority survives sibling approvals but still needs exa
 
 test("manual authority fails closed for missing guards, unreadable history, wrong actors and job drift; optional sourcing is not installed authority", async () => {
   const f = await manualFixture(); await f.save();
+  const { manualRouteBlocker } = await import("./manualSourcing");
+  const { sourcingWorkspaceSetup } = await import("./sourcingReadSchema");
   assert.equal(await manualSourcingSchemaReady(), true);
+  assert.equal(await manualRouteBlocker(db, f.q), null);
   await pool.query("ALTER TABLE manual_sourcing_commands DISABLE TRIGGER manual_sourcing_command_guard");
   try {
     assert.equal(await manualSourcingSchemaReady(), false);
+    assert.equal(await manualRouteBlocker(db, f.q), "manual_authority_setup_required");
     await assert.rejects(f.confirm(), (e: any) => e.status === 503);
   } finally { await pool.query("ALTER TABLE manual_sourcing_commands ENABLE TRIGGER manual_sourcing_command_guard"); }
   await pool.query("ALTER TABLE sourcing_rounds RENAME TO fixture_unreadable_sourcing_rounds");
@@ -235,6 +239,10 @@ test("manual authority fails closed for missing guards, unreadable history, wron
   await pool.query("ALTER TABLE sourcing_rounds RENAME TO fixture_optional_rounds");
   await pool.query("ALTER TABLE sourcing_commitments RENAME TO fixture_optional_commitments");
   try {
+    const setup = await sourcingWorkspaceSetup(q.id, empty.actor);
+    assert.equal(setup?.routeChoice.canChange, true, "manual intent remains selectable without optional sourcing tables");
+    assert.equal(setup?.routeChoice.blockers.manual, null);
+    assert.equal(setup?.routeChoice.blockers.direct, "partner_history_setup_required");
     await chooseManualSourcing(q.id, { key: crypto.randomUUID(), expectedVersion: q.sourcingVersion,
       expectedReviewVersion: q.quoteReviewVersion, expectedCommercialVersion: q.commercialVersion,
       route: "manual", reason: "New quote with proven unused optional sourcing" }, empty.actor);
@@ -249,6 +257,8 @@ test("manual authority fails closed for missing guards, unreadable history, wron
     assert.ok(authority.id);
     const offer = await prepareFinalOffer(q.id, { ...f.payload(), expectedReviewVersion: saved.quoteReviewVersion }, empty.actor);
     await assertFinalOfferCurrent(db, (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!, offer.id);
+    await sendFinalOffer(q.id, offer.id, empty.actor, "es", acceptedTransport);
+    assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id))).length, 0);
   } finally {
     await pool.query("ALTER TABLE fixture_optional_rounds RENAME TO sourcing_rounds");
     await pool.query("ALTER TABLE fixture_optional_commitments RENAME TO sourcing_commitments");

@@ -27,6 +27,18 @@ export async function manualSourcingSchemaReady(tx: any = db) {
   return !!guard.rows.length && !!key.rows.length && !!primary.rows.length;
 }
 
+/** Manual intent has its own prerequisites; optional partner launch guards
+ * cannot veto it. Retained obligations and commercial protections still can. */
+export async function manualRouteBlocker(tx: any, q: any): Promise<string | null> {
+  if (!await manualSourcingSchemaReady(tx)) return "manual_authority_setup_required";
+  try { await protect(tx, q); await assertNoMoverObligations(tx, q); }
+  catch (error) {
+    if (!(error instanceof SourcingError)) throw error;
+    return error.message;
+  }
+  return null;
+}
+
 /** No participation, launch or optional sourcing guards needed. Actual retained
  * history must be readable. Absent optional tables are allowed only with durable
  * evidence this quote never used sourcing (zero version and no sourcing audit).

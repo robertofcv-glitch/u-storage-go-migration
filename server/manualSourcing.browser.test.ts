@@ -14,7 +14,12 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
   const app = express(), server = createServer(app);
   const vite = await (await import("vite")).createServer({
     configFile: false, root: process.cwd(), cacheDir: path.join(directory, "vite-cache"),
-    plugins: [(await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
+    plugins: [{ name: "synthetic-review-identity", enforce: "pre",
+      resolveId(source) { if (source === "@/hooks/useAuth" || source.endsWith("/hooks/useAuth")) return "\0synthetic-review-identity"; },
+      load(id) { if (id === "\0synthetic-review-identity") return `const user={id:"reviewer",effectivePermissions:["module:quotes","action:quotes:manage"]};
+        export const useAuth=()=>({user,sessionData:{user,isImpersonated:false}});
+        export const useCurrentIdentity=()=>({data:{user},error:null,sessionId:"fixture"});`; },
+    }, (await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
     css: { postcss: { plugins: [] } },
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
     server: { middlewareMode: true, hmr: { server }, fs: { strict: false } }, appType: "custom",
@@ -26,6 +31,15 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
   const origin = `http://127.0.0.1:${(server.address() as any).port}`;
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
   const page = await browser.newPage({ viewport: { width: 430, height: 900 } });
+  page.setDefaultTimeout(15000);
+  const openStep = async (step: string) => {
+    // Let the parent's initial evidence choose its first incomplete section
+    // before using its toggle; otherwise a just-opened section can be closed.
+    await page.waitForLoadState("networkidle");
+    const button = page.getByTestId(`guided-step-${step}`);
+    await button.waitFor();
+    if (await button.getAttribute("aria-expanded") !== "true") await button.click();
+  };
   const status: any = { ready: true, blocker: null, editable: true, route: null, version: 0,
     reviewVersion: 5, commercialVersion: 6, agreementId: null, appointment: null, timezone: "America/Mexico_City",
     amount: "1500.00", currency: "MXN", authority: null };
@@ -50,9 +64,23 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
       availabilityEnd: "2031-01-02", blockedDates: ["2031-02-03"], preferredDates: ["2031-01-01"] },
     delivery: { email: { ready: true }, whatsapp: { ready: false } } };
   const commands: any[] = [], patches: any[] = [];
+  const quote = { id: "manual-fixture", workflowMode: "dispatch", workflowStatus: "under_review",
+    commercialStage: "under_review", quoteReviewVersion: 5, estimatedCost: "1000", estimatedCostHigh: "2000",
+    estimatedCurrency: "MXN", fromAddress: "Origen sintético", toAddress: "Destino sintético",
+    contactName: "Cliente sintético", contactEmail: "synthetic@example.test", contactPhone: "5550000000",
+    inventoryItems: [{ id: "sofa", itemName: "Sofá", quantity: 1 }], quoteServices: [], quoteAddOns: [] };
   let uncertain = true;
+  const offers: any[] = review.offers;
+  let sends = 0, previews = 0;
   await page.route("**/api/**", async route => {
     const p = new URL(route.request().url()).pathname;
+    if (p === "/api/admin/quotes/manual-fixture") return route.fulfill({ json: quote });
+    if (p.endsWith("/commercial")) return route.fulfill({ json: { stage: "under_review" } });
+    if (p.startsWith("/api/admin/services")) return route.fulfill({ json: [] });
+    if (p.endsWith("/review-workspace")) return route.fulfill({ json: { editable: true } });
+    if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { addOns: [], retainedSelections: [] } });
+    if (p.endsWith("/attachments")) return route.fulfill({ json: { attachments: [] } });
+    if (p === "/api/ustorage/branches") return route.fulfill({ json: { branches: [] } });
     if (p === "/api/scheduling/cities") return route.fulfill({ json: [
       { id: "origin", name: "Ciudad de México", timezone: "America/Mexico_City", isActive: true },
       { id: "destination", name: "Cancún", timezone: "America/Cancun", isActive: true },
@@ -60,8 +88,8 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     if (p.endsWith("/manual-sourcing")) return route.fulfill({ json: status });
     if (p.endsWith("/sourcing/route")) {
       const body = route.request().postDataJSON(); commands.push(body);
-      assert.equal(body.route, "manual"); status.route = "manual"; status.version++;
-      return route.fulfill({ json: { route: "manual" } });
+      status.route = body.route; status.version++;
+      return route.fulfill({ json: { route: status.route } });
     }
     if (p.endsWith("/manual-sourcing/confirm")) {
       const body = route.request().postDataJSON(); commands.push(body);
@@ -73,26 +101,74 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     if (p.endsWith("/final-review") && route.request().method() === "PATCH") {
       const body = route.request().postDataJSON(); patches.push(body);
       Object.assign(draft, body.preparationDraft); review.quoteReviewVersion++; status.reviewVersion++;
-      status.agreementId = "18e294ac-4bfa-4169-abcc-dc215810b9c4";
+       status.agreementId = "18e294ac-4bfa-4169-abcc-dc215810b9c4"; quote.quoteReviewVersion++;
       status.appointment = resolveLocalTime(draft.agreedServiceStart, draft.serviceTimezone).toISOString();
       review.guidedPriceEvidence = { id: status.agreementId, reviewVersion: review.quoteReviewVersion,
         amount: draft.amount, currency: draft.currency, appointmentInstant: status.appointment };
       return route.fulfill({ json: { quoteReviewVersion: review.quoteReviewVersion } });
     }
     if (p.endsWith("/final-review")) return route.fulfill({ json: review });
-    if (p.endsWith("/final-offers")) return route.fulfill({ json: [] });
-    if (p.endsWith("/sourcing")) return route.fulfill({ json: { availability: "setup_required", required: true } });
+    if (p.endsWith("/final-offers") && route.request().method() === "POST") {
+      assert.ok(status.authority);
+      const body = route.request().postDataJSON(); commands.push(body);
+      offers.push({ id: "synthetic-offer", version: 1, amount: "1500.00", currency: "MXN", guided: true, guidedCurrent: true,
+        paymentReadiness: { state: "no_link", ready: false, dispatchReady: true },
+        deadline: "2031-02-02T15:15:00Z", snapshot: { ...body, terms: draft.terms, exclusions: draft.exclusions,
+          quote: { contactEmail: quote.contactEmail }, fulfillment: { mode: "deferred_mover", mover: "pending", resources: "not_reserved" } } });
+      status.commercialVersion++;
+      return route.fulfill({ json: offers[0] });
+    }
+    if (p.endsWith("/final-offers")) return route.fulfill({ json: offers });
+    if (p.endsWith("/email-preview")) {
+      previews++;
+      return route.fulfill({ json: { html: "<h1>Cotización sintética · Mover pendiente</h1>", subject: "Cotización sintética",
+        recipient: quote.contactEmail, version: 1, language: "es", paymentLinkPending: true } });
+    }
+    if (p.endsWith("/send")) {
+      sends++; offers[0].acceptedAt = "2030-01-01T12:00:00Z"; offers[0].deliveryState = "accepted";
+      return route.fulfill({ json: { accepted: true } });
+    }
+    if (p.endsWith("/sourcing")) return route.fulfill({ json: {
+      route: status.route, required: true, version: status.version, reviewVersion: status.reviewVersion,
+      commercialVersion: status.commercialVersion, editable: true, enabled: true, history: [], current: null,
+      routeChoice: { canChange: true, blocker: null, blockers: { manual: null, direct: null, bidding: null } },
+      holdsEnabled: false, readiness: [], state: "not_started", resourceReadiness: "not_reserved",
+    } });
+    if (p.endsWith("/sourcing/partners")) return route.fulfill({ json: { partners: [] } });
+    if (p.endsWith("/sourcing/bidding")) return route.fulfill({ json: { enabled: true, rounds: [], partners: [] } });
     throw new Error("Unexpected synthetic API " + p);
   });
   try {
     await page.goto(origin);
+    await openStep("allocation");
+    const assignment = page.getByTestId("quote-assignment");
+    await assignment.getByTestId("sourcing-route-choice").waitFor();
+    assert.equal(await page.getByTestId("manual-sourcing-panel").count(), 0, "no unrelated manual warning before route choice");
+    assert.equal(await assignment.getByText("Proponer términos al socio", { exact: true }).count(), 0);
+    const selector = assignment.locator("#sourcing-route-manual-fixture");
+    for (const [value, label] of [["direct", "Asignación directa"], ["bidding", "Licitación"]]) {
+      await selector.click();
+      await page.getByRole("option", { name: label, exact: true }).click();
+      if (status.route) await assignment.getByLabel("Motivo del cambio de ruta").fill("Cambio deliberado entre rutas sintéticas");
+      await assignment.getByRole("button", { name: "Guardar ruta", exact: true }).click();
+      await page.waitForFunction(route => document.querySelector('[data-testid="saved-sourcing-route"]')?.textContent?.includes(route), label);
+      if (value === "direct") await assignment.getByText("Proponer términos al socio", { exact: true }).waitFor();
+      else {
+        await page.getByTestId("commercial-bidding").waitFor();
+        assert.equal(await assignment.getByText("Proponer términos al socio", { exact: true }).count(), 0);
+      }
+      assert.equal(await page.getByTestId("manual-sourcing-panel").count(), 0);
+    }
+    await selector.click();
+    await page.getByRole("option", { name: "Envío sin Mover", exact: true }).click();
+    await assignment.getByLabel("Motivo del cambio de ruta").fill("Mover pendiente autorizado en paso separado");
+    await assignment.getByRole("button", { name: "Guardar ruta", exact: true }).click();
     const panel = page.getByTestId("manual-sourcing-panel");
-    await panel.getByLabel("Motivo de autorización manual").fill("Diferir Mover de forma deliberada");
-    await panel.getByRole("button", { name: "Elegir ruta manual", exact: true }).click();
     await panel.getByRole("button", { name: "Autorizar envío manual", exact: true }).waitFor();
+    assert.equal(await panel.getByRole("button", { name: "Elegir ruta manual", exact: true }).count(), 0);
     assert.equal(await panel.getByRole("button", { name: "Autorizar envío manual", exact: true }).isDisabled(), true);
     assert.equal(status.authority, null, "choosing Manual never authorizes sending");
-    await page.goto(`${origin}/?step=price`);
+    await panel.getByRole("button", { name: "Precio y fecha", exact: true }).click();
     const appointment = page.locator("#guided-service-start"); await appointment.waitFor();
     assert.equal(await appointment.getAttribute("min"), null);
     assert.equal(await appointment.getAttribute("max"), null);
@@ -104,25 +180,48 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     assert.equal(patches[0].preparationDraft.agreedServiceStart, "2031-02-03T09:15");
     assert.equal(patches[0].preparationDraft.scheduleDifferenceAcknowledged, true);
     assert.equal(review.requestedSchedule.availabilityEnd, "2031-01-02");
-    await page.goto(`${origin}/?step=delivery`);
+    await openStep("delivery");
     const prepare = page.getByTestId("guided-prepare-offer"); await prepare.waitFor();
     assert.equal(await prepare.isDisabled(), true, "saved agreement alone does not authorize manual sending");
+    await openStep("allocation");
     await panel.getByLabel("Motivo de autorización manual").fill("Administrador confirma el envío sin Mover ni reservas");
     const authorize = panel.getByRole("button", { name: "Autorizar envío manual", exact: true });
     assert.equal(await authorize.isDisabled(), true);
     await panel.getByRole("checkbox").check(); await authorize.click();
     await panel.getByRole("button", { name: "Reintentar comando", exact: true }).waitFor();
     const first = commands.at(-1);
+    assert.ok(await page.evaluate(() => sessionStorage.getItem("manual-sourcing-command:manual-fixture")));
     await page.reload();
+    await openStep("allocation");
+    await panel.waitFor();
     await panel.getByRole("button", { name: "Reintentar comando", exact: true }).click();
-    await page.getByTestId("manual-sourcing-audit").waitFor();
+    // The parent may advance to delivery when the final allocation evidence
+    // arrives. The audit remains in the mounted, collapsed allocation section.
+    await page.getByTestId("manual-sourcing-audit").waitFor({ state: "attached" });
     assert.deepEqual(commands.at(-1), first, "reload retains the exact uncertain command key and payload");
+    await openStep("delivery");
     await page.waitForFunction(() => !(document.querySelector('[data-testid="guided-prepare-offer"]') as HTMLButtonElement)?.disabled);
     assert.equal(await prepare.isDisabled(), false, "own authority works without optional sourcing setup");
-    assert.match(await panel.innerText(), /real-administrator/);
-    assert.match(await panel.innerText(), /Recursos no reservados/);
+    assert.match(await panel.textContent() || "", /real-administrator/);
+    assert.match(await panel.textContent() || "", /Recursos no reservados/);
+    await prepare.click();
+    await page.getByRole("button", { name: "Revisar correo", exact: true }).click();
+    await page.locator('iframe[title="Vista previa del correo de cotización"]').waitFor();
+    assert.equal(sends, 0, "preparation and preview do not send");
+    assert.equal(previews, 1);
+    await page.getByRole("button", { name: "Cerrar vista previa", exact: true }).click();
+    await page.getByRole("button", { name: "Enviar correo", exact: true }).click();
+    assert.equal(sends, 0, "opening send confirmation is not sending");
+    await page.getByTestId("confirm-offer-send").click();
+    await page.waitForFunction(() => document.body.textContent?.includes("acept"));
+    assert.equal(sends, 1);
     status.authority = null; status.reviewVersion++; review.quoteReviewVersion++;
-    await page.reload(); await prepare.waitFor();
-    assert.equal(await prepare.isDisabled(), true, "stale current revision is not send authority");
+    offers[0].guidedCurrent = false;
+    await page.reload(); await openStep("delivery"); await prepare.waitFor();
+    assert.equal(await prepare.isDisabled(), true, "stale exact agreement is not send authority");
+  } catch (error) {
+    console.log("Synthetic parent state", await page.locator("body").innerText());
+    console.log("Synthetic retry state", await page.evaluate(() => sessionStorage.getItem("manual-sourcing-command:manual-fixture")));
+    throw error;
   } finally { await browser.close(); await vite.close(); await new Promise<void>(r => server.close(() => r())); await rm(directory, { recursive: true, force: true }); }
 });

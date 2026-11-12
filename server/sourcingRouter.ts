@@ -34,6 +34,7 @@ export function registerSourcingRouter() {
     return res.status(500).json({ message: "Sourcing could not be verified" });
   };
   r.get("/admin/quotes/:quoteId/manual-sourcing", ...admin, async (req, res) => {
+    res.set("Cache-Control", "no-store");
     try {
       const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
       if (!q) throw new SourcingError("Quote not found", 404);
@@ -73,7 +74,7 @@ export function registerSourcingRouter() {
   r.get("/admin/quotes/:quoteId/sourcing", ...admin, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
-      const setup = await sourcingWorkspaceSetup(req.params.quoteId);
+       const setup = await sourcingWorkspaceSetup(req.params.quoteId, getActiveUserId(req)!);
       res.json(setup || await sourcingSummary(req.params.quoteId, getActiveUserId(req)!));
     } catch (e) {
       if (e instanceof SourcingError || e instanceof PartnerParticipationError || e instanceof z.ZodError) return errors(res, e);
@@ -106,7 +107,7 @@ export function registerSourcingRouter() {
   r.get("/admin/quotes/:quoteId/sourcing/bidding", ...admin, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
-      const setup = await sourcingWorkspaceSetup(req.params.quoteId);
+       const setup = await sourcingWorkspaceSetup(req.params.quoteId, getActiveUserId(req)!);
       res.json(setup || await biddingSummary(req.params.quoteId));
     } catch (e) {
       if (e instanceof SourcingError || e instanceof PartnerParticipationError || e instanceof z.ZodError) return errors(res, e);

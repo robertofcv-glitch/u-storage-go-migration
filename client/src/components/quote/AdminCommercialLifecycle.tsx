@@ -709,8 +709,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       evidence: guidedEvidence.pricing },
     { id: "allocation", complete: manualCurrent || guidedSourcing.data?.route !== "manual" && currentSourcing?.status === "accepted" && !guidedSourcing.data?.issue && !currentSourcing.issue,
       summary: guidedManual.data?.route === "manual" ? t(lang,
-        manualCurrent ? "Autorización manual vigente · Mover pendiente · Recursos no reservados." : "Elige Manual, guarda Precio y fecha y confirma por separado el envío sin Mover.",
-        manualCurrent ? "Current manual authority · Mover pending · Resources not reserved." : "Choose Manual, save Price and date, then separately confirm sending before Mover selection.") : undefined,
+        manualCurrent ? "Autorización manual vigente · Mover pendiente · Recursos no reservados." : "Elige Envío sin Mover, guarda Precio y fecha y autoriza por separado ese acuerdo.",
+        manualCurrent ? "Current manual authority · Mover pending · Resources not reserved." : "Choose Send before Mover, save Price and date, then separately authorize that agreement.") : undefined,
       evidence: manualCurrent ? guidedManual.data.authority : {
         actorId: currentSourcing?.confirmation?.actorId ||
           (typeof currentSourcing?.respondedBy === "string" ? currentSourcing.respondedBy : currentSourcing?.respondedBy?.id),

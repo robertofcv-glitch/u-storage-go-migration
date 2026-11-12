@@ -49,30 +49,75 @@ const localStamp = (value?: string, timezone?: string, locale = "en-US") => {
   catch { return new Date(value).toLocaleString(locale); }
 };
 const initialsKey = () => crypto.randomUUID();
+const readDraft = (quoteId: string) => {
+  try { return JSON.parse(sessionStorage.getItem(`sourcing-proposal-draft:${quoteId}`) || "{}"); }
+  catch { return {}; }
+};
 
 export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId: string; lang: Lang; editable?: boolean }) {
-  return <div className="space-y-4"><ManualSourcingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} />
-    <MoverSourcingPanel quoteId={quoteId} lang={lang} editable={editable} /></div>;
+  const qc = useQueryClient();
+  const summary = useQuery<Summary>({
+    queryKey: ["/api/admin/quotes", quoteId, "sourcing"],
+    refetchOnMount: "always", refetchOnWindowFocus: "always",
+    queryFn: async ({ signal }) => {
+      const r = await fetch(`/api/admin/quotes/${quoteId}/sourcing`, { credentials: "include", signal });
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.message ||
+        (lang === "es" ? "No se pudo verificar la asignación." : "Allocation could not be verified."));
+      return r.json();
+    },
+  });
+  const refresh = () => Promise.all([
+    qc.invalidateQueries({ queryKey: ["/api/admin/quotes", quoteId, "sourcing"] }),
+    qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/sourcing`] }),
+    qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/manual-sourcing`] }),
+    qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] }),
+    qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
+  ]);
+  if (summary.isError) return <div role="alert">{summary.error.message}
+    <Button variant="outline" onClick={() => void summary.refetch()}>{text(lang, "Reintentar", "Retry")}</Button></div>;
+  if (!summary.data) return <p role="status">{text(lang, "Verificando rutas…", "Checking routes…")}</p>;
+  const data = summary.data;
+  // Older read-only fixtures omitted route; current responses explicitly use null.
+  const route = data.route === undefined ? (data.current?.method === "bidding" ? "bidding" : "direct") : data.route;
+  return <div className="space-y-4" data-testid="quote-assignment">
+    {data.route !== undefined && <SourcingRouteChoice key={quoteId} quoteId={quoteId} data={data}
+      editable={editable && data.editable} lang={lang} refresh={refresh} />}
+    {!route && <p role="status">{text(lang, "Elige y guarda una ruta para continuar con la asignación.", "Choose and save a route to continue allocation.")}</p>}
+    {route === "manual" && <>
+      <ManualSourcingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} />
+      {data.availability !== "setup_required" && <details><summary>{text(lang, "Historial de Movers", "Mover history")}</summary>
+        {data.history?.map(item => <div key={item.id} className="space-y-2 rounded-lg border p-3">
+          <p>{item.packet?.partner?.companyName} · {sourcingLabel(item.status, lang)} · v{item.version}</p>
+          <PacketView commitment={item} lang={lang} locale={lang === "es" ? "es-MX" : "en-US"} compact />
+        </div>)}
+        <QuoteBiddingPanel key={`round-history:${quoteId}`} quoteId={quoteId} lang={lang} editable={false} historyOnly />
+      </details>}
+    </>}
+    {(route === "direct" || route === "bidding" || !!data.fulfillment) &&
+      <MoverSourcingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} />}
+  </div>;
 }
-function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: string; lang: Lang; editable?: boolean }) {
+function MoverSourcingPanel({ quoteId, lang, editable = true, historyOnly = false }: { quoteId: string; lang: Lang; editable?: boolean; historyOnly?: boolean }) {
   const qc = useQueryClient();
   const locale = lang === "es" ? "es-MX" : "en-US";
   const tr = (es: string, en: string) => text(lang, es, en);
-  const [partnerId, setPartnerId] = useState("");
-  const [reason, setReason] = useState("");
-  const [terms, setTerms] = useState("");
-  const [compensation, setCompensation] = useState("");
-  const [currency, setCurrency] = useState("MXN");
-  const [startsAt, setStartsAt] = useState("");
-  const [endsAt, setEndsAt] = useState("");
-  const [timezone, setTimezone] = useState("");
-  const [validUntil, setValidUntil] = useState("");
-  const [validityEvidence, setValidityEvidence] = useState("");
+  const [savedDraft] = useState(() => readDraft(quoteId));
+  const [draftFulfillmentKey, setDraftFulfillmentKey] = useState(savedDraft.fulfillmentKey || "");
+  const [partnerId, setPartnerId] = useState(savedDraft.partnerId || "");
+  const [reason, setReason] = useState(savedDraft.reason || "");
+  const [terms, setTerms] = useState(savedDraft.terms || "");
+  const [compensation, setCompensation] = useState(savedDraft.compensation || "");
+  const [currency, setCurrency] = useState(savedDraft.currency || "MXN");
+  const [startsAt, setStartsAt] = useState(savedDraft.startsAt || "");
+  const [endsAt, setEndsAt] = useState(savedDraft.endsAt || "");
+  const [timezone, setTimezone] = useState(savedDraft.timezone || "");
+  const [validUntil, setValidUntil] = useState(savedDraft.validUntil || "");
+  const [validityEvidence, setValidityEvidence] = useState(savedDraft.validityEvidence || "");
   const [timeError, setTimeError] = useState("");
-  const [selectKey, setSelectKey] = useState("");
+  const [selectKey, setSelectKey] = useState(savedDraft.selectKey || "");
   const [cancelKey, setCancelKey] = useState("");
   const [cancelReason, setCancelReason] = useState("");
-  const [pendingSelection, setPendingSelection] = useState<Record<string, unknown> | null>(null);
+  const [pendingSelection, setPendingSelection] = useState<Record<string, unknown> | null>(savedDraft.pendingSelection || null);
   const [pendingCancel, setPendingCancel] = useState<Record<string, unknown> | null>(null);
   const [confirmNote, setConfirmNote] = useState("");
   const [confirmAcknowledged, setConfirmAcknowledged] = useState(false);
@@ -80,6 +125,13 @@ function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: strin
   const [pendingConfirmation, setPendingConfirmation] = useState<Record<string, unknown> | null>(null);
   const [assessmentGate, setAssessmentGate] = useState<{ state: string; windowKey: string }>({ state: "missing", windowKey: "" });
   const seededFulfillment = useRef("");
+  useEffect(() => {
+    if (historyOnly) return;
+    try { sessionStorage.setItem(`sourcing-proposal-draft:${quoteId}`, JSON.stringify({
+      partnerId, reason, terms, compensation, currency, startsAt, endsAt, timezone, validUntil, validityEvidence, selectKey, pendingSelection,
+      fulfillmentKey: draftFulfillmentKey,
+    })); } catch { /* In-memory edits and exact retry remain available. */ }
+  }, [quoteId, historyOnly, partnerId, reason, terms, compensation, currency, startsAt, endsAt, timezone, validUntil, validityEvidence, selectKey, pendingSelection, draftFulfillmentKey]);
   const summaryKey = ["/api/admin/quotes", quoteId, "sourcing"];
   const summary = useQuery({
     queryKey: summaryKey,
@@ -94,7 +146,8 @@ function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: strin
   });
   const partners = useQuery({
     queryKey: ["/api/admin/quotes", quoteId, "sourcing", "partners"],
-    enabled: !!quoteId && editable && summary.isSuccess && summary.data.availability !== "setup_required",
+    enabled: !!quoteId && editable && summary.isSuccess && summary.data.availability !== "setup_required" &&
+      (summary.data.route === "direct" || summary.data.route === undefined || !!summary.data.fulfillment),
     queryFn: async ({ signal }) => {
       const response = await fetch(`/api/admin/quotes/${quoteId}/sourcing/partners`, { credentials: "include", signal });
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Could not load partners");
@@ -120,26 +173,24 @@ function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: strin
     setAssessmentGate(result);
   }, []);
   useEffect(() => {
-    setPartnerId(""); setReason(""); setTerms(""); setCompensation(""); setCurrency("MXN");
-    setStartsAt(""); setEndsAt(""); setTimezone(""); setValidUntil(""); setValidityEvidence("");
-    setAssessmentGate({ state: "missing", windowKey: "" });
-    setSelectKey(""); setCancelKey(""); setCancelReason(""); setTimeError("");
-    setPendingSelection(null); setPendingCancel(null);
-    seededFulfillment.current = "";
-  }, [quoteId]);
-  useEffect(() => {
     if (summary.data?.route === "manual" && summary.data?.fulfillment?.startsAt && summary.data.fulfillment.timezone) {
       const fulfillment = summary.data.fulfillment;
       const seedKey = [quoteId, fulfillment.serviceId, fulfillment.offerRevisionId, fulfillment.startsAt, fulfillment.timezone].join("|");
       if (seededFulfillment.current !== seedKey) {
         seededFulfillment.current = seedKey;
+        if (pendingSelection) return; // Never rebase an uncertain command.
+        if (draftFulfillmentKey !== seedKey) {
+          setPartnerId(""); setReason(""); setTerms(""); setCompensation("");
+          setEndsAt(""); setValidUntil(""); setValidityEvidence(""); setSelectKey("");
+          setDraftFulfillmentKey(seedKey);
+        }
         setStartsAt(utcToWallClockInput(fulfillment.startsAt, fulfillment.timezone));
         setTimezone(fulfillment.timezone || "");
       }
       return;
     }
     if (selectedPartner?.operatingTimezone) setTimezone(selectedPartner.operatingTimezone);
-  }, [quoteId, summary.data?.route, summary.data?.fulfillment?.serviceId, summary.data?.fulfillment?.offerRevisionId, summary.data?.fulfillment?.startsAt, summary.data?.fulfillment?.timezone, selectedPartner?.id, selectedPartner?.operatingTimezone]);
+  }, [quoteId, summary.data?.route, summary.data?.fulfillment?.serviceId, summary.data?.fulfillment?.offerRevisionId, summary.data?.fulfillment?.startsAt, summary.data?.fulfillment?.timezone, selectedPartner?.id, selectedPartner?.operatingTimezone, draftFulfillmentKey, pendingSelection]);
   useEffect(() => {
     // An acknowledgment belongs to one exact pending packet, never its replacement.
     setConfirmNote(""); setConfirmAcknowledged(false); setConfirmKey(""); setPendingConfirmation(null);
@@ -197,7 +248,7 @@ function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: strin
   const legacyRoute = !!summary.data && summary.data.route === undefined;
   const route = legacyRoute ? (summary.data?.current?.method === "bidding" ? "bidding" : "direct") : summary.data?.route;
   const hasFulfillment = !!summary.data?.fulfillment?.serviceId && !!summary.data?.fulfillment?.offerRevisionId;
-  const directControlsAvailable = route === "direct" || (route === "manual" && hasFulfillment && !!summary.data?.editable);
+  const directControlsAvailable = !historyOnly && (route === "direct" || (route === "manual" && hasFulfillment && !!summary.data?.editable));
   const assessmentReady = assessmentGate.state === "ready" && assessmentGate.windowKey === assessmentWindowKey;
   const packet = summary.data?.current?.packet;
   const history = summary.data?.history || [];
@@ -291,8 +342,7 @@ function MoverSourcingPanel({ quoteId, lang, editable = true }: { quoteId: strin
           : tr("Desconocida; se acuerda en Precio y fecha.", "Unknown; agree it in Price and date.")}
         <span className="mt-1 block text-xs text-[#6d6075]">{tr("Es distinta del intervalo propuesto al Mover y de la solicitud original. Su vigencia se revisa en Precio y fecha.", "Separate from the proposed Mover interval and original request. Review its current validity in Price and date.")}</span>
       </p>
-      {!legacyRoute && <SourcingRouteChoice key={quoteId} quoteId={quoteId} data={summary.data} editable={editable && summary.data.editable} lang={lang} refresh={refresh} />}
-      {route === "bidding" && <QuoteBiddingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} />}
+      {route === "bidding" && <QuoteBiddingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable && !historyOnly} historyOnly={historyOnly} />}
       {route === "direct" && <QuoteBiddingPanel key={`history:${quoteId}`} quoteId={quoteId} lang={lang} editable={false} historyOnly />}
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3"><p className="text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{tr("Estado", "State")}</p><p className="mt-1 font-semibold text-[#24152e]">{sourcingLabel(summary.data.state, lang)}</p></div>

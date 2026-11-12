@@ -173,8 +173,7 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       const root = `http://127.0.0.1:${address.port}/__sourcing?lang=${lang}`;
       await page.goto(root);
       const panel = page.getByTestId("quote-sourcing-synthetic");
-      await panel.waitFor();
-      await page.getByLabel(lang === "es" ? "Cargando asignación" : "Loading sourcing", { exact: true }).waitFor();
+      await page.getByRole("status").filter({ hasText: lang === "es" ? "Verificando rutas" : "Checking routes" }).waitFor();
       assert.equal(await panel.locator("[data-platform-select]").count(), 0, "loading cannot expose a mutation default");
       holdSummary = false; releaseSummary();
       // Labels are tested in both translations, including keyboard-usable form fields.
@@ -288,7 +287,7 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       await page.getByRole("alert").filter({ hasText: "Could not verify sourcing" }).waitFor();
       assert.equal(await panel.locator("[data-platform-select]").count(), 0, "a failed read is not an empty editable source");
       failed = false;
-      await panel.getByRole("button", { name: lang === "es" ? "Reintentar" : "Retry", exact: true }).click();
+      await page.getByRole("alert").getByRole("button", { name: lang === "es" ? "Reintentar" : "Retry", exact: true }).click();
       await panel.locator("#partner-synthetic").waitFor();
        if (lang === "en" && width === 1280 && internal) {
          protectedFulfillment = true; directAllowed = true; current = null;
@@ -368,14 +367,7 @@ test("three-route selector preserves preferences, exact uncertain retries, confl
       await page.goto(root);
       const selector = page.locator("#sourcing-route-synthetic");
       await selector.waitFor();
-      const schedule = page.getByTestId("requested-schedule-context");
-      assert.match(await schedule.innerText(), /2035/);
-      assert.match(await schedule.innerText(), /America\/Tijuana/);
-      for (const day of ["2035-02-01", "2035-02-12", "2035-02-02", "2035-02-04", "2035-02-03"])
-        assert.ok((await schedule.innerText()).includes(formatCalendarDate(day, lang as "es" | "en")), `saved ${day} must be rendered in ${lang}`);
-      assert.match(await schedule.innerText(), lang === "es" ? /Desconocido/ : /Unknown/);
-      assert.doesNotMatch(await schedule.innerText(), /00:00/);
-      assert.match(await schedule.innerText(), lang === "es" ? /preferidas/i : /Preferred/i);
+      assert.equal(await page.getByTestId("requested-schedule-context").count(), 0, "no operational panels before route selection");
       assert.equal(await page.locator('input[type="datetime-local"]').count(), 0, "no second appointment editor");
       const options = await platformOptions(selector);
       assert.ok(options.find(option => option.value === "manual"));
@@ -401,7 +393,7 @@ test("three-route selector preserves preferences, exact uncertain retries, confl
       version++;
       await page.reload();
       await page.getByRole("button", { name: lang === "es" ? "Reintentar elección" : "Retry choice", exact: true }).click();
-      await page.getByTestId("saved-sourcing-route").filter({ hasText: "Manual override" }).waitFor();
+      await page.getByTestId("saved-sourcing-route").filter({ hasText: lang === "es" ? "Envío sin Mover" : "Send before Mover" }).waitFor();
       assert.deepEqual(commands[0], commands[1]);
       assert.equal(commands.length, 2, "selection only calls the route command");
       setupBlocked = false;
@@ -415,6 +407,14 @@ test("three-route selector preserves preferences, exact uncertain retries, confl
       await save().click();
       await page.getByRole("alert").filter({ hasText: "Concurrent route edit" }).waitFor();
       await page.getByTestId("saved-sourcing-route").filter({ hasText: lang === "es" ? "Asignación directa" : "Direct allocation" }).waitFor();
+      const schedule = page.getByTestId("requested-schedule-context");
+      assert.match(await schedule.innerText(), /2035/);
+      assert.match(await schedule.innerText(), /America\/Tijuana/);
+      for (const day of ["2035-02-01", "2035-02-12", "2035-02-02", "2035-02-04", "2035-02-03"])
+        assert.ok((await schedule.innerText()).includes(formatCalendarDate(day, lang as "es" | "en")));
+      assert.match(await schedule.innerText(), lang === "es" ? /Desconocido/ : /Unknown/);
+      assert.doesNotMatch(await schedule.innerText(), /00:00/);
+      assert.match(await schedule.innerText(), lang === "es" ? /preferidas/i : /Preferred/i);
       assert.equal(await reason.inputValue(), "Retain my reason across a concurrent administrator edit");
       assert.equal(await selector.getAttribute("data-value"), "bidding");
       assert.equal(await save().isEnabled(), false);

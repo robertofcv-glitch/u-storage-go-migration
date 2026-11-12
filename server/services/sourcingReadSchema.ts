@@ -1,7 +1,9 @@
 import { getTableColumns, getTableName, sql } from "drizzle-orm";
 import { db } from "../db";
 import { quotes, sourcingCommands, sourcingCommitments, sourcingRounds, quoteInvitations, quoteBids } from "@shared/schema";
-import { SourcingError } from "./quoteSourcing";
+import { SourcingError, internalConfirmationAuthority } from "./quoteSourcing";
+import { manualRouteBlocker } from "./manualSourcing";
+import { normalizeQuoteStage, QUOTE_STAGE } from "@shared/workflowStages";
 import { cacheUnavailableReadSchemaProbe } from "./readSchemaProbeCache";
 
 // Optional workspace reads must distinguish incomplete installation from an
@@ -25,11 +27,19 @@ export async function inspectSourcingReadSchema(): Promise<boolean> {
 
 export const sourcingReadSchemaReady = cacheUnavailableReadSchemaProbe(inspectSourcingReadSchema);
 
-export async function sourcingWorkspaceSetup(quoteId: string) {
+export async function sourcingWorkspaceSetup(quoteId: string, actorId?: string) {
   // Do not return a feature availability response for a nonexistent quote.
-  const [quote] = await db.select({ id: quotes.id }).from(quotes).where(sql`${quotes.id}=${quoteId}`).limit(1);
+  const [quote] = await db.select().from(quotes).where(sql`${quotes.id}=${quoteId}`).limit(1);
   if (!quote) throw new SourcingError("Quote not found", 404);
   if (await sourcingReadSchemaReady()) return null;
+  const blocker = await manualRouteBlocker(db, quote);
+  const editable = quote.workflowMode === "dispatch" && !quote.isPartial &&
+    quote.commercialStage === "under_review" && normalizeQuoteStage(quote.workflowStatus) === QUOTE_STAGE.UNDER_REVIEW;
+  const staff = !!actorId && await internalConfirmationAuthority(actorId);
   return { availability: "setup_required" as const, code: "SOURCING_SETUP_REQUIRED",
-    enabled: false, editable: false };
+    enabled: false, editable, route: quote.finalReview?.sourcingRoute || null,
+    required: quote.sourcingRequired, version: quote.sourcingVersion, reviewVersion: quote.quoteReviewVersion,
+    commercialVersion: quote.commercialVersion,
+    routeChoice: { canChange: editable && staff && !blocker, blocker,
+      blockers: { manual: blocker, direct: "partner_history_setup_required", bidding: "partner_history_setup_required" } } };
 }

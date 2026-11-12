@@ -480,8 +480,10 @@ export async function sourcingSummary(quoteId: string, actorId?: string) {
     protectedReason = error.message;
   }
   const obligationsReady = await biddingSchemaReady(db, true);
-  const routeBlocker = !obligationsReady ? "Sourcing obligations and database guards could not be verified; review required." : protectedReason || (round ? "Use the reasoned bidding-to-direct fallback to retire invitations" :
+  const moverRouteBlocker = !obligationsReady ? "Sourcing obligations and database guards could not be verified; review required." : protectedReason || (round ? "Use the reasoned bidding-to-direct fallback to retire invitations" :
     current && !["declined", "cancelled"].includes(current.status) ? "Resolve existing partner terms before changing route; accepted obligations require Operations" : null);
+  const manualBlocker = await (await import("./manualSourcing")).manualRouteBlocker(db, q);
+  const routeBlocker = manualBlocker && moverRouteBlocker ? manualBlocker : null;
   const readiness = [
     ...(!priceReady ? ["missing_customer_price"] : []),
     ...(issue ? [issue] : []),
@@ -494,9 +496,10 @@ export async function sourcingSummary(quoteId: string, actorId?: string) {
     finalAppointment: q.finalReview?.guidedPriceEvidence?.appointmentInstant ? {
       instant: q.finalReview.guidedPriceEvidence.appointmentInstant, timezone: draft?.serviceTimezone || null,
     } : null,
-    routeChoice: { canChange: !routeBlocker && staffAuthority && q.workflowMode === "dispatch" && !q.isPartial, blocker: routeBlocker,
-      blockers: { manual: null, direct: !participationReady ? "participation_setup_required" : !enabled ? "direct_setup_disabled" : null,
-        bidding: !participationReady ? "participation_setup_required" : !biddingEnabled ? "bidding_setup_disabled" : null } },
+    routeChoice: { canChange: !routeBlocker && staffAuthority && q.workflowMode === "dispatch" && !q.isPartial &&
+      q.commercialStage === "under_review" && normalizeQuoteStage(q.workflowStatus) === QUOTE_STAGE.UNDER_REVIEW, blocker: routeBlocker,
+      blockers: { manual: manualBlocker, direct: moverRouteBlocker || (!participationReady ? "participation_setup_required" : !enabled ? "direct_setup_disabled" : null),
+        bidding: moverRouteBlocker || (!participationReady ? "participation_setup_required" : !biddingEnabled ? "bidding_setup_disabled" : null) } },
     canConfirmInternal: staffAuthority,
     customerPrice: priceReady ? { amount: draft.amount, currency: draft.currency } : null, readiness,
     reviewVersion: q.quoteReviewVersion, commercialVersion: q.commercialVersion,

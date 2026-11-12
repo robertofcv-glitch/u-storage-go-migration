@@ -26,8 +26,12 @@ export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh }: 
   const selected = draft.route || data.route || "";
   const conflict = !!draft.route && draft.base !== versions(data) && !draft.pending;
   const allowed = editable && data.routeChoice?.canChange === true;
-  const labels: Record<SourcingRoute, string> = { manual: "Manual override", direct: tr("Asignación directa", "Direct allocation"), bidding: tr("Licitación", "Bidding") };
+  const labels: Record<SourcingRoute, string> = { manual: tr("Envío sin Mover", "Send before Mover"), direct: tr("Asignación directa", "Direct allocation"), bidding: tr("Licitación", "Bidding") };
   const blockerText = (value: string) => ({
+    manual_authority_setup_required: tr("Falta verificar la instalación de autorización manual. Pide al responsable de lanzamiento revisar sus columnas, índices y protección inmutable; después reintenta.", "Manual authority installation must be verified. Ask the release administrator to review its columns, indexes and immutable guard, then retry."),
+    partner_history_setup_required: tr("Falta verificar el historial de Movers para esta ruta.", "Mover history setup must be verified for this route."),
+    "Manual authority setup or protected sourcing history cannot be verified; no override was authorized.": tr("No se pudo verificar el historial protegido de Movers. Comercial debe resolver la configuración antes de autorizar el envío sin Mover.", "Protected Mover history could not be verified. Commercial must resolve setup before authorizing sending without a Mover."),
+    "Resolve existing partner terms and retained Mover obligations before manual deferral; accepted terms require Operations.": tr("Resuelve las obligaciones del Mover antes de usar Envío sin Mover; los términos aceptados requieren Operaciones.", "Resolve retained Mover obligations first; accepted terms require Operations."),
     participation_setup_required: tr("Falta configurar la participación de Movers en Operaciones → Movers.", "Mover participation setup is missing in Operations → Movers."),
     direct_setup_disabled: tr("Asignación directa no está habilitada por el responsable de lanzamiento.", "Direct allocation has not been enabled by the release administrator."),
     bidding_setup_disabled: tr("Licitación no está habilitada por el responsable de lanzamiento.", "Bidding has not been enabled by the release administrator."),
@@ -76,11 +80,15 @@ export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh }: 
         disabled={!!data.routeChoice?.blockers[route]}>{labels[route]}</option>)}
     </PlatformSelect>
     <p className="text-xs text-[#6d6075]">{tr("Elegir una ruta no confirma un Mover ni autoriza enviar. No crea pago, servicio o reserva de recursos.", "Choosing a route neither confirms a Mover nor authorizes sending. It creates no payment, service or resource reservation.")}</p>
-    {data.route === "manual" && <p role="status" className="text-sm text-amber-900">{tr("Mover pendiente. Falta la confirmación manual auditada; esta elección no la sustituye.", "Mover pending. Separate audited manual confirmation is required; this choice does not replace it.")}</p>}
     {data.routeChoice?.blocker && <div className="space-y-2"><p role="status" className="text-sm text-amber-900">{blockerText(data.routeChoice.blocker)}</p>
       <Button size="sm" variant="outline" onClick={() => void refresh()}>{tr("Verificar estado", "Verify state")}</Button></div>}
-    {data.routeChoice && (["direct", "bidding"] as const).map(route => data.routeChoice!.blockers[route] &&
-      <p key={route} className="text-xs text-amber-900">{labels[route]}: {blockerText(data.routeChoice!.blockers[route]!)}</p>)}
+    {selected && data.routeChoice?.blockers[selected as SourcingRoute] &&
+      <p className="text-xs text-amber-900">{blockerText(data.routeChoice.blockers[selected as SourcingRoute]!)}</p>}
+    {data.routeChoice && Object.values(data.routeChoice.blockers).some(Boolean) && <details className="text-xs text-amber-900">
+      <summary>{tr("Disponibilidad de rutas", "Route availability")}</summary>
+      {(["manual", "direct", "bidding"] as const).map(route => data.routeChoice!.blockers[route] &&
+        <p key={route} className="mt-2">{labels[route]}: {blockerText(data.routeChoice!.blockers[route]!)}</p>)}
+    </details>}
     {(draft.route || draft.reason || draft.pending) && <Textarea aria-label={tr("Motivo del cambio de ruta", "Route change reason")}
       placeholder={tr("Motivo del cambio", "Route change reason")} maxLength={2000} value={draft.reason}
       disabled={!!draft.pending || mutation.isPending} onChange={event => update({ ...draft, reason: event.target.value })} />}

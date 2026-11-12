@@ -352,6 +352,17 @@ args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-
 [workflows.workflow.metadata]
 isValidation = true
 
+[[workflows.workflow]]
+name = "manual-assignment"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/manualSourcing.browser.test.ts server/sourcingReadAvailability.integration.test.ts server/sourcing.integration.test.ts server/sourcing.browser.test.ts server/sourcingBidding.browser.test.ts server/services/finalOffers.db.test.ts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
 [agent]
 mockupState = "FULLSTACK"
 integrations = ["javascript_database:1.0.0", "google-mail:1.0.0", "javascript_openai_ai_integrations:1.0.0"]

@@ -17,6 +17,20 @@ Choosing Manual and approving deferred sourcing are separate actions. Route
 selection records intent only; it must not complete Asignación or authorize
 preparing/sending in place of the separate audited confirmation.
 
+Asignación must start with one commercial route choice and only then expose the
+selected path. The manual route must remain usable when optional participation,
+direct-launch or bidding setup is unavailable, provided actual retained
+obligations are readable and clear and its own immutable authority is installed.
+
+**Why:** The owner requires Commercial to save price/date and explicitly
+authorize an exact quotation before choosing a Mover; optional partner setup
+must not create a circular prerequisite or appear as manual authorization.
+
+**How to apply:** Keep the existing appointment editor independently reachable.
+Distinguish missing manual protection, unreadable history, protected obligations
+and optional route configuration; never infer a schema repair from table
+presence or an old screenshot alone.
+
 **Why:** The owner explicitly separated the shared selector from the manual
 route's business command so changing a dropdown cannot grant sending authority.
 
