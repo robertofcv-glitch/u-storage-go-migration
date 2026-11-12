@@ -61,3 +61,14 @@ so the old "single retained choice" rule left it with no role and no access.
 **How to apply:** Persist the adopted role in the session so the app and the
 installed SQL guards (which only see the selected role) agree; do not change
 the reviewed SQL default rule to achieve this.
+
+Ordinary feature changes must preserve existing staff access. Invitation
+eligibility and current workspace authority are separate: refusing a new grant
+must not trap someone who already has valid permissions.
+
+**Why:** The owner explicitly requires more stability for users and permissions:
+"we can't keep loosing access everytime we change something."
+
+**How to apply:** Include existing staff, fresh invitees, stale invitation returns
+and revoked access in relevant access regressions. Never solve an invitation
+conflict by replacing roles, reviving revoked access or weakening authorization.

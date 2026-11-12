@@ -18,6 +18,14 @@ export function roleDashboard(user: DashboardIdentity): string {
   return roles.includes("client") ? "/dashboard" : "/";
 }
 
+/** Existing access is independent of an invitation. Legacy role labels alone
+ * must not turn the generic admin fallback into a usable workspace. */
+export function currentStaffWorkspace(user: DashboardIdentity): string | null {
+  const destination = roleDashboard(user);
+  return destination.startsWith("/admin/") &&
+    canAccessAdminPage(destination, user.effectivePermissions || []) ? destination : null;
+}
+
 function parsedRequested(requested: string | null) {
   if (!requested || !requested.startsWith("/") || requested.startsWith("//") || requested.includes("\\")) return null;
   try {

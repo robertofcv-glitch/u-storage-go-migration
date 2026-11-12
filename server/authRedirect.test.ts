@@ -1,10 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { roleDashboard, postSignInPath } from "../client/src/lib/authRedirect";
+import { currentStaffWorkspace, roleDashboard, postSignInPath } from "../client/src/lib/authRedirect";
 
 const client = { roles: [{ role: "client" }] };
 const sales = { roles: [{ role: "client" }, { role: "admin" }], platformRoles: ["ventas"], effectivePermissions: ["module:quotes"] };
 const root = { roles: [{ role: "client" }, { role: "mover" }, { role: "admin" }], platformRoles: ["super_admin"], effectivePermissions: ["*"] };
+test("existing invitation entry uses current permissions, never a legacy label or invitation grant", () => {
+  assert.equal(currentStaffWorkspace(sales), "/admin/dashboard/quotes");
+  assert.equal(currentStaffWorkspace(root), "/admin/dashboard");
+  assert.equal(currentStaffWorkspace(client), null);
+  assert.equal(currentStaffWorkspace({ ...sales, effectivePermissions: [] }), null);
+  assert.equal(currentStaffWorkspace({ roles: [{ role: "admin" }] }), null);
+  assert.equal(currentStaffWorkspace({ ...sales, effectivePermissions: ["module:users"] }), "/admin/dashboard/usuarios");
+});
 test("signed-in destinations honor active roles and effective module permissions", () => {
   assert.equal(roleDashboard(root), "/admin/dashboard");
   assert.equal(roleDashboard(sales), "/admin/dashboard/quotes");

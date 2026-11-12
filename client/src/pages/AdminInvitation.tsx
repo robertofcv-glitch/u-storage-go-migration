@@ -6,7 +6,7 @@ import { platformRoleLabel } from "@shared/platformAdmin";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
 import { apiRequest } from "@/lib/queryClient";
-import { roleDashboard } from "@/lib/authRedirect";
+import { currentStaffWorkspace, roleDashboard } from "@/lib/authRedirect";
 import { clearPlatformInvitationReturn, preparePlatformInvitationContext, rememberPlatformInvitationReturn, takePlatformInvitationToken } from "@/lib/platformInvitationContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -43,6 +43,8 @@ export default function AdminInvitation() {
   const [contextReady, setContextReady] = useState(false);
   const [contextError, setContextError] = useState("");
   const [acceptError, setAcceptError] = useState("");
+  const [workspaceError, setWorkspaceError] = useState("");
+  const [openingWorkspace, setOpeningWorkspace] = useState(false);
   const [activating, setActivating] = useState(false);
   const activationStarted = useRef(false);
 
@@ -80,6 +82,8 @@ export default function AdminInvitation() {
     rememberPlatformInvitationReturn();
   };
   const status = statusQuery.data;
+  const existingWorkspace = !auth.isLoading && auth.clerkSignedIn && !auth.identityError && auth.user
+    ? currentStaffWorkspace(auth.user) : null;
   const stateCopy: Record<string, { title: string; detail: string }> = {
     pending: { title: es ? "Tu acceso asignado" : "Your allocated access", detail: es ? "Verifica tu cuenta para entrar al espacio de trabajo." : "Verify your account to enter the workspace." },
     accepted: { title: es ? "Invitación aceptada" : "Invitation accepted", detail: es ? "Esta invitación ya fue aceptada." : "This invitation has already been accepted." },
@@ -107,6 +111,25 @@ export default function AdminInvitation() {
   const statusError = statusQuery.isError ? parseProblem(statusQuery.error, es ? "No pudimos consultar el estado de la invitación." : "We could not check this invitation's status.") : null;
   const contextLost = ["INVITATION_CONTEXT_REQUIRED", "INVITATION_REPLACED_OR_REVOKED"].includes(statusError?.code || "");
   const identityCode = (auth.identityError as { code?: string } | null)?.code;
+
+  const openExistingWorkspace = async () => {
+    setOpeningWorkspace(true);
+    setWorkspaceError("");
+    try {
+      // Re-read current authority rather than using invitation policy or a
+      // stale role captured before a revocation. This never accepts a link.
+      const fresh = await auth.refetch();
+      const destination = !fresh.error && fresh.data?.user
+        ? currentStaffWorkspace(fresh.data.user) : null;
+      if (!destination) throw new Error(es
+        ? "No pudimos confirmar tu acceso actual. Reintenta o pide al administrador revisar tu rol."
+        : "We could not confirm your current access. Retry or ask an administrator to review your role.");
+      clearPlatformInvitationReturn();
+      setLocation(destination, { replace: true });
+    } catch (error) {
+      setWorkspaceError(parseProblem(error, es ? "No se pudo abrir tu espacio." : "Your workspace could not be opened.").message);
+    } finally { setOpeningWorkspace(false); }
+  };
 
   const activate = async () => {
     setActivating(true);
@@ -148,6 +171,8 @@ export default function AdminInvitation() {
   };
   useEffect(() => {
     if (activationStarted.current || auth.isLoading || auth.identityError || !auth.user || !auth.clerkSignedIn) return;
+    // A new invitation cannot replace or duplicate existing staff authority.
+    if (existingWorkspace) return;
     if (!status || !(status.status === "pending" && status.canAccept === true || status.canContinue === true)) return;
     activationStarted.current = true;
     void activate();
@@ -169,11 +194,24 @@ export default function AdminInvitation() {
         </div>
         <Card className="overflow-hidden rounded-2xl border-[var(--usg-border)] bg-white/90 shadow-[0_18px_55px_rgba(55,34,91,.09)]">
           <CardHeader className="border-b bg-[color-mix(in_srgb,var(--usg-lavender)_45%,white)] px-6 py-5">
-            <CardTitle className="text-xl text-[var(--usg-purple)]">{activating ? (es ? "Abriendo tu espacio de trabajo…" : "Opening your workspace…") : currentState.title}</CardTitle>
-            <CardDescription>{currentState.detail}</CardDescription>
+            <CardTitle className="text-xl text-[var(--usg-purple)]">{existingWorkspace
+              ? (es ? "Tu acceso actual" : "Your current access")
+              : activating ? (es ? "Abriendo tu espacio de trabajo…" : "Opening your workspace…") : currentState.title}</CardTitle>
+            <CardDescription>{existingWorkspace
+              ? (es ? "Tu acceso depende de tu rol actual, no de esta invitación." : "Your access follows your current role, not this invitation.")
+              : currentState.detail}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-5 p-6">
-            {!contextReady && !contextError ? <div role="status" className="space-y-3"><div className="h-4 w-3/4 animate-pulse rounded bg-muted" /><div className="h-10 w-full animate-pulse rounded bg-muted" /></div> :
+            {existingWorkspace && <div className="space-y-3 rounded-lg border bg-muted/30 p-4" data-testid="existing-staff-workspace">
+              <p className="text-sm">{es
+                ? "Tu cuenta ya tiene acceso a la plataforma. Abre tu espacio con tus permisos actuales; esta invitación no cambiará tu rol. Si necesitas otro acceso, el administrador debe revisar tu asignación."
+                : "Your account already has platform access. Open your workspace with your current permissions; this invitation will not change your role. An administrator must review your assignment if you need different access."}</p>
+              <Button disabled={openingWorkspace || activating} onClick={() => void openExistingWorkspace()}>
+                {openingWorkspace ? (es ? "Verificando acceso…" : "Checking access…") : (es ? "Abrir mi espacio" : "Open my workspace")}
+              </Button>
+              {workspaceError && <p role="alert" className="text-sm text-destructive">{workspaceError}</p>}
+            </div>}
+            {existingWorkspace ? null : !contextReady && !contextError ? <div role="status" className="space-y-3"><div className="h-4 w-3/4 animate-pulse rounded bg-muted" /><div className="h-10 w-full animate-pulse rounded bg-muted" /></div> :
               contextError ? <div className="space-y-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"><p>{contextError}</p><Button variant="outline" size="sm" onClick={() => void establishContext()}><RefreshCw className="mr-2 h-4 w-4" />{es ? "Reintentar" : "Retry"}</Button></div> :
               auth.isLoading || activating || auth.identityRecoveryState === "reconnecting" ? <div role="status">{es ? "Verificando tu cuenta y actualizando el acceso…" : "Verifying your account and refreshing access…"}</div> :
               auth.clerkSignedIn && auth.identityError ? <div role="alert" className="space-y-3">

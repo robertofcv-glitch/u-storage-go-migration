@@ -25,10 +25,16 @@ test("real invitation components save before sending, show lifecycle recovery, a
         export function SignIn() { return React.createElement("div",{"data-testid":"clerk-signin"},"Provider sign in"); }
       `;
       if (id.includes("/client/src/hooks/useAuth.")) return `
-        const user={id:"synthetic-root",email:"employee@u-storage.com.mx",roles:[{role:"client"}],platformRoles:["super_admin"],effectivePermissions:["*"]};
+        const root={id:"synthetic-root",email:"employee@u-storage.com.mx",roles:[{role:"client"}],platformRoles:["super_admin"],effectivePermissions:["*"]};
+        const sales={...root,roles:[{role:"admin"},{role:"client"}],platformRoles:["ventas"],effectivePermissions:["module:quotes"]};
+        const invitee={...root,platformRoles:[],effectivePermissions:[]};
+        const existing=new URLSearchParams(location.search).get("existing");
+        const user=location.pathname==="/admin-invitation"
+          ? existing==="sales"?sales:existing==="legacy"?{...sales,effectivePermissions:[]}:invitee : root;
         export function useCurrentIdentity() {return {isSuccess:true,sessionId:"synthetic",data:{user,isImpersonated:new URLSearchParams(location.search).has("impersonated")}};}
         export function useAuth() {return {sessionId:"synthetic",clerkSignedIn:window.__signedIn!==false,isLoading:false,user:window.__signedIn===false?null:user,
-          identityError:null,refetch:async()=>({data:{user:{...user,roles:[{role:"admin"},{role:"client"}],platformRoles:["quotes"],effectivePermissions:["module:quotes"]}}})};}
+          identityError:null,refetch:async()=>window.__workspaceUnavailable?{error:new Error("Synthetic identity unavailable")}:
+            ({data:{user:{...sales,effectivePermissions:window.__workspaceRevoked?[]:sales.effectivePermissions}}})};}
         export function currentIdentityQueryKey(id){return ["/api/impersonate/current",id];}
       `;
     } }] });
@@ -394,6 +400,39 @@ test("real invitation components save before sending, show lifecycle recovery, a
     assert.equal(await page.getByRole("button", { name: "Accept invitation", exact: true }).count(), 0);
     assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes");
     assert.equal(calls.filter(c => c.path.endsWith("/accept")).length, 1);
+    for (const lang of ["es", "en"]) {
+      for (const invitationState of ["pending", "expired", "revoked", "accepted"]) {
+        recipientStatus = invitationState;
+        const acceptedBefore = calls.filter(c => c.path.endsWith("/accept")).length;
+        const mutationsBefore = mutationRequests.length;
+        await page.goto(base + "/admin-invitation?existing=sales&lang=" + lang);
+        await page.getByTestId("existing-staff-workspace").waitFor();
+        await page.evaluate(() => sessionStorage.setItem("launch_return_to", "/admin-invitation"));
+        assert.equal(await page.getByRole("button", { name: "Accept invitation", exact: true }).count(), 0);
+        if (invitationState === "pending") {
+          await page.evaluate(() => { (window as any).__workspaceRevoked = true; });
+          await page.getByRole("button", { name: lang === "es" ? "Abrir mi espacio" : "Open my workspace", exact: true }).click();
+          await page.getByRole("alert").waitFor();
+          assert.equal(new URL(page.url()).pathname, "/admin-invitation", "revoked current permissions cannot enter");
+          assert.equal(await page.evaluate(() => sessionStorage.getItem("launch_return_to")), "/admin-invitation");
+          await page.evaluate(() => { (window as any).__workspaceRevoked = false; (window as any).__workspaceUnavailable = true; });
+          await page.getByRole("button", { name: lang === "es" ? "Abrir mi espacio" : "Open my workspace", exact: true }).click();
+          await page.getByRole("alert").waitFor();
+          assert.equal(new URL(page.url()).pathname, "/admin-invitation", "identity failures do not use stale permission");
+          await page.evaluate(() => { (window as any).__workspaceUnavailable = false; });
+        }
+        await page.getByRole("button", { name: lang === "es" ? "Abrir mi espacio" : "Open my workspace", exact: true }).click();
+        await page.getByTestId("destination").waitFor();
+        assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes", "Ventas enters only its permitted workspace");
+        assert.equal(await page.evaluate(() => sessionStorage.getItem("launch_return_to")), null);
+        assert.equal(calls.filter(c => c.path.endsWith("/accept")).length, acceptedBefore, "existing access never accepts or replays an invitation");
+        assert.equal(mutationRequests.length, mutationsBefore, "workspace entry does not send or mutate grants");
+      }
+      recipientStatus = "expired";
+      await page.goto(base + "/admin-invitation?existing=legacy&lang=" + lang);
+      await page.getByText(lang === "es" ? "Invitación vencida" : "Invitation expired", { exact: true }).first().waitFor();
+      assert.equal(await page.getByTestId("existing-staff-workspace").count(), 0, "legacy labels with no effective permissions cannot enter");
+    }
     recipientStatus = "expired";
     await page.goto(base + "/admin-invitation");
     await page.getByText("Invitation expired", { exact: true }).waitFor();
