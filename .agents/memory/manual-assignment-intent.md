@@ -5,12 +5,16 @@ description: Owner's offline assignment meaning and subsection ordering, separat
 
 Manual assignment means the service assignment is managed offline and outside
 the platform, not that a platform Mover accepted or that resources are reserved.
-Commercial can confirm this subsection with one meaningful note before price/date
-or sibling checks. Exact-agreement permission remains a separate later explicit
+Commercial saves the method with one meaningful note, then explicitly checks a
+separate subsection confirmation checkbox, before price/date or sibling checks.
+Saving the method and note must not automatically check or complete the subsection.
+Hide the Historial de Movers disclosure in manual mode without deleting history.
+Exact-agreement permission remains a separate later explicit
 action in final preview; do not require returning to Asignación or retyping its note.
 
 **Why:** The owner superseded the previous price/date-then-return ordering because
-it prevented completing the assignment subsection independently.
+it prevented completing the assignment subsection independently, and subsequently
+clarified that saving must not replace an explicit checkbox action.
 
 **How to apply:** Keep subsection completion and downstream immutable offer
 authority separate. Method/choice language is “Método de asignación” and
