@@ -388,9 +388,7 @@ test("three-route selector preserves preferences, exact uncertain retries, confl
       assert.equal(await selector.getAttribute("data-value"), "manual");
       await page.getByRole("textbox", { name: lang === "es" ? "Nota de asignación manual" : "Manual assignment note", exact: true })
         .fill("Assignment coordinated outside the platform");
-      const save = () => page.getByRole("button", { name: savedRoute === null
-        ? lang === "es" ? "Confirmar asignación" : "Confirm assignment"
-        : lang === "es" ? "Guardar método" : "Save method", exact: true });
+      const save = () => page.getByRole("button", { name: lang === "es" ? "Guardar método" : "Save method", exact: true });
       await save().click();
       await page.getByRole("alert").filter({ hasText: "Uncertain route result" }).waitFor();
       assert.equal(await selector.isEnabled(), false);

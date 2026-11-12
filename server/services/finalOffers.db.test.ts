@@ -36,7 +36,7 @@ import { routeCityReview } from "./routeCityReview";
 import { seedChangedEstimateEvidence } from "../testSupport/estimateEvidenceFixture";
 import pg from "pg";
 import { chooseManualSourcing, confirmManualSourcing, currentManualSourcing, manualSourcingSchemaReady,
-  confirmManualAssignment, currentManualAssignment } from "./manualSourcing";
+  confirmManualAssignment, currentManualAssignment, checkManualAssignment, currentManualAssignmentCheck } from "./manualSourcing";
 import { manualSourcingCommands, dispatchAssignments, sourcingCommitments, sourcingRounds } from "@shared/schema";
 import { renderFinalOfferPreview } from "./finalOffers";
 import { registerSourcingRouter } from "../sourcingRouter";
@@ -103,7 +103,7 @@ const rejectDb = (pattern: RegExp) => (e: any) => pattern.test(`${e.message} ${e
 async function manualFixture() {
   const f = await fixture();
   let q = await ready(f);
-  const reload = async () => (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  const reload = async () => q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   const fields = () => ({ key: crypto.randomUUID(), expectedVersion: q.sourcingVersion,
     expectedReviewVersion: q.quoteReviewVersion, expectedCommercialVersion: q.commercialVersion });
   await chooseManualSourcing(q.id, { ...fields(), route: "manual", reason: "Deliberately arrange Mover after payment" }, f.actor);
@@ -118,14 +118,25 @@ async function manualFixture() {
     serviceTimezone: "America/Mexico_City", serviceDisambiguation: "" as const,
     scheduleDifferenceAcknowledged: true, scheduleDifferenceReason: "Customer explicitly agreed a date outside the original window" };
   const save = async (overrides = {}) => {
-    await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, validate: [],
+    await reload();
+    let assignment = await currentManualAssignment(db, q);
+    if (!assignment) {
+      assignment = await confirmManualAssignment(q.id, { ...fields(), route: "manual",
+        reason: "Commercial deliberately arranged assignment outside the platform" }, f.actor);
+      await reload();
+    }
+    if (!await currentManualAssignmentCheck(db, q, assignment)) {
+      await checkManualAssignment(q.id, { ...fields(), assignmentId: assignment.id, checked: true }, f.actor);
+      await reload();
+    }
+    await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details: q.finalReview?.details || details, validate: [],
       guidedStep: "price", preparationDraft: { ...draft, ...overrides } }, f.actor);
     q = await reload(); return q;
   };
   const confirm = async (overrides = {}) => confirmManualSourcing(q.id, {
-    ...fields(), agreementId: q.finalReview!.guidedPriceEvidence?.id || crypto.randomUUID(),
-    reason: "Commercial deliberately authorized sending with Mover pending", acknowledged: true, ...overrides,
-  }, f.actor);
+      ...fields(), agreementId: q.finalReview!.guidedPriceEvidence?.id || crypto.randomUUID(),
+      reason: "Commercial deliberately authorized sending with Mover pending", acknowledged: true, ...overrides,
+    }, f.actor);
   const payload = () => input(q, { guided: true, amount: draft.amount, subtotal: draft.amount,
     baseSubtotal: draft.baseSubtotal, taxes: "0", fees: "0",
     pricingAgreement: { baseAmount: draft.baseAmount, maneuverAdjustment: "0", reason: draft.pricingReason },
@@ -159,7 +170,6 @@ test("manual assignment confirms before sibling checks or price, replays exactly
   assert.equal(a.evidence.reason, b.reason);
   assert.ok(a.createdAt);
   await assert.rejects(confirmManualAssignment(q.id, { ...b, reason: "Changed note under the same command key" }, f.actor), /key already used/);
-  await assert.rejects(confirmManualAssignment(q.id, packet(), f.actor), /ya está confirmada/);
   assert.equal((await db.select().from(manualSourcingCommands).where(and(eq(manualSourcingCommands.quoteId, q.id),
     eq(manualSourcingCommands.kind, "assignment")))).length, 1);
   // Save sibling checks without creating an agreement, then save independent price.
@@ -192,6 +202,87 @@ test("assignment confirmation survives independent price saves and reuses its no
   const offer = await prepareFinalOffer(f.q.id, f.payload(), f.actor);
   assert.equal(offer.snapshot.manualSourcingAuthorityId, authority.id);
   await assertFinalOfferCurrent(db, await f.reload(), offer.id);
+});
+
+test("manual checkbox is explicit, reversible, versioned and tied to saved assignment, not sibling checks", async () => {
+  const f = await fixture();
+  let q = f.q;
+  const reload = async () => q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  await reload();
+  const fields = () => ({ key: crypto.randomUUID(), expectedVersion: q.sourcingVersion,
+    expectedReviewVersion: q.quoteReviewVersion, expectedCommercialVersion: q.commercialVersion });
+  const save = async (reason: string) => {
+    const row = await confirmManualAssignment(q.id, { ...fields(), route: "manual", reason }, f.actor);
+    await reload(); return row;
+  };
+  const a = await save("Comercial coordina la asignación fuera de la plataforma");
+  assert.equal(await currentManualAssignmentCheck(db, q), null, "old saved receipts never imply an explicit click");
+  assert.equal(q.finalReview?.guidedPriceEvidence, undefined);
+  const packet = { ...fields(), assignmentId: a.id, checked: true };
+  await assert.rejects(checkManualAssignment(q.id, packet, f.customer), (e: any) => e.status === 403);
+  await assert.rejects(checkManualAssignment(q.id, { ...packet, expectedReviewVersion: 999 }, f.actor), /changed/);
+  const [check, retry] = await Promise.all([
+    checkManualAssignment(q.id, packet, f.actor), checkManualAssignment(q.id, packet, f.actor),
+  ]);
+  assert.equal(check.id, retry.id);
+  await reload();
+  assert.equal((await currentManualAssignmentCheck(db, q))?.id, check.id);
+  assert.equal((await currentManualAssignment(db, q))?.id, a.id);
+  assert.equal(await currentManualSourcing(db, q), null, "checking does not grant agreement authority");
+  await assert.rejects(checkManualAssignment(q.id, { ...packet, checked: false }, f.actor), /key already used/);
+  const withdraw = { ...fields(), assignmentId: a.id, checked: false };
+  await checkManualAssignment(q.id, withdraw, f.actor); await reload();
+  assert.equal(await currentManualAssignmentCheck(db, q), null);
+  assert.equal((await currentManualAssignment(db, q))?.evidence.reason, a.evidence.reason);
+  await assert.rejects(checkManualAssignment(q.id, { ...withdraw, key: crypto.randomUUID(), checked: true }, f.actor), /changed/);
+  await checkManualAssignment(q.id, { ...fields(), assignmentId: a.id, checked: true }, f.actor); await reload();
+  assert.ok(await currentManualAssignmentCheck(db, q));
+  const b = await save("Comercial actualizó la nota para coordinar el servicio fuera de línea");
+  assert.notEqual(a.id, b.id);
+  assert.equal(await currentManualAssignmentCheck(db, q), null, "changed note requires a new explicit check");
+  await assert.rejects(checkManualAssignment(q.id, { ...fields(), assignmentId: a.id, checked: true }, f.actor), /cambió/);
+  await checkManualAssignment(q.id, { ...fields(), assignmentId: b.id, checked: true }, f.actor); await reload();
+  const before = await currentManualAssignmentCheck(db, q);
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details: q.finalReview?.details || {
+    originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "",
+  }, validate: [], guidedStep: "contact" }, f.actor); await reload();
+  assert.equal((await currentManualAssignmentCheck(db, q))?.id, before!.id, "independent sibling save preserves check");
+  const packets = await db.select().from(manualSourcingCommands).where(and(eq(manualSourcingCommands.quoteId, q.id),
+    eq(manualSourcingCommands.kind, "assignment_check")));
+  assert.equal(packets.length, 4, "checks and withdrawal are append-only, exact retries do not duplicate");
+  const concurrent = await Promise.allSettled([
+    checkManualAssignment(q.id, { ...fields(), assignmentId: b.id, checked: true }, f.actor),
+    checkManualAssignment(q.id, { ...fields(), assignmentId: b.id, checked: true }, f.actor),
+  ]);
+  assert.equal(concurrent.filter(r => r.status === "fulfilled").length, 1);
+  assert.equal(concurrent.filter(r => r.status === "rejected" && r.reason.status === 409).length, 1);
+  await reload();
+  // Simulate a subsequently saved different method. Real direct/bidding command
+  // admission (including their separately installed guards) has its own suite.
+  await db.update(quotes).set({ sourcingVersion: q.sourcingVersion + 1,
+    finalReview: { ...q.finalReview, sourcingRoute: "direct" } }).where(eq(quotes.id, q.id));
+  await reload();
+  assert.equal(await currentManualAssignmentCheck(db, q), null, "another method cannot inherit manual confirmation");
+});
+
+test("withdrawing and rechecking manual confirmation retires authority for unsent offers without deleting their evidence", async () => {
+  const f = await manualFixture(); await f.save(); await f.confirm();
+  const offer = await prepareFinalOffer(f.q.id, f.payload(), f.actor);
+  let q = await f.reload();
+  const assignment = (await currentManualAssignment(db, q))!;
+  await checkManualAssignment(q.id, { ...f.fields(), assignmentId: assignment.id, checked: false }, f.actor);
+  q = await f.reload();
+  assert.equal(await currentManualSourcing(db, q), null);
+  await assert.rejects(f.confirm(), /Marca Asignación confirmada/);
+  assert.equal((await currentManualAssignment(db, q))?.id, assignment.id);
+  await assert.rejects(prepareFinalOffer(q.id, f.payload(), f.actor), /not a send authorization/);
+  assert.equal(await currentManualSourcing(db, q, offer.snapshot.manualSourcingAuthorityId, offer.id), null);
+  await assert.rejects(assertFinalOfferCurrent(db, q, offer.id), /not a send authorization/);
+  assert.deepEqual((await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, offer.id) }))!.snapshot,
+    offer.snapshot, "withdrawal preserves saved offer evidence but cannot authorize sending it");
+  await checkManualAssignment(q.id, { ...f.fields(), assignmentId: assignment.id, checked: true }, f.actor);
+  q = await f.reload();
+  assert.equal(await currentManualSourcing(db, q), null, "rechecking cannot revive an earlier agreement authorization");
 });
 
 test("manual assignment API confirms clean review evidence and returns it durably without agreement authority", async () => {
@@ -229,8 +320,28 @@ test("manual assignment API confirms clean review evidence and returns it durabl
     assert.equal(status.confirmation.actorId, f.actor);
     assert.equal(status.confirmation.reason, packet.reason);
     assert.ok(status.confirmation.at);
+    assert.equal(status.reviewConfirmation, null, "saving never invents a checkbox click");
     assert.equal(status.authority, null);
     assert.equal(status.agreementId, null);
+    const checkPacket = { key: crypto.randomUUID(), expectedVersion: status.version,
+      expectedReviewVersion: status.reviewVersion, expectedCommercialVersion: status.commercialVersion,
+      assignmentId: saved.id, checked: true };
+    const postCheck = (actor: string, body = checkPacket) => fetch(`${base}/assignment-check`, {
+      method: "POST", headers: { "content-type": "application/json", "x-actor": actor, origin },
+      body: JSON.stringify(body),
+    });
+    assert.equal((await postCheck("missing")).status, 401);
+    assert.equal((await postCheck("customer")).status, 403);
+    assert.equal((await postCheck("admin", { ...checkPacket, checked: "yes" as any })).status, 400);
+    assert.equal((await postCheck("admin", { ...checkPacket, expectedReviewVersion: 999 })).status, 409);
+    const explicit = await postCheck("admin");
+    assert.equal(explicit.status, 200, await explicit.clone().text());
+    const checkRow: any = await explicit.json();
+    assert.equal((await (await postCheck("admin")).json() as any).id, checkRow.id);
+    const checked: any = await (await fetch(base, { headers: { "x-actor": "admin" } })).json();
+    assert.equal(checked.reviewConfirmation.id, checkRow.id);
+    assert.equal(checked.confirmation.id, saved.id);
+    assert.equal(checked.authority, null);
     assert.deepEqual(status.installation, { ready: true, missingColumns: [], guardReady: true, keyReady: true, primaryReady: true });
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
@@ -375,6 +486,17 @@ test("manual authority fails closed for missing guards, unreadable history, wron
     await saveFinalReview(q.id, { expectedReviewVersion: saved.quoteReviewVersion, details, validate: [],
       guidedStep: "price", preparationDraft: f.q.finalReview!.preparationDraft }, empty.actor);
     saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+    const assignment = await confirmManualAssignment(q.id, { key: crypto.randomUUID(), expectedVersion: saved.sourcingVersion,
+      expectedReviewVersion: saved.quoteReviewVersion, expectedCommercialVersion: saved.commercialVersion,
+      route: "manual", reason: "Commercial saves manual assignment without optional sourcing" }, empty.actor);
+    saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+    await checkManualAssignment(q.id, { key: crypto.randomUUID(), expectedVersion: saved.sourcingVersion,
+      expectedReviewVersion: saved.quoteReviewVersion, expectedCommercialVersion: saved.commercialVersion,
+      assignmentId: assignment.id, checked: true }, empty.actor);
+    saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+    await saveFinalReview(q.id, { expectedReviewVersion: saved.quoteReviewVersion, details, validate: [],
+      guidedStep: "price", preparationDraft: f.q.finalReview!.preparationDraft }, empty.actor);
+    saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
     const authority = await confirmManualSourcing(q.id, { key: crypto.randomUUID(), expectedVersion: saved.sourcingVersion,
       expectedReviewVersion: saved.quoteReviewVersion, expectedCommercialVersion: saved.commercialVersion,
       agreementId: saved.finalReview!.guidedPriceEvidence.id, acknowledged: true,
@@ -401,6 +523,9 @@ async function verifyDeferredPaidFulfillment() {
   await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: f.actor });
   const start = new Date(f.payload().agreedServiceStart), end = new Date(+start + 3 * 3600000);
   const [resources] = await directCapacityFixture(f.q.id, [partner.id], f.actor, start, end);
+  // Supply setup changes job requirements and scope; validate that new saved
+  // snapshot before recording assignment evidence or the final agreement.
+  await ready(f);
   await f.save(); await f.confirm();
   const offer = await prepareFinalOffer(f.q.id, f.payload(), f.actor);
   await sendFinalOffer(f.q.id, offer.id, f.actor, "es", acceptedTransport);

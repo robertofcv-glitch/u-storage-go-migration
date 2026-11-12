@@ -699,7 +699,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const guidedEvidence = reviewDetails.data?.checkEvidence || {};
   const currentSourcing = guidedSourcing.data?.current;
   const manualCurrent = guidedManual.isSuccess && guidedManual.data.route === "manual" &&
-    !!guidedManual.data.confirmation && !guidedManual.data.blocker &&
+    !!guidedManual.data.reviewConfirmation && !guidedManual.data.blocker &&
     guidedSourcing.data?.route === "manual" &&
     guidedManual.data.version === guidedSourcing.data.version &&
     guidedManual.data.reviewVersion === guidedSourcing.data.reviewVersion;
@@ -713,9 +713,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       evidence: guidedEvidence.pricing },
     { id: "allocation", complete: manualCurrent || guidedSourcing.data?.route !== "manual" && currentSourcing?.status === "accepted" && !guidedSourcing.data?.issue && !currentSourcing.issue,
       summary: guidedManual.data?.route === "manual" ? t(lang,
-        manualCurrent ? "Asignación manual confirmada · Recursos no reservados." : "Elige Asignación manual y confirma con una nota.",
-        manualCurrent ? "Manual assignment confirmed · Resources not reserved." : "Choose Manual assignment and confirm with a note.") : undefined,
-      evidence: manualCurrent ? guidedManual.data.confirmation : {
+        manualCurrent ? "Asignación manual confirmada · Recursos no reservados." : "Guarda el método y la nota; después marca Asignación confirmada.",
+        manualCurrent ? "Manual assignment confirmed · Resources not reserved." : "Save the method and note, then check Assignment confirmed.") : undefined,
+      evidence: manualCurrent ? guidedManual.data.reviewConfirmation : {
         actorId: currentSourcing?.confirmation?.actorId ||
           (typeof currentSourcing?.respondedBy === "string" ? currentSourcing.respondedBy : currentSourcing?.respondedBy?.id),
         actorName: typeof currentSourcing?.respondedBy === "object" ? currentSourcing.respondedBy?.name : undefined,

@@ -29,3 +29,10 @@ export const manualAssignmentInput = manualSourcingInput.omit({ agreementId: tru
     "Describe cómo se gestionará la asignación manual."),
   route: z.literal("manual"),
 }).strict();
+
+export const manualAssignmentCheckInput = manualSourcingInput.omit({
+  agreementId: true, acknowledged: true, reason: true,
+}).extend({
+  assignmentId: z.string().min(1).max(160),
+  checked: z.boolean(),
+}).strict();

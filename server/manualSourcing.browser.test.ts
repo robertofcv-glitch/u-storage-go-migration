@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { resolveLocalTime } from "@shared/cityTime";
 
-test("rendered manual deferral confirms deliberately, retains exact uncertain retry, and unlocks only the saved revision", { timeout: 180_000 }, async () => {
+test("rendered manual deferral confirms deliberately, retains exact uncertain retry, and unlocks only the saved revision", { timeout: 180_000 }, async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "manual-sourcing-browser-"));
   const app = express(), server = createServer(app);
   const vite = await (await import("vite")).createServer({
@@ -40,9 +40,10 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     await button.waitFor();
     if (await button.getAttribute("aria-expanded") !== "true") await button.click();
   };
+  const allocationComplete = () => page.getByTestId("guided-step-allocation").filter({ hasText: "Listo" }).waitFor();
   const status: any = { ready: true, blocker: null, editable: true, route: null, version: 0,
     reviewVersion: 5, commercialVersion: 6, agreementId: null, appointment: null, timezone: "America/Mexico_City",
-    amount: "1500.00", currency: "MXN", authority: null, confirmation: null };
+    amount: "1500.00", currency: "MXN", authority: null, confirmation: null, reviewConfirmation: null };
   let routeSetupMissing = true;
   const draft: any = { amount: "1500.00", subtotal: "1500.00", baseSubtotal: "1500.00", baseAmount: "1500.00",
     currency: "MXN", taxes: "0", fees: "0", maneuverAdjustment: "0", pricingReason: "",
@@ -70,7 +71,8 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     estimatedCurrency: "MXN", fromAddress: "Origen sintético", toAddress: "Destino sintético",
     contactName: "Cliente sintético", contactEmail: "synthetic@example.test", contactPhone: "5550000000",
     inventoryItems: [{ id: "sofa", itemName: "Sofá", quantity: 1 }], quoteServices: [], quoteAddOns: [] };
-  let uncertain = true, assignmentUncertain = true;
+  let uncertain = true, assignmentUncertain = true, checkUncertain = true, checkConflict = false;
+  const checkCommands: any[] = [];
   const offers: any[] = review.offers;
   let sends = 0, previews = 0;
   await page.route("**/api/**", async route => {
@@ -102,7 +104,25 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
       assert.equal(status.agreementId, null, "assignment confirmation precedes price and date");
       status.route = "manual"; status.version++;
       status.confirmation = { id: "assignment-receipt", actorId: "real-administrator", at: "2030-01-01T12:00:00Z", reason: body.reason };
+      status.reviewConfirmation = null;
       return route.fulfill({ json: status.confirmation });
+    }
+    if (p.endsWith("/manual-sourcing/assignment-check")) {
+      const body = route.request().postDataJSON(); checkCommands.push(body);
+      assert.equal(body.assignmentId, status.confirmation.id);
+      if (checkUncertain) {
+        checkUncertain = false;
+        return route.fulfill({ status: 503, json: { message: "Confirmación sin verificar" } });
+      }
+      if (checkConflict) {
+        checkConflict = false; status.reviewVersion++;
+        return route.fulfill({ status: 409, json: { message: "La revisión cambió" } });
+      }
+      assert.equal(body.expectedReviewVersion, status.reviewVersion);
+      status.reviewVersion++; review.quoteReviewVersion++; quote.quoteReviewVersion++;
+      status.reviewConfirmation = body.checked ? { id: crypto.randomUUID(), actorId: "checkbox-reviewer", at: "2030-01-01T13:00:00Z" } : null;
+      status.authority = null;
+      return route.fulfill({ json: status.reviewConfirmation || {} });
     }
     if (p.endsWith("/manual-sourcing/confirm")) {
       const body = route.request().postDataJSON(); commands.push(body);
@@ -157,8 +177,10 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     throw new Error("Unexpected synthetic API " + p);
   });
   try {
-    await page.goto(origin);
+    t.diagnostic("Opening isolated manual assignment screen");
+    await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await openStep("allocation");
+    t.diagnostic("Loaded isolated assignment controls");
     const assignment = page.getByTestId("quote-assignment");
     await assignment.getByTestId("sourcing-route-choice").waitFor();
     assert.equal(await page.getByTestId("manual-sourcing-panel").count(), 0, "no unrelated manual warning before route choice");
@@ -168,7 +190,7 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     for (const label of ["Asignación manual", "Asignación directa", "Licitación"]) {
       await selector.click();
       await page.getByRole("option", { name: label, exact: true }).click();
-      assert.equal(await assignment.getByRole("button", { name: label === "Asignación manual" ? "Confirmar asignación" : "Guardar método", exact: true }).isDisabled(), true);
+       assert.equal(await assignment.getByRole("button", { name: "Guardar método", exact: true }).isDisabled(), true);
       assert.match(await assignment.getByTestId("saved-sourcing-route").innerText(), /Aún no elegido/);
       assert.equal(status.authority, null);
       assert.equal(commands.length, 0, "exploration never sends a route or authorization command");
@@ -192,19 +214,61 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     }
     await selector.click();
     await page.getByRole("option", { name: "Asignación manual", exact: true }).click();
-    assert.equal(await assignment.getByRole("button", { name: "Confirmar asignación", exact: true }).isDisabled(), true);
+    assert.equal(await assignment.getByRole("button", { name: "Guardar método", exact: true }).isDisabled(), true);
     await assignment.getByLabel("Nota de asignación manual").fill("La asignación se coordina fuera de la plataforma por Comercial");
-    await assignment.getByRole("button", { name: "Confirmar asignación", exact: true }).click();
+    await assignment.getByRole("button", { name: "Guardar método", exact: true }).click();
     await assignment.getByRole("button", { name: "Reintentar elección", exact: true }).waitFor();
     const assignmentPacket = commands.at(-1);
     await page.reload(); await openStep("allocation");
     await assignment.getByRole("button", { name: "Reintentar elección", exact: true }).click();
     await page.getByTestId("manual-assignment-audit").waitFor({ state: "attached" });
     assert.deepEqual(commands.at(-1), assignmentPacket);
-    assert.match(await page.getByTestId("guided-step-allocation").innerText(), /Listo/);
+    assert.match(await page.getByTestId("guided-step-allocation").innerText(), /Pendiente/);
+    assert.equal(await assignment.getByText("Historial de Movers", { exact: true }).count(), 0);
+    const check = assignment.getByRole("checkbox", { name: "Asignación confirmada", exact: true });
+    assert.equal(await check.isChecked(), false, "saved method is not explicit confirmation");
     assert.equal(status.authority, null, "note-only confirmation is not send authority");
     await page.reload(); await openStep("allocation");
+    assert.match(await page.getByTestId("guided-step-allocation").innerText(), /Pendiente/, "existing saved receipts stay pending");
+    await check.click();
+    await assignment.getByRole("button", { name: "Reintentar confirmación", exact: true }).waitFor();
+    const uncertainCheck = checkCommands.at(-1);
+    assert.equal(await check.isChecked(), false, "failed check does not show success");
+    await page.reload(); await openStep("allocation");
+    await assignment.getByRole("button", { name: "Reintentar confirmación", exact: true }).click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Asignación confirmada"]') as HTMLInputElement)?.checked);
+    assert.deepEqual(checkCommands.at(-1), uncertainCheck);
+    await allocationComplete();
     assert.match(await page.getByTestId("guided-step-allocation").innerText(), /Listo/);
+    await page.reload(); await openStep("allocation");
+    assert.equal(await check.isChecked(), true, "check survives reload");
+    checkConflict = true;
+    await check.click();
+    await assignment.getByRole("alert").filter({ hasText: "La revisión cambió" }).waitFor();
+    assert.equal(await check.isChecked(), true, "conflict retains authoritative checked state");
+    await check.click();
+    await page.waitForFunction(() => !(document.querySelector('[aria-label="Asignación confirmada"]') as HTMLInputElement)?.checked);
+    assert.match(await page.getByTestId("guided-step-allocation").innerText(), /Pendiente/);
+    const savedAssignment = structuredClone(status.confirmation);
+    await page.reload(); await openStep("allocation");
+    assert.equal(await check.isChecked(), false, "withdrawal survives reload");
+    assert.deepEqual(status.confirmation, savedAssignment, "withdrawal preserves method and note");
+    await check.click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Asignación confirmada"]') as HTMLInputElement)?.checked);
+    await allocationComplete();
+    assert.match(await page.getByTestId("guided-step-allocation").innerText(), /Listo/);
+    await openStep("allocation");
+    await assignment.getByRole("button", { name: "Editar nota", exact: true }).click();
+    assert.equal(await check.isDisabled(), true, "unsaved assignment changes cannot be confirmed");
+    await assignment.getByLabel("Nota de asignación manual").fill("Comercial actualizó la coordinación manual fuera de la plataforma");
+    await assignment.getByRole("button", { name: "Guardar método", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="guided-step-allocation"]')?.textContent?.includes("Pendiente"));
+    await page.reload(); await openStep("allocation");
+    assert.equal(await check.isChecked(), false, "changed note needs a new check after refresh");
+    await check.click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Asignación confirmada"]') as HTMLInputElement)?.checked);
+    await allocationComplete();
+    t.diagnostic("Saved note and verified reversible explicit confirmation");
     const panel = page.getByTestId("manual-sourcing-panel");
     assert.equal(await panel.getByRole("button", { name: "Autorizar acuerdo", exact: true }).count(), 0);
     assert.equal(status.authority, null, "choosing Manual never authorizes sending");
@@ -216,7 +280,7 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     await page.getByLabel("Reconozco las diferencias", { exact: false }).check();
     await page.getByLabel("Motivo del cambio de horario").fill("Cliente confirmó explícitamente esta fecha bloqueada fuera del intervalo");
     await page.getByRole("button", { name: "Confirmar acuerdo", exact: true }).click();
-    await page.getByTestId("guided-agreement-confirmed").waitFor();
+    await page.getByTestId("guided-agreement-confirmed").waitFor({ state: "attached" });
     assert.equal(patches[0].preparationDraft.agreedServiceStart, "2031-02-03T09:15");
     assert.equal(patches[0].preparationDraft.scheduleDifferenceAcknowledged, true);
     assert.equal(review.requestedSchedule.availabilityEnd, "2031-01-02");

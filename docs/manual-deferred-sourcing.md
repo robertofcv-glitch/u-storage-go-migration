@@ -21,8 +21,11 @@ participation installation is required.
 ## Commercial journey
 
 1. In **Método de asignación**, choose **Asignación manual**, enter a meaningful
-   note (at least ten characters) and press **Confirmar asignación**. One
-   versioned, row-locked command saves the method, note and subsection receipt.
+   note (at least ten characters) and press **Guardar método**. One
+   versioned, row-locked command saves the method and note, without completing
+   the subsection. Review these saved details and explicitly check
+   **Asignación confirmada**. The checkbox is reversible and survives refreshes;
+   unchecking it does not delete the method or note.
    This can precede Precio y fecha and sibling checks. It means the assignment
    is managed offline, outside the platform; no platform Mover acceptance or
    resource reservation is recorded. A dropdown or unsaved note is not evidence.
@@ -42,9 +45,13 @@ participation installation is required.
    would authorize unrelated changes. Payment request/bind/recovery all use the
    same exact-revision preflight.
 
-Assignment confirmation is a separate `assignment` receipt with a versioned
-contract, actor/time/note, sourcing version and job hash. Legacy `route` receipts
-and exact-agreement `confirm` receipts do not implicitly complete this subsection.
+The saved assignment is an `assignment` receipt with a versioned
+contract, actor/time/note, sourcing version and job hash. Explicit checkbox actions
+are separate append-only `assignment_check` receipts tied to that saved assignment.
+The latest checked/unchecked action controls subsection completion. Existing
+`assignment`, legacy `route` and exact-agreement `confirm` receipts never invent
+a checkbox click. They retain their saved evidence and require the explicit check
+before new preparation or sending while under review.
 `assignment_review` receipts preserve it across review saves only when the job
 is unchanged, including independent price/date and sibling checkbox changes.
 Review-version drift without that verified binding, job or method changes
@@ -53,6 +60,12 @@ require new confirmation. Restoring old values cannot revive old confirmation.
 Original confirmation, approval and offer-binding receipts are append-only. Command retries
 reuse their exact key, actor and payload; conflicting reuse fails. The manual
 confirmation UI keeps an uncertain payload across reload in session storage.
+
+Changing the saved note or method invalidates its checkbox. Withdrawing and
+rechecking also requires a new exact-agreement authorization before preparing or
+sending an unsent quote; already-sent contractual snapshots remain protected.
+Manual mode does not display **Historial de Movers**, but does not delete that
+history or bypass retained-obligation checks.
 There is no automatic send or automatic acceptance.
 
 Changes to the agreement, source job or method invalidate unsent send authority
@@ -117,6 +130,26 @@ remains independent of the frozen sale-time evidence.
   confirmation and delivery gating, uncertain reload recovery and optional
   sourcing setup independence.
 - `server/reviewJourney.browser.test.ts`: the full review shell marks Allocation
-  complete only after saved assignment confirmation, independently of send authority.
+  complete only after the separate explicit checkbox confirmation, independently of send authority.
 - Existing final review, offer delivery, Finance, service handoff and sourcing
   regressions, plus `npm run check`.
+
+### Explicit-checkbox verification
+
+The ten files in the scoped `manual-assignment` suite passed in bounded
+isolated batches (94 tests total), along with `npm run check` and the whitespace
+diff check. Coverage includes real database/API authorization and concurrency,
+saved legacy receipts remaining unchecked, check/uncheck/recheck persistence,
+uncertain-response exact retries after reload, note edits invalidating the
+checkbox, independence from price and sibling confirmations, and unchanged
+direct/bidding behavior.
+
+The rendered manual journey uses the actual review components with synthetic
+identity and intercepted transports; no real customer quote or provider was
+modified or contacted. The preview application was restarted and served on port
+5000. Its unauthenticated screenshot rendered the public landing page, not the
+signed-in review screen; no real signed-in session was verified. Existing preview
+role-guard startup warnings remain separate from this change.
+
+This update adds no database objects and does not replace the installed
+append-only protections.

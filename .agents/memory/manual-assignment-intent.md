@@ -9,6 +9,9 @@ Commercial saves the method with one meaningful note, then explicitly checks a
 separate subsection confirmation checkbox, before price/date or sibling checks.
 Saving the method and note must not automatically check or complete the subsection.
 Hide the Historial de Movers disclosure in manual mode without deleting history.
+Previously saved assignments remain saved notes, not evidence that the reviewer
+clicked the new checkbox. Require explicit confirmation for new review work,
+without retroactively invalidating already-sent contractual commitments.
 Exact-agreement permission remains a separate later explicit
 action in final preview; do not require returning to Asignación or retyping its note.
 

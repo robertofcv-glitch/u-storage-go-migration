@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import type { SourcingRoute, SourcingRouteCommand as Command, RouteChoiceSummary } from "@shared/sourcingSchema";
 export type { RouteChoiceSummary } from "@shared/sourcingSchema";
@@ -11,8 +11,9 @@ type Draft = { route: string; reason: string; base: string; pending: Command | n
 const versions = (data: RouteChoiceSummary) => `${data.version}:${data.reviewVersion}:${data.commercialVersion}`;
 
 /** Intent only. A retry after an uncertain response must use the exact saved command. */
-export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh }: {
+export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh, onPendingChange }: {
   quoteId: string; data: RouteChoiceSummary; editable: boolean; lang: "es" | "en"; refresh: () => Promise<unknown>;
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const tr = (es: string, en: string) => lang === "es" ? es : en;
   const manual = useManualSourcing(quoteId);
@@ -26,13 +27,15 @@ export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh }: 
     try { sessionStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* in-memory retry remains available */ }
   };
   const selected = draft.route || data.route || "";
+  const editsPending = !!(draft.route || draft.reason || draft.pending);
+  useEffect(() => { onPendingChange?.(editsPending); }, [editsPending, onPendingChange]);
   const conflict = !!(draft.route || draft.reason) && draft.base !== versions(data) && !draft.pending;
   const allowed = editable && data.routeChoice?.canChange === true;
   // Exploring a local choice is not a protected database command. The server
   // separately supplies present role/stage authority; unknown authority fails closed.
   const canSelect = editable && (data.routeChoice?.canSelect ?? data.routeChoice?.canChange) === true;
   const manualConfirmed = manual.isSuccess && !!manual.data.confirmation && !manual.data.blocker && manual.data.version === data.version;
-  const needsSave = selected === "manual" ? !manualConfirmed || data.route !== "manual" : selected !== data.route;
+  const needsSave = selected === "manual" ? !manualConfirmed || data.route !== "manual" || !!draft.reason.trim() : selected !== data.route;
   const labels: Record<SourcingRoute, string> = { manual: tr("Asignación manual", "Manual assignment"), direct: tr("Asignación directa", "Direct allocation"), bidding: tr("Licitación", "Bidding") };
   const blockerText = (value: string) => ({
     manual_authority_setup_required: tr("Asignación manual no se puede guardar: falta completar o verificar su registro protegido. Puedes revisar los métodos; no se ha autorizado ningún envío.", "Manual assignment cannot be saved: its protected record is incomplete or unverified. You can review methods; no sending has been authorized."),
@@ -87,9 +90,12 @@ export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh }: 
       <option value="">{tr("Elige un método", "Choose a method")}</option>
       {(["manual", "direct", "bidding"] as const).map(route => <option key={route} value={route}>{labels[route]}</option>)}
     </PlatformSelect>
+    {selected === "manual" && manualConfirmed && !editsPending && <Button variant="outline" disabled={!canSelect}
+      onClick={() => update({ route: "manual", reason: manual.data?.confirmation?.reason || "", base: versions(data), pending: null })}>
+      {tr("Editar nota", "Edit note")}</Button>}
     <p className="text-xs text-[#6d6075]">{tr("Elegir un método no confirma un Mover ni autoriza enviar. No crea pago, servicio o reserva de recursos.", "Choosing a method neither confirms a Mover nor authorizes sending. It creates no payment, service or resource reservation.")}</p>
     {selected === "manual" && <p className="text-sm">{tr("La asignación del servicio se gestiona de forma manual, fuera de la plataforma.", "Service assignment is managed manually, outside the platform.")} {tr("No se registra aceptación de un Mover de la plataforma ni reserva de recursos.", "No platform Mover acceptance or resource reservation is recorded.")}</p>}
-    {draft.route && <p className="text-xs" role="status">{tr("Selección sin guardar. Confirma el método para registrar tu decisión.", "Unsaved selection. Confirm the method to record your decision.")}</p>}
+    {draft.route && <p className="text-xs" role="status">{tr("Selección sin guardar. Guarda el método; después marca la confirmación.", "Unsaved selection. Save the method, then check the confirmation.")}</p>}
     {data.routeChoice?.blocker && <div className="space-y-2"><p role="status" className="text-sm text-amber-900">{blockerText(data.routeChoice.blocker)}</p>
       <Button size="sm" variant="outline" onClick={() => void refresh()}>{tr("Verificar estado", "Verify state")}</Button></div>}
     {selected && data.routeChoice?.blockers[selected as SourcingRoute] &&
@@ -108,7 +114,7 @@ export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh }: 
       <Button variant="outline" onClick={() => update({ ...draft, base: versions(data) })}>{tr("Revisé los cambios", "Reviewed changes")}</Button>
     </div>}
     <Button onClick={submit} disabled={mutation.isPending || (!draft.pending && (!allowed || conflict || !selected || !needsSave || selected === "manual" && draft.reason.trim().length < 10 || !!data.route && !draft.reason.trim() || !!data.routeChoice?.blockers[selected as SourcingRoute]))}>
-      {draft.pending ? tr("Reintentar elección", "Retry choice") : mutation.isPending ? tr("Guardando…", "Saving…") : selected === "manual" ? tr("Confirmar asignación", "Confirm assignment") : tr("Guardar método", "Save method")}
+      {draft.pending ? tr("Reintentar elección", "Retry choice") : mutation.isPending ? tr("Guardando…", "Saving…") : tr("Guardar método", "Save method")}
     </Button>
     {!draft.pending && (draft.route || draft.reason) && <Button className="ml-2" variant="outline" disabled={mutation.isPending}
       onClick={() => update({ route: "", reason: "", base: versions(data), pending: null })}>{tr("Descartar cambios", "Discard changes")}</Button>}

@@ -10,6 +10,7 @@ export type ManualSourcingStatus = {
   amount: string | null; currency: string | null;
   authority: { id: string; actorId: string; at: string; reason: string } | null;
   confirmation: { id: string; actorId: string; at: string; reason: string } | null;
+  reviewConfirmation?: { id: string; actorId: string; at: string } | null;
   installation?: { ready: boolean; missingColumns: string[]; guardReady: boolean; keyReady: boolean; primaryReady: boolean };
 };
 export const manualSourcingKey = (id: string) => [`/api/admin/quotes/${id}/manual-sourcing`];
@@ -24,8 +25,8 @@ export function useManualSourcing(id: string, enabled = !!id) {
     },
   });
 }
-export function ManualSourcingPanel({ quoteId, lang, editable, authorizeAgreement = false }: {
-  quoteId: string; lang: "es" | "en"; editable: boolean; authorizeAgreement?: boolean;
+export function ManualSourcingPanel({ quoteId, lang, editable, authorizeAgreement = false, assignmentEditsPending = false }: {
+  quoteId: string; lang: "es" | "en"; editable: boolean; authorizeAgreement?: boolean; assignmentEditsPending?: boolean;
 }) {
   const status = useManualSourcing(quoteId), qc = useQueryClient();
   const [ack, setAck] = useState(false);
@@ -92,9 +93,11 @@ export function ManualSourcingPanel({ quoteId, lang, editable, authorizeAgreemen
         !s.installation.primaryReady && tr("clave primaria", "primary key"),
       ].filter(Boolean).join(", ")}. {tr("El responsable técnico debe preparar este entorno aprobado; reintenta después. Republicar no instala funciones ni protecciones.", "The technical administrator must prepare this approved environment; retry afterward. Republishing does not install functions or guards.")}
     </p>}
-    {!authorizeAgreement && s?.confirmation && <div data-testid="manual-assignment-audit"><strong>{tr("Asignación confirmada", "Assignment confirmed")}</strong>
+    {!authorizeAgreement && s?.confirmation && <div data-testid="manual-assignment-audit"><strong>{tr("Método y nota guardados", "Method and note saved")}</strong>
       <p>{s.confirmation.reason}</p><p>{s.confirmation.actorId} · {s.confirmation.at}</p></div>}
-    {!authorizeAgreement && !s?.confirmation && <p>{tr("Confirma el método con una nota para completar Asignación.", "Confirm the method with a note to complete Allocation.")}</p>}
+    {!authorizeAgreement && !s?.confirmation && <p>{tr("Guarda el método con una nota; después marca Asignación confirmada.", "Save the method with a note, then check Assignment confirmed.")}</p>}
+    {!authorizeAgreement && s && <ManualAssignmentCheck key={quoteId} quoteId={quoteId} status={s}
+      editable={editable && !status.isError} editsPending={assignmentEditsPending} lang={lang} refresh={refresh} />}
     {authorizeAgreement && s?.authority && <div data-testid="manual-sourcing-audit"><strong>{tr("Autorización vigente", "Current authority")}</strong>
       <p>{s.authority.reason}</p><p>{s.authority.actorId} · {s.authority.at} · rev {s.reviewVersion}</p></div>}
     {authorizeAgreement && s?.appointment && <p>{formatAppointment(s.appointment, { timezone: s.timezone }, lang)} · {s.amount} {s.currency}</p>}
@@ -106,10 +109,64 @@ export function ManualSourcingPanel({ quoteId, lang, editable, authorizeAgreemen
       {s.confirmation && <p>{s.confirmation.reason}</p>}
         <label className="flex gap-2"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} />
           {tr("Revisé el acuerdo y autorizo enviarlo sin Mover ni recursos reservados.", "I reviewed this agreement and authorize sending without a Mover or reserved resources.")}</label>
-        <Button disabled={!s.agreementId || !s.confirmation || !ack} onClick={submit}>{tr("Autorizar acuerdo", "Authorize agreement")}</Button>
+        <Button disabled={!s.agreementId || !s.reviewConfirmation || !ack} onClick={submit}>{tr("Autorizar acuerdo", "Authorize agreement")}</Button>
     </fieldset>}
     {authorizeAgreement && pending && !command.isPending && <Button variant="outline" onClick={() => command.mutate(pending)} disabled={command.isPending}>{tr("Reintentar comando", "Retry command")}</Button>}
     {command.isError && <p role="alert">{command.error.message}</p>}
     {(status.isError || s?.blocker) && <Button variant="outline" onClick={() => status.refetch()}>{tr("Reintentar", "Retry")}</Button>}
   </section>;
+}
+
+function ManualAssignmentCheck({ quoteId, status: s, editable, editsPending, lang, refresh }: {
+  quoteId: string; status: ManualSourcingStatus; editable: boolean; editsPending: boolean;
+  lang: "es" | "en"; refresh: () => Promise<unknown>;
+}) {
+  const tr = (es: string, en: string) => lang === "es" ? es : en;
+  const storageKey = `manual-assignment-check:${quoteId}`;
+  const [pending, setPending] = useState<Record<string, unknown> | null>(() => {
+    try { return JSON.parse(sessionStorage.getItem(storageKey) || "null"); } catch { return null; }
+  });
+  const updatePending = (body: Record<string, unknown> | null) => {
+    setPending(body);
+    try { if (body) sessionStorage.setItem(storageKey, JSON.stringify(body)); else sessionStorage.removeItem(storageKey); }
+    catch { /* Exact in-memory retry remains available. */ }
+  };
+  const mutation = useMutation({
+    mutationKey: ["manual-assignment-check", quoteId],
+    mutationFn: async (body: Record<string, unknown>) => {
+      const r = await fetch(`/api/admin/quotes/${quoteId}/manual-sourcing/assignment-check`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) throw Object.assign(new Error((await r.json()).message), { status: r.status });
+      return r.json();
+    },
+    onSuccess: async () => { updatePending(null); await refresh(); },
+    onError: async (e: Error & { status?: number }) => {
+      if (e.status && e.status < 500 && e.status !== 408) updatePending(null);
+      await refresh();
+    },
+  });
+  const change = (checked: boolean) => {
+    if (!s.confirmation) return;
+    const body = { key: crypto.randomUUID(), expectedVersion: s.version, expectedReviewVersion: s.reviewVersion,
+      expectedCommercialVersion: s.commercialVersion, assignmentId: s.confirmation.id, checked };
+    updatePending(body); mutation.mutate(body);
+  };
+  return <div className="space-y-2">
+    <label className="flex items-center gap-2">
+      <input type="checkbox" aria-label={tr("Asignación confirmada", "Assignment confirmed")}
+        checked={!!s.reviewConfirmation}
+        disabled={!editable || !s.editable || !s.ready || !!s.blocker || !s.confirmation ||
+          editsPending || !!pending || mutation.isPending}
+        onChange={e => change(e.target.checked)} />
+      <span>{tr("Asignación confirmada", "Assignment confirmed")}</span>
+    </label>
+    {s.confirmation && !s.reviewConfirmation && <p>{tr("Revisa el método y la nota guardados y marca la casilla para completar esta sección.", "Review the saved method and note and check the box to complete this section.")}</p>}
+    {s.reviewConfirmation && <p className="text-xs">{s.reviewConfirmation.actorId} · {s.reviewConfirmation.at}</p>}
+    {editsPending && <p>{tr("Guarda o descarta los cambios del método antes de confirmar.", "Save or discard method changes before confirming.")}</p>}
+    {pending && !mutation.isPending && <Button variant="outline" onClick={() => mutation.mutate(pending)}>
+      {tr("Reintentar confirmación", "Retry confirmation")}</Button>}
+    {mutation.isError && <p role="alert">{mutation.error.message}</p>}
+  </div>;
 }

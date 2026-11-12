@@ -56,6 +56,7 @@ const readDraft = (quoteId: string) => {
 
 export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId: string; lang: Lang; editable?: boolean }) {
   const qc = useQueryClient();
+  const [assignmentEditsPending, setAssignmentEditsPending] = useState(false);
   const summary = useQuery<Summary>({
     queryKey: ["/api/admin/quotes", quoteId, "sourcing"],
     refetchOnMount: "always", refetchOnWindowFocus: "always",
@@ -81,17 +82,10 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
   const route = data.route === undefined ? (data.current?.method === "bidding" ? "bidding" : "direct") : data.route;
   return <div className="space-y-4" data-testid="quote-assignment">
     {data.route !== undefined && <SourcingRouteChoice key={quoteId} quoteId={quoteId} data={data}
-      editable={editable && data.editable} lang={lang} refresh={refresh} />}
+      editable={editable && data.editable} lang={lang} refresh={refresh} onPendingChange={setAssignmentEditsPending} />}
     {!route && <p role="status">{text(lang, "Elige y confirma un método para continuar con la asignación.", "Choose and confirm a method to continue allocation.")}</p>}
     {route === "manual" && <>
-      <ManualSourcingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} />
-      {data.availability !== "setup_required" && <details><summary>{text(lang, "Historial de Movers", "Mover history")}</summary>
-        {data.history?.map(item => <div key={item.id} className="space-y-2 rounded-lg border p-3">
-          <p>{item.packet?.partner?.companyName} · {sourcingLabel(item.status, lang)} · v{item.version}</p>
-          <PacketView commitment={item} lang={lang} locale={lang === "es" ? "es-MX" : "en-US"} compact />
-        </div>)}
-        <QuoteBiddingPanel key={`round-history:${quoteId}`} quoteId={quoteId} lang={lang} editable={false} historyOnly />
-      </details>}
+      <ManualSourcingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} assignmentEditsPending={assignmentEditsPending} />
     </>}
     {(route === "direct" || route === "bidding" || !!data.fulfillment) &&
       <MoverSourcingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} />}

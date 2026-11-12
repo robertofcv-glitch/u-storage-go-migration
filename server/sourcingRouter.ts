@@ -18,7 +18,8 @@ import { assessPartnerCapacity } from "./services/partnerCapacity";
 import { dispatchErrors } from "./dispatchRouter";
 import { sourcingWorkspaceSetup } from "./services/sourcingReadSchema";
 import { manualSourcingSchemaReady, currentManualSourcing, confirmManualSourcing, assertNoMoverObligations,
-  currentManualAssignment, confirmManualAssignment } from "./services/manualSourcing";
+  currentManualAssignment, confirmManualAssignment, currentManualAssignmentCheck,
+  checkManualAssignment } from "./services/manualSourcing";
 import { inspectManualSourcingInstallation } from "./services/manualSourcing";
 
 export function registerSourcingRouter() {
@@ -49,6 +50,7 @@ export function registerSourcingRouter() {
       }
       const authority = !blocker ? await currentManualSourcing(db, q) : null;
       const confirmation = !blocker ? await currentManualAssignment(db, q) : null;
+      const reviewConfirmation = confirmation ? await currentManualAssignmentCheck(db, q, confirmation) : null;
       res.json({ ready, installation, blocker, route: q.finalReview?.sourcingRoute || null,
         version: q.sourcingVersion, reviewVersion: q.quoteReviewVersion, commercialVersion: q.commercialVersion,
         agreementId: q.finalReview?.guidedPriceEvidence?.id || null,
@@ -56,9 +58,12 @@ export function registerSourcingRouter() {
         timezone: q.finalReview?.preparationDraft?.serviceTimezone || null,
         amount: q.finalReview?.preparationDraft?.amount || null,
         currency: q.finalReview?.preparationDraft?.currency || null,
-        editable: q.workflowMode === "dispatch" && q.commercialStage === "under_review" && !q.isPartial,
+        editable: q.workflowMode === "dispatch" && q.commercialStage === "under_review" &&
+          q.workflowStatus === "under_review" && !q.isPartial,
         confirmation: confirmation ? { id: confirmation.id, actorId: confirmation.actorId, at: confirmation.createdAt,
           reason: confirmation.evidence.reason } : null,
+        reviewConfirmation: reviewConfirmation ? { id: reviewConfirmation.id, actorId: reviewConfirmation.actorId,
+          at: reviewConfirmation.createdAt } : null,
         authority: authority ? { id: authority.id, actorId: authority.actorId, at: authority.createdAt,
           ...authority.evidence } : null });
     } catch (e) { errors(res, e); }
@@ -69,6 +74,10 @@ export function registerSourcingRouter() {
   });
   r.post("/admin/quotes/:quoteId/manual-sourcing/assignment", ...admin, async (req, res) => {
     try { res.json(await confirmManualAssignment(req.params.quoteId, req.body, getActiveUserId(req)!)); }
+    catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/manual-sourcing/assignment-check", ...admin, async (req, res) => {
+    try { res.json(await checkManualAssignment(req.params.quoteId, req.body, getActiveUserId(req)!)); }
     catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/sourcing/suitability", ...admin, async (req, res) => {

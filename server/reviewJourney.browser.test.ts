@@ -67,6 +67,8 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
       commercialVersion: 1, agreementId: null, appointment: null, timezone: "America/Mexico_City",
       amount: "1500.00", currency: "MXN", authority: null, confirmation: manualConfirmed
         ? { id: "manual-receipt", actorId: "real-review-administrator", at: "2030-01-01T12:00:00Z", reason: "Deliberate deferral without resources" } : null,
+      reviewConfirmation: manualConfirmed
+        ? { id: "explicit-check", actorId: "real-review-administrator", at: "2030-01-01T12:00:00Z" } : null,
     } });
     if (p.endsWith("/sourcing")) return route.fulfill({ json: { route: "manual", version: 1,
       reviewVersion: q?.quoteReviewVersion || 0, commercialVersion: 1, required: true, current: null } });
@@ -282,7 +284,7 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Show stage", exact: true }).click();
     const allocation = page.getByTestId("guided-review-steps").getByRole("button").filter({ hasText: "Allocation" });
-    assert.match(await allocation.innerText(), /Choose Manual/);
+    assert.match(await allocation.innerText(), /Save the method and note/);
     assert.doesNotMatch(await allocation.innerText(), /Manual assignment confirmed/);
     manualConfirmed = true;
     await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });

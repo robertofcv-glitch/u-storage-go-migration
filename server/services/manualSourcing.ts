@@ -2,7 +2,7 @@ import { and, desc, eq, getTableColumns, sql } from "drizzle-orm";
 import { db, inQuoteCommercialTransaction } from "../db";
 import { manualSourcingCommands, manualSourcingInput, quotes, quoteActivityLog } from "@shared/schema";
 import { sourcingRouteChoiceInput } from "@shared/sourcingSchema";
-import { manualAssignmentInput } from "@shared/manualSourcing";
+import { manualAssignmentInput, manualAssignmentCheckInput } from "@shared/manualSourcing";
 import { serviceDayProblem } from "@shared/reviewPreparation";
 import { lockedQuote, versions, protect, requireSourcingStaffAuthority, sourcingHash, sourcingJob, SourcingError } from "./quoteSourcing";
 import { setAuditActor } from "./quoteLifecycle";
@@ -147,11 +147,14 @@ export async function confirmManualSourcing(quoteId: string, input: unknown, act
       throw new SourcingError("Save and review the exact current price and appointment before confirming manual deferral");
     const draft = q.finalReview.preparationDraft;
     const confirmation = await currentManualAssignment(tx, q);
+    const assignmentCheck = await currentManualAssignmentCheck(tx, q, confirmation);
+    if (!assignmentCheck) throw new SourcingError("Marca Asignación confirmada antes de autorizar el acuerdo.", 400);
     const reason = b.reason || confirmation?.evidence.reason;
     if (!reason) throw new SourcingError("Confirma Asignación manual con una nota antes de autorizar el acuerdo.", 400);
     return receipt(tx, q, b, actorId, "confirm", {
       authorityBasis: "platform-quote-administration:module-and-manage-or-wildcard",
-      reason, assignmentConfirmationId: confirmation?.id || null, acknowledged: true, agreementId: agreement.id,
+      reason, assignmentConfirmationId: confirmation?.id || null, assignmentCheckId: assignmentCheck.id,
+      acknowledged: true, agreementId: agreement.id,
       reviewVersion: q.quoteReviewVersion, sourcingVersion: q.sourcingVersion, commercialVersion: q.commercialVersion,
       preparationHash: sourcingHash(draft), jobHash: sourcingHash(await sourcingJob(tx, q)),
       appointmentInstant: agreement.appointmentInstant, timezone: draft.serviceTimezone,
@@ -163,8 +166,8 @@ export async function confirmManualSourcing(quoteId: string, input: unknown, act
   });
 }
 
-/** One explicit command chooses the method and confirms the subsection. Never
- * grants exact-agreement authority, even when a price agreement already exists. */
+/** Saves the method and note only. Explicit review and agreement authority are
+ * separate commands; legacy assignment receipts are saved notes, not checks. */
 export async function confirmManualAssignment(quoteId: string, input: unknown, actorId: string) {
   const b = manualAssignmentInput.parse(input);
   return inQuoteCommercialTransaction(async tx => {
@@ -172,8 +175,6 @@ export async function confirmManualAssignment(quoteId: string, input: unknown, a
     const q = await lockManualQuote(tx, quoteId);
     const prior = await replay(tx, quoteId, b, actorId, "assignment"); if (prior) return prior;
     versions(q, b); review(q); await protect(tx, q); await assertNoMoverObligations(tx, q);
-    if (await currentManualAssignment(tx, q))
-      throw new SourcingError("La asignación manual ya está confirmada. Recarga para revisar la evidencia.");
     const relations = await tx.execute(sql`select to_regclass('public.sourcing_commitments')::oid as commitments,
       to_regclass('public.sourcing_rounds')::oid as rounds`);
     const row = await receipt(tx, q, b, actorId, "assignment", {
@@ -186,6 +187,38 @@ export async function confirmManualAssignment(quoteId: string, input: unknown, a
     });
     await tx.update(quotes).set({ sourcingRequired: true, sourcingVersion: q.sourcingVersion + 1,
       finalReview: { ...q.finalReview, sourcingRoute: "manual" } }).where(eq(quotes.id, quoteId));
+    return row;
+  });
+}
+
+export async function currentManualAssignmentCheck(tx: any, q: any, assignment?: any) {
+  const saved = assignment === undefined ? await currentManualAssignment(tx, q) : assignment;
+  if (!saved) return null;
+  const row = await tx.query.manualSourcingCommands.findFirst({ where: and(
+    eq(manualSourcingCommands.quoteId, q.id), eq(manualSourcingCommands.kind, "assignment_check")),
+    orderBy: [desc(manualSourcingCommands.createdAt), desc(manualSourcingCommands.id)] });
+  return row?.evidence.checked === true && row.evidence.assignmentId === saved.id &&
+    row.evidence.sourcingVersion === q.sourcingVersion ? row : null;
+}
+
+export async function checkManualAssignment(quoteId: string, input: unknown, actorId: string) {
+  const b = manualAssignmentCheckInput.parse(input);
+  return inQuoteCommercialTransaction(async tx => {
+    await requireSourcingStaffAuthority(tx, actorId); await schema(tx);
+    const q = await lockManualQuote(tx, quoteId);
+    const prior = await replay(tx, quoteId, b, actorId, "assignment_check"); if (prior) return prior;
+    versions(q, b); review(q); await protect(tx, q);
+    const saved = await currentManualAssignment(tx, q);
+    if (!saved || saved.id !== b.assignmentId)
+      throw new SourcingError("La asignación guardada cambió. Recarga antes de confirmar.");
+    const row = await receipt(tx, q, b, actorId, "assignment_check", {
+      assignmentId: saved.id, checked: b.checked, sourcingVersion: q.sourcingVersion,
+      reviewVersion: q.quoteReviewVersion + 1,
+    });
+    const [updated] = await tx.update(quotes).set({
+      quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date(),
+    }).where(eq(quotes.id, quoteId)).returning();
+    await bindManualAssignmentReview(tx, updated, saved, actorId);
     return row;
   });
 }
@@ -247,6 +280,13 @@ export async function currentManualSourcing(tx: any, q: any, expectedId?: string
       e.sourcingVersion !== q.sourcingVersion ||
       e.agreementId !== agreement?.id || e.preparationHash !== sourcingHash(draft) ||
       e.jobHash !== sourcingHash(await sourcingJob(tx, q))) return null;
+  // Already-sent offers keep their frozen authority. Preparing or sending an
+  // under-review offer requires the current explicit check; withdrawing and
+  // rechecking cannot revive a previous exact-agreement authorization.
+  if (!expectedOfferId || q.commercialStage === "under_review") {
+    const check = await currentManualAssignmentCheck(tx, q);
+    if (!check || e.assignmentCheckId !== check.id) return null;
+  }
   if (expectedOfferId || e.commercialVersion !== q.commercialVersion) {
     const bindings = await tx.select().from(manualSourcingCommands).where(eq(manualSourcingCommands.quoteId, q.id));
     if (!bindings.some((r: any) => r.evidence.authorityId === row.id &&
