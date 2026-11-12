@@ -353,6 +353,18 @@ test("outgoing services live: verified mailbox reports email ready and a new ema
   assert.equal(off.reason, "sending_approval_required");
 });
 
+test("internal quote tests enforce the historical source cutoff without linking customer activity", async () => {
+  const p = new FakeGmail(), id = randomUUID();
+  await pool.query(`INSERT INTO quotes(id,from_address,to_address,home_size,service_mode,created_at)
+    VALUES($1,'Fixture origin','Fixture destination','studio','general_point_to_point',now()-interval '2 hours')`, [id]);
+  await assert.rejects(sendAutomatedSupportEmail(customer, "[PRUEBA] Historical source", "<p>Fixture</p>", undefined,
+    `quote-test-cutoff-${id}`, { policy: "transactional", templateKey: "quote_pdf_test", sourceQuoteId: id }, p),
+    { code: "HISTORICAL_SOURCE_DENIED" });
+  assert.equal(p.sends.length, 0);
+  assert.equal((await pool.query("SELECT count(*)::int n FROM support_tickets WHERE quote_id=$1", [id])).rows[0].n, 0);
+  assert.equal((await pool.query("SELECT count(*)::int n FROM support_email_messages WHERE template_key='quote_pdf_test'")).rows[0].n, 0);
+});
+
 test("recipient preview uses customer Reply-To, excludes self and checks changes; private notes never enter raw MIME", async () => {
   const p = new FakeGmail(); p.add("replyto", { replyTo: customer });
   const ticket = await importedTicket(p);

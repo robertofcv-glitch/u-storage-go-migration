@@ -39,13 +39,39 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
           customerDashboardUrl: "https://example.test/dashboard/quotes/fixture",
           fulfillment: { mode: "deferred_mover", resources: "not_reserved" }, inventory: [{ itemName: "Caja", quantity: 8 }] } };
       let requests = 0, binds = 0, sends = 0, shares = 0, previews = 0, pdfs = 0;
+      let testSends = 0, readinessReads = 0, testOutcome: string | null = null;
+      let previewHash = "stale-reviewed-payload";
       await page.route("**/fixture-state", route => route.fulfill({ json: offer }));
       await page.route("**/api/admin/quotes/fixture/final-offers/offer/**", async route => {
         const url = new URL(route.request().url());
+        if (url.pathname.endsWith("/test-readiness")) {
+          readinessReads++;
+          if (testSends === 1 && readinessReads >= 3) testOutcome = "accepted";
+          return route.fulfill({ json: { ready: true, recipient: "qa-inbox@example.test", reason: "",
+            intent: `test-intent-${Math.max(1, readinessReads)}`, payloadHash: "payload-hash-v3",
+            outcome: testOutcome ? { state: testOutcome } : null } });
+        }
+        if (url.pathname.endsWith("/test-send")) {
+          testSends++;
+          const body = route.request().postDataJSON();
+          assert.deepEqual(Object.keys(body).sort(), ["intent", "payloadHash"]);
+          assert.equal(body.payloadHash, "payload-hash-v3");
+          if (testSends === 1) {
+            await new Promise(resolve => setTimeout(resolve, 120));
+            testOutcome = "pending";
+            return route.fulfill({ status: 503, json: { message: "Temporary network failure" } });
+          }
+          if (testSends === 3) {
+            testOutcome = "blocked";
+            return route.fulfill({ status: 423, json: { message: "Mailbox policy blocks this test" } });
+          }
+          testOutcome = "accepted";
+          return route.fulfill({ json: { state: "accepted" } });
+        }
         if (url.pathname.endsWith("/email-preview")) {
           previews++;
           return route.fulfill({ json: { html: renderFinalOfferPreview(offer, "es"), subject: "Cotización UG-FIXTURE · v3",
-            recipient: "fixture@example.test", version: 3, language: "es", paymentLinkPending: true,
+            recipient: "fixture@example.test", version: 3, language: "es", paymentLinkPending: true, testPayloadHash: previewHash,
             attachment: { filename: "Final_v3.pdf", url: "/api/admin/quotes/fixture/final-offers/offer/pdf?language=es", sha256: "synthetic" } } });
         }
         if (url.pathname.endsWith("/pdf")) {
@@ -73,6 +99,36 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       });
       const go = () => page.goto(`http://127.0.0.1:${address.port}/__delivery?lang=${lang}`);
       await go();
+      const testButtonName = lang === "es" ? "Enviarme prueba" : "Send me test";
+      const testButton = page.getByRole("button", { name: testButtonName, exact: true }).first();
+      await testButton.waitFor();
+      await page.getByText("qa-inbox@example.test", { exact: false }).first().waitFor();
+      await page.getByText(lang === "es" ? /No contacta al cliente/ : /does not contact the customer/).first().waitFor();
+      offer.emailReady = false;
+      await testButton.dblclick();
+      await page.getByRole("alert").filter({ hasText: lang === "es" ? "no se pudo confirmar" : "could not be confirmed" }).waitFor();
+      assert.equal(testSends, 1, "duplicate clicks must not create a second test send");
+      assert.equal(await page.getByRole("button", { name: testButtonName, exact: true }).count(), 0,
+        "uncertain test outcome replaces send action with status refresh");
+      const refreshTest = page.getByRole("button", { name: lang === "es" ? "Actualizar estado de prueba" : "Refresh test status" }).first();
+      await refreshTest.click();
+      await page.getByText(lang === "es" ? "Prueba pendiente" : "Test pending", { exact: false }).first().waitFor();
+      assert.equal(await page.getByRole("button", { name: testButtonName, exact: true }).count(), 0);
+      await refreshTest.click();
+      await page.getByText(lang === "es" ? "Prueba aceptada" : "Test accepted", { exact: false }).first().waitFor();
+      offer.emailReady = false;
+      await go();
+      assert.equal(await page.getByRole("button", { name: lang === "es" ? "Enviar correo" : "Send email", exact: true }).isDisabled(), true,
+        "customer email readiness is independent from self-test readiness");
+      const prepareRepeat = page.getByRole("button", { name: lang === "es" ? "Preparar otra prueba" : "Prepare another test" }).first();
+      await prepareRepeat.click();
+      await page.getByText(lang === "es" ? "Confirma por separado" : "Confirm separately", { exact: false }).waitFor();
+      assert.equal(await page.getByRole("button", { name: testButtonName, exact: true }).isEnabled(), true,
+        "self-test readiness remains independent from customer email readiness");
+      assert.equal(testSends, 1, "refreshing and preparing a repeat never sends automatically");
+      offer.emailReady = true;
+      await go();
+      await page.getByRole("button", { name: lang === "es" ? "Preparar otra prueba" : "Prepare another test", exact: true }).first().click();
       const request = page.getByRole("button", { name: lang === "es" ? "Solicitar enlace" : "Request link", exact: true });
       const bind = page.getByRole("button", { name: lang === "es" ? "Vincular enlace" : "Bind link", exact: true });
       const send = page.getByRole("button", { name: lang === "es" ? "Enviar correo" : "Send email", exact: true });
@@ -81,7 +137,26 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       await page.keyboard.press("Enter");
       const emailDialog = page.getByRole("dialog");
       await emailDialog.getByText("Cotización UG-FIXTURE · v3", { exact: false }).waitFor();
-      assert.equal(previews, 1); assert.equal(sends, 0, "reviewing actual rendered HTML never sends");
+      assert.equal(await emailDialog.getByRole("button", { name: testButtonName, exact: true }).isDisabled(), true);
+      await emailDialog.getByRole("alert").filter({ hasText: lang === "es" ? "El correo cambió" : "The email changed" }).waitFor();
+      await emailDialog.getByRole("button", { name: lang === "es" ? "Cerrar vista previa" : "Close preview", exact: true }).click();
+      previewHash = "payload-hash-v3";
+      await page.getByRole("button", { name: lang === "es" ? "Revisar correo" : "Review email", exact: true }).click();
+      await emailDialog.getByText("Cotización UG-FIXTURE · v3", { exact: false }).waitFor();
+      await emailDialog.getByText("qa-inbox@example.test", { exact: false }).waitFor();
+      await emailDialog.getByText(lang === "es" ? /No contacta al cliente/ : /does not contact the customer/).waitFor();
+      const testButtonInPreview = emailDialog.getByRole("button", { name: testButtonName, exact: true });
+      assert.equal(await testButtonInPreview.isEnabled(), true);
+      await testButtonInPreview.click();
+      await emailDialog.getByText(lang === "es" ? "Prueba aceptada" : "Test accepted", { exact: false }).first().waitFor();
+      assert.equal(testSends, 2, "only the explicit preview-footer click sends the prepared repeat");
+      assert.equal(sends, 0, "test messages never invoke customer delivery");
+      assert.equal(previews, 2); assert.equal(sends, 0, "reviewing actual rendered HTML never sends");
+      await emailDialog.getByRole("button", { name: lang === "es" ? "Preparar otra prueba" : "Prepare another test" }).click();
+      await emailDialog.getByRole("button", { name: testButtonName, exact: true }).click();
+      await emailDialog.getByText("Mailbox policy blocks this test", { exact: true }).waitFor();
+      await emailDialog.getByRole("status").filter({ hasText: lang === "es" ? "Prueba bloqueada" : "Test blocked" }).waitFor();
+      assert.equal(testSends, 3, "explicit policy blocks are not presented as uncertain delivery");
       const email = page.frameLocator("iframe");
       await email.getByText("Tu cotización final", { exact: true }).waitFor();
       await email.getByText("8475.35 MXN", { exact: true }).waitFor();

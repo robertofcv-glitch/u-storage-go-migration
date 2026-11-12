@@ -40,6 +40,10 @@ import { chooseManualSourcing, confirmManualSourcing, currentManualSourcing, man
   confirmManualAssignment, currentManualAssignment, checkManualAssignment, currentManualAssignmentCheck } from "./manualSourcing";
 import { manualSourcingCommands, dispatchAssignments, sourcingCommitments, sourcingRounds } from "@shared/schema";
 import { renderFinalOfferPreview } from "./finalOffers";
+import { finalOfferTestReadiness, sendFinalOfferTest, quoteTestPayload } from "./finalOfferTests";
+import { sendAutomatedSupportEmail } from "./supportInboxSend";
+import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
+import { simpleParser } from "mailparser";
 import { registerSourcingRouter } from "../sourcingRouter";
 import { directCapacityFixture } from "../testSupport/directCapacityFixture";
 import { moverProfiles, companies, partnerParticipation, sourcingLaunch } from "@shared/schema";
@@ -145,6 +149,169 @@ async function manualFixture() {
     agreedServiceLocal: draft.agreedServiceStart, deadline: undefined });
   return { ...f, reload, save, confirm, fields, payload, get q() { return q; } };
 }
+
+test("send-to-self preserves the exact Spanish preview/PDF and every customer lifecycle field", async () => {
+  const f = await fixture(), q = await ready(f);
+  const o = await prepareFinalOffer(q.id, input(q, { paymentInstructions: "", paymentAuthorization: undefined }), f.actor);
+  const account = (await db.query.users.findFirst({ where: eq(users.id, f.actor) }))!;
+  const actor = { id: f.actor, verifiedEmail: account.email! };
+  const originalState = await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) });
+  const originalQuote = await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) });
+  const originalOffer = await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, o.id) });
+  let calls = 0;
+  const raws: string[] = [];
+  const provider: any = {
+    connections: async () => [{ id: "quote-test-fixture" }],
+    profile: async () => ({ emailAddress: SUPPORT_MAILBOX }),
+    send: async (raw: string) => { calls++; raws.push(raw); return { id: `synthetic-test-${calls}`, threadId: `synthetic-thread-${calls}` }; },
+  };
+  const transport: typeof sendAutomatedSupportEmail = (to, subject, html, attachment, intent, context) => {
+    assert.equal(html, renderFinalOfferPreview(outgoingOffer(o, originalState), "es"));
+    assert.equal(context?.quoteId, undefined, "tests must not enter customer activity");
+    assert.equal(context?.sourceQuoteId, q.id, "source cutoff policy remains independent of timeline linkage");
+    return sendAutomatedSupportEmail(to, subject, html, attachment, intent, context, provider);
+  };
+  const oldMode = process.env.SUPPORT_INBOX_STORE_MODE;
+  process.env.SUPPORT_INBOX_STORE_MODE = "replit-production";
+  await pool.query(`INSERT INTO support_store_identity(id) VALUES('ustorage-go-support') ON CONFLICT DO NOTHING`);
+  await pool.query(`INSERT INTO support_mailboxes(id,address,sender_name,connection_id,environment,cutoff,
+    read_enabled,send_enabled,verified_at,transactional_policy,activation_recipient,approved_by,approval_digest)
+    VALUES('email:development',$1,$2,'quote-test-fixture','development',now()-interval '1 hour',true,true,now(),'allow',$3,'fixture','fixture')`,
+    [SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, actor.verifiedEmail]);
+  const { mailboxTransaction, ensureSharedMailbox } = await import("./supportInboxRepository");
+  await mailboxTransaction(async (c, m) => ensureSharedMailbox(c, m!));
+  try {
+    const readiness = await finalOfferTestReadiness(q.id, o.id, actor);
+    assert.equal(readiness.ready, true, "customer is not the controlled recipient, but administrator is");
+    assert.equal(readiness.recipient, actor.verifiedEmail);
+    const command = { intent: readiness.intent, payloadHash: readiness.payloadHash };
+    const results = await Promise.all([1, 2, 3].map(() => sendFinalOfferTest(q.id, o.id, actor, command, transport)));
+    assert.ok(results.every(r => r.state === "accepted"));
+    assert.equal(calls, 1);
+    const mime = await simpleParser(Buffer.from(raws[0], "base64url"));
+    assert.deepEqual((mime.to as any).value.map((a: any) => a.address), [actor.verifiedEmail]);
+    assert.equal(mime.cc, undefined); assert.equal(mime.bcc, undefined);
+    const expected = quoteTestPayload(o, originalState, actor.verifiedEmail);
+    assert.equal(mime.subject, expected.subject);
+    assert.match(mime.subject!, /^\[PRUEBA\] Cotización final/);
+    assert.equal(mime.from?.value[0].address, SUPPORT_MAILBOX);
+    assert.equal(mime.replyTo?.value[0].address, SUPPORT_MAILBOX);
+    const pdf = mime.attachments.find(a => a.contentType === "application/pdf")!;
+    assert.equal(pdf.filename, expected.attachment.filename);
+    assert.equal(pdf.content.toString("base64"), outgoingPdf(originalState, "es"));
+    // MIME embeds the same brand logo; all remaining HTML is the reviewed version.
+    assert.match(String(mime.html), /Synthetic Customer/);
+    assert.doesNotMatch(String(mime.html), new RegExp(actor.verifiedEmail));
+    assert.match(String(mime.html), /El enlace de pago se proporcionará por separado/);
+    assert.equal((await pool.query("SELECT count(*)::int n FROM support_tickets WHERE quote_id=$1", [q.id])).rows[0].n, 0);
+    assert.deepEqual(await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }), originalQuote);
+    assert.deepEqual(await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, o.id) }), originalOffer);
+    assert.deepEqual(await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }), originalState);
+    assert.equal((await db.select().from(quoteCustomerDecisions).where(eq(quoteCustomerDecisions.quoteId, q.id))).length, 0);
+    await pool.query("UPDATE delivery_operations SET state='review' WHERE key=$1", [readiness.intent]);
+    assert.equal((await finalOfferTestReadiness(q.id, o.id, actor)).outcome?.state, "accepted",
+      "exact retained inbox acceptance resolves a lost local result without another provider call");
+    assert.equal((await sendFinalOfferTest(q.id, o.id, actor, command, transport)).state, "accepted");
+    assert.equal(calls, 1);
+    // A deliberate repeat needs a separate next intent; the original stays idempotent.
+    const next = await finalOfferTestReadiness(q.id, o.id, actor);
+    assert.notEqual(next.intent, readiness.intent);
+    await sendFinalOfferTest(q.id, o.id, actor, { intent: next.intent, payloadHash: next.payloadHash }, transport);
+    assert.equal(calls, 2);
+    await sendFinalOfferTest(q.id, o.id, actor, command, transport);
+    assert.equal(calls, 2);
+    await pool.query("UPDATE support_mailboxes SET activation_recipient=$1", [f.q.contactEmail]);
+    assert.equal((await finalOfferTestReadiness(q.id, o.id, actor)).ready, false);
+    assert.equal((await sendFinalOfferTest(q.id, o.id, actor,
+      { intent: (await finalOfferTestReadiness(q.id, o.id, actor)).intent, payloadHash: next.payloadHash }, transport)).state, "blocked");
+    assert.equal(calls, 2);
+    await pool.query("UPDATE support_mailboxes SET activation_recipient=$1", [actor.verifiedEmail]);
+    const attempt = async (send: typeof sendAutomatedSupportEmail) => {
+      const r = await finalOfferTestReadiness(q.id, o.id, actor);
+      return sendFinalOfferTest(q.id, o.id, actor, { intent: r.intent, payloadHash: r.payloadHash }, send);
+    };
+    let rejectedCalls = 0;
+    assert.equal((await attempt(async () => { rejectedCalls++; throw new DefinitiveRejection(); })).state, "failed");
+    assert.equal((await attempt(async () => { rejectedCalls++; throw Object.assign(new Error(), { code: "OUTBOUND_PAUSED" }); })).state, "blocked");
+    assert.equal((await attempt(async () => { rejectedCalls++; throw new Error("socket outcome unknown"); })).state, "review");
+    const uncertain = await finalOfferTestReadiness(q.id, o.id, actor);
+    assert.equal(uncertain.ready, false);
+    assert.equal(uncertain.outcome?.state, "review");
+    assert.equal((await sendFinalOfferTest(q.id, o.id, actor,
+      { intent: uncertain.intent, payloadHash: uncertain.payloadHash }, transport)).state, "review");
+    await assert.rejects(sendFinalOfferTest(q.id, o.id, actor,
+      { intent: uncertain.intent!.replace(/:\d+$/, ":6"), payloadHash: uncertain.payloadHash }, transport), /incierta/);
+    assert.equal(rejectedCalls, 3); assert.equal(calls, 2);
+    await pool.query("UPDATE delivery_operations SET state='sending',lease_until=now()+interval '1 minute' WHERE key=$1", [uncertain.intent]);
+    assert.equal((await finalOfferTestReadiness(q.id, o.id, actor)).outcome?.state, "pending");
+    await pool.query("UPDATE delivery_operations SET lease_until=now()-interval '1 minute' WHERE key=$1", [uncertain.intent]);
+    assert.equal((await finalOfferTestReadiness(q.id, o.id, actor)).outcome?.state, "review");
+    // Customer delivery remains independently eligible and still advances only on customer acceptance.
+    await sendFinalOffer(q.id, o.id, f.actor, "es", acceptedTransport);
+    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.commercialStage, "sent");
+  } finally {
+    await pool.query("DELETE FROM support_email_messages WHERE template_key='quote_pdf_test'");
+    await pool.query("DELETE FROM support_tickets WHERE subject LIKE '[PRUEBA]%'");
+    await pool.query("DELETE FROM support_mailboxes WHERE connection_id='quote-test-fixture'");
+    if (oldMode === undefined) delete process.env.SUPPORT_INBOX_STORE_MODE; else process.env.SUPPORT_INBOX_STORE_MODE = oldMode;
+  }
+});
+
+test("test API denies unverified, unauthorized, CSRF, recipient overrides and stale reviewed payloads without dispatch", async () => {
+  const f = await fixture(), q = await ready(f);
+  const o = await prepareFinalOffer(q.id, input(q), f.actor);
+  const account = (await db.query.users.findFirst({ where: eq(users.id, f.actor) }))!;
+  const actor = { id: f.actor, verifiedEmail: account.email! };
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => {
+    (req as any).clerkLocalUserId = req.get("x-user") || f.actor;
+    if (req.get("x-verified") === "yes") (req as any).clerkVerifiedEmail = account.email;
+    next();
+  });
+  app.use("/api", registerFinalOfferRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as any).port}`;
+  const root = `${origin}/api/admin/quotes/${q.id}/final-offers/${o.id}`;
+  try {
+    const get = async (headers = {}) => (await fetch(`${root}/test-readiness`, { headers })).json();
+    assert.equal((await get()).ready, false);
+    assert.match((await get()).reason, /Verifica el correo/);
+    assert.equal((await fetch(`${root}/test-readiness`, { headers: { "x-user": f.customer } })).status, 403);
+    const valid = await get({ "x-verified": "yes" });
+    const preview = await (await fetch(`${root}/email-preview`, { headers: { "x-verified": "yes" } })).json();
+    assert.equal(preview.testPayloadHash, valid.payloadHash, "review and test send bind the same exact payload");
+    const body = { intent: valid.intent, payloadHash: valid.payloadHash };
+    const post = (value: any, extra: any = {}) => fetch(`${root}/test-send`, { method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin, "x-verified": "yes", ...extra }, body: JSON.stringify(value) });
+    assert.equal((await post({ ...body, to: "attacker@example.test" })).status, 400);
+    assert.equal((await post({ ...body, cc: ["attacker@example.test"] })).status, 400);
+    assert.equal((await post({ ...body, bcc: ["attacker@example.test"] })).status, 400);
+    assert.equal((await post(body, { Origin: "https://evil.example.test" })).status, 403);
+    assert.equal((await post(body, { "x-verified": "no" })).status, 403);
+    assert.equal((await post({ ...body, payloadHash: "0".repeat(64) })).status, 409);
+    assert.equal((await post({ ...body, intent: "different-actor-intent" })).status, 400);
+    // Five distinct resolved intents across revisions still consume this actor's hourly allowance.
+    const prefix = valid.intent.split(":").slice(0, 4).join(":") + ":";
+    for (let i = 1; i <= 5; i++) await pool.query(`INSERT INTO delivery_operations(key,provider,payload_hash,state)
+      VALUES($1,'quote-email-test',$2,'failed')`, [`${prefix}${i}`, valid.payloadHash]);
+    const limited = await get({ "x-verified": "yes" });
+    assert.equal((await post({ intent: limited.intent, payloadHash: limited.payloadHash })).status, 429);
+    await pool.query("DELETE FROM delivery_operations WHERE key LIKE $1", [`${prefix}%`]);
+    mock.timers.enable({ apis: ["Date"], now: new Date(o.deadline!).getTime() + 1 });
+    try { assert.equal((await finalOfferTestReadiness(q.id, o.id, actor)).ready, false, "expired offers cannot be tested"); }
+    finally { mock.timers.reset(); }
+    await db.update(quotes).set({ contactName: "Changed since review" }).where(eq(quotes.id, q.id));
+    assert.equal((await post(body)).status, 409);
+    assert.equal((await get({ "x-verified": "yes" })).ready, false);
+    assert.equal((await pool.query("SELECT count(*)::int n FROM delivery_operations WHERE key=$1", [body.intent])).rows[0].n, 0);
+    await db.update(quotes).set({ contactName: q.contactName }).where(eq(quotes.id, q.id));
+    const missing = await finalOfferTestReadiness(q.id, o.id, { id: f.actor, verifiedEmail: "unverified@example.test" });
+    assert.equal(missing.ready, false);
+    await db.update(quoteFinalOfferStates).set({ supersededAt: new Date() }).where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
+    assert.equal((await finalOfferTestReadiness(q.id, o.id, actor)).ready, false);
+  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+});
 
 test("manual assignment confirms before sibling checks or price, replays exactly, and never grants send authority", async () => {
   const f = await fixture();

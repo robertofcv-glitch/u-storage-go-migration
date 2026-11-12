@@ -12,6 +12,8 @@ import { mailboxTransaction, requireMailbox, ticketForMailbox, auditInbox, messa
 
 export type AutomationContext = {
   policy: "transactional" | "conversational"; ticketId?: string; quoteId?: string; templateKey?: string;
+  /** Source-cutoff enforcement without associating internal tests with customer activity. */
+  sourceQuoteId?: string;
   plainText?: string;
 };
 export function intentIdentity(value: unknown) {
@@ -85,8 +87,9 @@ async function insertIntent(client: PoolClient, mailbox: Mailbox, intent: string
        payload.customerId ?? null]);
     ticket = created;
   }
-  if (payload.context?.quoteId) {
-    const { rows: [quote] } = await businessPool.query("SELECT created_at FROM quotes WHERE id=$1", [payload.context.quoteId]);
+  const sourceQuoteId = payload.context?.quoteId ?? payload.context?.sourceQuoteId;
+  if (sourceQuoteId) {
+    const { rows: [quote] } = await businessPool.query("SELECT created_at FROM quotes WHERE id=$1", [sourceQuoteId]);
     if (!quote || new Date(quote.created_at) < mailbox.cutoff) throw new InboxError("HISTORICAL_SOURCE_DENIED", "Historical quote automation is excluded.");
   }
   const rfcId = `<support-${createHash("sha256").update(key).digest("hex")}@u-storagelogistics.com>`;

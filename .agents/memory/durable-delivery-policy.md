@@ -19,6 +19,16 @@ a reviewed unique External ID, and bind release approval to exact payloads.
 Credentials, new creation dates and successful synthetic transports are not
 release authorization. Retain durable operation/callback evidence on rollback.
 
+Internal quotation samples must retain source-cutoff policy without becoming
+customer activity or commercial delivery evidence.
+
+**Why:** Linking a self-test ticket to the customer's quote would make an
+administrator-only sample look like a customer interaction; omitting all source
+provenance would instead evade the mailbox's historical-source safeguards.
+
+**How to apply:** Keep source eligibility separate from customer timeline
+association whenever adding internal delivery or verification operations.
+
 Keep exclusive provider-dispatch/switch locks separate from ordinary inbox reads.
 
 **Why:** Concurrent staff refetches and read-only API requests can otherwise

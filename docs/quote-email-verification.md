@@ -4,6 +4,63 @@ For the current complete catalog mapping, Spanish-only policy, presentation
 changes and synthetic verification boundaries, see
 [communications branding review](communications-brand-review.md).
 
+## Administrator send-to-self tests
+
+The final quotation delivery section and exact email preview offer **Enviarme
+prueba / Send me test** independently of customer delivery. The destination is
+the current authenticated administrator's verified account email, checked against
+the active local account by the server. Neither recipient overrides nor CC/BCC
+are accepted. Quote-management permission and same-origin JSON CSRF protections
+are required.
+
+`GET .../final-offers/:offerId/test-readiness` returns the verified destination,
+mailbox/revision eligibility, exact payload hash, stable next intent and retained
+test outcome. `POST .../test-send` accepts only `{ intent, payloadHash }`.
+It revalidates the reviewed revision, deadline, source coverage and applicable
+payment-link holds under the quote lock. Legitimate quotations without a link
+remain eligible. It uses the same versioned Spanish HTML renderer and exact
+stored outgoing Spanish PDF as customer preview, preserving real customer
+details and authenticated customer links. Only the envelope recipient and
+`[PRUEBA] ` subject prefix differ; opening a link grants no customer authority.
+
+Tests use the shared mailbox's normal activation, outbound-pause, transactional
+policy, controlled-recipient, MIME and durable transport safeguards. Readiness
+uses the **administrator** address rather than the frozen customer's address.
+The historical-source cutoff remains enforced, but the internal test ticket is
+not linked to the quotation's customer activity.
+
+The existing durable operation store retains a separate `quote-email-test`
+record bound to actor, environment, revision, recipient and exact payload.
+Concurrent clicks and repeated requests return the original outcome without
+dispatching again. A resolved outcome requires a new explicit intent; ambiguous
+or interrupted attempts cannot generate another test. Exact accepted shared-inbox
+evidence can resolve uncertainty on status refresh, without a provider call.
+The limit is five deliberate attempts per administrator per hour across quotes,
+serialized under an actor lock. Pending, accepted, policy-blocked, definitive
+failure and uncertain states are distinguished. **Provider acceptance is not
+proof of inbox receipt or reading.**
+
+No quote state, prepared revision, customer decision, payment window, payment-link
+operation or booking is written by test sending. The customer's separate send
+remains available and is still the only operation that establishes customer
+send evidence and advances to Enviada.
+
+Focused isolated verification:
+
+```sh
+npm run check
+flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs \
+  server/services/finalOffers.db.test.ts \
+  server/services/finalOfferRenderer.test.ts \
+  server/services/supportInbox.db.test.ts \
+  server/finalOfferDelivery.browser.test.ts
+```
+
+These tests use disposable databases, synthetic verified identities and injected
+providers with external network denied. They do not authorize mailbox activation
+or perform real test emails. The historical verification notes below describe
+their original date, not current production readiness.
+
 Verified 2026-10-29 in the task workspace. No real recipient sends, provider
 lookups, mailbox reconnection/activation, production queries, production schema
 changes or historical replay were performed.

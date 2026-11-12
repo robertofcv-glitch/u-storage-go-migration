@@ -31,6 +31,7 @@ import { savedRouteIdentity } from "@shared/reviewDrivingRoute";
 import { lookupReviewDrivingRoute } from "./services/reviewDrivingRoute";
 import { distanceFailureStatus } from "./services/distanceService";
 import rateLimit from "express-rate-limit";
+import { finalOfferTestReadiness, sendFinalOfferTest, quoteTestPreviewHash } from "./services/finalOfferTests";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
@@ -183,6 +184,7 @@ export function registerFinalOfferRouter() {
       const outgoing = outgoingOffer(offer, state);
       if (!readiness.dispatchReady) throw new FinalOfferError("Resuelve el bloqueo del enlace existente antes de enviar; no se sustituye por un envío sin enlace.");
       res.json({ html: finalOfferMessage(outgoing, "es"), subject: finalOfferSubject(outgoing),
+        testPayloadHash: quoteTestPreviewHash(offer, state, getActiveUserId(req)!, (req as any).clerkVerifiedEmail?.trim().toLowerCase() || ""),
         recipient: offer.snapshot.quote.contactEmail, version: offer.version, language: "es",
         attachment: { filename: `Cotizacion_final_v${offer.version}.pdf`,
           url: `/api/admin/quotes/${q.id}/final-offers/${offer.id}/pdf?language=es`,
@@ -195,6 +197,18 @@ export function registerFinalOfferRouter() {
       const b = z.object({ language: z.enum(["es", "en"]) }).strict().parse(req.body);
       res.json(await sendFinalOffer(req.params.quoteId, req.params.offerId, getActiveUserId(req)!, b.language));
     } catch (e) { errors(res, e); }
+  });
+  r.get("/admin/quotes/:quoteId/final-offers/:offerId/test-readiness", ...admin, async (req, res) => {
+    try { res.json(await finalOfferTestReadiness(req.params.quoteId, req.params.offerId, {
+      id: getActiveUserId(req)!, verifiedEmail: (req as any).clerkVerifiedEmail, role: (req as any).session?.activePlatformRole,
+    })); } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/final-offers/:offerId/test-send", ...admin, async (req, res) => {
+    try {
+      if (Object.keys(req.query).length) throw new FinalOfferError("La prueba no acepta destinatarios ni parámetros adicionales.", 400);
+      res.json(await sendFinalOfferTest(req.params.quoteId, req.params.offerId, {
+      id: getActiveUserId(req)!, verifiedEmail: (req as any).clerkVerifiedEmail, role: (req as any).session?.activePlatformRole,
+    }, req.body)); } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/final-offers/:offerId/reconcile", ...admin, async (req, res) => {
     try { res.json(await reconcileFinalOffer(req.params.quoteId, req.params.offerId, getActiveUserId(req)!)); } catch (e) { errors(res, e); }

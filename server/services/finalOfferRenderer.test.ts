@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { renderFinalOfferPreview } from "./finalOffers";
 import { legacyFinalOfferEmail } from "./legacyFinalOfferEmail";
+import { quoteTestPayload } from "./finalOfferTests";
 
 const offer = (paymentRequest: Record<string, unknown> = {}) => ({
   quoteId: "Q-4821",
@@ -72,5 +73,25 @@ test("existing immutable communication versions keep their original renderer and
     historical.snapshot.communicationVersion = version;
     assert.equal(renderFinalOfferPreview(historical, "es"), legacyFinalOfferEmail(historical, "es"));
     assert.doesNotMatch(renderFinalOfferPreview(historical, "es"), /8 unidades<\/span>/);
+  }
+});
+
+test("self-test keeps versioned Spanish content, customer links and exact outgoing PDF, changing only subject and envelope", () => {
+  for (const version of [1, 2, 3, 4]) {
+    const frozen = offer({ hostedUrl: "https://payments.example.test/real-customer-link" });
+    frozen.snapshot.communicationVersion = version;
+    const state = { pdfEs: "c3RvcmVkLW9yaWdpbmFs", paymentBinding: {
+      paymentRequest: { hostedUrl: "https://payments.example.test/exact-bound-link" },
+      pdfEs: "c3RvcmVkLWJvdW5k",
+    } };
+    const payload = quoteTestPayload(frozen, state, "administrator@example.test");
+    assert.equal(payload.html, renderFinalOfferPreview({ ...frozen, paymentRequest: state.paymentBinding.paymentRequest }, "es"));
+    if (version >= 3) assert.match(payload.html, /María/);
+    assert.match(payload.html, /https:\/\/payments.example.test\/exact-bound-link/);
+    if (version >= 3) assert.match(payload.html, /https:\/\/example.test\/dashboard\/quotes\/Q-4821/);
+    assert.doesNotMatch(payload.html, /administrator@example.test/);
+    assert.equal(payload.attachment.data, state.paymentBinding.pdfEs);
+    assert.equal(payload.recipient, "administrator@example.test");
+    assert.match(payload.subject, /^\[PRUEBA\] Cotización final/);
   }
 });

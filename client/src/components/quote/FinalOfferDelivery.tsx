@@ -5,7 +5,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useCommercialActionSlot } from "@/components/quote/CommercialActionSlot";
-import { Eye, RefreshCw } from "lucide-react";
+import { Eye, RefreshCw, FlaskConical } from "lucide-react";
 
 export type PaymentReadiness = { state: string; ready: boolean; dispatchReady?: boolean; operationId?: string; safeError?: string };
 export type DeliveryReadiness = { email: { ready: boolean; reason: string }; whatsapp: { ready: boolean; reason: string } };
@@ -32,7 +32,16 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
   const [handoff, setHandoff] = useState<{ message: string; waUrl: string | null } | null>(null);
   const [notice, setNotice] = useState("");
   const [sendConfirmationOpen, setSendConfirmationOpen] = useState(false);
-   const [emailPreview, setEmailPreview] = useState<{ html: string; subject: string; recipient: string; version: number; language: "es"; paymentLinkPending: boolean; attachment?: { filename: string; url: string; sha256: string } } | null>(null);
+   const [emailPreview, setEmailPreview] = useState<{ html: string; subject: string; recipient: string; version: number; language: "es"; paymentLinkPending: boolean; testPayloadHash?: string; attachment?: { filename: string; url: string; sha256: string } } | null>(null);
+  type TestReadiness = { ready: boolean; recipient: string; reason: string; intent: string; payloadHash: string; outcome: { state: "accepted" | "blocked" | "failed" | "review" | "pending" } | null };
+  const [testReadiness, setTestReadiness] = useState<TestReadiness | null>(null);
+  const [testBusy, setTestBusy] = useState(false);
+  const [testUncertain, setTestUncertain] = useState(false);
+  const [testMessage, setTestMessage] = useState("");
+  const [repeatPrepared, setRepeatPrepared] = useState(false);
+  const testLock = useRef(false);
+  const testGeneration = useRef(0);
+  const revisionKey = `${quoteId}:${offer.id}:${offer.version}:${offer.snapshot?.communicationVersion ?? ""}:${offer.paymentRequest?.hostedUrl ?? ""}`;
   const sendLock = useRef(false);
   const sendTriggerRef = useRef<HTMLButtonElement>(null);
   const actionSlot = useCommercialActionSlot();
@@ -42,6 +51,24 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     setHandoff(null);
     setEmailPreview(null);
   }, [offer.id, offer.paymentRequest?.hostedUrl, ready?.ready, ready?.dispatchReady]);
+  useEffect(() => {
+    const generation = ++testGeneration.current;
+    setTestReadiness(null);
+    setTestBusy(false);
+    setTestUncertain(false);
+    setTestMessage("");
+    setRepeatPrepared(false);
+    testLock.current = false;
+    void call("test-readiness").then(result => {
+      if (testGeneration.current !== generation) return;
+      setTestReadiness(result);
+      setTestUncertain(["review", "pending"].includes(result?.outcome?.state));
+    }).catch(error => {
+      if (testGeneration.current !== generation) return;
+      setTestMessage(safeActionError(error));
+    });
+    return () => { if (testGeneration.current === generation) testGeneration.current++; };
+  }, [revisionKey]);
   const expired = new Date(offer.deadline) <= new Date();
   const locked = !!offer.supersededAt || !!offer.deactivationEvidence || expired;
   const safeActionError = (value: unknown) => {
@@ -60,7 +87,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     const result = await r.json();
      if (!r.ok) {
        const error = new Error(result.message || "Operation unavailable");
-       Object.assign(error, { code: result.code, supportReference: result.supportReference });
+       Object.assign(error, { code: result.code, supportReference: result.supportReference, status: r.status });
        throw error;
      }
     return result;
@@ -77,9 +104,115 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     onError: error => onError(safeActionError(error)),
   });
   const previewEmail = useMutation({
-    mutationFn: () => call("email-preview"),
-    onSuccess: result => setEmailPreview(result),
+    mutationFn: async () => {
+      const generation = testGeneration.current;
+      return { result: await call("email-preview"), generation };
+    },
+    onSuccess: ({ result, generation }) => { if (generation === testGeneration.current) setEmailPreview(result); },
   });
+  const resolvedTest = ["accepted", "blocked", "failed"].includes(testReadiness?.outcome?.state || "");
+  const previewTestChanged = !!emailPreview?.testPayloadHash && emailPreview.testPayloadHash !== testReadiness?.payloadHash;
+  const refreshTestStatus = async () => {
+    const generation = testGeneration.current;
+    setTestBusy(true);
+    try {
+      const result = await call("test-readiness");
+      if (testGeneration.current !== generation) return;
+      setTestReadiness(result);
+      setTestUncertain(["review", "pending"].includes(result?.outcome?.state));
+      setTestMessage("");
+      setRepeatPrepared(false);
+    } catch (error) {
+      if (testGeneration.current === generation) setTestMessage(safeActionError(error));
+    } finally {
+      if (testGeneration.current === generation) setTestBusy(false);
+    }
+  };
+  const prepareTestRepeat = async () => {
+    const generation = testGeneration.current;
+    setTestBusy(true);
+    try {
+      const result = await call("test-readiness");
+      if (testGeneration.current !== generation) return;
+      setTestReadiness(result);
+      const stillResolved = ["accepted", "blocked", "failed"].includes(result?.outcome?.state);
+      setRepeatPrepared(stillResolved && !!result.intent && !!result.payloadHash);
+      setTestUncertain(["review", "pending"].includes(result?.outcome?.state));
+      setTestMessage(stillResolved
+        ? (es ? "Listo. Confirma por separado para enviar otra prueba." : "Ready. Confirm separately to send another test.")
+        : (es ? "El resultado cambió. Actualiza el estado antes de continuar." : "The outcome changed. Refresh status before continuing."));
+    } catch (error) {
+      if (testGeneration.current === generation) setTestMessage(safeActionError(error));
+    } finally {
+      if (testGeneration.current === generation) setTestBusy(false);
+    }
+  };
+  const sendTest = async () => {
+    if (!canPrepare || locked || previewTestChanged || testLock.current || testBusy || !testReadiness?.ready || !testReadiness.intent || !testReadiness.payloadHash || testUncertain) return;
+    if (testReadiness.outcome && !repeatPrepared) return;
+    const generation = testGeneration.current;
+    const intent = testReadiness.intent, payloadHash = testReadiness.payloadHash;
+    testLock.current = true;
+    setTestBusy(true);
+    setTestMessage("");
+    try {
+      const result = await call("test-send", { intent, payloadHash });
+      if (testGeneration.current !== generation) return;
+      setTestReadiness(previous => previous ? { ...previous, outcome: { state: result.state } } : previous);
+      setTestUncertain(["review", "pending"].includes(result.state));
+      setRepeatPrepared(false);
+      setTestMessage(testStateText(result.state, es));
+    } catch (error) {
+      if (testGeneration.current !== generation) return;
+      const status = (error as Error & { status?: number }).status;
+      if (status && status >= 400 && status < 500 && status !== 408) {
+        setTestReadiness(previous => previous ? { ...previous, ready: false, outcome: { state: "blocked" } } : previous);
+        setTestUncertain(false);
+        setTestMessage(safeActionError(error));
+        return;
+      }
+      // Preserve the exact intent and hash; only a status read may resolve uncertainty.
+      setTestUncertain(true);
+      setTestMessage(es ? "No se pudo confirmar el resultado. Actualiza el estado; no se iniciará otra prueba." :
+        "The outcome could not be confirmed. Refresh status; no new test will be started.");
+    } finally {
+      if (testGeneration.current === generation) {
+        setTestBusy(false);
+        testLock.current = false;
+      }
+    }
+  };
+  function testStateText(state: string, spanish: boolean) {
+    const labels: Record<string, [string, string]> = {
+      accepted: ["Prueba aceptada por el proveedor. No confirma recepción ni lectura.", "Test accepted by provider. Receipt and reading are not confirmed."],
+      blocked: ["Prueba bloqueada", "Test blocked"],
+      failed: ["Prueba fallida", "Test failed"],
+      review: ["Resultado incierto · actualiza el estado o revisa la evidencia en el buzón. No repitas el envío.", "Uncertain result · refresh status or review mailbox evidence. Do not resend."],
+      pending: ["Prueba pendiente · consulta el estado", "Test pending · check status"],
+    };
+    return labels[state]?.[spanish ? 0 : 1] || state;
+  }
+  const testControls = (inPreview = false) => <div className={inPreview ? "space-y-2" : "mt-3 space-y-2"}>
+    <p className="text-xs"><b>{es ? "Destino de la prueba" : "Test destination"}:</b> {testReadiness?.recipient || (testReadiness ? "—" : (es ? "Consultando…" : "Loading…"))}</p>
+    <p className="text-xs">{es
+      ? "Esta prueba solo se envía al destinatario interno indicado. No contacta al cliente ni cambia el estado de entrega de la oferta."
+      : "This test is sent only to the internal destination shown. It does not contact the customer or change the offer delivery status."}</p>
+    {testReadiness?.reason && <p className="text-xs text-amber-900">{testReadiness.reason}</p>}
+    {previewTestChanged && <p role="alert" className="text-xs">{es ? "El correo cambió. Cierra y vuelve a revisar la vista previa antes de probar." : "The email changed. Close and review the preview again before testing."}</p>}
+    {testReadiness?.outcome && <p role="status" className="text-xs">{testStateText(testReadiness.outcome.state, es)}</p>}
+    {testMessage && <p role={testUncertain ? "alert" : "status"} className="text-xs">{testMessage}</p>}
+    <div className="flex flex-wrap gap-2">
+      {testUncertain || (!testReadiness && !!testMessage) ? <Button size="sm" variant="outline" disabled={testBusy} onClick={() => void refreshTestStatus()}>
+        {testBusy ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}{es ? "Actualizar estado de prueba" : "Refresh test status"}
+      </Button> : resolvedTest && !repeatPrepared ? <Button size="sm" variant="outline" disabled={testBusy} onClick={() => void prepareTestRepeat()}>
+        {es ? "Preparar otra prueba" : "Prepare another test"}
+      </Button> : <Button size="sm" variant="outline" disabled={!canPrepare || locked || previewTestChanged || testBusy || !testReadiness?.ready || !testReadiness?.intent || !testReadiness?.payloadHash || (!repeatPrepared && !!testReadiness?.outcome)}
+        onClick={() => void sendTest()}>
+        {testBusy ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <FlaskConical className="mr-2 h-4 w-4" />}
+        {testBusy ? (es ? "Enviando prueba…" : "Sending test…") : es ? "Enviarme prueba" : "Send me test"}
+      </Button>}
+    </div>
+  </div>;
   const unresolved = ["sending", "review"].includes(offer.deliveryState);
   const sendButton = <Button ref={sendTriggerRef} size="sm" className="w-full sm:w-auto"
     disabled={!canPrepare || locked || !dispatchReady || !delivery?.email.ready || action.isPending || unresolved || !!offer.acceptedAt}
@@ -98,6 +231,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       {previewEmail.isPending ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />}
       {es ? "Revisar correo" : "Review email"}
     </Button>
+    {testControls()}
     {previewEmail.error && <p role="alert" className="text-sm text-[#8e352c]">{safeActionError(previewEmail.error)}</p>}
     {offer.paymentRequest?.method === "toku_pending" && !ready?.ready && !offer.acceptedAt && !offer.deliveryState?.match(/sending|review/) && <div className="flex flex-wrap gap-2">
       <Button variant="outline" size="sm" disabled={!canPrepare || locked || action.isPending || ready?.state !== "awaiting_request"}
@@ -165,7 +299,9 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
           <iframe title={es ? "Vista previa del correo de cotización" : "Quote email preview"} srcDoc={emailPreview.html} sandbox="" referrerPolicy="no-referrer"
             className="h-[58dvh] min-h-[360px] w-full rounded-lg border border-[#d9d0df] bg-white" />
         </div>}
-        <DialogFooter><Button variant="outline" onClick={() => setEmailPreview(null)}>{es ? "Cerrar vista previa" : "Close preview"}</Button>
+        <DialogFooter className="flex-col items-stretch sm:flex-row sm:items-center">
+          <div className="w-full sm:mr-auto sm:max-w-md">{testControls(true)}</div>
+          <Button variant="outline" onClick={() => setEmailPreview(null)}>{es ? "Cerrar vista previa" : "Close preview"}</Button>
           <Button disabled={!canPrepare || locked || !dispatchReady || !delivery?.email.ready || unresolved || !!offer.acceptedAt || action.isPending}
             onClick={() => { setEmailPreview(null); setSendConfirmationOpen(true); }}>{es ? "Enviar cotización" : "Send quotation"}</Button>
         </DialogFooter>
