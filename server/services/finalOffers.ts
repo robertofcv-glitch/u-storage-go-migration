@@ -222,6 +222,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     if ("withdraw" in body) {
       const manual = q.finalReview?.sourcingRoute === "manual" ? await import("./manualSourcing") : null;
       const authority = manual && await manual.manualSourcingSchemaReady(tx) && await manual.currentManualSourcing(tx, q);
+      const assignment = manual && await manual.manualSourcingSchemaReady(tx) && await manual.currentManualAssignment(tx, q);
       // Withdraw only authority, never saved data, calculations or agreements.
       // A narrow command also prevents unrelated local drafts being persisted.
       const groups = body.withdraw === "inventory" ? ["inventory", "scope"] : [body.withdraw];
@@ -235,6 +236,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
         quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date(),
       }).where(eq(quotes.id, quoteId)).returning();
       if (authority) await manual!.bindManualSourcingReview(tx, updated, authority, actorId);
+      if (assignment) await manual!.bindManualAssignmentReview(tx, updated, assignment, actorId);
       return { quoteReviewVersion: updated.quoteReviewVersion };
     }
     // Resolve from the locked saved route, never caller-side address/city suggestions.
@@ -272,8 +274,9 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       (effectiveDraft as any)[key] !== (derivedLocal ? localDraft[key] : q.finalReview?.preparationDraft?.[key]));
     const approvalOnly = !materialDetails.length && !body.preparationDraft && !body.agreementAction &&
       (body.contactOutcome === undefined || body.contactOutcome === (q.finalReview?.contactOutcome || ""));
-    const manual = approvalOnly && q.finalReview?.sourcingRoute === "manual" ? await import("./manualSourcing") : null;
-    const authority = manual && await manual.manualSourcingSchemaReady(tx) && await manual.currentManualSourcing(tx, q);
+    const manual = q.finalReview?.sourcingRoute === "manual" ? await import("./manualSourcing") : null;
+    const authority = approvalOnly && manual && await manual.manualSourcingSchemaReady(tx) && await manual.currentManualSourcing(tx, q);
+    const assignment = manual && await manual.manualSourcingSchemaReady(tx) && await manual.currentManualAssignment(tx, q);
     const newEvidence = materialDetails.length > 0 || body.guidedStep || body.validate.length > 0 || citiesChanged;
     const finalReview = { ...q.finalReview, fingerprintVersion: newEvidence
       ? Math.max(5, q.finalReview?.fingerprintVersion || 1)
@@ -399,6 +402,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     const [updated] = await tx.update(quotes).set({ finalReview: { ...finalReview, checks },
       quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date() }).where(eq(quotes.id, quoteId)).returning();
     if (authority) await manual!.bindManualSourcingReview(tx, updated, authority, actorId);
+    if (assignment) await manual!.bindManualAssignmentReview(tx, updated, assignment, actorId);
     return { quoteReviewVersion: updated.quoteReviewVersion };
   });
 }

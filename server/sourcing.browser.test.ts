@@ -173,7 +173,7 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       const root = `http://127.0.0.1:${address.port}/__sourcing?lang=${lang}`;
       await page.goto(root);
       const panel = page.getByTestId("quote-sourcing-synthetic");
-      await page.getByRole("status").filter({ hasText: lang === "es" ? "Verificando rutas" : "Checking routes" }).waitFor();
+      await page.getByRole("status").filter({ hasText: lang === "es" ? "Verificando métodos" : "Checking methods" }).waitFor();
       assert.equal(await panel.locator("[data-platform-select]").count(), 0, "loading cannot expose a mutation default");
       holdSummary = false; releaseSummary();
       // Labels are tested in both translations, including keyboard-usable form fields.
@@ -340,7 +340,13 @@ test("three-route selector preserves preferences, exact uncertain retries, confl
       page.on("pageerror", error => errors.push(error.message));
       await page.route("**/api/**", async route => {
         const url = new URL(route.request().url());
-        if (url.pathname.endsWith("/sourcing/route")) {
+        if (url.pathname.endsWith("/manual-sourcing")) return route.fulfill({ json: {
+          ready: true, blocker: null, editable: true, route: savedRoute, version,
+          reviewVersion: 3, commercialVersion: 2, agreementId: null, authority: null,
+          confirmation: savedRoute === "manual" ? { id: "confirmation", actorId: "synthetic-admin",
+            at: "2030-01-01T12:00:00Z", reason: "Assignment coordinated outside the platform" } : null,
+        } });
+        if (url.pathname.endsWith("/sourcing/route") || url.pathname.endsWith("/manual-sourcing/assignment")) {
           const body = route.request().postDataJSON(); commands.push(body);
           if (stale) { stale = false; version++; savedRoute = "direct"; return route.fulfill({ status: 409, json: { message: "Concurrent route edit" } }); }
           if (uncertain) { uncertain = false; uncertainBody = body; return route.fulfill({ status: 503, json: { message: "Uncertain route result" } }); }
@@ -374,18 +380,17 @@ test("three-route selector preserves preferences, exact uncertain retries, confl
       assert.ok(options.find(option => option.value === "direct"));
       assert.ok(options.find(option => option.value === "bidding"));
       await selector.click();
-      assert.equal(await page.getByRole("option").and(page.locator('[data-platform-value="direct"]')).getAttribute("aria-disabled"), "true");
-      assert.equal(await page.getByRole("option").and(page.locator('[data-platform-value="bidding"]')).getAttribute("aria-disabled"), "true");
+      assert.notEqual(await page.getByRole("option").and(page.locator('[data-platform-value="direct"]')).getAttribute("aria-disabled"), "true");
+      assert.notEqual(await page.getByRole("option").and(page.locator('[data-platform-value="bidding"]')).getAttribute("aria-disabled"), "true");
       await page.keyboard.press("Escape");
-      await selector.focus(); await page.keyboard.press("Space");
-      await page.getByRole("listbox").waitFor();
-      await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "option");
-      await page.keyboard.press("End");
-      await page.waitForFunction(() => document.activeElement?.getAttribute("data-platform-value") === "manual");
-      await page.keyboard.press("Enter");
+      await selectPlatformOption(selector, "manual");
       await page.waitForFunction(() => document.querySelector("#sourcing-route-synthetic")?.getAttribute("data-value") === "manual");
       assert.equal(await selector.getAttribute("data-value"), "manual");
-      const save = () => page.getByRole("button", { name: lang === "es" ? "Guardar ruta" : "Save route", exact: true });
+      await page.getByRole("textbox", { name: lang === "es" ? "Nota de asignación manual" : "Manual assignment note", exact: true })
+        .fill("Assignment coordinated outside the platform");
+      const save = () => page.getByRole("button", { name: savedRoute === null
+        ? lang === "es" ? "Confirmar asignación" : "Confirm assignment"
+        : lang === "es" ? "Guardar método" : "Save method", exact: true });
       await save().click();
       await page.getByRole("alert").filter({ hasText: "Uncertain route result" }).waitFor();
       assert.equal(await selector.isEnabled(), false);
@@ -393,7 +398,7 @@ test("three-route selector preserves preferences, exact uncertain retries, confl
       version++;
       await page.reload();
       await page.getByRole("button", { name: lang === "es" ? "Reintentar elección" : "Retry choice", exact: true }).click();
-      await page.getByTestId("saved-sourcing-route").filter({ hasText: lang === "es" ? "Envío sin Mover" : "Send before Mover" }).waitFor();
+      await page.getByTestId("saved-sourcing-route").filter({ hasText: lang === "es" ? "Asignación manual" : "Manual assignment" }).waitFor();
       assert.deepEqual(commands[0], commands[1]);
       assert.equal(commands.length, 2, "selection only calls the route command");
       setupBlocked = false;
@@ -401,7 +406,7 @@ test("three-route selector preserves preferences, exact uncertain retries, confl
       await page.evaluate(() => window.dispatchEvent(new Event("fixture-refresh-sourcing")));
       await updated;
       await selectPlatformOption(selector, "bidding");
-      const reason = page.getByRole("textbox", { name: lang === "es" ? "Motivo del cambio de ruta" : "Route change reason", exact: true });
+      const reason = page.getByRole("textbox", { name: lang === "es" ? "Motivo del cambio de método" : "Method change reason", exact: true });
       await reason.fill("Retain my reason across a concurrent administrator edit");
       stale = true;
       await save().click();

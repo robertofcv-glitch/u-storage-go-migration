@@ -65,9 +65,11 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     if (p.endsWith("/manual-sourcing")) return route.fulfill({ json: {
       ready: true, blocker: null, route: "manual", editable: true, version: 1, reviewVersion: q?.quoteReviewVersion || 0,
       commercialVersion: 1, agreementId: null, appointment: null, timezone: "America/Mexico_City",
-      amount: "1500.00", currency: "MXN", authority: manualConfirmed
+      amount: "1500.00", currency: "MXN", authority: null, confirmation: manualConfirmed
         ? { id: "manual-receipt", actorId: "real-review-administrator", at: "2030-01-01T12:00:00Z", reason: "Deliberate deferral without resources" } : null,
     } });
+    if (p.endsWith("/sourcing")) return route.fulfill({ json: { route: "manual", version: 1,
+      reviewVersion: q?.quoteReviewVersion || 0, commercialVersion: 1, required: true, current: null } });
     if (p.endsWith("/review-contact/preview")) {
       const after = route.request().postDataJSON();
       return route.fulfill({ json: { token: "synthetic-reviewed-token", expiresAt: Date.now() + 600000, customer: { id: "customer", name: "Synthetic" },
@@ -281,11 +283,11 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     await page.getByRole("button", { name: "Show stage", exact: true }).click();
     const allocation = page.getByTestId("guided-review-steps").getByRole("button").filter({ hasText: "Allocation" });
     assert.match(await allocation.innerText(), /Choose Manual/);
-    assert.doesNotMatch(await allocation.innerText(), /Current manual authority/);
+    assert.doesNotMatch(await allocation.innerText(), /Manual assignment confirmed/);
     manualConfirmed = true;
     await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
-    await allocation.filter({ hasText: "Current manual authority" }).waitFor();
-    assert.match(await allocation.innerText(), /Mover pending.*Resources not reserved/);
+    await allocation.filter({ hasText: "Manual assignment confirmed" }).waitFor();
+    assert.match(await allocation.innerText(), /Resources not reserved/);
     assert.match(await allocation.innerText(), /Done/);
     assert.deepEqual(errors, []);
   } catch (error) {

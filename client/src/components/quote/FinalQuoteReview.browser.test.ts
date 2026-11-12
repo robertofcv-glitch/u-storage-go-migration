@@ -140,7 +140,7 @@ test("final review saves and rehydrates the server preparation draft without loc
       assert.equal(await page.getByTestId("internal-confirmation-form").count(), 0, "there is no internal confirmation before a direct pending selection");
       assert.equal(await page.getByTestId("commercial-bidding").count(), 0, "unselected bidding is not shown as a second route editor");
       await selectPlatformOption(page.locator("#sourcing-route-review-draft-fixture"), "direct");
-      await page.getByRole("button", { name: lang === "es" ? "Guardar ruta" : "Save route", exact: true }).click();
+      await page.getByRole("button", { name: lang === "es" ? "Guardar método" : "Save method", exact: true }).click();
       await page.getByTestId("internal-confirmation-form").waitFor();
       assert.equal(sourcingCommands[0].path, "route");
       assert.equal(sourcingCommands[0].body.route, "direct");

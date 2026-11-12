@@ -29,7 +29,7 @@ import type { ReviewInventorySource } from "@shared/reviewInventorySummary";
 import { estimateStatusText, latestSavedEstimate, type EstimateRange, type EstimateApplicability, type EstimateMetrics } from "@shared/estimateEvidence";
 import { UsgIcon } from "@/components/brand/UsgIcon";
 import { RequestedScheduleContext } from "./RequestedScheduleContext";
-import { useManualSourcing, manualSourcingKey } from "./ManualSourcingPanel";
+import { ManualSourcingPanel, useManualSourcing, manualSourcingKey } from "./ManualSourcingPanel";
 import { inventoryEstimateCopy, validSubmissionInventory } from "@shared/quoteSubmission";
 
 type Lang = "es" | "en";
@@ -1246,6 +1246,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
             )}>{tx(lang, "Revisar acuerdo", "Review agreement")}</Button>
           </div>
         </div>
+        {manual.data?.route === "manual" && <ManualSourcingPanel quoteId={quoteId} lang={lang}
+          editable={canPrepare && !preparationBlocker && !contactEditsPending} authorizeAgreement />}
         {!offerSendable ? <div role={currentOffer ? "alert" : "status"} data-testid={currentOffer ? "guided-stale-offer" : "guided-prepare-offer-panel"}
           className={`space-y-3 rounded-lg border p-4 ${currentOffer ? "border-amber-300 bg-amber-50" : "border-[#d9d0df] bg-[#fbf9fb]"}`}>
           <div><p className="font-semibold text-[#24152e]">{currentOffer
@@ -1299,15 +1301,17 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
       </div>
     </CardHeader>
     <CardContent className="space-y-5 p-4 sm:p-5">
+      {manual.data?.route === "manual" && <ManualSourcingPanel quoteId={quoteId} lang={lang}
+        editable={canPrepare && !preparationBlocker && !contactEditsPending} authorizeAgreement />}
       <section className="rounded-xl border border-[#d9d0df] bg-white p-4" aria-label={tx(lang, "Resumen de preparación comercial", "Commercial readiness summary")} data-testid="commercial-readiness-summary">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div><p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#6d6075]">{tx(lang, "Antes de preparar la oferta", "Before preparing an offer")}</p>
             <h3 className="mt-1 font-semibold text-[#24152e]">{tx(lang, "Una revisión, una decisión", "One review, one decision")}</h3>
           </div>
-          <Badge variant="outline">{manual.data?.route === "manual" ? tx(lang, "Manual · Mover pendiente", "Manual · Mover pending") : sourcing.data?.route === "direct" ? tx(lang, "Directa", "Direct") : sourcing.data?.route === "bidding" ? tx(lang, "Licitación", "Bidding") : tx(lang, "Ruta sin elegir", "Route not chosen")}</Badge>
+          <Badge variant="outline">{manual.data?.route === "manual" ? tx(lang, "Asignación manual · Mover pendiente", "Manual assignment · Mover pending") : sourcing.data?.route === "direct" ? tx(lang, "Directa", "Direct") : sourcing.data?.route === "bidding" ? tx(lang, "Licitación", "Bidding") : tx(lang, "Método sin elegir", "Method not chosen")}</Badge>
         </div>
         {sourcing.isLoading && <div className="mt-3 h-8 animate-pulse rounded bg-[#f3eef3]" aria-label={tx(lang, "Cargando sourcing", "Loading sourcing")} />}
-        {sourcing.isError && <p role="alert" className="mt-3 rounded-lg bg-[#fff8f6] p-3 text-sm text-[#8e352c]">{tx(lang, "No se pudo verificar la ruta ni su respuesta.", "Could not verify route or partner response.")} {(sourcing.error as Error).message} <Button size="sm" variant="outline" onClick={() => sourcing.refetch()}>{tx(lang, "Reintentar", "Retry")}</Button></p>}
+        {sourcing.isError && <p role="alert" className="mt-3 rounded-lg bg-[#fff8f6] p-3 text-sm text-[#8e352c]">{tx(lang, "No se pudo verificar el método ni su respuesta.", "Could not verify method or partner response.")} {(sourcing.error as Error).message} <Button size="sm" variant="outline" onClick={() => sourcing.refetch()}>{tx(lang, "Reintentar", "Retry")}</Button></p>}
         {!manualAuthorized && sourcing.data?.availability === "setup_required" && <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">{tx(lang, "La configuración de sourcing está pendiente; no se puede verificar la selección o su historial.", "Sourcing setup is incomplete; selection and history cannot be verified.")}</p>}
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <div className="rounded-lg bg-[#fbf9fb] p-3 text-sm">

@@ -1,4 +1,4 @@
-# Audited send-before-Mover contract
+# Manual assignment and exact-agreement authorization
 
 ## Release boundary
 
@@ -20,14 +20,20 @@ participation installation is required.
 
 ## Commercial journey
 
-1. Choose Manual deliberately with a reason. This is intent, not sending authority.
+1. In **Método de asignación**, choose **Asignación manual**, enter a meaningful
+   note (at least ten characters) and press **Confirmar asignación**. One
+   versioned, row-locked command saves the method, note and subsection receipt.
+   This can precede Precio y fecha and sibling checks. It means the assignment
+   is managed offline, outside the platform; no platform Mover acceptance or
+   resource reservation is recorded. A dropdown or unsaved note is not evidence.
 2. Save the exact city-local appointment and independently approved customer
    price in **Precio y fecha**. The appointment is not restricted to supply
    windows. Original requests remain unchanged and visible. A blocked date or
    date outside the original availability requires explicit acknowledgment and
    a reason of at least ten characters.
-3. Separately acknowledge sending without a Mover or reserved resources, with a
-   reason. The command records the authenticated administrator, authority basis,
+3. In **Vista previa y envío**, separately acknowledge the exact saved agreement
+   and press **Autorizar acuerdo**. The saved assignment note is reused; no second
+   note entry or return to Asignación is needed. The command records the authenticated administrator, authority basis,
    agreement ID, review/sourcing/commercial versions, preparation/job hashes,
    appointment, currency, price, preference difference and reason.
 4. Prepare, preview and explicitly send the exact offer. Preparation binds the
@@ -36,12 +42,20 @@ participation installation is required.
    would authorize unrelated changes. Payment request/bind/recovery all use the
    same exact-revision preflight.
 
-Original approval and offer-binding receipts are append-only. Command retries
+Assignment confirmation is a separate `assignment` receipt with a versioned
+contract, actor/time/note, sourcing version and job hash. Legacy `route` receipts
+and exact-agreement `confirm` receipts do not implicitly complete this subsection.
+`assignment_review` receipts preserve it across review saves only when the job
+is unchanged, including independent price/date and sibling checkbox changes.
+Review-version drift without that verified binding, job or method changes
+require new confirmation. Restoring old values cannot revive old confirmation.
+
+Original confirmation, approval and offer-binding receipts are append-only. Command retries
 reuse their exact key, actor and payload; conflicting reuse fails. The manual
 confirmation UI keeps an uncertain payload across reload in session storage.
 There is no automatic send or automatic acceptance.
 
-Changes to the agreement, review, source job or route invalidate unsent authority
+Changes to the agreement, source job or method invalidate unsent send authority
 and its previews. Restoring prior field values cannot restore an old version.
 Unresolved/sent deliveries, funds, accepted Mover terms, existing services and
 assignments retain their controlled reconciliation/replacement requirements.
@@ -103,6 +117,6 @@ remains independent of the frozen sale-time evidence.
   confirmation and delivery gating, uncertain reload recovery and optional
   sourcing setup independence.
 - `server/reviewJourney.browser.test.ts`: the full review shell marks Allocation
-  complete only after current manual authority, with pending Mover/resources.
+  complete only after saved assignment confirmation, independently of send authority.
 - Existing final review, offer delivery, Finance, service handoff and sourcing
   regressions, plus `npm run check`.

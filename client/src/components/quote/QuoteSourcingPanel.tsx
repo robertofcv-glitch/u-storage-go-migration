@@ -75,14 +75,14 @@ export function QuoteSourcingPanel({ quoteId, lang, editable = true }: { quoteId
   ]);
   if (summary.isError) return <div role="alert">{summary.error.message}
     <Button variant="outline" onClick={() => void summary.refetch()}>{text(lang, "Reintentar", "Retry")}</Button></div>;
-  if (!summary.data) return <p role="status">{text(lang, "Verificando rutas…", "Checking routes…")}</p>;
+  if (!summary.data) return <p role="status">{text(lang, "Verificando métodos…", "Checking methods…")}</p>;
   const data = summary.data;
   // Older read-only fixtures omitted route; current responses explicitly use null.
   const route = data.route === undefined ? (data.current?.method === "bidding" ? "bidding" : "direct") : data.route;
   return <div className="space-y-4" data-testid="quote-assignment">
     {data.route !== undefined && <SourcingRouteChoice key={quoteId} quoteId={quoteId} data={data}
       editable={editable && data.editable} lang={lang} refresh={refresh} />}
-    {!route && <p role="status">{text(lang, "Elige y guarda una ruta para continuar con la asignación.", "Choose and save a route to continue allocation.")}</p>}
+    {!route && <p role="status">{text(lang, "Elige y confirma un método para continuar con la asignación.", "Choose and confirm a method to continue allocation.")}</p>}
     {route === "manual" && <>
       <ManualSourcingPanel key={quoteId} quoteId={quoteId} lang={lang} editable={editable} />
       {data.availability !== "setup_required" && <details><summary>{text(lang, "Historial de Movers", "Mover history")}</summary>

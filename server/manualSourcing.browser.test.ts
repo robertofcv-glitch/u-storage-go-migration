@@ -42,7 +42,7 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
   };
   const status: any = { ready: true, blocker: null, editable: true, route: null, version: 0,
     reviewVersion: 5, commercialVersion: 6, agreementId: null, appointment: null, timezone: "America/Mexico_City",
-    amount: "1500.00", currency: "MXN", authority: null };
+    amount: "1500.00", currency: "MXN", authority: null, confirmation: null };
   let routeSetupMissing = true;
   const draft: any = { amount: "1500.00", subtotal: "1500.00", baseSubtotal: "1500.00", baseAmount: "1500.00",
     currency: "MXN", taxes: "0", fees: "0", maneuverAdjustment: "0", pricingReason: "",
@@ -70,7 +70,7 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     estimatedCurrency: "MXN", fromAddress: "Origen sintético", toAddress: "Destino sintético",
     contactName: "Cliente sintético", contactEmail: "synthetic@example.test", contactPhone: "5550000000",
     inventoryItems: [{ id: "sofa", itemName: "Sofá", quantity: 1 }], quoteServices: [], quoteAddOns: [] };
-  let uncertain = true;
+  let uncertain = true, assignmentUncertain = true;
   const offers: any[] = review.offers;
   let sends = 0, previews = 0;
   await page.route("**/api/**", async route => {
@@ -92,11 +92,24 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
       status.route = body.route; status.version++;
       return route.fulfill({ json: { route: status.route } });
     }
+    if (p.endsWith("/manual-sourcing/assignment")) {
+      const body = route.request().postDataJSON(); commands.push(body);
+      assert.ok(body.reason.trim().length >= 10);
+      if (assignmentUncertain) {
+        assignmentUncertain = false;
+        return route.fulfill({ status: 503, json: { message: "Resultado sin verificar" } });
+      }
+      assert.equal(status.agreementId, null, "assignment confirmation precedes price and date");
+      status.route = "manual"; status.version++;
+      status.confirmation = { id: "assignment-receipt", actorId: "real-administrator", at: "2030-01-01T12:00:00Z", reason: body.reason };
+      return route.fulfill({ json: status.confirmation });
+    }
     if (p.endsWith("/manual-sourcing/confirm")) {
       const body = route.request().postDataJSON(); commands.push(body);
       if (uncertain) { uncertain = false; return route.fulfill({ status: 503, json: { message: "Resultado desconocido: verifica y reintenta el mismo comando" } }); }
       assert.equal(body.agreementId, status.agreementId); assert.equal(body.acknowledged, true);
-      status.authority = { id: "manual-receipt", actorId: "real-administrator", at: "2030-01-01T12:00:00Z", reason: body.reason };
+      assert.equal(body.reason, undefined, "saved assignment note is reused without duplicate entry");
+      status.authority = { id: "manual-receipt", actorId: "real-administrator", at: "2030-01-01T12:00:00Z", reason: status.confirmation.reason };
       return route.fulfill({ json: status.authority });
     }
     if (p.endsWith("/final-review") && route.request().method() === "PATCH") {
@@ -152,10 +165,10 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     assert.equal(await assignment.getByText("Proponer términos al socio", { exact: true }).count(), 0);
     const selector = assignment.locator("#sourcing-route-manual-fixture");
     assert.equal(await selector.isEnabled(), true, "missing installation cannot block local route exploration");
-    for (const label of ["Envío sin Mover", "Asignación directa", "Licitación"]) {
+    for (const label of ["Asignación manual", "Asignación directa", "Licitación"]) {
       await selector.click();
       await page.getByRole("option", { name: label, exact: true }).click();
-      assert.equal(await assignment.getByRole("button", { name: "Guardar ruta", exact: true }).isDisabled(), true);
+      assert.equal(await assignment.getByRole("button", { name: label === "Asignación manual" ? "Confirmar asignación" : "Guardar método", exact: true }).isDisabled(), true);
       assert.match(await assignment.getByTestId("saved-sourcing-route").innerText(), /Aún no elegido/);
       assert.equal(status.authority, null);
       assert.equal(commands.length, 0, "exploration never sends a route or authorization command");
@@ -167,8 +180,8 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     for (const [value, label] of [["direct", "Asignación directa"], ["bidding", "Licitación"]]) {
       await selector.click();
       await page.getByRole("option", { name: label, exact: true }).click();
-      if (status.route) await assignment.getByLabel("Motivo del cambio de ruta").fill("Cambio deliberado entre rutas sintéticas");
-      await assignment.getByRole("button", { name: "Guardar ruta", exact: true }).click();
+      if (status.route) await assignment.getByLabel("Motivo del cambio de método").fill("Cambio deliberado entre métodos sintéticos");
+      await assignment.getByRole("button", { name: "Guardar método", exact: true }).click();
       await page.waitForFunction(route => document.querySelector('[data-testid="saved-sourcing-route"]')?.textContent?.includes(route), label);
       if (value === "direct") await assignment.getByText("Proponer términos al socio", { exact: true }).waitFor();
       else {
@@ -178,15 +191,24 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
       assert.equal(await page.getByTestId("manual-sourcing-panel").count(), 0);
     }
     await selector.click();
-    await page.getByRole("option", { name: "Envío sin Mover", exact: true }).click();
-    await assignment.getByLabel("Motivo del cambio de ruta").fill("Mover pendiente autorizado en paso separado");
-    await assignment.getByRole("button", { name: "Guardar ruta", exact: true }).click();
+    await page.getByRole("option", { name: "Asignación manual", exact: true }).click();
+    assert.equal(await assignment.getByRole("button", { name: "Confirmar asignación", exact: true }).isDisabled(), true);
+    await assignment.getByLabel("Nota de asignación manual").fill("La asignación se coordina fuera de la plataforma por Comercial");
+    await assignment.getByRole("button", { name: "Confirmar asignación", exact: true }).click();
+    await assignment.getByRole("button", { name: "Reintentar elección", exact: true }).waitFor();
+    const assignmentPacket = commands.at(-1);
+    await page.reload(); await openStep("allocation");
+    await assignment.getByRole("button", { name: "Reintentar elección", exact: true }).click();
+    await page.getByTestId("manual-assignment-audit").waitFor({ state: "attached" });
+    assert.deepEqual(commands.at(-1), assignmentPacket);
+    assert.match(await page.getByTestId("guided-step-allocation").innerText(), /Listo/);
+    assert.equal(status.authority, null, "note-only confirmation is not send authority");
+    await page.reload(); await openStep("allocation");
+    assert.match(await page.getByTestId("guided-step-allocation").innerText(), /Listo/);
     const panel = page.getByTestId("manual-sourcing-panel");
-    await panel.getByRole("button", { name: "Autorizar envío manual", exact: true }).waitFor();
-    assert.equal(await panel.getByRole("button", { name: "Elegir ruta manual", exact: true }).count(), 0);
-    assert.equal(await panel.getByRole("button", { name: "Autorizar envío manual", exact: true }).isDisabled(), true);
+    assert.equal(await panel.getByRole("button", { name: "Autorizar acuerdo", exact: true }).count(), 0);
     assert.equal(status.authority, null, "choosing Manual never authorizes sending");
-    await panel.getByRole("button", { name: "Precio y fecha", exact: true }).click();
+    await openStep("price");
     const appointment = page.locator("#guided-service-start"); await appointment.waitFor();
     assert.equal(await appointment.getAttribute("min"), null);
     assert.equal(await appointment.getAttribute("max"), null);
@@ -201,18 +223,18 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     await openStep("delivery");
     const prepare = page.getByTestId("guided-prepare-offer"); await prepare.waitFor();
     assert.equal(await prepare.isDisabled(), true, "saved agreement alone does not authorize manual sending");
-    await openStep("allocation");
-    await panel.getByLabel("Motivo de autorización manual").fill("Administrador confirma el envío sin Mover ni reservas");
-    const authorize = panel.getByRole("button", { name: "Autorizar envío manual", exact: true });
+    assert.match(await page.getByTestId("guided-step-allocation").innerText(), /Listo/, "price save does not require return to Allocation");
+    const authorizationPanel = page.getByTestId("guided-step-delivery").locator("..").getByTestId("manual-sourcing-panel");
+    const authorize = authorizationPanel.getByRole("button", { name: "Autorizar acuerdo", exact: true });
     assert.equal(await authorize.isDisabled(), true);
-    await panel.getByRole("checkbox").check(); await authorize.click();
-    await panel.getByRole("button", { name: "Reintentar comando", exact: true }).waitFor();
+    await authorizationPanel.getByRole("checkbox").check(); await authorize.click();
+    await authorizationPanel.getByRole("button", { name: "Reintentar comando", exact: true }).waitFor();
     const first = commands.at(-1);
     assert.ok(await page.evaluate(() => sessionStorage.getItem("manual-sourcing-command:manual-fixture")));
     await page.reload();
-    await openStep("allocation");
-    await panel.waitFor();
-    await panel.getByRole("button", { name: "Reintentar comando", exact: true }).click();
+    await openStep("delivery");
+    await authorizationPanel.waitFor();
+    await authorizationPanel.getByRole("button", { name: "Reintentar comando", exact: true }).click();
     // The parent may advance to delivery when the final allocation evidence
     // arrives. The audit remains in the mounted, collapsed allocation section.
     await page.getByTestId("manual-sourcing-audit").waitFor({ state: "attached" });
@@ -220,8 +242,8 @@ test("rendered manual deferral confirms deliberately, retains exact uncertain re
     await openStep("delivery");
     await page.waitForFunction(() => !(document.querySelector('[data-testid="guided-prepare-offer"]') as HTMLButtonElement)?.disabled);
     assert.equal(await prepare.isDisabled(), false, "own authority works without optional sourcing setup");
-    assert.match(await panel.textContent() || "", /real-administrator/);
-    assert.match(await panel.textContent() || "", /Recursos no reservados/);
+    assert.match(await authorizationPanel.textContent() || "", /real-administrator/);
+    assert.match(await authorizationPanel.textContent() || "", /Recursos no reservados/);
     await prepare.click();
     await page.getByRole("button", { name: "Revisar correo", exact: true }).click();
     await page.locator('iframe[title="Vista previa del correo de cotización"]').waitFor();

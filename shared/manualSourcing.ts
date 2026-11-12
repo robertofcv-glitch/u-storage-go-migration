@@ -20,6 +20,12 @@ export const manualSourcingInput = z.object({
   expectedReviewVersion: z.number().int().nonnegative(),
   expectedCommercialVersion: z.number().int().nonnegative(),
   agreementId: z.string().uuid(),
-  reason: z.string().trim().min(10).max(2000),
+  reason: z.string().trim().min(10).max(2000).optional(),
   acknowledged: z.literal(true),
+}).strict();
+
+export const manualAssignmentInput = manualSourcingInput.omit({ agreementId: true, acknowledged: true }).extend({
+  reason: z.string().trim().min(10).max(2000).refine(value => /[\p{L}\p{N}]{2}/u.test(value),
+    "Describe cómo se gestionará la asignación manual."),
+  route: z.literal("manual"),
 }).strict();

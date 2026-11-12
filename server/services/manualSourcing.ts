@@ -2,16 +2,18 @@ import { and, desc, eq, getTableColumns, sql } from "drizzle-orm";
 import { db, inQuoteCommercialTransaction } from "../db";
 import { manualSourcingCommands, manualSourcingInput, quotes, quoteActivityLog } from "@shared/schema";
 import { sourcingRouteChoiceInput } from "@shared/sourcingSchema";
+import { manualAssignmentInput } from "@shared/manualSourcing";
 import { serviceDayProblem } from "@shared/reviewPreparation";
 import { lockedQuote, versions, protect, requireSourcingStaffAuthority, sourcingHash, sourcingJob, SourcingError } from "./quoteSourcing";
 import { setAuditActor } from "./quoteLifecycle";
 
 const unavailable = () => new SourcingError("Manual authority setup or protected sourcing history cannot be verified; no override was authorized.", 503);
-export async function manualSourcingSchemaReady(tx: any = db) {
+export async function inspectManualSourcingInstallation(tx: any = db) {
   const columns = await tx.execute(sql`select column_name from information_schema.columns
     where table_schema='public' and table_name='manual_sourcing_commands'`);
   const present = new Set(columns.rows.map((r: any) => r.column_name));
-  if (Object.values(getTableColumns(manualSourcingCommands)).some(c => !present.has(c.name))) return false;
+  const missingColumns = Object.values(getTableColumns(manualSourcingCommands)).filter(c => !present.has(c.name)).map(c => c.name);
+  if (missingColumns.length) return { ready: false, missingColumns, guardReady: false, keyReady: false, primaryReady: false };
   const guard = await tx.execute(sql`select 1 from pg_trigger t join pg_proc p on p.oid=t.tgfoid
     where t.tgrelid='public.manual_sourcing_commands'::regclass and t.tgname='manual_sourcing_command_guard'
       and t.tgtype=27 and t.tgenabled in ('O','A') and not t.tgisinternal and t.tgqual is null and t.tgnargs=0 and p.pronargs=0
@@ -20,11 +22,18 @@ export async function manualSourcingSchemaReady(tx: any = db) {
         'BEGIN RAISE EXCEPTION ''Manual sourcing receipts are append-only''; END'`);
   const key = await tx.execute(sql`select 1 from pg_index i
     where i.indrelid='public.manual_sourcing_commands'::regclass and i.indisunique and i.indisvalid and i.indisready
-    and pg_get_indexdef(i.indexrelid) like '%(quote_id, key)'`);
+     and i.indpred is null and i.indexprs is null and i.indnkeyatts=2
+     and pg_get_indexdef(i.indexrelid) like '%(quote_id, key)'`);
   const primary = await tx.execute(sql`select 1 from pg_index i
     where i.indrelid='public.manual_sourcing_commands'::regclass and i.indisprimary and i.indisvalid and i.indisready
     and pg_get_indexdef(i.indexrelid) like '%(id)'`);
-  return !!guard.rows.length && !!key.rows.length && !!primary.rows.length;
+  const guardReady = !!guard.rows.length, keyReady = !!key.rows.length, primaryReady = !!primary.rows.length;
+  return { ready: guardReady && keyReady && primaryReady, missingColumns, guardReady, keyReady, primaryReady };
+}
+/** No unavailable-result cache: an approved installation repair is visible on
+ * the very next status read and every protected write rechecks its own target. */
+export async function manualSourcingSchemaReady(tx: any = db) {
+  return (await inspectManualSourcingInstallation(tx)).ready;
 }
 
 /** Manual intent has its own prerequisites; optional partner launch guards
@@ -46,8 +55,8 @@ export async function manualRouteBlocker(tx: any, q: any): Promise<string | null
 export async function assertNoMoverObligations(tx: any, q: any) {
   const activity = await tx.select({ id: quoteActivityLog.id }).from(quoteActivityLog).where(and(
     eq(quoteActivityLog.quoteId, q.id), sql`${quoteActivityLog.actionType} like 'sourcing.%'`));
-  const routes = q.sourcingVersion > 0 ? await tx.select().from(manualSourcingCommands).where(and(
-    eq(manualSourcingCommands.quoteId, q.id), eq(manualSourcingCommands.kind, "route"))) : [];
+   const routes = q.sourcingVersion > 0 ? await tx.select().from(manualSourcingCommands).where(and(
+     eq(manualSourcingCommands.quoteId, q.id), sql`${manualSourcingCommands.kind} in ('route','assignment')`)) : [];
   for (const [name, fields, condition] of [
     ["sourcing_commitments", ["quote_id", "status"], sql`status not in ('declined','cancelled') or status is null`],
     ["sourcing_rounds", ["quote_id", "current"], sql`current is distinct from false`],
@@ -87,6 +96,14 @@ function review(q: any) {
   if (q.workflowMode !== "dispatch" || q.isPartial || q.commercialStage !== "under_review" || q.workflowStatus !== "under_review")
     throw new SourcingError("Open this submitted dispatch quote in Review first");
 }
+async function lockManualQuote(tx: any, quoteId: string) {
+  // Same advisory lock ordering as every commercial command, plus an actual
+  // row lock against writers which do not participate in that advisory contract.
+  await lockedQuote(tx, quoteId);
+  const [q] = await tx.select().from(quotes).where(eq(quotes.id, quoteId)).for("update");
+  if (!q) throw new SourcingError("Quote not found", 404);
+  return q;
+}
 async function receipt(tx: any, q: any, b: any, actorId: string, kind: string, evidence: any) {
   await setAuditActor(tx, actorId, "sourcing.manual_" + kind);
   const [row] = await tx.insert(manualSourcingCommands).values({
@@ -102,7 +119,7 @@ export async function chooseManualSourcing(quoteId: string, input: unknown, acto
   if (b.route !== "manual") throw new SourcingError("This command only chooses the manual route", 400);
   return inQuoteCommercialTransaction(async tx => {
     await requireSourcingStaffAuthority(tx, actorId); await schema(tx);
-    const q = await lockedQuote(tx, quoteId);
+    const q = await lockManualQuote(tx, quoteId);
     const prior = await replay(tx, quoteId, b, actorId, "route"); if (prior) return { route: "manual" };
     versions(q, b); review(q); await protect(tx, q); await assertNoMoverObligations(tx, q);
     if (q.finalReview?.sourcingRoute && !b.reason) throw new SourcingError("A route change requires a reason", 400);
@@ -121,7 +138,7 @@ export async function confirmManualSourcing(quoteId: string, input: unknown, act
   const b = manualSourcingInput.parse(input);
   return inQuoteCommercialTransaction(async tx => {
     await requireSourcingStaffAuthority(tx, actorId); await schema(tx);
-    const q = await lockedQuote(tx, quoteId);
+    const q = await lockManualQuote(tx, quoteId);
     const prior = await replay(tx, quoteId, b, actorId, "confirm"); if (prior) return prior;
     versions(q, b); review(q); await protect(tx, q); await assertNoMoverObligations(tx, q);
     const { finalReviewContext, currentGuidedPriceEvidence } = await import("./finalOffers");
@@ -129,9 +146,12 @@ export async function confirmManualSourcing(quoteId: string, input: unknown, act
     if (q.finalReview?.sourcingRoute !== "manual" || !agreement || agreement.id !== b.agreementId)
       throw new SourcingError("Save and review the exact current price and appointment before confirming manual deferral");
     const draft = q.finalReview.preparationDraft;
+    const confirmation = await currentManualAssignment(tx, q);
+    const reason = b.reason || confirmation?.evidence.reason;
+    if (!reason) throw new SourcingError("Confirma Asignación manual con una nota antes de autorizar el acuerdo.", 400);
     return receipt(tx, q, b, actorId, "confirm", {
       authorityBasis: "platform-quote-administration:module-and-manage-or-wildcard",
-      reason: b.reason, acknowledged: true, agreementId: agreement.id,
+      reason, assignmentConfirmationId: confirmation?.id || null, acknowledged: true, agreementId: agreement.id,
       reviewVersion: q.quoteReviewVersion, sourcingVersion: q.sourcingVersion, commercialVersion: q.commercialVersion,
       preparationHash: sourcingHash(draft), jobHash: sourcingHash(await sourcingJob(tx, q)),
       appointmentInstant: agreement.appointmentInstant, timezone: draft.serviceTimezone,
@@ -140,6 +160,62 @@ export async function confirmManualSourcing(quoteId: string, input: unknown, act
       scheduleDifferenceReason: draft.scheduleDifferenceReason || null,
       mover: "pending", resources: "not_reserved",
     });
+  });
+}
+
+/** One explicit command chooses the method and confirms the subsection. Never
+ * grants exact-agreement authority, even when a price agreement already exists. */
+export async function confirmManualAssignment(quoteId: string, input: unknown, actorId: string) {
+  const b = manualAssignmentInput.parse(input);
+  return inQuoteCommercialTransaction(async tx => {
+    await requireSourcingStaffAuthority(tx, actorId); await schema(tx);
+    const q = await lockManualQuote(tx, quoteId);
+    const prior = await replay(tx, quoteId, b, actorId, "assignment"); if (prior) return prior;
+    versions(q, b); review(q); await protect(tx, q); await assertNoMoverObligations(tx, q);
+    if (await currentManualAssignment(tx, q))
+      throw new SourcingError("La asignación manual ya está confirmada. Recarga para revisar la evidencia.");
+    const relations = await tx.execute(sql`select to_regclass('public.sourcing_commitments')::oid as commitments,
+      to_regclass('public.sourcing_rounds')::oid as rounds`);
+    const row = await receipt(tx, q, b, actorId, "assignment", {
+      contract: "manual-assignment-v1", reason: b.reason, route: "manual",
+      previousRoute: q.finalReview?.sourcingRoute || null,
+      sourcingVersion: q.sourcingVersion + 1, reviewVersion: q.quoteReviewVersion,
+      jobHash: sourcingHash(await sourcingJob(tx, q)),
+      historyRelations: { sourcing_commitments: relations.rows[0].commitments, sourcing_rounds: relations.rows[0].rounds },
+      mover: "not_recorded", resources: "not_reserved",
+    });
+    await tx.update(quotes).set({ sourcingRequired: true, sourcingVersion: q.sourcingVersion + 1,
+      finalReview: { ...q.finalReview, sourcingRoute: "manual" } }).where(eq(quotes.id, quoteId));
+    return row;
+  });
+}
+
+export async function currentManualAssignment(tx: any, q: any) {
+  if (q.finalReview?.sourcingRoute !== "manual") return null;
+  await schema(tx);
+  const row = await tx.query.manualSourcingCommands.findFirst({ where: and(
+    eq(manualSourcingCommands.quoteId, q.id), eq(manualSourcingCommands.kind, "assignment")),
+    orderBy: [desc(manualSourcingCommands.createdAt), desc(manualSourcingCommands.id)] });
+  const e = row?.evidence;
+  if (!e || e.contract !== "manual-assignment-v1" || !row.actorId || !row.createdAt ||
+      typeof e.reason !== "string" || e.reason.trim().length < 10 ||
+      e.sourcingVersion !== q.sourcingVersion || e.jobHash !== sourcingHash(await sourcingJob(tx, q))) return null;
+  if (e.reviewVersion !== q.quoteReviewVersion) {
+    const bindings = await tx.select().from(manualSourcingCommands).where(and(
+      eq(manualSourcingCommands.quoteId, q.id), eq(manualSourcingCommands.kind, "assignment_review")));
+    if (!bindings.some((r: any) => r.evidence.confirmationId === row.id &&
+      r.evidence.reviewVersion === q.quoteReviewVersion)) return null;
+  }
+  await assertNoMoverObligations(tx, q);
+  return row;
+}
+
+/** Advance only across a verified unchanged job, including independent pricing
+ * and sibling check saves. A changed/restored job cannot revive an old receipt. */
+export async function bindManualAssignmentReview(tx: any, q: any, confirmation: any, actorId: string) {
+  if (confirmation.evidence.jobHash !== sourcingHash(await sourcingJob(tx, q))) return;
+  return receipt(tx, q, { key: `assignment-review:${confirmation.id}:${q.quoteReviewVersion}` }, actorId, "assignment_review", {
+    confirmationId: confirmation.id, reviewVersion: q.quoteReviewVersion,
   });
 }
 /** Preparing the exact offer advances the general commercial mutation counter.

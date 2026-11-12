@@ -17,7 +17,9 @@ import { commercialCapacityView, suitabilityInput } from "@shared/partnerCapacit
 import { assessPartnerCapacity } from "./services/partnerCapacity";
 import { dispatchErrors } from "./dispatchRouter";
 import { sourcingWorkspaceSetup } from "./services/sourcingReadSchema";
-import { manualSourcingSchemaReady, currentManualSourcing, confirmManualSourcing, assertNoMoverObligations } from "./services/manualSourcing";
+import { manualSourcingSchemaReady, currentManualSourcing, confirmManualSourcing, assertNoMoverObligations,
+  currentManualAssignment, confirmManualAssignment } from "./services/manualSourcing";
+import { inspectManualSourcingInstallation } from "./services/manualSourcing";
 
 export function registerSourcingRouter() {
   const r = Router();
@@ -38,14 +40,16 @@ export function registerSourcingRouter() {
     try {
       const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
       if (!q) throw new SourcingError("Quote not found", 404);
-      const ready = await manualSourcingSchemaReady();
+      const installation = await inspectManualSourcingInstallation();
+      const ready = installation.ready;
       let blocker: string | null = ready ? null : "Manual authority setup requires approved installation.";
       if (ready) {
         try { await assertNoMoverObligations(db, q); }
         catch (e) { if (!(e instanceof SourcingError)) throw e; blocker = e.message; }
       }
       const authority = !blocker ? await currentManualSourcing(db, q) : null;
-      res.json({ ready, blocker, route: q.finalReview?.sourcingRoute || null,
+      const confirmation = !blocker ? await currentManualAssignment(db, q) : null;
+      res.json({ ready, installation, blocker, route: q.finalReview?.sourcingRoute || null,
         version: q.sourcingVersion, reviewVersion: q.quoteReviewVersion, commercialVersion: q.commercialVersion,
         agreementId: q.finalReview?.guidedPriceEvidence?.id || null,
         appointment: q.finalReview?.guidedPriceEvidence?.appointmentInstant || null,
@@ -53,12 +57,18 @@ export function registerSourcingRouter() {
         amount: q.finalReview?.preparationDraft?.amount || null,
         currency: q.finalReview?.preparationDraft?.currency || null,
         editable: q.workflowMode === "dispatch" && q.commercialStage === "under_review" && !q.isPartial,
+        confirmation: confirmation ? { id: confirmation.id, actorId: confirmation.actorId, at: confirmation.createdAt,
+          reason: confirmation.evidence.reason } : null,
         authority: authority ? { id: authority.id, actorId: authority.actorId, at: authority.createdAt,
           ...authority.evidence } : null });
     } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/manual-sourcing/confirm", ...admin, async (req, res) => {
     try { res.json(await confirmManualSourcing(req.params.quoteId, req.body, getActiveUserId(req)!)); }
+    catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/manual-sourcing/assignment", ...admin, async (req, res) => {
+    try { res.json(await confirmManualAssignment(req.params.quoteId, req.body, getActiveUserId(req)!)); }
     catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/sourcing/suitability", ...admin, async (req, res) => {

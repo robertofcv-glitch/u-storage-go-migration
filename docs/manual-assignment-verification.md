@@ -1,71 +1,114 @@
-# Verify assignment without selecting a Mover
+# Verify manual assignment confirmation
 
-## Scope and evidence
+## What is established on the actual targets
 
-Use an isolated preview and synthetic customer addresses only. Keep outbound
-delivery paused. A synthetic accepted delivery in a test is not evidence of a
-real provider delivery, a payment, a booking or a resource reservation.
+On 2026-11-12, read-only capability inspection found:
 
-Read-only inspection of the task preview on 2026-11-11 found:
+- The configured preview command is `npm run dev:launch`. It selects the
+  marker-verified loopback rehearsal, not the inherited managed database.
+  The existing reviewed launcher prepares that synthetic target and forces
+  migration isolation, which pauses outbound.
+- Both the configured managed development database and the loopback preview
+  have all eight manual receipt columns, a primary key, the complete
+  quote/command unique index and the enabled unconditional row-level BEFORE
+  UPDATE/DELETE guard. The trigger points to the reviewed zero-argument public
+  function with the exact normalized append-only body.
+- The application's own installation probe on the selected loopback target
+  returned `ready: true`, no missing columns, and true guard/key/primary checks.
+  An active existing Commercial administrator passed current-role authority.
+  An existing under-review quotation returned no manual-method blocker.
+- The reported `manual_authority_setup_required` warning was **not reproduced
+  on these targets**. No original failing-session response or pre-startup
+  loopback capability snapshot was retained. Therefore its historical cause
+  cannot be identified as a missing table, guard, target mismatch or stale
+  response. Startup uses the already-approved preview preparation; this task
+  did not introduce another installer or perform production DDL.
+- A metadata-only production comparison was refused because this task session
+  lacks authenticated production access. No production query ran or production
+  installation was verified. Do not apply the development result to production.
+- The reproducible workflow defect was that subsection completion depended on
+  later exact-price/date authorization. This is now separate saved evidence.
+  A readiness defect found in code also allowed a partial unique index to pass
+  as protection for all receipt kinds; the isolated mismatch test now rejects it.
 
-- The running backend selected the marker-verified loopback rehearsal database,
-  with outbound paused. All database pools use that startup-selected target;
-  request write scopes select a writer, not another database.
-- All eight manual receipt columns, the primary key and quote/command unique
-  index were present. The enabled, unconditional row-level BEFORE UPDATE/DELETE
-  trigger used the reviewed public zero-argument function and exact normalized
-  append-only function body.
-- The application's manual schema probe returned ready. For an active quote
-  administrator, a saved review quote returned `routeChoice.canChange: true`,
-  no manual blocker, and independently disabled direct/bidding launch flags.
-- The previously reported installation warning and disabled manual selector
-  were not reproduced on this running preview. No schema repair or real-record
-  change was justified or made. This is not production evidence or evidence
-  about the identity/session used in the original screenshot.
+The status API now returns separate column, guard, unique-key and primary-key
+readiness results. It rechecks installation on every request and protected
+command, without retaining a failed manual-readiness result. Repair is visible
+on the next explicit refresh. Optional sourcing-read availability has its own
+short cooldown and does not authorize writes or veto a safe manual method.
 
-The code previously mounted both paths, even with no route, and gated route
-choice on optional sourcing guards. The manual command already had an
-independent obligation check. The read response now uses that same check,
-without granting authority from table presence or hiding retained obligations.
+## Approved preparation boundary
 
-## Owner click-through (no SQL)
+No further preparation was required on the inspected development targets.
+The existing launcher applies `0082_manual_deferred_sourcing.sql` only to its
+marker-verified local rehearsal as already approved. The isolated test runner
+installs it on freshly minted synthetic databases. Neither is proof that an
+uninspected production target is ready.
 
-1. Open a synthetic submitted dispatch quotation in **En revisión**.
-2. Open **Asignación**. With no recorded route, confirm it shows one
-   **Método comercial** selector and a short prompt, not a manual warning or
-   partner-proposal form.
-3. Choose **Envío sin Mover**, then **Guardar ruta**. Confirm this does not
-   complete Asignación and does not send anything.
-4. Use **Precio y fecha** in the manual panel. Confirm the existing editor opens
-   even though Asignación is incomplete. Save a valid total and appointment;
-   explain any acknowledged difference from requested dates.
-5. Return to **Asignación**. Review the saved amount, currency and appointment.
-   Enter a reason, acknowledge that Mover/resources remain pending, and press
-   **Autorizar envío manual**. Confirm the audit evidence appears.
-6. Reload. Confirm the recorded route, agreement, authorization and completed
-   Asignación remain. **Historial de Movers** exposes retained history without
-   enabling direct/bidding commands on the manual path.
-7. In **Vista previa y envío**, explicitly prepare the quotation and review the
-   email. Neither action sends. A missing payment link is disclosed, not a
-   prerequisite for an otherwise valid quotation.
-8. Only in an outbound-paused synthetic test, exercise **Enviar correo** and
-   the separate **Confirmar y enviar**. Do not use a real customer to test this.
-9. On separate synthetic quotations, choose **Asignación directa** or
-   **Licitación**. Confirm direct company/suitability/acceptance controls and
-   bidding invitation/window/selection controls appear only on their own path.
-   A disabled optional route must not disable an otherwise safe manual route.
+If another target reports missing protections, a technical administrator must
+approve and execute a target-specific installation of this exact additive
+migration through the project's reviewed process, then verify the application
+probe again. Keep the guard; do not bypass it, broaden startup installation or
+ask the owner to run SQL. Publish alone does not install functions/triggers.
+Production installation approval and deployment are outside this task.
 
-## Safety cases covered by automated checks
+## Owner click-through — no SQL
 
-- Route selection is intent, never exact-agreement authorization.
-- Missing immutable guards or unreadable retained history fail closed.
-- Pending/accepted Mover obligations and unresolved/sent customer commitments
-  cannot be bypassed by selecting manual.
-- A blocked/failed authorization does not complete Asignación or enable send.
-- Uncertain route/authorization commands preserve the exact key and payload,
-  including after reload; conflicts preserve drafts for explicit comparison.
-- Changes to the saved agreement/job invalidate approval. Preparation binds its
-  own commercial version transition explicitly, rather than accepting arbitrary
-  version drift.
-- A synthetic manual send creates no Mover acceptance, booking or resource hold.
-  Verified-payment and deferred Operations fulfillment remain separate.
+Use a synthetic submitted dispatch quotation in the outbound-paused preview.
+
+1. Open **En revisión → Asignación**. Check the selector says
+   **Método de asignación**. **Ruta y bodega** must retain its geographic name.
+2. Choose **Asignación manual**. Confirm the explanation says:
+   “La asignación del servicio se gestiona de forma manual, fuera de la plataforma.”
+   It must also disclose that no platform Mover acceptance or resource
+   reservation is recorded.
+3. With an empty/short note, **Confirmar asignación** stays disabled.
+   Enter a meaningful note, then press it once. There is no separate method-save
+   or duplicate note entry. Price/date and sibling checks need not be complete.
+4. Verify the saved note, administrator and time, and the **Listo** indicator on
+   Asignación. Reload; the confirmation and completion must remain.
+5. Open **Precio y fecha** independently. Confirm the total and city-local
+   appointment using **Confirmar acuerdo**. Asignación remains complete without
+   going back. Resolve other review checks normally before preparing.
+6. Open **Vista previa y envío**. Assignment confirmation alone must not enable
+   preparation. Review the exact saved price/date, check the explicit agreement
+   acknowledgment and press **Autorizar acuerdo**. The existing assignment
+   note is displayed and reused; do not enter it again.
+7. Explicitly **Preparar cotización**, then **Revisar correo**. Neither sends.
+   Inspect the frozen recipient, total, appointment and offline fulfillment
+   disclosure. A changed agreement needs fresh exact-agreement authorization.
+8. Only in the outbound-paused synthetic test, exercise **Enviar correo** and
+   the separate **Confirmar y enviar**. Do not send to a real customer as a test.
+9. If a response is uncertain, use the displayed retry action; reload must keep
+   the same key and payload. On a version conflict, compare the current saved
+   method before using **Revisé los cambios**. Your note and other section
+   drafts must remain.
+10. Accepted Mover terms, unreadable retained obligations, sent/uncertain
+    delivery, funds or operational work still require controlled resolution.
+    Disabled direct/bidding launch is not, by itself, a manual-method blocker.
+
+## Automated evidence versus actual preview evidence
+
+- Actual preview: target marker, installed columns/indexes/guard, application
+  readiness and current staff authority, and an existing quote's blocker were
+  inspected read-only. No real customer record was changed.
+- Isolated rendered parent: actual `AdminCommercialLifecycle` and its section
+  components exercised selection → note → confirmation → completed indicator →
+  reload → independent price/date → later exact authorization → preparation →
+  email preview → explicit synthetic send. Browser APIs/identity were synthetic.
+- Isolated real database/API: commands and router enforce actor permissions,
+  required notes, optimistic versions, exact retries, append-only receipts,
+  method-only legacy behavior, unchanged-job review binding, changed/restored
+  job invalidation and exact offer authority. Existing obligation, uncertain
+  delivery, payment and operations regressions remain in the focused suites.
+- Fixture installation mismatch tests exercise missing columns, a renamed guard
+  function, disabled guard and a partial unique index, then immediate recovery.
+
+The real signed-in preview UI was not verified with a Clerk staff session.
+An anonymous screenshot can only verify the public application loads. Synthetic
+accepted transport evidence is not live provider delivery, payment, booking or
+resource reservation evidence.
+
+The restarted preview served the public page normally. Startup also retained
+an unrelated platform-role guard installation warning (`P0001`); no role
+installation or authority bypass was changed as part of this assignment fix.

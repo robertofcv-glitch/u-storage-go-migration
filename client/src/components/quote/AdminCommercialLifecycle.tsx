@@ -339,7 +339,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     enabled: !!quoteId && (activeTab === "details" || stage === QUOTE_STAGE.UNDER_REVIEW) &&
       (quote?.workflowMode === "dispatch" || stage === QUOTE_STAGE.SUBMITTED_NEW || stage === QUOTE_STAGE.UNDER_REVIEW),
   });
-  const guidedSourcing = useQuery<{ required?: boolean; route?: string | null; issue?: string | null; current?: {
+  const guidedSourcing = useQuery<{ required?: boolean; route?: string | null; issue?: string | null;
+    version?: number; reviewVersion?: number; current?: {
     id: string; status: string; method?: string; issue?: string | null;
     respondedBy?: string | { id?: string | null; name?: string | null } | null; respondedAt?: string | null;
     confirmation?: { confirmedAt?: string; actorId?: string } | null;
@@ -698,7 +699,10 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const guidedEvidence = reviewDetails.data?.checkEvidence || {};
   const currentSourcing = guidedSourcing.data?.current;
   const manualCurrent = guidedManual.isSuccess && guidedManual.data.route === "manual" &&
-    !!guidedManual.data.authority && !guidedManual.data.blocker;
+    !!guidedManual.data.confirmation && !guidedManual.data.blocker &&
+    guidedSourcing.data?.route === "manual" &&
+    guidedManual.data.version === guidedSourcing.data.version &&
+    guidedManual.data.reviewVersion === guidedSourcing.data.reviewVersion;
   const guidedReviewSteps: GuidedStep[] = [
     { id: "contact", complete: !!reviewDetails.data?.checklist?.contact, evidence: guidedEvidence.contact },
     { id: "route", complete: !!reviewDetails.data?.checklist?.route, evidence: guidedEvidence.route },
@@ -709,9 +713,9 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       evidence: guidedEvidence.pricing },
     { id: "allocation", complete: manualCurrent || guidedSourcing.data?.route !== "manual" && currentSourcing?.status === "accepted" && !guidedSourcing.data?.issue && !currentSourcing.issue,
       summary: guidedManual.data?.route === "manual" ? t(lang,
-        manualCurrent ? "Autorización manual vigente · Mover pendiente · Recursos no reservados." : "Elige Envío sin Mover, guarda Precio y fecha y autoriza por separado ese acuerdo.",
-        manualCurrent ? "Current manual authority · Mover pending · Resources not reserved." : "Choose Send before Mover, save Price and date, then separately authorize that agreement.") : undefined,
-      evidence: manualCurrent ? guidedManual.data.authority : {
+        manualCurrent ? "Asignación manual confirmada · Recursos no reservados." : "Elige Asignación manual y confirma con una nota.",
+        manualCurrent ? "Manual assignment confirmed · Resources not reserved." : "Choose Manual assignment and confirm with a note.") : undefined,
+      evidence: manualCurrent ? guidedManual.data.confirmation : {
         actorId: currentSourcing?.confirmation?.actorId ||
           (typeof currentSourcing?.respondedBy === "string" ? currentSourcing.respondedBy : currentSourcing?.respondedBy?.id),
         actorName: typeof currentSourcing?.respondedBy === "object" ? currentSourcing.respondedBy?.name : undefined,

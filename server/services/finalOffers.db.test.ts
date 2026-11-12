@@ -35,7 +35,8 @@ import { formatAppointment, localInput, resolveLocalTime } from "@shared/cityTim
 import { routeCityReview } from "./routeCityReview";
 import { seedChangedEstimateEvidence } from "../testSupport/estimateEvidenceFixture";
 import pg from "pg";
-import { chooseManualSourcing, confirmManualSourcing, currentManualSourcing, manualSourcingSchemaReady } from "./manualSourcing";
+import { chooseManualSourcing, confirmManualSourcing, currentManualSourcing, manualSourcingSchemaReady,
+  confirmManualAssignment, currentManualAssignment } from "./manualSourcing";
 import { manualSourcingCommands, dispatchAssignments, sourcingCommitments, sourcingRounds } from "@shared/schema";
 import { renderFinalOfferPreview } from "./finalOffers";
 import { registerSourcingRouter } from "../sourcingRouter";
@@ -132,6 +133,128 @@ async function manualFixture() {
     agreedServiceLocal: draft.agreedServiceStart, deadline: undefined });
   return { ...f, reload, save, confirm, fields, payload, get q() { return q; } };
 }
+
+test("manual assignment confirms before sibling checks or price, replays exactly, and never grants send authority", async () => {
+  const f = await fixture();
+  let q = f.q;
+  const reload = async () => q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  await reload();
+  const packet = () => ({ key: crypto.randomUUID(), expectedVersion: q.sourcingVersion,
+    expectedReviewVersion: q.quoteReviewVersion, expectedCommercialVersion: q.commercialVersion,
+    route: "manual" as const, reason: "Comercial coordina esta asignación fuera de la plataforma" });
+  assert.equal(q.finalReview?.guidedPriceEvidence, undefined);
+  assert.equal(await currentManualAssignment(db, q), null);
+  await assert.rejects(confirmManualAssignment(q.id, { ...packet(), reason: "    " }, f.actor));
+  await assert.rejects(confirmManualAssignment(q.id, { ...packet(), reason: "............" }, f.actor));
+  await assert.rejects(confirmManualAssignment(q.id, packet(), f.customer), /authority/);
+  await assert.rejects(confirmManualAssignment(q.id, { ...packet(), expectedVersion: 99 }, f.actor), /changed/);
+  const b = packet();
+  const [a, retry] = await Promise.all([confirmManualAssignment(q.id, b, f.actor), confirmManualAssignment(q.id, b, f.actor)]);
+  assert.equal(a.id, retry.id);
+  await reload();
+  assert.equal((await currentManualAssignment(db, q))?.id, a.id);
+  assert.equal(await currentManualSourcing(db, q), null);
+  assert.equal(q.finalReview?.guidedPriceEvidence, undefined);
+  assert.equal(a.actorId, f.actor);
+  assert.equal(a.evidence.reason, b.reason);
+  assert.ok(a.createdAt);
+  await assert.rejects(confirmManualAssignment(q.id, { ...b, reason: "Changed note under the same command key" }, f.actor), /key already used/);
+  await assert.rejects(confirmManualAssignment(q.id, packet(), f.actor), /ya está confirmada/);
+  assert.equal((await db.select().from(manualSourcingCommands).where(and(eq(manualSourcingCommands.quoteId, q.id),
+    eq(manualSourcingCommands.kind, "assignment")))).length, 1);
+  // Save sibling checks without creating an agreement, then save independent price.
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details: q.finalReview?.details || {
+    originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "",
+  }, validate: [], contactOutcome: "Cliente contactado", guidedStep: "contact" }, f.actor);
+  await reload();
+  assert.equal((await currentManualAssignment(db, q))?.id, a.id, "sibling check save retains confirmation");
+  // A real job change and subsequent restoration cannot revive old confirmation.
+  const address = q.fromAddress;
+  await db.update(quotes).set({ fromAddress: "Changed synthetic origin", quoteReviewVersion: q.quoteReviewVersion + 1 }).where(eq(quotes.id, q.id));
+  await reload(); assert.equal(await currentManualAssignment(db, q), null);
+  await db.update(quotes).set({ fromAddress: address, quoteReviewVersion: q.quoteReviewVersion + 1 }).where(eq(quotes.id, q.id));
+  await reload(); assert.equal(await currentManualAssignment(db, q), null);
+});
+
+test("assignment confirmation survives independent price saves and reuses its note for exact agreement authority", async () => {
+  const f = await manualFixture();
+  assert.equal(await currentManualAssignment(db, f.q), null, "legacy method-only receipt is not confirmation");
+  const note = "La asignación se coordina fuera de la plataforma por Comercial";
+  const confirmation = await confirmManualAssignment(f.q.id, { ...f.fields(), route: "manual", reason: note }, f.actor);
+  // Refresh the fixture's sourcing counter before saving price.
+  await f.save();
+  assert.equal((await currentManualAssignment(db, f.q))?.id, confirmation.id);
+  await assert.rejects(prepareFinalOffer(f.q.id, f.payload(), f.actor), /not a send authorization/);
+  const authority = await f.confirm({ reason: undefined });
+  assert.equal(authority.evidence.reason, note);
+  assert.equal(authority.evidence.assignmentConfirmationId, confirmation.id);
+  assert.notEqual(authority.id, confirmation.id);
+  const offer = await prepareFinalOffer(f.q.id, f.payload(), f.actor);
+  assert.equal(offer.snapshot.manualSourcingAuthorityId, authority.id);
+  await assertFinalOfferCurrent(db, await f.reload(), offer.id);
+});
+
+test("manual assignment API confirms clean review evidence and returns it durably without agreement authority", async () => {
+  const f = await fixture();
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const app = express(); app.use(express.json());
+  app.use((req: any, _res, next) => {
+    req.clerkLocalUserId = req.header("x-actor") === "admin" ? f.actor :
+      req.header("x-actor") === "customer" ? f.customer : undefined;
+    req.session = {}; next();
+  });
+  app.use("/api", registerSourcingRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as any).port}`;
+  const base = `${origin}/api/admin/quotes/${q.id}/manual-sourcing`;
+  const packet = { key: crypto.randomUUID(), expectedVersion: q.sourcingVersion,
+    expectedReviewVersion: q.quoteReviewVersion, expectedCommercialVersion: q.commercialVersion,
+    route: "manual", reason: "Comercial coordina el servicio fuera de la plataforma" };
+  const post = (actor: string, body = packet) => fetch(`${base}/assignment`, {
+    method: "POST", headers: { "content-type": "application/json", "x-actor": actor, origin }, body: JSON.stringify(body),
+  });
+  try {
+    assert.equal((await post("missing")).status, 401);
+    assert.equal((await post("customer")).status, 403);
+    assert.equal((await post("admin", { ...packet, reason: " " })).status, 400);
+    assert.equal((await post("admin", { ...packet, expectedVersion: 123 })).status, 409);
+    const response = await post("admin"); assert.equal(response.status, 200, await response.clone().text());
+    const saved: any = await response.json();
+    assert.equal((await (await post("admin")).json() as any).id, saved.id);
+    const read = await fetch(base, { headers: { "x-actor": "admin" } });
+    assert.equal(read.status, 200);
+    const status: any = await read.json();
+    assert.equal(status.confirmation.id, saved.id);
+    assert.equal(status.confirmation.actorId, f.actor);
+    assert.equal(status.confirmation.reason, packet.reason);
+    assert.ok(status.confirmation.at);
+    assert.equal(status.authority, null);
+    assert.equal(status.agreementId, null);
+    assert.deepEqual(status.installation, { ready: true, missingColumns: [], guardReady: true, keyReady: true, primaryReady: true });
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test("manual readiness detects missing and mismatched installation without caching a failed probe", async () => {
+  assert.equal(await manualSourcingSchemaReady(), true);
+  await pool.query("ALTER TABLE manual_sourcing_commands RENAME COLUMN evidence TO fixture_retained_manual_evidence");
+  try { assert.equal(await manualSourcingSchemaReady(), false); }
+  finally { await pool.query("ALTER TABLE manual_sourcing_commands RENAME COLUMN fixture_retained_manual_evidence TO evidence"); }
+  assert.equal(await manualSourcingSchemaReady(), true);
+  await pool.query("ALTER FUNCTION guard_manual_sourcing_command() RENAME TO fixture_retained_manual_guard");
+  try { assert.equal(await manualSourcingSchemaReady(), false); }
+  finally { await pool.query("ALTER FUNCTION fixture_retained_manual_guard() RENAME TO guard_manual_sourcing_command"); }
+  assert.equal(await manualSourcingSchemaReady(), true);
+  await pool.query("DROP INDEX manual_sourcing_command_key");
+  try {
+    await pool.query("CREATE UNIQUE INDEX fixture_partial_manual_key ON manual_sourcing_commands(quote_id,key) WHERE kind='assignment'");
+    assert.equal(await manualSourcingSchemaReady(), false, "a partial key cannot protect all command kinds");
+  } finally {
+    await pool.query("DROP INDEX IF EXISTS fixture_partial_manual_key");
+    await pool.query("CREATE UNIQUE INDEX manual_sourcing_command_key ON manual_sourcing_commands(quote_id,key)");
+  }
+  assert.equal(await manualSourcingSchemaReady(), true);
+});
 
 test("manual deferral requires separate exact confirmation, rejects uncertain different commands, and retains unknown duration", async () => {
   const f = await manualFixture();

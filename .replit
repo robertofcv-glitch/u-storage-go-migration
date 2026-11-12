@@ -358,7 +358,7 @@ author = "agent"
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/manualSourcing.browser.test.ts server/sourcingReadAvailability.integration.test.ts server/sourcing.integration.test.ts server/sourcing.browser.test.ts server/sourcingBidding.browser.test.ts server/services/finalOffers.db.test.ts"
+args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/manualSourcing.browser.test.ts server/sourcingReadAvailability.integration.test.ts server/sourcing.integration.test.ts server/sourcing.browser.test.ts server/sourcingBidding.browser.test.ts server/reviewJourney.browser.test.ts server/services/finalOffers.db.test.ts client/src/components/quote/GuidedReviewFlow.browser.test.ts client/src/components/quote/GuidedReviewSteps.browser.test.ts client/src/components/quote/FinalQuoteReview.browser.test.ts"
 
 [workflows.workflow.metadata]
 isValidation = true
