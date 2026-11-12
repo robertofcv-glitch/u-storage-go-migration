@@ -31,6 +31,7 @@ test("persisted recurrence, legacy evidence, closures, conflict prevention and s
     assert.equal(vehicle.availabilityPattern, null); assert.deepEqual((await get()).intervals, []);
     const p = await schedulePreview(vehicle.id, company.id, pattern, from, to);
     assert.deepEqual(p.before, []); assert.deepEqual(p.after, []);
+    await assert.rejects(schedulePreview(vehicle.id, company.id, { ...pattern, effectiveFrom: "2000-01-01" }, from, to), /today or later/);
     await saveSchedule(vehicle.id, company.id, pattern, p.revision);
     await assert.rejects(saveSchedule(vehicle.id, company.id, { ...pattern, baseline: "available" }, p.revision), /changed/);
     await assert.rejects(saveSchedule(vehicle.id, other.id, pattern, 1), /not found/);
@@ -38,6 +39,10 @@ test("persisted recurrence, legacy evidence, closures, conflict prevention and s
     assert.ok(coversInterval((await get()).intervals, at("08:00"), at("13:00")));
     assert.equal(coversInterval((await get()).intervals, at("08:00"), at("17:00")), false);
     const negative = await changeWindow({ vehicleId: vehicle.id, companyId: company.id, data: { startsAt: at("10:00"), endsAt: at("11:00"), isAvailable: false } }) as any;
+    const revised = await schedulePreview(vehicle.id, company.id, { ...pattern, baseline: "available" }, from, to);
+    await saveSchedule(vehicle.id, company.id, { ...pattern, baseline: "available" }, revised.revision);
+    assert.ok((await get()).windows.some(w => w.id === negative.id), "saving recurrence retains dated exceptions");
+    await saveSchedule(vehicle.id, company.id, pattern, revised.revision + 1);
     assert.equal(coversInterval((await get()).intervals, at("08:00"), at("13:00")), false);
     await assert.rejects(assignment((await makeQuote()).id), /complete window/);
     await assert.rejects(changeWindow({ id: negative.id, companyId: other.id, remove: true }), /not found/);

@@ -48,6 +48,43 @@ Republish, sign in as an administrator and try, in the browser:
 If a save shows "the database is temporarily not accepting changes", that is a
 genuine database outage, not a platform setting; retry later.
 
+### Vehicle availability: after merge and an owner-approved republish
+
+No queries or live schedule changes were performed for this repair. The reported
+disabled **Guardar patrón** is consistent with the required preview being absent;
+the screenshot and available fleet-read logs do not prove a failed database write.
+Isolated authorized fixtures reproduced the weekday, one-block **08:00–17:00**
+pattern and exercised preview → save → fleet reload → effective calendar. Confirmed
+defects were missing persistent preview guidance/errors, accepting late previews
+after editing/switching resources, and replacing unsaved edits on revision refresh.
+Preview also accepted past start dates that saving correctly rejected; both now
+reject them.
+
+Once this change is merged and the owner approves republishing:
+
+1. Sign in as authorized Mover staff, open **Flotilla → Disponibilidad**, and
+   select **EV-001** in the correct company. Inspect first; do not change a live
+   schedule until the company, vehicle, effective date and values are approved.
+2. With an approved test vehicle/pattern, choose **Normalmente disponible**,
+   Monday–Friday, one block and **17:00** closing. Choose the approved effective
+   date (today or later in the displayed company timezone).
+3. Before preview, **Guardar patrón** must be disabled with a visible instruction
+   to select **Previsualizar cambios**. Preview, review the before/after scope
+   and commitments, then save only if no commitments block it.
+4. Confirm the saved message, disappearance of **sin guardar**, and the calendar
+   moving to the effective date. Reload and confirm the same vehicle, weekdays,
+   closing time and start date. Earlier dates must not open from the new pattern;
+   retained dated exceptions and reservations still take priority.
+5. Edit a value after preview: save must disable until another preview. If a
+   request fails, the error must remain beside the actions and edits must remain.
+   A stale revision requires a fresh preview, not cancelling commitments or
+   re-entering the draft. For permission/setup errors, follow the displayed
+   authorization/technical guidance; saving the company profile is not a database
+   repair.
+
+The isolated API/browser checks are not evidence from a published EV-001 session.
+This checklist is the remaining published-site confirmation; it needs no queries.
+
 ## Live outgoing services (owner check)
 
 No queries needed:

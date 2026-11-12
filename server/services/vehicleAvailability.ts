@@ -94,21 +94,26 @@ export async function updateVehicle(vehicleId: string, companyId: string | undef
   });
 }
 export async function schedulePreview(vehicleId: string, companyId: string, pattern: VehiclePattern, from: Date, to: Date) {
+  const parsed = schedulePatternSchema.parse(pattern);
   checkedRange(from, to);
   return mutateVehicle(vehicleId, companyId, async (tx, vehicle) => {
-    const before = (await effectiveAvailability(from, to, companyId, tx, [vehicleId])).vehicles[0];
     const company = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, companyId) });
+    assertEffectiveDate(parsed, company?.operatingTimezone || "America/Mexico_City");
+    const before = (await effectiveAvailability(from, to, companyId, tx, [vehicleId])).vehicles[0];
     const closures = await tx.select().from(partnerCalendarExceptions).where(and(eq(partnerCalendarExceptions.moverProfileId, companyId), eq(partnerCalendarExceptions.kind, "blackout"), lt(partnerCalendarExceptions.startsAt, to), gt(partnerCalendarExceptions.endsAt, from)));
-    return { before: before.intervals, after: resolveVehicleIntervals({ active: vehicle.isActive, pattern, timezone: company?.operatingTimezone || "America/Mexico_City", from, to, windows: before.windows, reservations: before.reservations.map(r => bufferedInterval(r, company ? resourceBuffers(company) : null)), closures }), commitments: await commitments(tx, vehicleId), revision: vehicle.availabilityRevision };
+    return { before: before.intervals, after: resolveVehicleIntervals({ active: vehicle.isActive, pattern: parsed, timezone: company?.operatingTimezone || "America/Mexico_City", from, to, windows: before.windows, reservations: before.reservations.map(r => bufferedInterval(r, company ? resourceBuffers(company) : null)), closures }), commitments: await commitments(tx, vehicleId), revision: vehicle.availabilityRevision };
   });
+}
+function assertEffectiveDate(pattern: VehiclePattern, timezone: string) {
+  if (pattern.effectiveFrom < formatDateOnly(new Date(), { timezone }))
+    throw new AvailabilityError("Recurring changes must start today or later in the company timezone / La vigencia debe comenzar hoy o después en la zona horaria de la empresa");
 }
 export async function saveSchedule(vehicleId: string, companyId: string, pattern: VehiclePattern, revision: number) {
   const parsed = schedulePatternSchema.parse(pattern);
   return mutateVehicle(vehicleId, companyId, async (tx, vehicle) => {
     if (vehicle.availabilityRevision !== revision) throw new AvailabilityError("Schedule changed. Reload and preview again.", 409);
     const company = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, companyId) });
-    if (parsed.effectiveFrom < formatDateOnly(new Date(), { timezone: company?.operatingTimezone || "America/Mexico_City" }))
-      throw new AvailabilityError("Recurring changes must start today or later");
+    assertEffectiveDate(parsed, company?.operatingTimezone || "America/Mexico_City");
     conflict(await commitments(tx, vehicleId));
     await record(tx, vehicle, "pattern", { before: vehicle.availabilityPattern, after: parsed });
     const [row] = await tx.update(partnerVehicles).set({ availabilityPattern: parsed }).where(eq(partnerVehicles.id, vehicleId)).returning();

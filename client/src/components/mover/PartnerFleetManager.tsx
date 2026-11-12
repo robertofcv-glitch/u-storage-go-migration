@@ -19,6 +19,7 @@ import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { useOperationalSetup } from "@/hooks/useOperationalSetup";
 import { OperationalSetupNotice, OperationalResourceError } from "./OperationalSetupNotice";
 import { formatDateTime, formatTime, wallClockToUTC } from "@shared/timezone";
+import { schedulePatternSchema } from "@shared/vehicleAvailability";
 
 type TruckType = { id: string; name: string; nameEs: string; capacityKg: number; capacityM3?: string | null };
 type Pattern = { baseline: "available" | "unavailable"; weekdays: number[]; blockCount: 1 | 2 | 3; closingTime: string; effectiveFrom: string };
@@ -28,6 +29,8 @@ type Reservation = { id: string; assignmentId: string; vehicleId: string; starts
 type Window = { id: string; vehicleId: string; startsAt: string; endsAt: string; label?: string | null; isAvailable: boolean };
 type Effective = { timezone: string; from: string; to: string; vehicles: Array<{ vehicle: Vehicle; intervals: Interval[]; reservations: Reservation[]; windows: Window[] }> };
 type Preview = { before: Interval[]; after: Interval[]; commitments: Reservation[]; revision: number };
+type PatternDraft = { key: string; epoch: number; scope: string; vehicleId: string; companyId: string; pattern: Pattern; timezone: string; clockOccurrence?: Disambiguation; request: ReturnType<typeof usePartnerRequest> };
+type PatternFailure = Error & { status?: number; commitments?: unknown[]; supportReference?: string };
 
 const isoDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const shiftDate = (date: string, amount: number) => { const next = new Date(`${date}T12:00:00Z`); next.setUTCDate(next.getUTCDate() + amount); return next.toISOString().slice(0, 10); };
@@ -69,13 +72,19 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
   const [windowOpen, setWindowOpen] = useState(false);
   const [windowForm, setWindowForm] = useState({ date: isoDate(new Date()), endDate: isoDate(new Date()), startsAt: "08:00", endsAt: "17:00", label: "", isAvailable: false });
   const [pattern, setPattern] = useState<Pattern>({ baseline: "unavailable", weekdays: [1, 2, 3, 4, 5], blockCount: 1, closingTime: "17:00", effectiveFrom: isoDate(new Date()) });
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [previewEvidence, setPreviewEvidence] = useState<{ key: string; result: Preview } | null>(null);
+  const setPreview = (_value: null) => setPreviewEvidence(null);
+  const draftEpoch = useRef(0);
+  const [patternSaved, setPatternSaved] = useState(false);
+  const initializedPattern = useRef("");
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [override, setOverride] = useState({ fromDate: isoDate(new Date()), toDate: isoDate(new Date()), blockIndex: "0", isAvailable: true });
   const [confirmOverride, setConfirmOverride] = useState(false);
   const [overrideError, setOverrideError] = useState("");
   const [windowError, setWindowError] = useState("");
   const [patternError, setPatternError] = useState("");
+  const [patternIssue, setPatternIssue] = useState<"retry" | "revision" | "permission" | "setup" | "commitments">("retry");
+  const [patternSupport, setPatternSupport] = useState("");
   const [monthCursor, setMonthCursor] = useState(() => isoDate(new Date()).slice(0, 7));
   const labels = es ? {
     restoreHelp: "Quitar esta excepción restaura el horario base. Otros bloqueos, cierres y reservas siguen vigentes.",
@@ -103,6 +112,30 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
   const effective = useQuery({ queryKey: [...readKey("partner-effective-availability"), from, to], enabled: !!companyId && access.canRead && tab === "availability", retry: false, queryFn: ({ signal }) => dispatchRequest<Effective>(`${resourceRead("effective-availability")}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { signal }) });
   const canAvailability = can("availability:manage") && fleet.isSuccess && effective.isSuccess;
   const editorScope = `${accessKey}:${access.operationallyActive}:${access.approved}`;
+  const draftKey = JSON.stringify([editorScope, selected?.id, selected?.availabilityRevision, pattern, timezone, clockOccurrence]);
+  const currentDraft = useRef(draftKey);
+  currentDraft.current = draftKey;
+  // Read refetches may temporarily remove the fleet row. They retire successful
+  // previews, but must not erase a failed attempt's explanation or draft edits.
+  const editorDraftKey = JSON.stringify([editorScope, selectedId || selected?.id, pattern, timezone, clockOccurrence]);
+  const currentEditorDraft = useRef(editorDraftKey);
+  if (currentEditorDraft.current !== editorDraftKey) { currentEditorDraft.current = editorDraftKey; draftEpoch.current++; }
+  const preview = previewEvidence?.key === draftKey ? previewEvidence.result : null;
+  const patternFailure = (error: PatternFailure) => {
+    setPatternError(error.message || labels.saveError);
+    setPatternIssue(error.commitments?.length ? "commitments" : error.status === 409 ? "revision"
+      : error.status === 401 || error.status === 403 ? "permission" : error.status === 503 ? "setup" : "retry");
+    setPatternSupport(error.supportReference || "");
+  };
+  const editPattern = (next: Pattern) => {
+    draftEpoch.current++;
+    setPattern(next); setPreview(null); setPatternError(""); setPatternSaved(false);
+  };
+  const capturePatternDraft = (): PatternDraft => ({ key: draftKey, epoch: draftEpoch.current, scope: editorScope, vehicleId: selected?.id || "", companyId, pattern: structuredClone(pattern), timezone, clockOccurrence, request: dispatchRequest });
+  const patternValidation = !schedulePatternSchema.safeParse(pattern).success
+    ? (es ? "Selecciona al menos un día, una fecha válida y un cierre posterior al último bloque." : "Choose at least one weekday, a valid date and a closing time after the last block.")
+    : pattern.effectiveFrom < isoDate(new Date())
+      ? (es ? "La vigencia debe comenzar hoy o después, en la zona horaria de la empresa." : "The effective date must be today or later in the company timezone.") : "";
   const currentScope = useRef(editorScope);
   currentScope.current = editorScope;
   useEffect(() => { currentScope.current = editorScope; return () => { currentScope.current = ""; }; }, [editorScope]);
@@ -138,9 +171,14 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
   }, [fleet.data, selectedId, companyId]);
   useEffect(() => {
     if (!selected) return;
+    const identity = `${companyId}:${selected.id}`;
+    if (initializedPattern.current === identity) return;
+    initializedPattern.current = identity;
     setPattern(selected.availabilityPattern ? { ...selected.availabilityPattern, weekdays: [...selected.availabilityPattern.weekdays] } : { baseline: "unavailable", weekdays: [1, 2, 3, 4, 5], blockCount: 1, closingTime: "17:00", effectiveFrom: date });
     setPreview(null);
-  }, [selected?.id, selected?.availabilityRevision, companyId]);
+    setPatternError("");
+    setPatternSaved(false);
+  }, [selected?.id, companyId]);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const nextTab = params.get("tab");
@@ -179,23 +217,39 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
     onSuccess: (_, __, scope) => { if (scope === currentScope.current) invalidate(); }, onError: (e: Error, _, scope) => { if (scope === currentScope.current) toast.error(e.message); },
   });
   const previewMutation = useMutation({
-    mutationFn: () => {
-      if (!selected) throw new Error(labels.select);
-      const fromDate = pattern.effectiveFrom;
-      return dispatchRequest<Preview>(`/api/partner/dispatch/fleet/${selected.id}/schedule/preview`, { method: "POST", body: JSON.stringify({ pattern, from: localStamp(fromDate, "00:00", timezone), to: localStamp(shiftDate(fromDate, 31), "00:00", timezone), expectedCompanyId: companyId }) });
+    mutationFn: (draft: PatternDraft) => {
+      const fromDate = draft.pattern.effectiveFrom;
+      const boundary = (date: string) => wallClockToUTC(`${date}T00:00`, draft.timezone, draft.clockOccurrence).toISOString();
+      return draft.request<Preview>(`/api/partner/dispatch/fleet/${draft.vehicleId}/schedule/preview`, { method: "POST", body: JSON.stringify({ pattern: draft.pattern, from: boundary(fromDate), to: boundary(shiftDate(fromDate, 31)), expectedCompanyId: draft.companyId }) });
     },
-    onMutate: () => editorScope,
-    onSuccess: (result, _, scope) => { if (scope === currentScope.current) setPreview(result); }, onError: (e: Error, _, scope) => { if (scope === currentScope.current) toast.error(e.message || labels.saveError); },
+    onMutate: () => { setPreview(null); setPatternError(""); },
+    onSuccess: (result, draft) => {
+      if (draft.scope !== currentScope.current || draft.key !== currentDraft.current || draft.epoch !== draftEpoch.current) return;
+      // A fresh preview is the explicit recovery for a stale server revision.
+      qc.setQueryData<Vehicle[]>(readKey("partner-fleet"), rows => rows?.map(v => v.id === draft.vehicleId ? { ...v, availabilityRevision: result.revision } : v));
+      const key = JSON.stringify([draft.scope, draft.vehicleId, result.revision, draft.pattern, draft.timezone, draft.clockOccurrence]);
+      setPreviewEvidence({ key, result });
+    },
+    onError: (e: PatternFailure, draft) => { if (draft.scope === currentScope.current && draft.epoch === draftEpoch.current) patternFailure(e); },
   });
   const patternMutation = useMutation({
-    mutationFn: () => {
-      if (!selected || !preview) throw new Error(labels.previewNeeded);
-      if (preview.commitments.length) throw new Error(labels.blocked);
-      return dispatchRequest<Vehicle>(`/api/partner/dispatch/fleet/${selected.id}/schedule`, { method: "PUT", body: JSON.stringify({ pattern, expectedRevision: preview.revision, confirmed: true, expectedCompanyId: companyId }) });
+    mutationFn: (draft: PatternDraft & { preview: Preview }) => {
+      if (draft.key !== currentDraft.current || draft.epoch !== draftEpoch.current) throw new Error(labels.previewNeeded);
+      if (draft.preview.commitments.length) throw new Error(labels.blocked);
+      return draft.request<Vehicle>(`/api/partner/dispatch/fleet/${draft.vehicleId}/schedule`, { method: "PUT", body: JSON.stringify({ pattern: draft.pattern, expectedRevision: draft.preview.revision, confirmed: true, expectedCompanyId: draft.companyId }) });
     },
-    onMutate: () => editorScope,
-    onSuccess: (updated, _, scope) => { if (scope !== currentScope.current) return; invalidate(); setPreview(null); setPatternError(""); if (updated.availabilityPattern) setPattern(updated.availabilityPattern); toast.success(labels.save); },
-    onError: (e: Error & { status?: number }, _, scope) => { if (scope !== currentScope.current) return; const message = e.message || (e.status === 409 ? labels.conflict : labels.saveError); setPatternError(message); toast.error(message); },
+    onMutate: () => { setPatternError(""); },
+    onSuccess: (updated, draft) => {
+      if (draft.scope !== currentScope.current) return;
+      const stillCurrent = draft.key === currentDraft.current && draft.epoch === draftEpoch.current;
+      qc.setQueryData<Vehicle[]>(readKey("partner-fleet"), rows => rows?.map(v => v.id === updated.id ? updated : v));
+      invalidate();
+      if (!stillCurrent) return;
+      setPreview(null); setPatternError(""); setPatternSaved(true);
+      if (updated.availabilityPattern) { setPattern(updated.availabilityPattern); setDate(updated.availabilityPattern.effectiveFrom); updateUrl("availability", updated.id, updated.availabilityPattern.effectiveFrom); }
+      toast.success(labels.save);
+    },
+    onError: (e: PatternFailure, draft) => { if (draft.scope !== currentScope.current || draft.epoch !== draftEpoch.current) return; setPreview(null); patternFailure(e); },
   });
   const overrideMutation = useMutation({
     mutationFn: () => {
@@ -285,7 +339,7 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
     {notice}
     {truckTypes.isError && <OperationalResourceError error={truckTypes.error} retry={() => void truckTypes.refetch()} />}
     {!fleetEditable && !operationsView && <Button disabled>{labels.add}</Button>}
-    {tab === "availability" && !canAvailability && !operationsView && <div className="flex flex-wrap gap-2"><Button disabled>{labels.preview}</Button><Button disabled>{labels.addOverride}</Button></div>}
+    {tab === "availability" && !canAvailability && !operationsView && <div role="status" className="space-y-2 rounded-xl border p-3 text-sm"><p>{!access.hasRole("availability:manage") ? (es ? "Tu rol no permite modificar disponibilidad. Solicita acceso al propietario de la empresa." : "Your role cannot change availability. Ask the company owner for access.") : (es ? "Para modificar disponibilidad se deben verificar los requisitos de empresa y cargar el calendario. Reintenta la consulta o actualiza los requisitos." : "Company requirements and the calendar must be verified before changing availability. Retry loading or refresh requirements.")}</p><Button variant="outline" onClick={() => { void access.retry(); void effective.refetch(); }}>{labels.retry}</Button></div>}
     {canAvailability && <ClockOccurrenceChoice value={clockOccurrence} onChange={setClockOccurrence} es={es} />}
     <header className="relative overflow-hidden rounded-2xl bg-[#382443] px-5 py-6 text-white shadow-sm sm:px-7">
       <div className="absolute -right-10 -top-16 h-56 w-56 rounded-full border-[32px] border-white/5" /><div className="relative flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
@@ -333,13 +387,17 @@ export function PartnerFleetManager({ operationsView }: { operationsView?: impor
           </Card>
         </div>
         {canAvailability && selected && <Card className="border-[#e9dfeb]"><CardHeader className="flex flex-row items-center gap-2 pb-3"><Settings2 className="h-5 w-5 text-[#824b85]" /><div><CardTitle className="text-base">{es ? "Regla habitual del vehículo" : "Vehicle's usual schedule"}</CardTitle><p className="mt-1 text-xs text-muted-foreground">{es ? "Sin patrón configurado, el vehículo no se considera disponible automáticamente." : "Without a configured pattern, the vehicle is not automatically considered available."}</p></div></CardHeader><CardContent className="space-y-5">
-          <div className="grid gap-4 md:grid-cols-2"><div className="space-y-2"><Label htmlFor="availability-baseline">{labels.baseline}</Label><PlatformSelect id="availability-baseline" className="h-10 w-full rounded-lg border bg-background px-3 text-sm" value={pattern.baseline} onChange={e => { setPattern({ ...pattern, baseline: e.target.value as Pattern["baseline"] }); setPreview(null); }}><option value="available">{labels.normallyAvailable}</option><option value="unavailable">{labels.normallyUnavailable}</option></PlatformSelect><p className="text-xs text-muted-foreground">{pattern.baseline === "available" ? (es ? "Los bloques marcados se abren; las excepciones y reservas siguen aplicando." : "Selected blocks open; exceptions and reservations still apply.") : (es ? "Solo los bloques marcados se abren; no se amplía disponibilidad de forma implícita." : "Only selected blocks open; availability is never expanded implicitly.")}</p></div>
-            <div className="space-y-2"><Label htmlFor="availability-block-count">{labels.blocks}</Label><PlatformSelect id="availability-block-count" className="h-10 w-full rounded-lg border bg-background px-3 text-sm" value={pattern.blockCount} onChange={e => { setPattern({ ...pattern, blockCount: Number(e.target.value) as Pattern["blockCount"] }); setPreview(null); }}><option value="1">{labels.one}</option><option value="2">{labels.two}</option><option value="3">{labels.three}</option></PlatformSelect><div className="flex items-center gap-2"><Clock3 className="h-4 w-4 text-[#9a789f]" /><Label htmlFor="closing-time" className="text-xs">{labels.closing}</Label><Input id="closing-time" className="h-8 w-28" type="time" value={pattern.closingTime} onChange={e => { setPattern({ ...pattern, closingTime: e.target.value }); setPreview(null); }} /></div></div>
+          <fieldset disabled={patternMutation.isPending} className="space-y-5">
+          <div className="grid gap-4 md:grid-cols-2"><div className="space-y-2"><Label htmlFor="availability-baseline">{labels.baseline}</Label><PlatformSelect disabled={patternMutation.isPending} id="availability-baseline" className="h-10 w-full rounded-lg border bg-background px-3 text-sm" value={pattern.baseline} onChange={e => editPattern({ ...pattern, baseline: e.target.value as Pattern["baseline"] })}><option value="available">{labels.normallyAvailable}</option><option value="unavailable">{labels.normallyUnavailable}</option></PlatformSelect><p className="text-xs text-muted-foreground">{pattern.baseline === "available" ? (es ? "Los bloques marcados se abren; las excepciones y reservas siguen aplicando." : "Selected blocks open; exceptions and reservations still apply.") : (es ? "El patrón no abre bloques; solo las excepciones positivas explícitas pueden hacerlo." : "The pattern opens no blocks; only explicit positive exceptions can do so.")}</p></div>
+            <div className="space-y-2"><Label htmlFor="availability-block-count">{labels.blocks}</Label><PlatformSelect disabled={patternMutation.isPending} id="availability-block-count" className="h-10 w-full rounded-lg border bg-background px-3 text-sm" value={pattern.blockCount} onChange={e => editPattern({ ...pattern, blockCount: Number(e.target.value) as Pattern["blockCount"] })}><option value="1">{labels.one}</option><option value="2">{labels.two}</option><option value="3">{labels.three}</option></PlatformSelect><div className="flex items-center gap-2"><Clock3 className="h-4 w-4 text-[#9a789f]" /><Label htmlFor="closing-time" className="text-xs">{labels.closing}</Label><Input id="closing-time" className="h-8 w-28" type="time" value={pattern.closingTime} onChange={e => editPattern({ ...pattern, closingTime: e.target.value })} /></div></div>
           </div>
-          <div><Label>{labels.days}</Label><div className="mt-2 flex flex-wrap gap-2">{weekdays.map((name, index) => <button key={index} type="button" aria-pressed={chosenWeekdays.includes(index)} onClick={() => { setPattern({ ...pattern, weekdays: chosenWeekdays.includes(index) ? chosenWeekdays.filter(d => d !== index) : [...chosenWeekdays, index].sort() }); setPreview(null); }} className={`h-9 min-w-10 rounded-lg border px-3 text-sm font-semibold ${chosenWeekdays.includes(index) ? "border-[#78577f] bg-[#78577f] text-white" : "border-[#e4dce6] bg-white text-muted-foreground"}`}>{name}</button>)}</div></div>
-          <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end"><div><Label>{es ? "Vigente desde" : "Effective from"}</Label><Input className="mt-1 max-w-xs" type="date" value={pattern.effectiveFrom} onChange={e => { setPattern({ ...pattern, effectiveFrom: e.target.value }); setPreview(null); }} />{patternDirty && <p className="mt-1 text-xs font-semibold text-amber-800">{es ? "Patrón modificado · sin guardar" : "Pattern changed · not saved"}</p>}</div><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => { setPreview(null); previewMutation.mutate(); }} disabled={previewMutation.isPending || !pattern.weekdays.length || !pattern.effectiveFrom || pattern.closingTime <= (pattern.blockCount === 3 ? "15:00" : pattern.blockCount === 2 ? "13:00" : "08:00")}><CalendarDays className="mr-1.5 h-4 w-4" />{previewMutation.isPending ? (es ? "Calculando…" : "Calculating…") : labels.preview}</Button><Button onClick={() => patternMutation.mutate()} disabled={!preview || !!preview.commitments.length || patternMutation.isPending}><Save className="mr-1.5 h-4 w-4" />{labels.savePattern}</Button></div></div>
+          <div><Label>{labels.days}</Label><div className="mt-2 flex flex-wrap gap-2">{weekdays.map((name, index) => <button key={index} type="button" aria-pressed={chosenWeekdays.includes(index)} onClick={() => editPattern({ ...pattern, weekdays: chosenWeekdays.includes(index) ? chosenWeekdays.filter(d => d !== index) : [...chosenWeekdays, index].sort() })} className={`h-9 min-w-10 rounded-lg border px-3 text-sm font-semibold ${chosenWeekdays.includes(index) ? "border-[#78577f] bg-[#78577f] text-white" : "border-[#e4dce6] bg-white text-muted-foreground"}`}>{name}</button>)}</div></div>
+          <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end"><div><Label htmlFor="pattern-effective-from">{es ? "Vigente desde" : "Effective from"}</Label><Input id="pattern-effective-from" className="mt-1 max-w-xs" type="date" min={isoDate(new Date())} value={pattern.effectiveFrom} onChange={e => editPattern({ ...pattern, effectiveFrom: e.target.value })} />{patternDirty && <p className="mt-1 text-xs font-semibold text-amber-800">{es ? "Patrón modificado · sin guardar" : "Pattern changed · not saved"}</p>}</div><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => previewMutation.mutate(capturePatternDraft())} disabled={previewMutation.isPending || !!patternValidation}><CalendarDays className="mr-1.5 h-4 w-4" />{previewMutation.isPending ? (es ? "Calculando…" : "Calculating…") : labels.preview}</Button><Button aria-describedby="pattern-save-guidance" onClick={() => { if (preview) patternMutation.mutate({ ...capturePatternDraft(), preview }); }} disabled={!preview || !!preview.commitments.length || patternMutation.isPending || !!patternValidation}><Save className="mr-1.5 h-4 w-4" />{labels.savePattern}</Button></div></div>
+          </fieldset>
+          <p className="text-xs text-muted-foreground">{es ? `Vigente desde ${pattern.effectiveFrom || "—"} en ${timezone}. No abre disponibilidad antes de esa fecha. Se conservan las excepciones, cierres y reservas; el calendario muestra solo lo guardado.` : `Effective from ${pattern.effectiveFrom || "—"} in ${timezone}. No availability opens before that date. Exceptions, closures and reservations are retained; the calendar shows saved availability only.`}</p>
+          <p id="pattern-save-guidance" role="status" className="text-sm">{patternValidation || (patternMutation.isPending ? (es ? "Guardando patrón…" : "Saving pattern…") : patternSaved && !patternDirty ? (es ? "Patrón guardado. Calendario actualizado desde su fecha de vigencia." : "Pattern saved. Calendar updated from its effective date.") : previewMutation.isPending ? (es ? "Calculando la vista previa. Guardar estará disponible al terminar." : "Calculating preview. Saving becomes available when it completes.") : !preview ? (es ? 'Para habilitar Guardar patrón, selecciona “Previsualizar cambios”. Si cambias el patrón, vuelve a previsualizar.' : 'To enable Save pattern, select “Preview changes”. Preview again after editing the pattern.') : preview.commitments.length ? labels.blocked : (es ? "Vista previa lista. Revisa el alcance y guarda el patrón." : "Preview ready. Review the change scope and save the pattern."))}</p>
           {preview && <div className="rounded-xl border border-[#dfd3e1] bg-[#faf7fb] p-4"><div className="flex items-center gap-2 font-semibold"><Check className="h-4 w-4 text-emerald-700" />{labels.effects}</div><p className="mt-1 text-xs text-muted-foreground">{es ? `Vista desde ${pattern.effectiveFrom} por 30 días; las franjas previas se comparan con el patrón propuesto.` : `Preview from ${pattern.effectiveFrom} for 30 days; existing intervals are compared with the proposed pattern.`}</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="rounded-lg bg-white p-3"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{es ? "Antes" : "Before"} · {preview.before.length}</p><p className="mt-1 text-xs">{preview.before.slice(0, 3).map(i => `${formatDateTime(i.startsAt, { timezone })}–${formatTime(i.endsAt, { timezone })}`).join(" · ") || "—"}</p></div><div className="rounded-lg bg-white p-3"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{es ? "Después" : "After"} · {preview.after.length}</p><p className="mt-1 text-xs">{preview.after.slice(0, 3).map(i => `${formatDateTime(i.startsAt, { timezone })}–${formatTime(i.endsAt, { timezone })}`).join(" · ") || "—"}</p></div></div><div className="mt-3 border-t pt-3"><p className="text-xs font-semibold">{labels.commitments} · {preview.commitments.length}</p>{preview.commitments.length ? <div className="mt-2 flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-rose-800">{labels.blocked}</p><Link href="/mover/dashboard/calendar?tab=services" className="text-xs font-semibold text-[#824b85] underline">{es ? "Ir a operaciones" : "Go to operations"}</Link></div> : <p className="mt-1 text-xs text-muted-foreground">{labels.noCommitments}</p>}</div></div>}
-          {patternError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{patternError} <Link href="/mover/dashboard/calendar" className="font-semibold underline">{es ? "Revisar compromisos en Operaciones" : "Review commitments in Operations"}</Link></p>}
+          {patternError && <div role="alert" className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900"><p>{patternError}</p><p>{patternIssue === "permission" ? (es ? "Tus cambios siguen aquí. Solicita acceso al propietario de la empresa y vuelve a previsualizar." : "Your edits are retained. Ask the company owner for access, then preview again.") : patternIssue === "setup" ? (es ? "Tus cambios siguen aquí. Solicita ayuda al equipo técnico para verificar la preparación de la base de datos y vuelve a previsualizar. Guardar el perfil no corrige este fallo." : "Your edits are retained. Ask the technical team to verify database prerequisites, then preview again. Saving the profile does not fix this failure.") : patternIssue === "revision" ? labels.conflict : patternIssue === "commitments" ? labels.blocked : (es ? "Tus cambios siguen aquí. Corrige los datos si corresponde y selecciona Previsualizar cambios para reintentar." : "Your edits are retained. Correct the inputs if needed and select Preview changes to retry.")}</p>{patternIssue === "commitments" && <Link href="/mover/dashboard/calendar?tab=services" className="font-semibold underline">{es ? "Ir a operaciones" : "Go to operations"}</Link>}{patternSupport && /^[0-9a-f-]{36}$/i.test(patternSupport) && <p>{es ? "Referencia de soporte" : "Support reference"}: {patternSupport}</p>}</div>}
           {selected.availabilityPattern && <Button variant="ghost" size="sm" onClick={() => { setPattern({ ...selected.availabilityPattern!, weekdays: [...selected.availabilityPattern!.weekdays] }); setPreview(null); setPatternError(""); }}><RotateCcw className="mr-1.5 h-4 w-4" />{es ? "Descartar cambios" : "Discard changes"}</Button>}
         </CardContent></Card>}
       </>}

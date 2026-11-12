@@ -10,6 +10,7 @@ import express from "express";
 import { chromium } from "playwright";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { resolveVehicleIntervals } from "../shared/vehicleAvailability";
 
 const contextFixture = path.resolve("server/testSupport/vehicleAvailabilityContext.tsx");
 const entryFixture = path.resolve("server/testSupport/vehicleAvailabilityBrowser.tsx");
@@ -68,6 +69,11 @@ test("vehicle availability: rendered navigation, schedule persistence, conflicts
   let effectiveReads = 0;
   let fleetUnavailable = true;
   let vehicleSaveBlocked = true;
+  let previewFailure = 0;
+  let previewCommitments = false;
+  let releasePreview: (() => void) | undefined;
+  let previewGate: Promise<void> | undefined;
+  let readOnlySave = false;
   const createdVehicles: any[] = [];
   const vehiclesFor = (company: string) => {
     const id = company === "company-a" ? "truck-a" : "truck-b";
@@ -111,7 +117,7 @@ test("vehicle availability: rendered navigation, schedule persistence, conflicts
         const v = vehicles[0];
         response = { timezone: "America/Mexico_City", from: url.searchParams.get("from"), to: url.searchParams.get("to"), vehicles: [{
           vehicle: v,
-          intervals: [{ startsAt: `${date}T15:00:00.000Z`, endsAt: `${date}T18:00:00.000Z` }],
+           intervals: v.availabilityPattern ? resolveVehicleIntervals({ active: v.isActive, pattern: v.availabilityPattern, timezone: "America/Mexico_City", from: new Date(url.searchParams.get("from")!), to: new Date(url.searchParams.get("to")!), windows: windowsByCompany[company].map(w => ({ ...w, startsAt: new Date(w.startsAt), endsAt: new Date(w.endsAt) })), reservations: [], closures: [] }) : [{ startsAt: `${date}T15:00:00.000Z`, endsAt: `${date}T18:00:00.000Z` }],
           reservations: [{ id: "reservation-1", assignmentId: "assign-1", vehicleId: v.id, startsAt: `${date}T16:00:00.000Z`, endsAt: `${date}T17:00:00.000Z`, status: "tentative" }],
           windows: windowsByCompany[company],
         }] };
@@ -120,8 +126,13 @@ test("vehicle availability: rendered navigation, schedule persistence, conflicts
         schedules: [{ id: "legacy-schedule", dayOfWeek: 1, startsAt: "08:00", endsAt: "17:00" }],
         exceptions: [], assignments: [{ id: "service1", startsAt: `${date}T16:00:00.000Z`, endsAt: `${date}T17:00:00.000Z`, status: "confirmed", vehicleId: vehicles[0].id, vehicle: { id: vehicles[0].id, name: vehicles[0].name } }],
       };
-      else if (p === "/api/partner/dispatch/fleet/truck-a/schedule/preview" || p === `/api/partner/dispatch/fleet/${vehicles[0].id}/schedule/preview`) response = { before: [], after: [{ startsAt: `${date}T14:00:00.000Z`, endsAt: `${date}T23:00:00.000Z` }], commitments: [], revision: revisionByCompany[company] };
+       else if (/\/fleet\/[^/]+\/schedule\/preview$/.test(p)) {
+         if (previewFailure) return route.fulfill({ status: previewFailure, json: { message: previewFailure === 403 ? "Availability permission denied" : "Preview database preparation required" } });
+         if (previewGate) { const gate = previewGate; previewGate = undefined; await gate; }
+         response = { before: [], after: [{ startsAt: `${body.pattern.effectiveFrom}T14:00:00.000Z`, endsAt: `${body.pattern.effectiveFrom}T23:00:00.000Z` }], commitments: previewCommitments ? [{ id: "future", assignmentId: "future-assignment", startsAt: "2041-01-01T14:00Z", endsAt: "2041-01-01T23:00Z", status: "confirmed" }] : [], revision: revisionByCompany[company] };
+       }
       else if (p.endsWith("/schedule") && method === "PUT") {
+         if (readOnlySave) return route.fulfill({ status: 423, json: { message: "Database temporarily not accepting changes" } });
         if (scheduleConflict) { scheduleConflict = false; return route.fulfill({ status: 409, json: { message: "Schedule revision changed" } }); }
         patternByCompany[company] = body.pattern;
         revisionByCompany[company]++;
@@ -215,17 +226,119 @@ test("vehicle availability: rendered navigation, schedule persistence, conflicts
 
     // Pattern inputs, preview, schedule conflict and retry without losing input.
     console.info("Checking recurring pattern");
+    const savePattern = page.getByRole("button", { name: "Save pattern", exact: true });
+    const previewPattern = page.getByRole("button", { name: "Preview changes", exact: true });
+    assert.ok(await savePattern.isDisabled(), "preview is mandatory before save");
+    await page.getByLabel("Effective from", { exact: true }).fill("2040-01-02");
+    await page.getByText(/To enable Save pattern/).waitFor();
     await selectPlatformOption(page.getByRole("combobox", { name: "Usual availability" }), "available");
-    await selectPlatformOption(page.getByRole("combobox", { name: "Daily blocks" }), "3");
+    await page.getByLabel("Effective from", { exact: true }).fill("2040-01-02");
+    await page.getByLabel("Daily closing time", { exact: true }).fill("07:00");
+    await page.getByText(/Choose at least one weekday/).waitFor();
+    assert.ok(await previewPattern.isDisabled());
+    await page.getByLabel("Daily closing time", { exact: true }).fill("17:00");
+    await page.getByText(/Effective from 2040-01-02 in America\/Mexico_City/).waitFor();
+    for (const status of [503, 403]) {
+      previewFailure = status;
+      await previewPattern.click();
+      await page.getByRole("alert").filter({ hasText: status === 403 ? "Availability permission denied" : "Preview database preparation required" }).waitFor();
+      assert.equal(await page.getByLabel("Effective from", { exact: true }).inputValue(), "2040-01-02");
+      assert.ok(await savePattern.isDisabled());
+    }
+    previewFailure = 0;
+    previewCommitments = true;
+    await previewPattern.click();
+    await page.getByText("Commitments exist; manage the assignment first in Operations.", { exact: true }).first().waitFor();
+    assert.ok(await savePattern.isDisabled());
+    previewCommitments = false;
+    // Returning to the exact original input still retires an in-flight preview.
+    previewGate = new Promise<void>(resolve => { releasePreview = resolve; });
+    await previewPattern.click();
+    await page.getByRole("button", { name: "Calculating…" }).waitFor();
+    await page.getByLabel("Daily closing time", { exact: true }).fill("18:00");
+    await page.getByLabel("Daily closing time", { exact: true }).fill("17:00");
+    releasePreview!();
+    await previewPattern.waitFor();
+    assert.ok(await savePattern.isDisabled(), "edited in-flight preview cannot enable saving");
+    assert.equal(await page.getByText("Change scope", { exact: true }).count(), 0);
+    // Vehicle switching also retires pending preview, even when switching back.
+    createdVehicles.push({ ...vehiclesFor("company-a")[0], id: "second-truck", name: "EV-002", company: "company-a" });
+    await page.reload();
+    await selectPlatformOption(page.getByRole("combobox", { name: "Usual availability" }), "available");
+    await page.getByLabel("Effective from", { exact: true }).fill("2040-01-02");
+    previewGate = new Promise<void>(resolve => { releasePreview = resolve; });
+    await previewPattern.click();
+    await page.getByRole("button", { name: "Calculating…" }).waitFor();
+    page.once("dialog", dialog => dialog.accept());
+    await selectPlatformOption(page.getByRole("combobox", { name: "Choose a vehicle" }), "second-truck");
+    await selectPlatformOption(page.getByRole("combobox", { name: "Choose a vehicle" }), "truck-a");
+    releasePreview!();
+    await previewPattern.waitFor();
+    assert.ok(await savePattern.isDisabled(), "vehicle-switched preview is retired");
+    // Company switching cannot apply the previous company's late result.
+    await selectPlatformOption(page.getByRole("combobox", { name: "Usual availability" }), "available");
+    await page.getByLabel("Effective from", { exact: true }).fill("2040-01-02");
+    previewGate = new Promise<void>(resolve => { releasePreview = resolve; });
+    await previewPattern.click();
+    await page.getByRole("button", { name: "Calculating…" }).waitFor();
+    await page.getByRole("button", { name: "Fixture company B" }).click();
+    await page.getByText("Atlas · B", { exact: true }).last().waitFor();
+    releasePreview!();
+    await previewPattern.waitFor();
+    assert.ok(await savePattern.isDisabled());
+    assert.equal(await page.getByText("Change scope", { exact: true }).count(), 0);
+    await page.getByRole("button", { name: "Fixture company A" }).click();
+    await page.getByText("Cobre · A", { exact: true }).last().waitFor();
+    await selectPlatformOption(page.getByRole("combobox", { name: "Usual availability" }), "available");
+    await page.getByLabel("Effective from", { exact: true }).fill("2040-01-02");
+    await previewPattern.click();
+    await page.getByText("Change scope", { exact: true }).waitFor();
+    readOnlySave = true;
+    await savePattern.click();
+    await page.getByRole("alert").filter({ hasText: "Database temporarily not accepting changes" }).waitFor();
+    assert.equal(await page.getByLabel("Effective from", { exact: true }).inputValue(), "2040-01-02");
+    assert.ok(await savePattern.isDisabled(), "failed save requires an explicit fresh preview");
+    readOnlySave = false;
     await page.getByRole("button", { name: "Preview changes" }).click();
     await page.getByText("Change scope", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Save pattern" }).click();
     await page.getByRole("alert").filter({ hasText: "Schedule revision changed" }).waitFor();
-    assert.equal(await page.getByRole("combobox", { name: "Daily blocks" }).getAttribute("data-value"), "3");
+    assert.equal(await page.getByRole("combobox", { name: "Daily blocks" }).getAttribute("data-value"), "1");
+    assert.ok(await savePattern.isDisabled(), "stale revision cannot be resubmitted");
+    revisionByCompany["company-a"]++;
     await page.getByRole("button", { name: "Preview changes" }).click();
     await page.getByRole("button", { name: "Save pattern" }).click();
+    await page.getByText("1 blocks").waitFor();
+    await page.getByText("Pattern saved. Calendar updated from its effective date.", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Pattern changed · not saved", { exact: true }).count(), 0);
+    await page.reload();
+    await page.getByText("1 blocks").waitFor();
+    assert.equal(await page.getByRole("combobox", { name: "Daily blocks" }).getAttribute("data-value"), "1");
+    assert.equal(await page.getByLabel("Effective from", { exact: true }).inputValue(), "2040-01-02");
+    assert.equal(patternByCompany["company-b"], null, "only the target company's schedule was changed");
+    assert.equal(createdVehicles.find(v => v.id === "second-truck")?.availabilityPattern, null, "other vehicle remains unconfigured");
+    await selectPlatformOption(page.getByRole("combobox", { name: "Daily blocks" }), "3");
+    await previewPattern.click();
+    await page.getByText("Change scope", { exact: true }).waitFor();
+    revisionByCompany["company-a"]++;
+    await page.getByRole("button", { name: "Refresh fixture fleet" }).click();
+    await page.getByText("Change scope", { exact: true }).waitFor({ state: "hidden" });
+    assert.equal(await page.getByRole("combobox", { name: "Daily blocks" }).getAttribute("data-value"), "3", "revision refresh retains draft edits");
+    assert.ok(await savePattern.isDisabled(), "revision refresh retires old preview");
+    await previewPattern.click();
+    await page.getByText("Change scope", { exact: true }).waitFor();
+    await savePattern.click();
     await page.getByText("3 blocks").waitFor();
-    assert.equal(writes.filter(write => write.path.endsWith("/schedule")).length, 2);
+    await page.getByText("Pattern saved. Calendar updated from its effective date.", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Pattern changed · not saved", { exact: true }).count(), 0);
+    assert.equal(new URL(page.url()).searchParams.get("date"), "2040-01-02");
+    await page.reload();
+    assert.equal(await page.getByRole("combobox", { name: "Daily blocks" }).getAttribute("data-value"), "3");
+    assert.equal(await page.getByLabel("Effective from", { exact: true }).inputValue(), "2040-01-02");
+    assert.ok(await savePattern.isDisabled(), "reload requires a fresh preview");
+    await page.goto(`${origin}/mover/dashboard/fleet?tab=availability&vehicleId=truck-a&date=${date}`);
+    await page.getByRole("button", { name: /Edit block 1/ }).waitFor();
+    assert.equal(writes.filter(write => write.path.endsWith("/schedule")).length, 4);
     assert.equal(writes.at(-1)?.body.expectedCompanyId, "company-a");
 
     // Block exception is explicitly confirmed, persisted and refetched through the effective API.
@@ -256,7 +369,7 @@ test("vehicle availability: rendered navigation, schedule persistence, conflicts
     // Vehicle document link keeps its stable ID; library filters and then clears on company change.
     console.info("Checking document navigation");
     await page.getByRole("tab", { name: "Operating fleet" }).click();
-    await page.getByRole("link", { name: "Documents", exact: true }).click();
+    await page.locator('a[href="/mover/dashboard/documents?vehicleId=truck-a"]').click();
     await page.getByText("Showing documents for Cobre · A.").waitFor();
     await page.getByRole("button", { name: "Fixture company B" }).click();
     await page.getByRole("tab", { name: "Company documents" }).waitFor();

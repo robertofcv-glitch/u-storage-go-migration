@@ -360,3 +360,13 @@ new truck had no persisted pattern; the older single-resource check missed it.
 **How to apply:** Create distinct resources, assert the saved pattern and
 exceptions belong to the targeted ID, then reload and switch companies and back.
 Keep scoped membership checks in place; URL identity is not resource authority.
+
+PlatformSelect renders the selected label in more than one place, including its
+private form bridge. Do not wait for a global exact-text label to establish that
+a resource switch finished.
+
+**Why:** Such waits can match the selected display, hidden option and resource
+summary simultaneously, failing before the intended availability assertion runs.
+
+**How to apply:** Scope to the visible summary/control or wait for its selected
+resource value; keep native-selector accessibility checks independent.
