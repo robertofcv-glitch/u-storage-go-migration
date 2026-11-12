@@ -31,6 +31,7 @@ import { UsgIcon } from "@/components/brand/UsgIcon";
 import { RequestedScheduleContext } from "./RequestedScheduleContext";
 import { ManualSourcingPanel, useManualSourcing, manualSourcingKey } from "./ManualSourcingPanel";
 import { inventoryEstimateCopy, validSubmissionInventory } from "@shared/quoteSubmission";
+import { utcToWallClockInput } from "@shared/timezone";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
@@ -99,7 +100,7 @@ type SourcingReadiness = {
    route?: "manual" | "direct" | "bidding" | null;
   readiness?: string[];
   customerPrice?: { amount: string; currency: string } | null;
-  current?: { id: string; status: string; method?: string; confirmation?: { note?: string; confirmedAt?: string } | null } | null;
+   current?: { id: string; status: string; method?: string; startsAt?: string; endsAt?: string; timezone?: string; confirmation?: { note?: string; confirmedAt?: string } | null } | null;
   canConfirmInternal?: boolean;
 };
 
@@ -450,7 +451,9 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
     setPaymentAuthorization(value("paymentAuthorization")); setHostedUrl(value("hostedUrl")); setLinkVerification(value("linkVerification"));
     setDeadline(value("deadline")); setDeadlineOverrideReason(value("deadlineOverrideReason"));
     setDeadlineOverrideEvidence(value("deadlineOverrideEvidence"));
-    setAgreedServiceStart(value("agreedServiceStart") || review.data.requestedSchedule?.proposedLocal || "");
+    // Customer preferences and Mover intervals are reference evidence, not
+    // appointments. Only an existing commercial draft may hydrate this editor.
+    setAgreedServiceStart(value("agreedServiceStart"));
     setServiceTimezone(review.data.appointmentSetup?.pickup?.timezone || value("serviceTimezone") || review.data.requestedSchedule?.timezone || "");
     setOriginCityId(value("originCityId") || review.data.routeCities?.pickup.cityId || "");
     setDestinationCityId(value("destinationCityId") || review.data.routeCities?.destination.cityId || "");
@@ -897,6 +900,16 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
     const savedAppointmentDisplay = savedGuidedDraft.agreedServiceStart
       ? `${String(savedGuidedDraft.agreedServiceStart).replace("T", " ")} · ${String(savedGuidedDraft.serviceTimezone || "")}`
       : tx(lang, "Sin fecha y hora guardadas", "No saved appointment");
+    const allocation = sourcing.data?.current;
+    const allocationStart = allocation?.startsAt ? new Date(allocation.startsAt) : null;
+    const allocationEnd = allocation?.endsAt ? new Date(allocation.endsAt) : null;
+    const allocationWindowValid = !!allocationStart && !!allocationEnd &&
+      Number.isFinite(+allocationStart) && Number.isFinite(+allocationEnd) && +allocationStart < +allocationEnd;
+    const allocationMinuteExact = allocationWindowValid && allocationStart!.getUTCSeconds() === 0 &&
+      allocationStart!.getUTCMilliseconds() === 0;
+    const allocationSelectable = sourcing.isSuccess && !sourcing.data?.issue &&
+      allocation?.status === "accepted" && allocationMinuteExact && +allocationStart! > Date.now() &&
+      serviceTimezoneValid;
     const checkButton = (step: "contact" | "route" | "inventory", label: string, checked: boolean) => {
       const dirty = (step === "inventory" && details.specialRequirements !== savedDetails.current.specialRequirements) ||
         (step === "route" && (details.originAccess !== savedDetails.current.originAccess ||
@@ -1108,9 +1121,89 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           : tx(lang, "Guarda direcciones e inventario válidos antes de calcular; no es necesario confirmar otras secciones.", "Save valid addresses and inventory before calculating; other section approvals are not required.")}</p>}
       </section>}
       {guidedStep === "price" && <section className="space-y-4">
-        <header><h3 className="font-semibold text-[#24152e]">{tx(lang, "Precio final y horario", "Final price and schedule")}</h3>
-          <p className="text-xs text-[#6d6075]">{tx(lang, "Captura una sola vez el total final que pagará el cliente. Impuestos y adicionales configurados ya están incluidos; no se suman por segunda vez.", "Enter the final amount the customer will pay exactly once. Taxes and configured add-ons are already included; nothing is added on top.")}</p></header>
+        <header><h3 className="font-semibold text-[#24152e]">{tx(lang, "Fecha y hora", "Date and time")}</h3>
+          <p className="text-xs text-[#6d6075]">{tx(lang, "Consulta la solicitud y confirma una cita exacta en la hora local del origen.", "Review the request and confirm an exact appointment in the origin's local time.")}</p></header>
         <RequestedScheduleContext schedule={requestedSchedule} lang={lang} />
+        {sourcing.isError && <p role="status" className="text-sm text-amber-900">{tx(lang, "No se pudo verificar la propuesta de asignación. No se cambió la cita.", "The allocation proposal could not be verified. The appointment was not changed.")} <Button variant="outline" size="sm" onClick={() => void sourcing.refetch()}>{tx(lang, "Reintentar", "Retry")}</Button></p>}
+        {allocation && <aside className="space-y-2 rounded-lg border border-dashed border-[#d9d0df] p-3 text-sm" data-testid="allocation-schedule-reference">
+          <h4 className="font-semibold">{tx(lang, "Intervalo propuesto al Mover · no es cita final", "Proposed Mover interval · not a final appointment")}</h4>
+          <p>{allocationWindowValid
+            ? `${formatAppointment(allocation!.startsAt!, { timezone: serviceTimezoneValid ? serviceTimezone : allocation!.timezone }, lang)} – ${formatAppointment(allocation!.endsAt!, { timezone: serviceTimezoneValid ? serviceTimezone : allocation!.timezone }, lang)}`
+            : tx(lang, "Intervalo exacto no disponible", "Exact interval unavailable")}</p>
+          <p className="text-xs">{allocationSelectable
+            ? tx(lang, "Términos aceptados. Puedes seleccionar su inicio y confirmar después el acuerdo exacto.", "Terms accepted. You may select its start and then confirm the exact agreement.")
+            : tx(lang, "Propuesta pendiente, no vigente o sin verificar; no se usa para completar la cita.", "Proposal pending, no longer current or unverified; it is not used to fill the appointment.")}</p>
+          {sourcing.data?.issue && <p className="text-xs text-amber-900">{readinessText(lang, sourcing.data.issue)}</p>}
+          {allocationWindowValid && !allocationMinuteExact && <p className="text-xs text-amber-900">{tx(lang, "El inicio contiene segundos; selecciona una hora final explícita con precisión de minutos dentro del intervalo.", "The start includes seconds; explicitly select a final minute-precision time within the interval.")}</p>}
+          {!data.guidedPriceEvidence && <Button type="button" variant="outline" size="sm"
+            disabled={!allocationSelectable || !canPrepare || data.readOnly || versionConflict || saveReview.isPending}
+            onClick={() => {
+              if (!allocationSelectable) return;
+              const local = utcToWallClockInput(allocation!.startsAt!, serviceTimezone);
+              const candidates = localTimeCandidates(local, serviceTimezone);
+              setAgreedServiceStart(local);
+              setServiceDisambiguation(candidates.length > 1
+                ? +candidates[0] === +allocationStart! ? "earlier" : "later" : "");
+            }}>{tx(lang, "Usar inicio propuesto", "Use proposed start")}</Button>}
+        </aside>}
+        <section aria-label={tx(lang, "Fecha y hora final", "Final date and time")} data-testid="final-appointment-box" className="space-y-3 rounded-xl border-2 border-[#4e2069]/40 border-l-[6px] bg-white p-4">
+          <header className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-semibold text-[#24152e]">{tx(lang, "Fecha y hora final", "Final date and time")}</h4>
+            <Badge variant="outline">{guidedEvidenceCurrent ? tx(lang, "Confirmada", "Confirmed") : data.guidedPriceEvidence ? tx(lang, "Requiere revisión", "Needs review") : tx(lang, "Borrador · sin confirmar", "Draft · unconfirmed")}</Badge>
+          </header>
+          {data.guidedPriceEvidence ? <p className="text-sm font-semibold">{savedAppointmentDisplay}</p> : <>
+            {!routeCitiesReady ? <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{tx(lang, "Vuelve a Ruta y bodega para resolver y guardar las ciudades antes de acordar fecha y hora.", "Return to Route & storage to resolve and save the cities before agreeing date and time.")}</p> : <p className="text-xs text-[#6d6075]">
+              {originCity?.name || review.data.appointmentSetup?.pickup?.city} · {serviceTimezone} {destinationZone !== serviceTimezone ? `→ ${destinationCity?.name || review.data.appointmentSetup?.destination?.city} · ${destinationZone}` : ""}</p>}
+            <div><Label htmlFor="guided-service-start">{tx(lang, "Fecha y hora acordadas · hora local del origen", "Agreed date and time · origin local time")}</Label>
+              <Input id="guided-service-start" aria-invalid={!agreedServiceStart || serviceTimezoneValid && !guidedScheduleValid} aria-describedby="guided-service-start-error" type="datetime-local" value={agreedServiceStart} disabled={!canPrepare || versionConflict || saveReview.isPending} onChange={event => { setAgreedServiceStart(event.target.value); setServiceDisambiguation(""); }} /><CommercialFieldError id="guided-service-start-error" message={!agreedServiceStart ? tx(lang, "Selecciona la fecha y hora acordadas.", "Select the agreed date and time.") : undefined} /></div>
+            <p className="text-xs text-[#6d6075]">{tx(lang, "Seleccionar no confirma la cita. Confirma fecha, hora y precio juntos con Confirmar acuerdo.", "Selecting does not confirm the appointment. Confirm date, time and price together with Confirm agreement.")}</p>
+            {manual.data?.route === "manual" && <div className="space-y-2 rounded-lg border border-amber-300 p-3 text-sm">
+              <p>{tx(lang, "Puedes acordar cualquier fecha y hora local futura. La solicitud original se conserva; las diferencias requieren reconocimiento y motivo.", "You may agree any future local date and time. The original request is retained; differences require acknowledgment and a reason.")}</p>
+              <label className="flex gap-2"><input type="checkbox" checked={scheduleDifferenceAcknowledged} onChange={e => setScheduleDifferenceAcknowledged(e.target.checked)} />
+                {tx(lang, "Reconozco las diferencias con la disponibilidad original, incluidas fechas bloqueadas.", "I acknowledge differences from original availability, including blocked dates.")}</label>
+              <Textarea aria-label={tx(lang, "Motivo del cambio de horario", "Schedule difference reason")} value={scheduleDifferenceReason} maxLength={2000} onChange={e => setScheduleDifferenceReason(e.target.value)} />
+            </div>}
+            {serviceCandidates.length > 1 && <label className="block text-sm">{tx(lang, "Esta hora ocurre dos veces; elige una", "This local time occurs twice; choose one")}
+              <PlatformSelect className="mt-1 block w-full rounded border p-2" disabled={!canPrepare || versionConflict || saveReview.isPending}
+                value={serviceDisambiguation} onChange={event => setServiceDisambiguation(event.target.value)}>
+                <option value="">{tx(lang, "Seleccionar ocurrencia", "Select occurrence")}</option>
+                <option value="earlier">{tx(lang, "Primera ocurrencia", "Earlier occurrence")}</option>
+                <option value="later">{tx(lang, "Segunda ocurrencia", "Later occurrence")}</option>
+              </PlatformSelect>
+            </label>}
+            {agreedServiceStart && serviceTimezoneValid && serviceCandidates.length === 0 && <p role="alert" className="text-xs text-amber-900">{tx(lang, "Esta hora local no existe por el cambio horario. Elige otra hora.", "This local time does not exist due to the timezone transition. Choose another time.")}</p>}
+          </>}
+        </section>
+        <section aria-label={tx(lang, "Precio final", "Final price")} className="space-y-4 border-t border-[#d9d0df] pt-5" data-testid="final-price-section">
+        <header><h3 className="font-semibold text-[#24152e]">{tx(lang, "Precio final", "Final price")}</h3>
+          <p className="text-xs text-[#6d6075]">{tx(lang, "Captura una sola vez el total final que pagará el cliente. Impuestos y adicionales configurados ya están incluidos; no se suman por segunda vez.", "Enter the final amount the customer will pay exactly once. Taxes and configured add-ons are already included; nothing is added on top.")}</p></header>
+        <div className="rounded-lg border border-dashed border-[#d9d0df] bg-[#fbf9fb] p-3 text-sm" data-testid="guided-range-comparison">
+          <h4 className="text-xs font-semibold text-[#6d6075]">{tx(lang, "Último rango preliminar guardado · referencia", "Latest saved preliminary range · reference")}</h4>
+          <p className="mt-1 font-semibold">{displayedRange
+            ? `${money(String(displayedRange.low), displayedRange.currency)} – ${money(String(displayedRange.high), displayedRange.currency)}`
+            : tx(lang, "Sin rango preliminar guardado disponible", "No saved preliminary range available")}</p>
+          <p className="mt-1 text-xs">{data.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : tx(lang, "Sin verificación vigente del alcance", "Scope is not currently verified")}</p>
+          <p className="mt-1 text-xs">{tx(lang, "Rango preliminar aplicable", "Applicable preliminary range")}: {applicableRange && estimateCurrency
+            ? `${money(String(applicableRange.low), estimateCurrency)} – ${money(String(applicableRange.high), estimateCurrency)}`
+            : tx(lang, "Sin rango verificable vigente", "No verifiable current range")}</p>
+          {displayedRange && currency.toUpperCase() !== displayedRange.currency.toUpperCase() && <p className="mt-1 text-xs text-amber-900">{tx(lang, "La moneda no coincide; no se compara ni convierte este rango.", "Currency differs; this range is not compared or converted.")}</p>}
+          <p className="mt-1 text-xs text-[#6d6075]">{tx(lang, "El rango corresponde a la base del servicio, no al total con adicionales.", "The range covers the service base, not the total with add-ons.")}</p>
+          {customerMetrics.length > 0 && <p className="mt-2 text-xs" data-testid="agreement-pricing-context">
+            {tx(lang, "Contexto guardado con el rango", "Context saved with the range")}: {customerMetrics.map(metric => metric.text).join(" · ")}
+          </p>}
+        </div>
+        <div className="rounded-lg border border-dashed border-[#d9d0df] p-3 text-sm" data-testid="guided-additions-context">
+          <h4 className="font-semibold">{tx(lang, "Adicionales seleccionados · referencia", "Selected add-ons · reference")}</h4>
+          {guidedAncillaryItems.length ? <ul className="mt-2 space-y-2">{guidedAncillaryItems.map(item => <li key={item.id}>
+            <span className="font-medium">{lang === "es" ? item.nameEs : item.name} · {item.currency}</span>
+            {item.items?.filter(entry => (item.itemQuantities?.[entry.id] || 0) > 0).map(entry => <p key={entry.id} className="pl-3 text-xs">{lang === "es" ? entry.nameEs : entry.name} × {formatQuantity(item.itemQuantities![entry.id])}{entry.unitPrice ? ` · ${money(entry.unitPrice, item.currency)}` : tx(lang, " · precio no disponible", " · price unavailable")}</p>)}
+            <p className="text-xs text-[#6d6075]">{item.pricingMode === "fixed" && item.fixedAmount ? money(item.fixedAmount, item.currency)
+              : item.pricingMode === "percentage" && item.percentageRate ? `${item.percentageRate}%`
+              : item.pricingMode === "catalog" ? tx(lang, "Según cantidades seleccionadas", "Based on selected quantities") : tx(lang, "Precio sujeto a revisión", "Price requires review")}</p>
+            {(item.unavailable || item.active === false) && <p className="text-xs text-amber-900">{tx(lang, "No disponible · revisa la selección", "Unavailable · review the selection")}</p>}
+          </li>)}</ul> : <p className="mt-1 text-xs">{tx(lang, "Sin adicionales seleccionados", "No selected add-ons")}</p>}
+        </div>
+        {ancillaryItems.length > 0 && (!ancillaryCurrenciesMatch || ancillaryUnavailableNeedsReconfirmation) && <p role="alert" className="text-sm text-amber-900">{tx(lang, "Los adicionales actuales tienen disponibilidad pendiente o moneda incompatible. Revisa la selección; no se convierten precios ni se reemplaza el total guardado.", "Current add-ons have unresolved availability or incompatible currency. Review the selection; prices are not converted and the saved total is not replaced.")}</p>}
         {data.guidedPriceEvidence ? <div className={`space-y-3 rounded-xl border p-4 ${guidedEvidenceCurrent ? "border-[#b6cbbd] bg-[#edf7f1]" : "border-amber-300 bg-amber-50"}`} data-testid="guided-agreement-confirmed">
           <p className={`flex items-center gap-2 text-sm font-semibold ${guidedEvidenceCurrent ? "text-[#28513b]" : "text-amber-950"}`}>
             {guidedEvidenceCurrent ? <CheckCircle2 className="h-4 w-4" /> : <ShieldAlert className="h-4 w-4" />}
@@ -1119,7 +1212,9 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
               : tx(lang, "La confirmación requiere revisión", "Confirmation needs review")}
           </p>
           <p className="text-2xl font-bold tabular-nums text-[#24152e]">{money(String(savedGuidedDraft.amount), String(savedGuidedDraft.currency || currency))}</p>
-          <p className="text-sm">{tx(lang, "Servicio", "Service")}: {savedAppointmentDisplay}</p>
+          <p className="text-xs">{tx(lang, "Total del cliente · impuestos y adicionales incluidos", "Customer total · taxes and add-ons included")}</p>
+          <p className="text-xs">{tx(lang, "Base del servicio para comparar con la estimación", "Service base used for estimate comparison")}: {savedGuidedDraft.baseAmount ? money(String(savedGuidedDraft.baseAmount), String(savedGuidedDraft.currency || currency)) : "—"}</p>
+          {savedGuidedDraft.pricingReason && <p className="text-xs">{tx(lang, "Justificación guardada", "Saved pricing explanation")}: {String(savedGuidedDraft.pricingReason)}</p>}
           {!guidedEvidenceCurrent && <p role="alert" className="text-xs text-amber-950">{tx(lang, "Los campos guardados no coinciden con evidencia vigente. El acuerdo no está confirmado para preparar; usa Editar acuerdo y confirma de nuevo.", "Saved fields do not match current evidence. This agreement is not confirmed for preparation; use Edit agreement and confirm again.")}</p>}
           <p className="text-xs">{tx(lang, "Confirmado por", "Confirmed by")} {savedEvidence?.actorName || savedEvidence?.actorId || tx(lang, "actor registrado", "recorded actor")}
             {guidedEvidenceCurrent && savedEvidence?.at ? ` · ${new Date(savedEvidence.at).toLocaleString(lang)}` : ""}</p>
@@ -1146,43 +1241,12 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
               <p className="mt-1 text-xs text-[#6d6075]">{tx(lang, "Base del servicio para comparar con la estimación", "Service base used for estimate comparison")}: {Number.isFinite(guidedServiceAmount) ? money(guidedServiceAmount.toFixed(2), currency) : "—"}</p></div>
             <strong data-testid="guided-tax-inclusive-total" className="text-2xl tabular-nums text-[#4e2069]">{validDecimal(amount) ? money(amount, currency) : "—"}</strong>
           </div>
-          <div className="rounded-lg border border-[#d9d0df] bg-white p-3 text-sm" data-testid="guided-range-comparison">
-            <p className="text-xs font-semibold text-[#6d6075]">{tx(lang, "Rango preliminar aplicable", "Applicable preliminary range")}</p>
-            <p className="mt-1 font-semibold">{applicableRange && estimateCurrency
-              ? `${money(String(applicableRange.low), estimateCurrency)} – ${money(String(applicableRange.high), estimateCurrency)} · ${estimateCurrency}`
-              : tx(lang, "Sin rango verificable vigente", "No verifiable current range")}</p>
-            {applicableRange && <p className="mt-1 text-xs text-[#6d6075]">{data.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : tx(lang, "Rango de referencia", "Reference range")}</p>}
-            <p className="mt-1 text-xs text-[#6d6075]">{tx(lang, "Alcance", "Scope")}: {data.calculationState === "fresh"
-              ? tx(lang, "Ruta, inventario y servicios guardados vigentes", "Current saved route, inventory, and services")
-              : data.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang)
-                : tx(lang, "Sin verificación vigente del alcance", "Scope is not currently verified")}</p>
-            {applicableRange && currency.toUpperCase() !== estimateCurrency.toUpperCase() && <p className="mt-1 text-xs text-amber-900">{tx(lang, "La moneda no coincide; no se compara el total con este rango.", "Currency differs; the entered total is not compared with this range.")}</p>}
-          </div>
           {guidedOutsideRange && <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
             <Label htmlFor="guided-price-reason">{tx(lang, "Explica el precio de servicio fuera del rango", "Explain the service price outside the range")}</Label>
             <Textarea id="guided-price-reason" aria-invalid={guidedPriceReason.trim().length < 10} aria-describedby="guided-price-reason-error" value={guidedPriceReason} disabled={!canPrepare || versionConflict || saveReview.isPending} onChange={event => setGuidedPriceReason(event.target.value)} rows={2} />
             <CommercialFieldError id="guided-price-reason-error" message={guidedPriceReason.trim().length < 10 ? tx(lang, "Explica el precio con al menos 10 caracteres.", "Explain the price in at least 10 characters.") : undefined} />
             <p className="text-xs text-amber-900">{tx(lang, `Base de servicio comparada: ${money(guidedServiceAmount.toFixed(2), currency)} · rango: ${money(String(applicableRange!.low), estimateCurrency)}–${money(String(applicableRange!.high), estimateCurrency)} ${estimateCurrency}.`, `Compared service base: ${money(guidedServiceAmount.toFixed(2), currency)} · range: ${money(String(applicableRange!.low), estimateCurrency)}–${money(String(applicableRange!.high), estimateCurrency)} ${estimateCurrency}.`)}</p>
           </div>}
-          {!routeCitiesReady ? <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{tx(lang, "Vuelve a Ruta y bodega para resolver y guardar las ciudades antes de acordar fecha y hora.", "Return to Route & storage to resolve and save the cities before agreeing date and time.")}</p> : <p className="text-xs text-[#6d6075]">
-            {originCity?.name || review.data.appointmentSetup?.pickup?.city} · {serviceTimezone} {destinationZone !== serviceTimezone ? `→ ${destinationCity?.name || review.data.appointmentSetup?.destination?.city} · ${destinationZone}` : ""}</p>}
-          <div><Label htmlFor="guided-service-start">{tx(lang, "Fecha y hora acordadas · hora local del origen", "Agreed date and time · origin local time")}</Label>
-            <Input id="guided-service-start" aria-invalid={!agreedServiceStart || serviceTimezoneValid && !guidedScheduleValid} aria-describedby="guided-service-start-error" type="datetime-local" value={agreedServiceStart} disabled={!canPrepare || versionConflict || saveReview.isPending} onChange={event => { setAgreedServiceStart(event.target.value); setServiceDisambiguation(""); }} /><CommercialFieldError id="guided-service-start-error" message={!agreedServiceStart ? tx(lang, "Selecciona la fecha y hora acordadas.", "Select the agreed date and time.") : undefined} /></div>
-          {manual.data?.route === "manual" && <div className="space-y-2 rounded-lg border border-amber-300 p-3 text-sm">
-            <p>{tx(lang, "Puedes acordar cualquier fecha y hora local futura. La solicitud original se conserva; las diferencias requieren reconocimiento y motivo.", "You may agree any future local date and time. The original request is retained; differences require acknowledgment and a reason.")}</p>
-            <label className="flex gap-2"><input type="checkbox" checked={scheduleDifferenceAcknowledged} onChange={e => setScheduleDifferenceAcknowledged(e.target.checked)} />
-              {tx(lang, "Reconozco las diferencias con la disponibilidad original, incluidas fechas bloqueadas.", "I acknowledge differences from original availability, including blocked dates.")}</label>
-            <Textarea aria-label={tx(lang, "Motivo del cambio de horario", "Schedule difference reason")} value={scheduleDifferenceReason} maxLength={2000} onChange={e => setScheduleDifferenceReason(e.target.value)} />
-          </div>}
-          {serviceCandidates.length > 1 && <label className="block text-sm">{tx(lang, "Esta hora ocurre dos veces; elige una", "This local time occurs twice; choose one")}
-            <PlatformSelect className="mt-1 block w-full rounded border p-2" value={serviceDisambiguation} disabled={!canPrepare || versionConflict || saveReview.isPending}
-              onChange={event => setServiceDisambiguation(event.target.value)}>
-              <option value="">{tx(lang, "Seleccionar ocurrencia", "Select occurrence")}</option>
-              <option value="earlier">{tx(lang, "Primera ocurrencia", "Earlier occurrence")}</option>
-              <option value="later">{tx(lang, "Segunda ocurrencia", "Later occurrence")}</option>
-            </PlatformSelect>
-          </label>}
-          {agreedServiceStart && serviceTimezoneValid && serviceCandidates.length === 0 && <p role="alert" className="text-xs text-amber-900">{tx(lang, "Esta hora local no existe por el cambio horario. Elige otra hora.", "This local time does not exist due to the timezone transition. Choose another time.")}</p>}
           <details className="rounded-lg border border-[#d9d0df] p-3 text-sm">
             <summary className="cursor-pointer">{tx(lang, "Vigencia de la oferta", "Offer validity")}</summary>
             <p className="my-2 text-xs text-[#6d6075]">{tx(lang, "Por defecto: 48 horas, con el límite de seguridad previo al servicio. Una ampliación requiere la autorización existente de Finanzas.", "Default: 48 hours, bounded by the existing service safety limit. Extensions require existing Finance authority.")}</p>
@@ -1220,6 +1284,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
             </Button>
           </div>
         </>}
+        </section>
       </section>}
       {guidedStep === "delivery" && <section className="space-y-4">
         <div className={`rounded-xl border p-4 ${guidedEvidenceCurrent ? "border-[#b6cbbd] bg-[#edf7f1]" : "border-amber-300 bg-amber-50"}`} data-testid="guided-delivery-agreement-summary">

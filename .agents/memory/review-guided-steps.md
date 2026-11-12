@@ -99,6 +99,18 @@ still mounted and an initially empty preparation. Adopt newer server evidence
 for untouched forms, preserve real local edits, and never treat suggestions as
 confirmed commercial evidence.
 
+Partner acceptance of an allocation interval does not establish an exact
+customer appointment. Its start may be explicitly selected for review, but must
+never silently hydrate a blank final appointment, even when the proposal is
+current. A saved commercial draft takes precedence over reference suggestions.
+
+**Why:** The final-schedule redesign requires requested preferences, Mover
+intervals and confirmed appointments to remain separate evidence.
+
+**How to apply:** Keep reference adoption deliberate and retain the one exact
+agreement confirmation; never infer a missing time or overwrite genuine edits
+when allocation information arrives.
+
 Section independence must hold through the real parent container, not only
 inside individual controls. Shared contact/workspace draft conflicts belong to
 their own editors and aggregate offer readiness; saved-snapshot sibling actions

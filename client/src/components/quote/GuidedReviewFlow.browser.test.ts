@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -28,6 +28,9 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
+  // A fresh isolated Vite cache may compile Clerk and calendar dependencies
+  // during the first document load. Keep action assertions tightly bounded.
+  page.setDefaultNavigationTimeout(60_000);
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   const details = { originAccess: "Piso 1, elevador sí, estacionamiento reservado, acceso libre",
@@ -71,8 +74,10 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
   let pauseCalculation = false;
   let cityTimezone = "America/Mexico_City";
   let failNextPriceSave = false, conflictNextPriceSave = false, failNextEdit = false;
+  let sourcingState: any = { required: false, readiness: [], current: null };
   let failNextWithdrawal = false, conflictNextWithdrawal = false;
   let pauseWithdrawal = false, releaseWithdrawal: (() => void) | undefined;
+  let withdrawalReachedServer: (() => void) | undefined;
   let conflictNextEstimateConfirmation = false;
   await context.route("**/api/**", async route => {
     const request = route.request(), pathname = new URL(request.url()).pathname;
@@ -80,7 +85,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
       { id: "origin", name: "Origen", timezone: cityTimezone, isActive: true },
       { id: "destination", name: "Destino", timezone: "America/Mexico_City", isActive: true },
     ] });
-    if (pathname.endsWith("/sourcing")) return route.fulfill({ json: { required: false, readiness: [], current: null } });
+    if (pathname.endsWith("/sourcing")) return route.fulfill({ json: sourcingState });
     if (pathname.endsWith("/final-review/call")) {
       const body = request.postDataJSON(); calls.push(body);
       if (callRecords.has(body.key)) return route.fulfill({ json: { callSummary: state.callSummary } });
@@ -97,7 +102,10 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
         if (body.expectedReviewVersion !== state.quoteReviewVersion)
           return route.fulfill({ status: 409, json: { message: "Review version changed" } });
         if (body.withdraw) {
-          if (pauseWithdrawal) await new Promise<void>(resolve => { releaseWithdrawal = resolve; });
+          if (pauseWithdrawal) await new Promise<void>(resolve => {
+            releaseWithdrawal = resolve;
+            withdrawalReachedServer?.();
+          });
           if (failNextWithdrawal) {
             failNextWithdrawal = false;
             return route.fulfill({ status: 503, json: { message: "Withdrawal unavailable" } });
@@ -330,7 +338,9 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await multiRoute.click();
     await page.waitForFunction(() => (document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
     pauseWithdrawal = true;
+    const heldWithdrawal = new Promise<void>(resolve => { withdrawalReachedServer = resolve; });
     const pendingWithdrawal = multiContact.click();
+    await heldWithdrawal;
     await page.waitForFunction(() => (document.querySelector('[aria-label="Inventory confirmed"]') as HTMLInputElement)?.disabled);
     assert.equal(await multiContact.isChecked(), true, "pending withdrawal is not falsely successful");
     pauseWithdrawal = false;
@@ -461,7 +471,19 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await open("price");
     await page.waitForFunction(() => (document.querySelector("#guided-service-amount") as HTMLInputElement)?.value === "1200.00");
     assert.match(await page.getByTestId("guided-tax-inclusive-total").innerText(), /1,200\.00 MXN/);
-    assert.match(await page.getByTestId("requested-schedule-context").innerText(), /Jul 16, 2030.*09:00.*America\/Mexico_City/s);
+    const requestContext = page.getByTestId("requested-schedule-context");
+    assert.match(await requestContext.innerText(), /Jul 16, 2030/);
+    assert.match(await requestContext.innerText(), /09:00.*America\/Mexico_City/s);
+    const requestCalendar = requestContext.locator(".requested-schedule-calendar");
+    assert.equal(await requestCalendar.locator('button[data-range-start="true"]').innerText(), "15");
+    assert.equal(await requestCalendar.locator('button[data-range-end="true"]').innerText(), "20");
+    assert.equal(await requestCalendar.locator('button[data-range-middle="true"]').count(), 4);
+    assert.equal(await requestCalendar.locator('button[data-preferred="true"]').count(), 2);
+    assert.equal(await requestCalendar.locator('button[data-blocked="true"]').count(), 1);
+    assert.match(await requestContext.getByLabel("Calendar legend").innerText(), /Available range.*Preferred.*Unavailable/s);
+    assert.ok(await requestCalendar.locator('button[data-preferred="true"]').first().isDisabled());
+    assert.equal(await page.evaluate(() => !!(document.querySelector('[data-testid="final-appointment-box"]')!.compareDocumentPosition(
+      document.querySelector('[data-testid="final-price-section"]')!) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
     assert.equal(await page.getByLabel("Taxes", { exact: true }).count(), 0);
     assert.equal(await page.getByLabel("Fees", { exact: true }).count(), 0);
     await page.locator("#guided-service-amount").fill("");
@@ -490,6 +512,9 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByTestId("guided-agreement-confirmed").waitFor();
     assert.equal(await page.locator("#guided-service-amount").count(), 0, "confirmed fields remain locked until explicit edit");
+    assert.match(await page.getByTestId("guided-additions-context").innerText(), /Packing.*200\.00 MXN/s);
+    assert.match(await page.getByTestId("guided-range-comparison").innerText(), /900\.00 MXN.*1,500\.00 MXN/s);
+    assert.match(await page.getByTestId("final-appointment-box").innerText(), /Confirmed.*2030-07-16 09:00.*America\/Mexico_City/s);
     failNextEdit = true;
     await page.getByRole("button", { name: "Edit agreement", exact: true }).click();
     await page.getByTestId("guided-agreement-confirmed").waitFor();
@@ -672,7 +697,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.locator("#guided-service-start").fill("2030-11-03T01:30");
     await page.getByText("This local time occurs twice; choose one", { exact: false }).first().waitFor();
     assert.ok(await page.getByRole("button", { name: "Confirm agreement", exact: true }).isDisabled());
-    await page.getByRole("combobox").last().click();
+    await page.locator("label").filter({ hasText: "This local time occurs twice; choose one" }).getByRole("combobox").click();
     await page.getByRole("option", { name: "Earlier occurrence", exact: true }).click();
     assert.ok(await page.getByRole("button", { name: "Confirm agreement", exact: true }).isEnabled());
     await page.locator("#guided-service-start").fill("2030-03-10T02:30");
@@ -732,6 +757,82 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.getByRole("alert").filter({ hasText: "Applicable city pricing is unavailable" }).waitFor();
     assert.equal(await page.getByRole("link", { name: "Review pricing", exact: true }).getAttribute("href"),
       "/admin/dashboard/pricing", "missing pricing has a reachable configuration correction rather than sibling-check instructions");
+    await mkdir("generated-artifacts/agreement-review", { recursive: true });
+    // Cross-month reference calendars must paint actual saved days, not the
+    // selected commercial appointment or an inferred end to a historical range.
+    state.guidedPriceEvidence = null;
+    state.preparationDraft = { ...state.preparationDraft, agreedServiceStart: "", amount: "" };
+    state.requestedSchedule = { requestedDate: "2030-07-31", requestedTime: null,
+      availabilityStart: "2030-07-30", availabilityEnd: "2030-08-02",
+      preferredDates: ["2030-08-01"], blockedDates: ["2030-07-31"], timezone: cityTimezone,
+      proposedLocal: "2030-07-31T09:00" };
+    for (const method of ["direct", "bidding"]) {
+      sourcingState = { required: true, readiness: [], issue: null, route: method,
+        current: { id: "synthetic-window", method, status: "accepted",
+          startsAt: "2030-08-01T15:00:00Z", endsAt: "2030-08-01T19:00:00Z", timezone: cityTimezone } };
+      await page.goto(`http://127.0.0.1:${address.port}/?guidedStep=price&lang=en`);
+      const calendar = page.getByTestId("requested-schedule-context").locator(".requested-schedule-calendar");
+      await calendar.locator('button[data-range-start="true"]').waitFor();
+      assert.equal(await calendar.locator('button[data-range-start="true"]').innerText(), "30");
+      assert.equal(await calendar.locator('button[data-range-middle="true"]').count(), 1);
+      assert.match(await calendar.locator('button[data-blocked="true"]').getAttribute("aria-label") || "", /unavailable/);
+      await calendar.getByRole("button", { name: /next month/i }).focus();
+      await page.keyboard.press("Enter");
+      await calendar.locator('button[data-range-end="true"]').waitFor();
+      assert.equal(await calendar.locator('button[data-range-end="true"]').innerText(), "2");
+      assert.match(await calendar.locator('button[data-preferred="true"]').getAttribute("aria-label") || "", /preferred/);
+      assert.equal(await page.locator("#guided-service-start").inputValue(), "", "an interval or request suggestion never automatically becomes an appointment");
+      await page.getByRole("button", { name: "Use proposed start", exact: true }).click();
+      assert.equal(await page.locator("#guided-service-start").inputValue(), "2030-08-01T09:00");
+      assert.match(await page.getByTestId("final-appointment-box").innerText(), /Draft · unconfirmed/);
+      await page.locator("#guided-service-start").fill("2030-08-01T10:00");
+      assert.equal(await page.locator("#guided-service-start").inputValue(), "2030-08-01T10:00");
+      await page.setViewportSize({ width: 1280, height: 900 });
+      if (method === "direct") await page.screenshot({ path: "generated-artifacts/agreement-review/desktop.png", fullPage: true });
+      await page.setViewportSize({ width: 375, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      if (method === "direct") await page.screenshot({ path: "generated-artifacts/agreement-review/mobile.png", fullPage: true });
+    }
+    sourcingState.issue = "job_changed";
+    state.preparationDraft.agreedServiceStart = "2030-08-01T11:00";
+    await page.reload();
+    await page.getByTestId("allocation-schedule-reference").waitFor();
+    assert.ok(await page.getByRole("button", { name: "Use proposed start", exact: true }).isDisabled());
+    assert.equal(await page.locator("#guided-service-start").inputValue(), "2030-08-01T11:00",
+      "saved commercial draft takes precedence over changed allocation and request evidence");
+    state.requestedSchedule.availabilityEnd = null;
+    await page.reload();
+    await page.getByText("The historical record does not contain enough valid information", { exact: false }).waitFor();
+    assert.equal(await page.locator('.requested-schedule-calendar button[data-range-middle="true"]').count(), 0);
+    assert.match(await page.getByTestId("requested-schedule-context").innerText(), /Not specified/);
+    state.requestedSchedule = { availabilityStart: "2030-08-01", availabilityEnd: "2030-08-01",
+      preferredDates: ["2030-08-01"], blockedDates: [], timezone: cityTimezone };
+    await page.reload();
+    await page.locator('.requested-schedule-calendar button[data-range-start="true"]').waitFor();
+    assert.equal(await page.locator('.requested-schedule-calendar button[data-range-end="true"]').count(), 1);
+    assert.equal(await page.locator('.requested-schedule-calendar button[data-range-middle="true"]').count(), 0);
+    state.ancillary.selected = [{ id: "boxes", identity: "boxes", name: "Boxes", nameEs: "Cajas",
+      pricingMode: "catalog", currency: "MXN", fixedAmount: null, active: true,
+      itemQuantities: { large: 3 }, items: [{ id: "large", name: "Large box", nameEs: "Caja grande",
+        unitPrice: "50.00", active: true }] }];
+    state.displayedEstimate = { low: 1600, high: 2400, currency: "MXN", at: null, source: "calculation",
+      metrics: { recommendedTruck: "Saved truck", includedMovers: 3, estimatedHours: 4 } };
+    await page.reload();
+    await page.getByTestId("guided-additions-context").waitFor();
+    assert.match(await page.getByTestId("guided-additions-context").innerText(), /Large box × 3 · 50\.00 MXN/);
+    assert.match(await page.getByTestId("guided-range-comparison").innerText(), /1,600\.00 MXN.*2,400\.00 MXN/s);
+    assert.match(await page.getByTestId("agreement-pricing-context").innerText(), /Saved truck.*3 included movers.*4 estimated hours/s);
+    sourcingState.current.startsAt = "2030-08-01T15:00:30Z";
+    sourcingState.issue = null;
+    await page.reload();
+    await page.getByText("The start includes seconds;", { exact: false }).waitFor();
+    assert.ok(await page.getByRole("button", { name: "Use proposed start", exact: true }).isDisabled(),
+      "carrying an interval start forward must never silently drop seconds");
+    state.requestedSchedule = { availabilityStart: "invalid", availabilityEnd: "2030-02-31",
+      preferredDates: [], blockedDates: [] };
+    await page.reload();
+    await page.getByText("No valid dates were saved to display.", { exact: true }).waitFor();
+    assert.equal(await page.locator(".requested-schedule-calendar").count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await context.close(); await browser.close(); await vite.close(); server.closeAllConnections();
