@@ -61,10 +61,12 @@ viewing independent; permission to view a shared worklist is not permission to
 edit it. Preserve financial, stage, ownership and other domain safeguards.
 
 Customer Experience should have the same access as Commercial within the Ventas
-workspace, while retaining its existing permissions outside Ventas.
+workspace, including finishing quotes created by other users, taking ownership
+of existing quotes and moving them through the commercial funnel, while
+retaining its existing permissions outside Ventas.
 
 **Why:** The user explicitly requested full Commercial-like Ventas access for
-Customer Experience.
+Customer Experience and clarified that this includes cross-user quote work.
 
 **How to apply:** Adjust the authoritative stored Customer Service role policy,
 not role-name shortcuts, historical flags or a replacement role assignment.
