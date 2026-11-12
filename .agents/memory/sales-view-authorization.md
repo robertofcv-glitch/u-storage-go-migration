@@ -60,3 +60,14 @@ management using the current stored grants, never hardcoded role names. Keep
 viewing independent; permission to view a shared worklist is not permission to
 edit it. Preserve financial, stage, ownership and other domain safeguards.
 
+Customer Experience should have the same access as Commercial within the Ventas
+workspace, while retaining its existing permissions outside Ventas.
+
+**Why:** The user explicitly requested full Commercial-like Ventas access for
+Customer Experience.
+
+**How to apply:** Adjust the authoritative stored Customer Service role policy,
+not role-name shortcuts, historical flags or a replacement role assignment.
+Mirror Sales viewing, assisted capture and cross-lead quote management; do not
+infer unrelated payment, Finance, administration or other workspace grants.
+
