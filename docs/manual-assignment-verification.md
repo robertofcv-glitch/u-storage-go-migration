@@ -31,6 +31,24 @@ On 2026-11-12, read-only capability inspection found:
   A readiness defect found in code also allowed a partial unique index to pass
   as protection for all receipt kinds; the isolated mismatch test now rejects it.
 
+### Supported production recheck after merge
+
+A subsequent authorized, read-only production catalog inspection on 2026-11-12
+succeeded. `public.manual_sourcing_commands` exists, but
+`public.guard_manual_sourcing_command()` is absent and no non-internal trigger
+is installed on the receipt table. The earlier comparison refusal above is
+historical, not the current inspection blocker. This directly explains the
+remaining `manual_authority_setup_required` warning despite the merged
+note-confirmation flow. No production objects or customer records were changed.
+
+The missing reviewed function and trigger from
+`0082_manual_deferred_sourcing.sql` require target-specific installation through
+the approved operator process. The UI merge and another unchanged publication
+do not install them. Do not remove the receipt guard or introduce startup DDL
+to bypass this remaining installation step. Once installed, recheck the
+application's complete installation probe and verify confirmation on an
+approved test quote; catalog inspection alone is not signed-in acceptance.
+
 The status API now returns separate column, guard, unique-key and primary-key
 readiness results. It rechecks installation on every request and protected
 command, without retaining a failed manual-readiness result. Repair is visible
