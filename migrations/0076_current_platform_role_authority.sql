@@ -3,6 +3,7 @@
 CREATE OR REPLACE FUNCTION platform_known_permission_keys()
 RETURNS text[] LANGUAGE sql IMMUTABLE AS $$
  SELECT ARRAY[
+ 'policy:split:quotes:v1','section:sales:overview','section:sales:assisted','section:sales:quotes','section:sales:stages',
  'module:dashboard','module:analytics','module:quotes','module:ratings','module:activity',
  'module:communications','module:communications_content','module:communications_inbox','module:communication_settings',
  'module:whatsapp','module:ai_agent','module:inventory','module:pricing','module:ustorage','module:payments',

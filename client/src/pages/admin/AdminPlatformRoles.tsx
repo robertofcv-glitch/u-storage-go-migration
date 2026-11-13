@@ -56,6 +56,8 @@ import {
   toggleWorkspacePermissions,
 } from "@/lib/workspaceCatalog";
 import { PLATFORM_ADMIN_PROTECTED_MODULES } from "@shared/platformAdmin";
+import { PLATFORM_MANAGEMENT_MODULES } from "@shared/platformAdmin";
+import { SALES_SECTIONS, materializeSectionPermissions, addCommercialSalesAccess } from "@shared/sectionPermissions";
 import {
   ADMIN_WORKSPACE_DEFINITIONS,
   type AdminWorkspaceKey,
@@ -71,7 +73,7 @@ const roleDraft = (role: Role): RoleDraft => ({
   name: role.name,
   slug: role.slug,
   description: role.description || "",
-  modules: role.slug === "super_admin" && role.modules.includes("*") ? ["*"] : [...role.modules],
+  modules: role.slug === "super_admin" && role.modules.includes("*") ? ["*"] : materializeSectionPermissions(role.modules),
   isActive: role.isActive,
 });
 const comparableDraft = (draft: RoleDraft) => JSON.stringify({
@@ -109,7 +111,15 @@ const labels: Record<string, [string, string]> = {
   "module:database": ["Database", "Base de datos"], "module:marketing": ["SEO, marketing & blog", "SEO, marketing y blog"],
   "module:users": ["Users", "Usuarios"], "module:companies": ["Companies", "Empresas"],
   "module:settings": ["Settings", "Configuración"],
+  [SALES_SECTIONS.overview]: ["Commercial overview", "Resumen comercial"],
+  [SALES_SECTIONS.assisted]: ["Assisted sales", "Venta asistida"],
+  [SALES_SECTIONS.quotes]: ["Quotes", "Cotizaciones"],
+  [SALES_SECTIONS.stages]: ["Quote stages", "Etapas de cotización"],
 };
+for (const [action, module] of Object.entries(PLATFORM_MANAGEMENT_MODULES)) {
+  if (!labels[action] && labels[module])
+    labels[action] = [`${labels[module][0]} · Manage`, `${labels[module][1]} · Gestionar`];
+}
 
 export default function AdminPlatformRoles() {
   const { i18n } = useTranslation();
@@ -337,10 +347,10 @@ export default function AdminPlatformRoles() {
   const protectedModules = PLATFORM_ADMIN_PROTECTED_MODULES as readonly string[];
   const isSuperAdminRole = selected?.slug === "super_admin";
   const selectedModules = isSuperAdminRole ? modules : displayed.modules;
-  const toggle = (module: string) => setDraft((current) => ({ ...current, modules: current.modules.includes(module) ? current.modules.filter((item) => item !== module) : [...current.modules, module] }));
+  const toggle = (module: string) => setDraft((current) => ({ ...current, modules: materializeSectionPermissions(current.modules.includes(module) ? current.modules.filter((item) => item !== module) : [...current.modules, module]) }));
   const toggleWorkspace = (workspaceModules: string[]) => setDraft((current) => ({
     ...current,
-    modules: toggleWorkspacePermissions(current.modules, workspaceModules, protectedModules),
+    modules: materializeSectionPermissions(toggleWorkspacePermissions(current.modules, workspaceModules, protectedModules)),
   }));
   const toggleWorkspaceOpen = (key: string) => setOpenWorkspaces((current) => {
     const next = new Set(current);
@@ -527,14 +537,17 @@ export default function AdminPlatformRoles() {
             </CardHeader>
             <CardContent className="divide-y p-0">
               {data?.roles.map((role) => {
+                const rolePermissions = materializeSectionPermissions(role.modules);
                 const roleWorkspaces = getAdminPermissionWorkspaces(adminSidebarLinks, modules, i18n.language, workspaceLayoutData?.layout)
                   .filter((workspace) => getWorkspaceSelection(
-                    role.modules.includes("*") ? modules : role.modules,
+                    role.modules.includes("*") ? modules : rolePermissions,
                     workspace.permissions,
                   ) !== "none");
+                const sectionCount = new Set(roleWorkspaces.flatMap(workspace =>
+                  workspace.permissions.filter(permission => rolePermissions.includes(permission)))).size;
                 const accessLabel = role.modules.includes("*")
                   ? (es ? "Acceso total" : "Full access")
-                  : `${role.modules.length} ${es ? "secciones" : "sections"}`;
+                  : `${sectionCount} ${es ? "secciones" : "sections"}`;
 
                 return (
                   <button
@@ -558,7 +571,7 @@ export default function AdminPlatformRoles() {
                             <Badge variant="secondary">{es ? "Sistema" : "System"}</Badge>
                           )}
                         </span>
-                        <span className="block text-xs text-muted-foreground">{role.slug} · {role.id} · {role.modules.join(", ") || (es ? "Sin permisos" : "No grants")}</span>
+                        <span className="block text-xs text-muted-foreground">{role.slug} · {role.id}</span>
                         <span className="mt-1 line-clamp-2 block max-w-2xl text-sm leading-relaxed text-muted-foreground">
                           {role.description || (es ? "Sin descripción." : "No description.")}
                         </span>
@@ -883,10 +896,21 @@ export default function AdminPlatformRoles() {
                 </label>
                 <p className="text-xs text-muted-foreground">{es ? "Desactivar bloquea inmediatamente el acceso seleccionado. Sistema indica el origen, no una prohibición de edición." : "Deactivation immediately blocks selected-role access. System indicates origin, not an editing restriction."}</p>
                 {selected && !isSuperAdminRole && <OperationsRoleReview key={selected.id} sourceId={selected.id} es={es} onApplied={() => consumeHistorySentinel(() => setLocation(rolesBasePath))} />}
+                {selected && !isSuperAdminRole && selected.slug !== "commercial" && data?.roles.some(role => role.slug === "commercial" && role.isActive) &&
+                  <div className="space-y-2 rounded-lg border p-3">
+                    <Button type="button" variant="outline" disabled={isDirty || mutation.isPending} onClick={() => {
+                      const source = data.roles.find(role => role.slug === "commercial" && role.isActive)!;
+                      setDraft(current => ({ ...current, modules: addCommercialSalesAccess(current.modules, source.modules) }));
+                    }}>{es ? "Copiar acceso Ventas" : "Copy Sales access"}</Button>
+                    <p className="text-xs text-muted-foreground">{es
+                      ? "Añade las secciones de Ventas y las acciones de captura y gestión que Commercial ya tiene. Conserva los demás permisos guardados de este rol; no añade pagos ni Operaciones. Guarda o descarta otros cambios antes de copiar. Revisa y pulsa Guardar rol para aplicar."
+                      : "Adds the Sales sections and capture/management actions Commercial already has. Keeps this role’s other saved permissions; adds no payment or Operations powers. Save or discard other edits before copying. Review and press Save role to apply."}</p>
+                  </div>}
               </section>
 
               <section aria-label={es ? "Permisos de acciones" : "Action permissions"} className="space-y-3 border-t pt-6">
                 <h2 className="text-sm font-semibold">{es ? "Acciones y permisos históricos (independientes del acceso a secciones)" : "Actions and historical grants (independent of section access)"}</h2>
+                <p className="text-xs text-muted-foreground">{es ? "Las secciones permiten consultar páginas. Las acciones permiten trabajar en ellas y conservan las validaciones de propiedad, pagos y etapa. Activar una sección no concede acciones automáticamente." : "Sections allow viewing pages. Actions allow working with them and retain ownership, payment and stage checks. Enabling a section never grants actions automatically."}</p>
                 {[...modules.filter(key => key.startsWith("action:") || key === PLATFORM_CAPABILITIES.QUOTE_FINANCE || key === PLATFORM_CAPABILITIES.QUOTE_SUPERVISE || key === PLATFORM_CAPABILITIES.ASSISTED_QUOTES),
                   ...SERVICE_CAPABILITIES, PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE,
                   ...(selected?.slug === "legacy_admin" && selected.modules.includes("module:role_management") ? ["module:role_management"] : []),

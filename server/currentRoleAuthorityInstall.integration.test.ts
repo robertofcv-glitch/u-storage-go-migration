@@ -14,6 +14,7 @@ import { QUOTE_SAVING_REPAIR_DIGEST } from "./quotePersistenceRepair";
 import { ensureCurrentRoleAuthority, OWNER_CAPTURE_GRANT_ACTION, OWNER_COMMERCIAL_GRANT_ACTION } from "./platformGuardInstall";
 import { seedCityTimeFixture } from "./testSupport/cityTimeFixture";
 import { seedReviewPricingFixture } from "./testSupport/reviewPricingFixture";
+import { SECTION_POLICY_KEYS } from "@shared/sectionPermissions";
 
 /**
  * Production-shaped rehearsal: the reviewed commercial chain is installed with
@@ -136,6 +137,23 @@ test("startup installs current-role guards and the one-time Vendedor U-Storage g
       assert.equal(Number(await scalar(sql`SELECT count(*) FROM activity_logs WHERE action=${OWNER_COMMERCIAL_GRANT_ACTION}`)), 1);
       assert.deepEqual(await ensureCurrentRoleAuthority(),
         { guards: "ready", captureGrant: "already-applied", commercialGrant: "already-applied" });
+    });
+    await t.test("section registry upgrades legacy vocabulary without allocating or restoring role permissions", async () => {
+      const statement = (await readFile("migrations/0076_current_platform_role_authority.sql", "utf8"))
+        .match(/CREATE OR REPLACE FUNCTION platform_known_permission_keys\(\)[\s\S]*?\$\$[\s\S]*?\$\$;/)![0];
+      const before = await setup.select().from(platformRoleModules).orderBy(platformRoleModules.id);
+      await setup.execute(sql.raw(statement.replace(` '${SECTION_POLICY_KEYS.join("','")}',\n`, "")));
+      assert.deepEqual(await ensureCurrentRoleAuthority(),
+        { guards: "installed", captureGrant: "already-applied", commercialGrant: "already-applied" });
+      const keys = await scalar(sql`SELECT platform_known_permission_keys()`) as string[];
+      assert.ok(SECTION_POLICY_KEYS.every(key => keys.includes(key)));
+      assert.deepEqual(await setup.select().from(platformRoleModules).orderBy(platformRoleModules.id), before);
+      await setup.execute(sql.raw(`CREATE OR REPLACE FUNCTION platform_known_permission_keys()
+        RETURNS text[] LANGUAGE sql IMMUTABLE AS $$ SELECT ARRAY['module:quotes']::text[] $$;`));
+      assert.equal((await ensureCurrentRoleAuthority()).guards, "failed", "unknown function drift must stop, not be overwritten");
+      assert.deepEqual(await scalar(sql`SELECT platform_known_permission_keys()`), ["module:quotes"]);
+      assert.deepEqual(await setup.select().from(platformRoleModules).orderBy(platformRoleModules.id), before);
+      await setup.execute(sql.raw(statement));
     });
 
     await t.test("a Vendedor U-Storage seller starts, saves, reopens, estimates and submits", async () => {

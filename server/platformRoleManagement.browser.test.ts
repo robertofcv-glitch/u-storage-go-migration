@@ -1,20 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import express from "express";
 import { chromium } from "playwright";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "./db";
-import { adminPermissions, platformRoles, userRoles, users } from "@shared/schema";
+import { adminPermissions, platformRoles, platformRoleModules, userRoles, users } from "@shared/schema";
+import { SALES_SECTIONS } from "@shared/sectionPermissions";
 import { DEFAULT_ADMIN_WORKSPACE_LAYOUT } from "@shared/adminWorkspaces";
 import { platformRoleManagementRouter } from "./platformRoleManagement";
 import { isRetiredPlatformRole } from "./platformRoleRetirement";
 
 test("rendered editor manages builtin/custom roles, partial grants, stale saves and confirmed retirement through real APIs", { timeout: 180_000 }, async () => {
+  const registry = (await readFile("migrations/0076_current_platform_role_authority.sql", "utf8"))
+    .match(/CREATE OR REPLACE FUNCTION platform_known_permission_keys\(\)[\s\S]*?\$\$[\s\S]*?\$\$;/)![0];
+  await db.execute(sql.raw(registry));
   await db.insert(users).values([{ id: "role-browser-root" }, { id: "role-browser-reader" }]);
   await db.insert(userRoles).values([{ userId: "role-browser-root", role: "admin" }, { userId: "role-browser-root", role: "super_admin" }]);
   await db.insert(adminPermissions).values({ userId: "role-browser-root", isSuperAdmin: true });
@@ -124,6 +128,40 @@ test("rendered editor manages builtin/custom roles, partial grants, stale saves 
     assert.equal(await page.getByRole("button", { name: "Delete role", exact: true }).count(), 0);
     await page.getByLabel("Name", { exact: true }).fill("Recovery access");
     assert.equal(await page.getByRole("button", { name: "Save role", exact: true }).isEnabled(), true);
+    // Copy only persisted Commercial Sales grants, then independently revoke a page.
+    const commercial = await roleDefinition("commercial");
+    await db.insert(platformRoleModules).values(["capability:quotes:assisted", "action:quotes:manage",
+      "capability:quotes:finance", "capability:services:operations_execute"].map(moduleKey => ({ roleId: commercial.id, moduleKey })))
+      .onConflictDoNothing();
+    const duties = ["module:whatsapp", "capability:services:cx_close"];
+    const [cx] = await db.insert(platformRoles).values({ slug: "browser_customer_experience", name: "Customer Experience" }).returning();
+    await db.insert(platformRoleModules).values(duties.map(moduleKey => ({ roleId: cx.id, moduleKey })));
+    await page.goto(`${origin}/admin/dashboard/roles/${cx.id}`);
+    await page.getByRole("button", { name: "Copy Sales access", exact: true }).click();
+    assert.deepEqual((await roleApi(cx.id)).modules, [...duties].sort(), "copy changes only the draft, not stored authority");
+    const sales = page.getByRole("checkbox", { name: /^Sales: (Full|Partial) access$/ })
+      .locator("xpath=ancestor::div[@data-state][1]");
+    await sales.getByRole("button", { name: "Adjust sections", exact: true }).click();
+    await sales.getByText("Full access · 4/4 sections", { exact: true }).waitFor();
+    for (const label of ["Commercial overview", "Assisted sales", "Quotes", "Quote stages"])
+      assert.equal(await sales.getByRole("checkbox", { name: label, exact: true }).isChecked(), true);
+    assert.equal(await page.getByRole("checkbox", { name: "Quotes · Capture own requests", exact: true }).isChecked(), true);
+    assert.equal(await page.getByRole("checkbox", { name: "Quotes · Continue any lead and manage quotes", exact: true }).isChecked(), true);
+    assert.equal(await page.getByRole("checkbox", { name: "Quotes · Verify payments", exact: true }).isChecked(), false);
+    assert.equal(await page.getByRole("checkbox", { name: "Services · Operations execution", exact: true }).isChecked(), false);
+    assert.equal(await page.getByRole("checkbox", { name: "Services · CX closure", exact: true }).isChecked(), true);
+    assert.equal(await page.getByText(/^action:/).count(), 0, "action labels are human-readable");
+    await sales.getByRole("checkbox", { name: "Quote stages", exact: true }).click();
+    await sales.getByText("Partial access · 3/4 sections", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Save role", exact: true }).click();
+    await page.getByText("Role saved", { exact: true }).waitFor();
+    assert.equal((await roleApi(cx.id)).modules.includes(SALES_SECTIONS.stages), false);
+    await page.reload();
+    const reloadedSales = page.getByRole("checkbox", { name: "Sales: Partial access", exact: true })
+      .locator("xpath=ancestor::div[@data-state][1]");
+    await reloadedSales.getByRole("button", { name: "Adjust sections", exact: true }).click();
+    assert.equal(await reloadedSales.getByRole("checkbox", { name: "Quote stages", exact: true }).isChecked(), false);
+    await page.screenshot({ path: "/tmp/sales-role-editor.png", fullPage: true });
     assert.deepEqual(errors, []);
   } finally {
     await browser.close(); await vite.close();

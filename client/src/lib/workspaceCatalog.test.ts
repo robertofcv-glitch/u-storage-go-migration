@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { adminSidebarLinks, getAdminSidebarLinks } from "./adminSidebar";
 import { canSeeAdminLink } from "@shared/adminPageAccess";
+import { SALES_SECTIONS } from "@shared/sectionPermissions";
 import {
   getAdminPermissionWorkspaces,
   getSwitchableDashboardRoles,
@@ -203,9 +204,9 @@ test("maps module permissions through the shared admin workspace catalog", () =>
     { href: "/admin/dashboard/inventory", permission: "module:inventory" },
     { href: "/admin/dashboard/usuarios", permission: "module:users", relatedPermissions: ["module:companies"] },
     { href: "/admin/dashboard/database", permission: "module:database" },
-  ], ["module:quotes", "module:inventory", "module:users", "module:companies", "module:database"], "en");
+  ], ["module:quotes", SALES_SECTIONS.quotes, "module:inventory", "module:users", "module:companies", "module:database"], "en");
   assert.deepEqual(groups.map(({ label, permissions }) => ({ label, permissions })), [
-     { label: "Sales", permissions: ["module:quotes"] },
+     { label: "Sales", permissions: [SALES_SECTIONS.quotes] },
      { label: "Operations", permissions: ["module:inventory"] },
     { label: "Organization", permissions: ["module:users", "module:companies"] },
     { label: "System", permissions: ["module:database"] },

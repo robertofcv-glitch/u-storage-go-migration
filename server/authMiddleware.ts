@@ -4,6 +4,7 @@ import { PLATFORM_ADMIN_ROLE_VALUES, hasPlatformPermission, hasPlatformManagemen
 import { partnerProfileAccessRevoked } from "@shared/partnerAccess";
 import { resolvePlatformContext } from "./platformAccessPolicy";
 import { quoteAuditContext } from "./quoteAuditContext";
+import { salesSectionForApi, sectionPermissionEvidence } from "@shared/sectionPermissions";
 
 export function getActiveUserId(req: Request): string | undefined {
   if (!(req as any).clerkLocalUserId) return undefined;
@@ -94,6 +95,10 @@ export const requireAdmin = async (req: Request, res: Response, next: NextFuncti
     const { roles, access } = await getPlatformAdminContext(userId, (req as any).session?.activePlatformRole);
     if (!access.activePlatformRole)
       return res.status(403).json({ code: "PLATFORM_ROLE_DENIED", message: "Select a currently assigned active platform role" });
+    const section = salesSectionForApi(req.originalUrl);
+    if (section && !hasPlatformPermission(access.effectivePermissions, section))
+      return res.status(403).json({ code: "PLATFORM_SECTION_DENIED", message: "This workspace role cannot access this section" });
+    if (section) quoteAuditContext.getStore()?.platformRequirements?.add(sectionPermissionEvidence(access.effectivePermissions, section));
     (req as any).userId = userId;
     (req as any).userRoles = roles.filter(role => role.isActive).map(role => role.role);
     (req as any).platformAdminAccess = access;
@@ -273,6 +278,10 @@ export function requirePlatformPermission(permission: string) {
     if (!userId) return res.status(401).json({ message: "Authentication required" });
     try {
       const access = await getPlatformAdminAccess(userId, (req as any).session?.activePlatformRole);
+      const section = salesSectionForApi(req.originalUrl);
+      if (section && !hasPlatformPermission(access.effectivePermissions, section))
+        return res.status(403).json({ code: "PLATFORM_SECTION_DENIED", message: "This workspace role cannot access this section" });
+      if (section) quoteAuditContext.getStore()?.platformRequirements?.add(sectionPermissionEvidence(access.effectivePermissions, section));
       if (!hasPlatformPermission(access.effectivePermissions, permission)) {
         return res.status(403).json({ code: "PLATFORM_ROLE_DENIED", message: "This workspace role cannot access this module" });
       }

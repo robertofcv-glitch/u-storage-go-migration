@@ -72,3 +72,16 @@ must not trap someone who already has valid permissions.
 **How to apply:** Include existing staff, fresh invitees, stale invitation returns
 and revoked access in relevant access regressions. Never solve an invitation
 conflict by replacing roles, reviving revoked access or weakening authorization.
+
+When an overarching section is split into separate pages, each resulting page
+must become its own selectable section and inherit the old section's access.
+Subsequent explicit restrictions must remain effective.
+
+**Why:** The user explicitly requested this rule after Ventas showed one
+Cotizaciones permission for four separate pages.
+
+**How to apply:** Use the existing role editor, stored role permissions,
+authorization checks and audit trail. Do not infer new action powers from
+viewing access, create role-name exceptions, or add backdoors or bypasses.
+Customer Experience receives Commercial's Sales access plus its existing
+duties, not additional payment or Operations powers solely for mirroring Sales.

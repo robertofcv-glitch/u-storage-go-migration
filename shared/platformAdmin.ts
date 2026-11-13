@@ -1,3 +1,5 @@
+import { SECTION_POLICY_KEYS, hasSectionPermission, materializeSectionPermissions, sectionPolicyDowngraded } from "./sectionPermissions";
+
 export const PLATFORM_ADMIN_ROLES = {
   SUPER_ADMIN: "super_admin",
   OPERATIONS: "operations",
@@ -95,7 +97,7 @@ export function hasPlatformManagement(permissions: readonly string[], action: st
   // Staff allocation remains protected canonical Super Admin administration.
   return !!module && permissions.includes(module) && permissions.includes(action);
 }
-export const PLATFORM_ADMIN_ALL_PERMISSIONS: string[] = [...ALL_MODULES, ...SERVICE_CAPABILITIES,
+export const PLATFORM_ADMIN_ALL_PERMISSIONS: string[] = [...ALL_MODULES, ...SECTION_POLICY_KEYS, ...SERVICE_CAPABILITIES,
   PLATFORM_CAPABILITIES.ASSISTED_QUOTES, PLATFORM_CAPABILITIES.MOVER_LIFECYCLE_MANAGE, PLATFORM_CAPABILITIES.QUOTE_FINANCE,
   PLATFORM_CAPABILITIES.QUOTE_SUPERVISE, ...new Set([
     ...Object.keys(PLATFORM_MANAGEMENT_MODULES), ...Object.values(PLATFORM_MANAGEMENT_PERMISSIONS)])];
@@ -144,8 +146,8 @@ export function permissionsForPlatformRoles(roles: string[]): string[] {
   )));
 }
 
-export function hasPlatformPermission(permissions: string[], permission: string) {
-  return permissions.includes("*") || permissions.includes(permission);
+export function hasPlatformPermission(permissions: readonly string[], permission: string) {
+  return hasSectionPermission(permissions, permission);
 }
 export function canCaptureAssistedQuotes(permissions: readonly string[]): boolean {
   return permissions.includes("*") || permissions.includes(ADMIN_MODULE_PERMISSIONS.QUOTES)
@@ -202,5 +204,8 @@ export function validatePlatformRoleModules(
   if (modules.some(module => !PLATFORM_ADMIN_ALL_PERMISSIONS.includes(module))) {
     return { valid: false, message: "Invalid module selection" };
   }
-  return { valid: true, modules };
+  if (options.existingRole && sectionPolicyDowngraded(options.existingRole.modules, modules))
+    return { valid: false, message: "Reload the role and preserve its explicit section permissions." };
+  return { valid: true, modules: modules.some(key => SECTION_POLICY_KEYS.includes(key))
+    ? materializeSectionPermissions(modules) : modules };
 }

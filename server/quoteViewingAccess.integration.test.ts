@@ -1,4 +1,5 @@
 import test, { mock } from "node:test";
+import { SALES_SECTIONS, SECTION_SPLITS } from "@shared/sectionPermissions";
 import assert from "node:assert/strict";
 import express from "express";
 import { createServer } from "node:http";
@@ -71,6 +72,14 @@ test("restricted custom Operaciones reads Sales without acquiring action or cust
       `${base}/history`, `${base}/activity-log`, `${base}/documents`, `${base}/attachments`, `${base}/timeline`, `${base}/commercial`,
       `/api/quotes/${submitted.id}`, `/api/quotes/${submitted.id}/pdf`];
     for (const path of reads) assert.equal((await request(path)).status, 200, path);
+    const [overviewOnly] = await db.insert(platformRoles).values({ slug: "overview_only_fixture", name: "Overview only" }).returning();
+    await db.insert(platformRoleModules).values(["module:quotes", SECTION_SPLITS[0].marker, SALES_SECTIONS.overview]
+      .map(moduleKey => ({ roleId: overviewOnly.id, moduleKey })));
+    await db.insert(userRoles).values({ userId: identities.viewer, role: overviewOnly.slug });
+    assert.equal((await activate(overviewOnly.slug)).status, 200);
+    for (const path of reads) assert.equal((await request(path)).status, 403, `revoked Quotes access: ${path}`);
+    assert.equal((await request(`/api/quotes/${submitted.id}`, "client")).status, 200, "real customer ownership is independent");
+    assert.equal((await activate(role.slug)).status, 200);
     const beforeSummary = await db.query.quotes.findFirst({ where: eq(quotes.id, submitted.id) });
     for (const language of ["es", "en"]) {
       const response = await request(`${base}/summary.pdf?language=${language}`);

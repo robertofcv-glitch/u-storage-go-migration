@@ -8,6 +8,7 @@ import { getCallerUserId, isAdminImpersonating } from "./authMiddleware";
 import { canReviewStaff, lockReviewer, type StaffActor } from "./staffAccess";
 import { isRetiredPlatformRole, ROLE_RETIRED_ACTION } from "./platformRoleRetirement";
 import { previewOperationsConsolidation, applyOperationsConsolidation } from "./operationsRoleConsolidation";
+import { SECTION_POLICY_KEYS } from "@shared/sectionPermissions";
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export class RoleManagementError extends Error {
@@ -46,6 +47,14 @@ async function locked<T>(actor: StaffActor, operation: (tx: any) => Promise<T>) 
     return operation(tx);
   });
 }
+async function assertSectionRegistry(tx: any, modules: readonly string[]) {
+  if (!modules.some(key => SECTION_POLICY_KEYS.includes(key))) return;
+  const present = await tx.execute(sql`SELECT to_regprocedure('platform_known_permission_keys()') IS NOT NULL AS ready`);
+  if (!present.rows[0]?.ready) throw new RoleManagementError("Section permission installation is not ready; no role access was changed.");
+  const result = await tx.execute(sql`SELECT platform_known_permission_keys() AS keys`);
+  if (!SECTION_POLICY_KEYS.every(key => result.rows[0]?.keys?.includes(key)))
+    throw new RoleManagementError("Section permission installation is not ready; no role access was changed.");
+}
 export async function createManagedRole(actor: StaffActor, input: any) {
   return locked(actor, async tx => {
     const slug = String(input.slug || "").trim().toLowerCase(), name = String(input.name || "").trim();
@@ -54,6 +63,7 @@ export async function createManagedRole(actor: StaffActor, input: any) {
       throw new RoleManagementError("A valid, non-reserved stable identity and name are required", 400);
     const validation = validatePlatformRoleModules(input.modules ?? []);
     if (!validation.valid) throw new RoleManagementError(validation.message, 400);
+    await assertSectionRegistry(tx, validation.modules);
     if (input.isActive !== undefined && typeof input.isActive !== "boolean") throw new RoleManagementError("Active status must be boolean", 400);
     const [historicalAssignment] = await tx.select({ id: userRoles.id }).from(userRoles).where(eq(userRoles.role, slug)).limit(1);
     const [historicalInvitation] = await tx.select({ id: platformInvitations.id }).from(platformInvitations)
@@ -85,6 +95,7 @@ export async function updateManagedRole(actor: StaffActor, id: string, input: an
     const validation = validatePlatformRoleModules(input.modules ?? before.modules,
       { superAdmin: before.slug === "super_admin", existingRole: before });
     if (!validation.valid) throw new RoleManagementError(validation.message, 400);
+    await assertSectionRegistry(tx, validation.modules);
     const name = input.name === undefined ? before.name : String(input.name).trim();
     if (!name || name.length > 160) throw new RoleManagementError("A valid role name is required", 400);
     await tx.update(platformRoles).set({ name,

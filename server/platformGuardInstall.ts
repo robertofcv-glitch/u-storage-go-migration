@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Pool, type PoolClient } from "pg";
 import { logEvent } from "./privateLogging";
+import { SECTION_POLICY_KEYS } from "@shared/sectionPermissions";
 
 /** Reviewed current-role guard chain, in dependency order. */
 export const CURRENT_ROLE_GUARD_MIGRATIONS = [
@@ -28,7 +29,9 @@ export async function currentRoleGuardsReady(client: PoolClient) {
 }
 
 async function installGuards(client: PoolClient): Promise<"ready" | "installed"> {
-  if (await currentRoleGuardsReady(client)) return "ready";
+  const registry = await exists(client, "platform_known_permission_keys()")
+    ? await installSectionPermissionRegistry(client) : "ready";
+  if (await currentRoleGuardsReady(client)) return registry;
   const files = await exists(client, "guard_quote_commercial_write()")
     ? CURRENT_ROLE_GUARD_MIGRATIONS
     : [CURRENT_ROLE_GUARD_MIGRATIONS[1]];
@@ -40,6 +43,36 @@ async function installGuards(client: PoolClient): Promise<"ready" | "installed">
     // transaction: either the complete chain commits or nothing changes.
     for (const file of files) await client.query(await readFile(path.resolve(process.cwd(), file), "utf8"));
     if (!await currentRoleGuardsReady(client)) throw new Error("Installed guard contract did not verify");
+    await client.query("COMMIT");
+    return "installed";
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Extend only the reviewed permission vocabulary, never role allocations or
+ * action powers. Unknown installed function bodies stop the upgrade. */
+async function installSectionPermissionRegistry(client: PoolClient): Promise<"ready" | "installed"> {
+  const source = await readFile(path.resolve(process.cwd(), CURRENT_ROLE_GUARD_MIGRATIONS[1]), "utf8");
+  const statement = source.match(/CREATE OR REPLACE FUNCTION platform_known_permission_keys\(\)[\s\S]*?\$\$([\s\S]*?)\$\$;/);
+  if (!statement) throw new Error("Reviewed permission registry source is missing");
+  const target = statement[1].trim();
+  const prior = target.replace(` '${SECTION_POLICY_KEYS.join("','")}',\n`, "");
+  const current = (await client.query(`SELECT p.prosrc, l.lanname, p.provolatile, p.prosecdef
+    FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang
+    WHERE p.oid=to_regprocedure('platform_known_permission_keys()')`)).rows[0];
+  if (!current || current.lanname !== "sql" || current.provolatile !== "i" || current.prosecdef ||
+      ![target, prior].includes(current.prosrc.trim()))
+    throw new Error("Permission registry changed; installation stopped without changing role access");
+  if (current.prosrc.trim() === target) return "ready";
+  await client.query("BEGIN");
+  try {
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SET LOCAL statement_timeout = '30s'");
+    await client.query(statement[0]);
+    const installed = (await client.query("SELECT platform_known_permission_keys() AS keys")).rows[0].keys as string[];
+    if (!SECTION_POLICY_KEYS.every(key => installed.includes(key))) throw new Error("Section permission registry did not verify");
     await client.query("COMMIT");
     return "installed";
   } catch (error) {

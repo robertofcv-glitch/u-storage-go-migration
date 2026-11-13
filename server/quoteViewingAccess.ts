@@ -4,6 +4,7 @@ import { storage } from "./storage";
 import { hasPlatformPermission } from "@shared/platformAdmin";
 import { assertDraftOpen, AssistedDraftError, canAccessQuoteDraft } from "./services/assistedDraftClosure";
 import { quoteAuditContext } from "./quoteAuditContext";
+import { SALES_SECTIONS, sectionPermissionEvidence } from "@shared/sectionPermissions";
 
 /** Preserve customer-owner reads; staff reads still require their active workspace. */
 export async function requireQuoteOwnerOrViewing(req: Request, res: Response, next: NextFunction) {
@@ -32,11 +33,12 @@ export async function requireQuoteOwnerOrManagement(req: Request, res: Response,
     if (!quote) return res.status(404).json({ message: "Quote not found" });
     if (quote.userId === actorId) return next();
     const access = await getPlatformAdminAccess(actorId, (req as any).session?.activePlatformRole);
-    if (!hasPlatformPermission(access.effectivePermissions, "module:quotes"))
+    if (!hasPlatformPermission(access.effectivePermissions, SALES_SECTIONS.quotes))
       return res.status(403).json({ message: "This workspace role cannot manage quotes" });
     if (!(access.effectivePermissions.includes("*") || access.effectivePermissions.includes("action:quotes:manage")))
       return res.status(403).json({ message: "Quote management authority required" });
     quoteAuditContext.getStore()?.platformRequirements?.add("module:quotes");
+    quoteAuditContext.getStore()?.platformRequirements?.add(sectionPermissionEvidence(access.effectivePermissions, SALES_SECTIONS.quotes));
     quoteAuditContext.getStore()?.platformRequirements?.add("action:quotes:manage");
     return next();
   } catch {
@@ -53,7 +55,7 @@ export async function requireQuoteViewing(req: Request, res: Response, next: Nex
     const user = await storage.getUser(actorId);
     if (!user || user.isActive !== true) return res.status(403).json({ message: "Active account required" });
     const access = await getPlatformAdminAccess(actorId, (req as any).session?.activePlatformRole);
-    if (!hasPlatformPermission(access.effectivePermissions, "module:quotes"))
+    if (!hasPlatformPermission(access.effectivePermissions, SALES_SECTIONS.quotes))
       return res.status(403).json({ message: "This workspace role cannot view quotes" });
     const id = req.params.quoteId || req.params.id;
     if (id) {

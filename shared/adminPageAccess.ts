@@ -1,5 +1,6 @@
 import { canReadServices, hasPlatformPermission, hasPlatformManagement, PLATFORM_CAPABILITIES } from "./platformAdmin";
 import { canManageCommunicationSettings, canReadCommunicationContent, canReadCommunicationInbox } from "./communicationAccess";
+import { salesSectionForPage } from "./sectionPermissions";
 
 // Most specific pages first. Unknown administration pages fail closed.
 export const ADMIN_PAGE_MODULES: Array<[string, string[]]> = [
@@ -24,6 +25,8 @@ export const ADMIN_PAGE_MODULES: Array<[string, string[]]> = [
 
 export function canAccessAdminPage(location: string, permissions: string[]): boolean {
   const path = location.split("?")[0].replace(/\/+$/, "");
+  const salesSection = salesSectionForPage(path);
+  if (salesSection && !hasPlatformPermission(permissions, salesSection)) return false;
   if (path === "/admin/dashboard/inbox") return canReadCommunicationInbox(permissions);
   if (path === "/admin/dashboard/whatsapp-inbox/legacy") return hasPlatformPermission(permissions, "module:whatsapp");
   if (path === "/admin/dashboard/whatsapp-inbox") {
@@ -43,7 +46,9 @@ export function canAccessAdminPage(location: string, permissions: string[]): boo
   return !!policy && policy[1].every(module => hasPlatformPermission(permissions, module));
 }
 
-export function canSeeAdminLink(link: { permission?: string; relatedPermissions?: string[] }, permissions: string[]) {
+export function canSeeAdminLink(link: { href?: string; permission?: string; relatedPermissions?: string[] }, permissions: string[]) {
+  const salesSection = link.href && salesSectionForPage(link.href);
+  if (salesSection && !hasPlatformPermission(permissions, salesSection)) return false;
   if (link.permission === "module:communication_settings") return canManageCommunicationSettings(permissions);
   if (link.permission === PLATFORM_CAPABILITIES.SERVICE_READ) return canReadServices(permissions);
   if (link.permission === "module:role_management") return permissions.includes("*");

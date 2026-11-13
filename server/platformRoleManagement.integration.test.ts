@@ -13,6 +13,8 @@ import { canAccessAdminPage, canSeeAdminLink } from "@shared/adminPageAccess";
 import { platformRoleLabel } from "@shared/platformAdmin";
 import { assignPlatformAdminRole } from "./adminAccess";
 import { quoteAuditContext } from "./quoteAuditContext";
+import { readFile } from "node:fs/promises";
+import { SALES_SECTIONS, SECTION_POLICY_KEYS, materializeSectionPermissions } from "@shared/sectionPermissions";
 
 test("role lifecycle, reference resolution, selected-role API matrix and stale authority", { timeout: 90_000 }, async t => {
   const root = randomUUID(), reader = randomUUID();
@@ -34,6 +36,8 @@ test("role lifecycle, reference resolution, selected-role API matrix and stale a
     app.get(`/api/admin/${module}`, requireAdmin, requirePlatformPermission(`module:${module}`), (_req, res) => res.sendStatus(204));
   }
   app.post("/api/admin/quote-command", requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes"), (_req, res) => res.sendStatus(204));
+  for (const path of ["/api/admin/quotes/my-sales-results", "/api/admin/assisted-quotes/drafts", "/api/admin/quote-workflow-statuses"])
+    app.get(path, requireAdmin, requirePlatformPermission("module:quotes"), (_req, res) => res.sendStatus(204));
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>(r => server.once("listening", r));
   const url = `http://127.0.0.1:${(server.address() as any).port}`;
@@ -145,6 +149,38 @@ test("role lifecycle, reference resolution, selected-role API matrix and stale a
         sourceId: custom.id, digest: "stale", confirmDuplicateIdentity: true, approvePolicyDifferences: true,
       })).status, 409);
       assert.equal(await isRetiredPlatformRole(db, custom.id), false);
+    });
+    await t.test("split sections use normal role writes, fail safely before registry readiness and revoke live API access", async () => {
+      const source = await readFile("migrations/0076_current_platform_role_authority.sql", "utf8");
+      const registry = source.match(/CREATE OR REPLACE FUNCTION platform_known_permission_keys\(\)[\s\S]*?\$\$[\s\S]*?\$\$;/)![0];
+      const oldRegistry = registry.replace(` '${SECTION_POLICY_KEYS.join("','")}',\n`, "");
+      await db.execute(sql.raw(oldRegistry));
+      const body = { slug: "split_sales", name: "Separate Sales pages",
+        modules: materializeSectionPermissions([SALES_SECTIONS.overview]) };
+      const blocked = await request("/api/admin/platform-roles", "POST", body);
+      assert.equal(blocked.status, 409);
+      assert.equal((await catalog()).some((role: any) => role.slug === body.slug), false);
+      await db.execute(sql.raw(registry));
+      const response = await request("/api/admin/platform-roles", "POST", body);
+      assert.equal(response.status, 201, await response.clone().text());
+      let split = await response.json();
+      await db.insert(userRoles).values({ userId: reader, role: split.slug });
+      const headers = { "x-reader": "1", "x-role": split.slug };
+      assert.equal((await request("/api/admin/quotes/my-sales-results", "GET", undefined, headers)).status, 204);
+      for (const path of ["/api/admin/quotes", "/api/admin/assisted-quotes/drafts", "/api/admin/quote-workflow-statuses"])
+        assert.equal((await request(path, "GET", undefined, headers)).status, 403, path);
+      assert.equal((await request("/api/admin/quote-command", "POST", {}, headers)).status, 403);
+      const saved = await patch(split, { modules: materializeSectionPermissions(["module:quotes"])
+        .filter(key => key !== SALES_SECTIONS.stages) });
+      assert.equal(saved.status, 200, await saved.clone().text());
+      split = await saved.json();
+      assert.equal((await request("/api/admin/quotes", "GET", undefined, headers)).status, 204);
+      assert.equal((await request("/api/admin/quote-workflow-statuses", "GET", undefined, headers)).status, 403);
+      assert.equal((await patch(split, { modules: ["module:quotes"] })).status, 400,
+        "old-editor payload cannot restore explicitly revoked section access");
+      assert.deepEqual((await get(split.id)).modules, split.modules);
+      assert.ok((await db.select().from(activityLogs).where(and(eq(activityLogs.entityId, split.id),
+        eq(activityLogs.action, "platform_role.updated")))).length > 0);
     });
     await t.test("retirement requires fresh reference preview, confirmation and explicit resolution", async () => {
       await db.insert(platformInvitations).values({ id: "invitation-role-retirement", fullName: "Fixture", email: "retire@example.test",

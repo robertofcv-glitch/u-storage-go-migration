@@ -4,6 +4,7 @@ import {
   type AdminWorkspaceLayoutItem,
   SHARED_SERVICE_ROUTE,
 } from "@shared/adminWorkspaces";
+import { salesSectionForPage } from "@shared/sectionPermissions";
 
 export type DashboardAudience = "admin" | "client" | "mover";
 
@@ -65,7 +66,7 @@ export function getAdminPermissionWorkspaces<T extends PermissionWorkspaceLink>(
 ): AdminPermissionWorkspace<T>[] {
   return groupLinksByWorkspace(links, "admin", language, layout).flatMap((group) => {
     const permissions = Array.from(new Set(group.links
-      .flatMap((link) => [link.permission, ...(link.relatedPermissions || [])])
+      .flatMap((link) => salesSectionForPage(link.href) ? [salesSectionForPage(link.href)] : [link.permission, ...(link.relatedPermissions || [])])
       .filter((permission): permission is string => !!permission && availablePermissions.includes(permission))));
     return permissions.length ? [{ ...group, permissions }] : [];
   });
