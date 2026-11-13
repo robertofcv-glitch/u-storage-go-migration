@@ -221,6 +221,11 @@ test("real review parent isolates dirty and failed contact edits from saved-evid
     await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
     await page.waitForFunction(() => Array.from(document.querySelectorAll("#quote-workspace-finance button"))
       .some(button => button.textContent?.trim() === "Recalculate range" && !(button as HTMLButtonElement).disabled));
+    await page.waitForFunction(() => {
+      const label = Array.from(document.querySelectorAll("#quote-workspace-finance label"))
+        .find(label => label.textContent?.trim() === "Contact confirmed");
+      return label?.querySelector("input")?.disabled === false;
+    });
     assert.equal(await page.getByRole("checkbox", { name: "Contact confirmed", exact: true }).isDisabled(), false,
       "withdrawing saved authority does not require saving contact edits");
     const routeCheck = page.getByRole("checkbox", { name: "Route & access", exact: true });

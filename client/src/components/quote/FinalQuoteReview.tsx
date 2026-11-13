@@ -33,6 +33,7 @@ import { ManualSourcingPanel, useManualSourcing, manualSourcingKey } from "./Man
 import { inventoryEstimateCopy, validSubmissionInventory } from "@shared/quoteSubmission";
 import { utcToWallClockInput } from "@shared/timezone";
 import { COMMERCIAL_POLICY, paymentPolicyText } from "@shared/quoteFinance";
+import { savedReviewCompletion, manualAssignmentComplete, acceptedAssignmentComplete } from "@shared/reviewCompletion";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
@@ -396,7 +397,6 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
       maneuverAdjustment: "0", pricingReason: guidedOutsideRange ? guidedPriceReason.trim() : "",
     } : {}),
   };
-  const preparationDirty = canonical(preparationDraft) !== canonical(savedPreparationDraft.current);
   // Suggested appointments, inferred cities and normalized totals are not user
   // edits. Preserve actual edits on a newer server version, not hydration defaults.
   const [hydratedPreparation, setHydratedPreparation] = useState<string | null>(null);
@@ -409,6 +409,10 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   const ownsPreparationEditor = !guidedStep || guidedPreparationMode ||
     guidedStep === "route" && (originCityExplicitlyReviewed || destinationCityExplicitlyReviewed);
   const preparationEdited = ownsPreparationEditor && hydratedPreparation !== null && localPreparation !== hydratedPreparation;
+  // Guided hydration normalizes totals and supplies display defaults. Compare
+  // edits against the hydrated form, not its differently shaped wire payload.
+  const preparationDirty = guidedPreparationMode ? preparationEdited :
+    canonical(preparationDraft) !== canonical(savedPreparationDraft.current);
   const reviewChangesDirty = JSON.stringify(details) !== JSON.stringify(savedDetails.current)
     || contactOutcome !== savedContactOutcome.current || validate.length > 0;
   const routeCityChanged = guidedStep === "route" &&
@@ -777,21 +781,10 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   const ancillaryUnavailableNeedsReconfirmation = ancillaryItems.some(item => item.unavailable || item.active === false);
   const currentOffer = [...offers].sort((left, right) => right.version - left.version).find(offer => !offer.supersededAt) || [...offers].sort((left, right) => right.version - left.version)[0];
   const savedGuidedDraft = data?.preparationDraft || {};
-  const evidenceInstant = (() => {
-    const local = typeof savedGuidedDraft.agreedServiceStart === "string" ? savedGuidedDraft.agreedServiceStart : "";
-    const zone = typeof savedGuidedDraft.serviceTimezone === "string" ? savedGuidedDraft.serviceTimezone : "";
-    try {
-      if (!local || !isValidTimezone(zone)) return "";
-      return resolveLocalTime(local, zone,
-        (typeof savedGuidedDraft.serviceDisambiguation === "string" ? savedGuidedDraft.serviceDisambiguation : undefined) as Disambiguation | undefined
-      ).toISOString();
-    } catch { return ""; }
-  })();
   const savedEvidence = data?.guidedPriceEvidence;
+  const completed = savedReviewCompletion(data);
   const localMatchesSavedDraft = !preparationDirty && !reviewChangesDirty && !versionConflict;
-  const guidedEvidenceCurrent = !!savedEvidence?.id &&
-    savedEvidence.amount === savedGuidedDraft.amount && savedEvidence.currency === savedGuidedDraft.currency &&
-    !!evidenceInstant && savedEvidence.appointmentInstant === evidenceInstant && localMatchesSavedDraft;
+  const guidedEvidenceCurrent = completed.price;
   const currentGuidedEvidence = guidedEvidenceCurrent;
   const offerIsGuided = currentOffer?.guided === true || currentOffer?.snapshot?.taxInclusiveTotal != null;
   const activeOfferStale = !!currentOffer && (currentOffer.guidedCurrent === false || offerIsGuided && !currentGuidedEvidence);
@@ -826,10 +819,9 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   const agreementBaseValid = ((Number(maneuverAdjustment) || 0) === 0 ? (!baseAmount || validDecimal(baseAmount)) : validDecimal(baseAmount)) && effectiveBaseAmount >= 0;
   const sourcingRequired = data?.sourcingRequired === true || sourcing.data?.required === true;
   const manualAuthorized = manual.isSuccess && manual.data.route === "manual" && !!manual.data.authority && !manual.data.blocker;
-  const manualReviewed = manual.isSuccess && manual.data.route === "manual" && manual.data.ready &&
-    !!manual.data.reviewConfirmation && !manual.data.blocker;
+  const manualReviewed = manual.isSuccess && manualAssignmentComplete(manual.data);
   const manualPreparationReady = manualAuthorized || guidedPreparationMode && manualReviewed;
-  const sourcingAccepted = manualPreparationReady || !!sourcing.data?.current && sourcing.data.current.status === "accepted";
+  const sourcingAccepted = manualPreparationReady || acceptedAssignmentComplete(sourcing.data);
   const sourcingBlocksOffer = !manualPreparationReady && (sourcing.data?.availability === "setup_required" ||
     sourcingRequired && (!sourcing.isSuccess || !sourcingAccepted || !!sourcing.data?.issue));
   const guidedTotalValid = Number.isFinite(guidedTotal) && guidedTotal > 0 && validDecimal(amount) &&
@@ -955,7 +947,9 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
       return <div className="space-y-2">
         {dirty && <Button size="sm" variant="outline" disabled={!canPrepare || versionConflict || saveReview.isPending}
           onClick={() => { setActionError(""); saveReview.mutate("save"); }}>{tx(lang, "Guardar cambios", "Save changes")}</Button>}
-        <p className="text-xs text-[#6d6075]">{step === "contact" && !dirty
+        <p className="text-xs text-[#6d6075]">{checked
+          ? tx(lang, "Confirmación guardada. Desmarca la casilla para retirarla; editar notas no confirma otros datos.", "Confirmation saved. Uncheck to withdraw it; editing notes does not confirm other information.")
+          : step === "contact" && !dirty
           ? tx(lang, "Confirma los datos guardados si son correctos. Si falta algún dato, complétalo, revisa los cambios y actualiza antes de confirmar.", "Confirm the saved details if they are correct. If anything is missing, complete it, review the changes and update before confirming.")
           : step === "route" && !dirty
           ? tx(lang, "Revisa las direcciones y las ciudades disponibles; confirma sin editar si son correctas.", "Review the addresses and available cities; confirm without editing if they are correct.")
@@ -1004,7 +998,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
       </p>}
       {guidedStep === "contact" && <section className="space-y-3">
         <p className="text-xs text-[#6d6075]">{tx(lang, "Confirma los datos guardados. El comentario general de llamada se registra fuera de estos pasos.", "Confirm the saved details. Record the general call comment outside these steps.")}</p>
-        {checkButton("contact", tx(lang, "Contacto confirmado", "Contact confirmed"), !!data.checklist?.contact)}
+        {checkButton("contact", tx(lang, "Contacto confirmado", "Contact confirmed"), completed.contact)}
       </section>}
       {guidedStep === "route" && <section className="space-y-3">
         <RouteAddressSummary lang={lang}
@@ -1068,8 +1062,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           {!destinationCityReady && <label className="text-sm">{tx(lang, "Ciudad de destino", "Destination city")}<PlatformSelect className="mt-1 block w-full rounded border p-2" disabled={!canPrepare || versionConflict || saveReview.isPending || !cityQuery.isSuccess} value={destinationCityId} onChange={event => { setDestinationCityId(event.target.value); setDestinationCityExplicitlyReviewed(true); }}><option value="">{tx(lang, "Seleccionar ciudad configurada", "Select configured city")}</option>{cityQuery.data?.filter(city => city.isActive && typeof city.timezone === "string" && isValidTimezone(city.timezone)).map(city => <option key={city.id} value={city.id}>{city.name} · {city.timezone}</option>)}</PlatformSelect></label>}
           {(cityQuery.isError || data.routeCities?.pickup.issue === "unavailable" || data.routeCities?.destination.issue === "unavailable") && <p role="alert" className="text-xs text-[#8e352c] sm:col-span-2">{tx(lang, "No se pudo cargar el catálogo de ciudades.", "City settings could not be loaded.")} <Button variant="link" onClick={() => { void cityQuery.refetch(); void review.refetch(); }}>{tx(lang, "Reintentar", "Retry")}</Button></p>}
         </section>}
-        <p className="text-xs text-[#6d6075]">{tx(lang, "La confirmación de direcciones es independiente. Para completar este paso, guarda también piso, elevador, estacionamiento y restricciones en ambos accesos; no se verifican datos desconocidos.", "Address confirmation is independent. To complete this step, also save floor, elevator, parking and restrictions at both addresses; unknown details are not verified.")}</p>
-        {checkButton("route", tx(lang, "Direcciones confirmadas", "Addresses confirmed"), !!data.checklist?.route)}
+        {!accessValid && <p className="text-xs text-[#6d6075]">{tx(lang, "Las direcciones se confirman por separado. Antes de preparar la cotización, documenta piso, elevador, estacionamiento y restricciones en ambos accesos; no se verifican datos desconocidos.", "Addresses are confirmed separately. Before preparing the quote, document floor, elevator, parking and restrictions at both addresses; unknown details are not verified.")}</p>}
+        {checkButton("route", tx(lang, "Direcciones confirmadas", "Addresses confirmed"), completed.route)}
       </section>}
       {guidedStep === "inventory" && <section className="space-y-3">
         <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Inventario y alcance revisados", "Inventory and scope reviewed")}</h3>
@@ -1078,7 +1072,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           <Textarea disabled={!canPrepare || versionConflict} value={details.specialRequirements} onChange={event => updateDetails("specialRequirements", event.target.value)} rows={2}
             placeholder={tx(lang, "Instrucciones especiales relacionadas con artículos o servicios.", "Special instructions related to items or services.")} /></div>
         {checkButton("inventory", tx(lang, "Inventario confirmado", "Inventory confirmed"),
-          !!data.checklist?.inventory && !!data.checklist?.scope)}
+          completed.inventory)}
       </section>}
       {guidedStep === "estimate" && <section className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1413,7 +1407,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => previewPdf(currentOffer)}><Download className="mr-2 h-4 w-4" />{tx(lang, "Ver PDF", "View PDF")}</Button>
           </div>
-          <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && allValidated && !preparationBlocker && !sourcingBlocksOffer}
+          {!canCreate && !currentOffer.acceptedAt && <CommercialActionGuidance lang={lang} blockers={preparationBlockers} />}
+          <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && allValidated && localMatchesSavedDraft && !reviewSavePending && !contactEditsPending && !preparationBlocker && !sourcingBlocksOffer}
             delivery={data.delivery} refresh={refresh} onError={setActionError} />
         </>}
       </section>}
@@ -1718,7 +1713,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           <Button variant="outline" size="sm" disabled={activeOfferStale} onClick={() => previewPdf(currentOffer)}><Download className="mr-2 h-4 w-4" />{tx(lang, "Vista previa PDF", "Preview PDF")}</Button>
           {!activeOfferStale && currentOffer.paymentRequest?.hostedUrl && <a className="inline-flex h-9 items-center rounded-md border px-3 text-sm font-medium" href={currentOffer.paymentRequest.hostedUrl} target="_blank" rel="noreferrer"><ExternalLink className="mr-2 h-4 w-4" />{tx(lang, "Abrir liga de pago", "Open payment link")}</a>}
         </div>
-        <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && allValidated && !preparationBlocker && !activeOfferStale && !sourcingBlocksOffer}
+        <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && allValidated && localMatchesSavedDraft && !reviewSavePending && !contactEditsPending && !preparationBlocker && !activeOfferStale && !sourcingBlocksOffer}
           delivery={data?.delivery} refresh={refresh} onError={setActionError} />
         {unresolved && <p className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><ShieldAlert className="h-4 w-4 shrink-0" />{tx(lang, "El estado del envío es incierto. No vuelvas a enviar; reconcilia el estado antes de continuar.", "Delivery is uncertain. Do not resend; reconcile the state before continuing.")}</p>}
         {unresolved && <><p className="text-xs text-[#6d6075]">{tx(lang, "Consulta si el proveedor aceptó el envío. Esta acción no reenvía la cotización.", "Check whether the provider accepted the send. This action does not resend the quote.")}</p><Button variant="outline" size="sm" disabled={reconcile.isPending} onClick={() => reconcile.mutate(currentOffer.id)}>{tx(lang, "Consultar aceptación", "Check acceptance")}</Button></>}

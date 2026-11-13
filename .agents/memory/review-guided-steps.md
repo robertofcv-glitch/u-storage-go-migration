@@ -174,3 +174,18 @@ remained disabled.
 **How to apply:** Test manual agreements both with and without schedule exceptions,
 including reloads and delayed sibling reads. Do not normalize absent optional
 values into a user edit or broaden the exact saved agreement to hide a mismatch.
+
+Section approval must reflect only its owning current saved evidence. Required
+access facts and contractual terms/policy remain aggregate preparation requirements,
+not extra conditions for address acknowledgement or price/date completion.
+Unsaved local edits block preparation/sending but do not erase saved approval.
+
+**Why:** Both checked addresses with blank access notes and saved appointments
+without approved contracts were incorrectly shown as pending. Differently
+formatted saved money also looked like a staff edit after hydration.
+
+**How to apply:** Share saved-evidence predicates across controls and summaries.
+Compare genuine guided edits to the hydrated form, retain exact server agreement
+bindings, and keep actionable aggregate guidance visible even with a valid frozen
+offer. An owning manual-assignment response does not need a matching second
+query snapshot merely to display its saved checkbox status.

@@ -1,6 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
-import { accessIsDocumented } from "@shared/finalOffer";
-import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
+import { savedReviewCompletion, manualAssignmentComplete, acceptedAssignmentComplete, sentReviewOffer } from "@shared/reviewCompletion";
 import { inventoryEstimateCopy, validSubmissionInventory } from "@shared/quoteSubmission";
 import { formatAmount, formatQuantity } from "@shared/numberPresentation";
 import { formatAppointment, formatCalendarDate } from "@shared/cityTime";
@@ -329,10 +328,11 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const reviewDetails = useQuery<{
     details?: { originAccess?: string; destinationAccess?: string; agreedHours?: string; specialRequirements?: string };
     contactOutcome?: string; callSummary?: { text?: string }; checklist?: Record<string, boolean>; checkEvidence?: Record<string, any>;
-    guidedPriceEvidence?: { actorId?: string | null; actorName?: string | null; at?: string | null };
+    guidedPriceEvidence?: { id?: string | null; amount?: string | null; currency?: string | null; appointmentInstant?: string | null; actorId?: string | null; actorName?: string | null; at?: string | null };
     missing?: string[];
-    preparationDraft?: { terms?: string; exclusions?: string; termsConfirmed?: boolean; policyVersion?: string };
+    preparationDraft?: Record<string, string | boolean | null>;
     estimateApplicability?: EstimateApplicability;
+    offers?: Array<{ supersededAt?: string | null; acceptedAt?: string | null; deliveryState?: string | null; sentAt?: string | null }>;
   }>({
     queryKey: [`/api/admin/quotes/${quoteId}/final-review`],
     queryFn: async () => {
@@ -702,24 +702,18 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   };
   const guidedEvidence = reviewDetails.data?.checkEvidence || {};
   const currentSourcing = guidedSourcing.data?.current;
-  const manualCurrent = guidedManual.isSuccess && guidedManual.data.route === "manual" &&
-    !!guidedManual.data.reviewConfirmation && !guidedManual.data.blocker &&
-    guidedSourcing.data?.route === "manual" &&
-    guidedManual.data.version === guidedSourcing.data.version &&
-    guidedManual.data.reviewVersion === guidedSourcing.data.reviewVersion;
+  const manualCurrent = guidedManual.isSuccess && manualAssignmentComplete(guidedManual.data);
+  const completed = savedReviewCompletion(reviewDetails.data);
+  const sentReview = sentReviewOffer(reviewDetails.data?.offers || quote?.offers || quote?.offerHistory);
   const guidedReviewSteps: GuidedStep[] = [
-    { id: "contact", complete: !!reviewDetails.data?.checklist?.contact, evidence: guidedEvidence.contact },
-    { id: "route", complete: !!reviewDetails.data?.checklist?.route &&
-      accessIsDocumented(reviewDetails.data?.details?.originAccess || "") &&
-      accessIsDocumented(reviewDetails.data?.details?.destinationAccess || ""), evidence: guidedEvidence.route,
-      summary: reviewDetails.data?.missing?.some((item: string) => item.startsWith("operational_access:"))
-        ? t(lang, "Completa piso, elevador, estacionamiento y restricciones en ambos accesos.", "Complete floor, elevator, parking and restrictions at both addresses.") : undefined },
-    { id: "inventory", complete: !!reviewDetails.data?.checklist?.inventory && !!reviewDetails.data?.checklist?.scope,
+    { id: "contact", complete: completed.contact, evidence: guidedEvidence.contact },
+    { id: "route", complete: completed.route, evidence: guidedEvidence.route },
+    { id: "inventory", complete: completed.inventory,
       evidence: guidedEvidence.inventory || guidedEvidence.scope },
-    { id: "estimate", complete: !!reviewDetails.data?.checklist?.pricing,
+    { id: "estimate", complete: completed.estimate,
       summary: reviewDetails.data?.estimateApplicability ? estimateStatusText(reviewDetails.data.estimateApplicability, lang) : undefined,
       evidence: guidedEvidence.pricing },
-    { id: "allocation", complete: manualCurrent || guidedSourcing.data?.route !== "manual" && currentSourcing?.status === "accepted" && !guidedSourcing.data?.issue && !currentSourcing.issue,
+    { id: "allocation", complete: manualCurrent || guidedSourcing.isSuccess && acceptedAssignmentComplete(guidedSourcing.data),
       summary: guidedManual.data?.route === "manual" ? t(lang,
         manualCurrent ? "Asignación manual confirmada · Recursos no reservados." : "Guarda el método y la nota; después marca Asignación confirmada.",
         manualCurrent ? "Manual assignment confirmed · Resources not reserved." : "Save the method and note, then check Assignment confirmed.") : undefined,
@@ -729,14 +723,10 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         actorName: typeof currentSourcing?.respondedBy === "object" ? currentSourcing.respondedBy?.name : undefined,
         at: currentSourcing?.confirmation?.confirmedAt || currentSourcing?.respondedAt,
       } },
-    { id: "price", complete: !!reviewDetails.data?.guidedPriceEvidence &&
-      !!reviewDetails.data?.preparationDraft?.terms?.trim() && !!reviewDetails.data?.preparationDraft?.exclusions?.trim() &&
-      reviewDetails.data?.preparationDraft?.termsConfirmed === true &&
-      reviewDetails.data?.preparationDraft?.policyVersion === COMMERCIAL_POLICY.version,
+    { id: "price", complete: completed.price,
       evidence: reviewDetails.data?.guidedPriceEvidence },
-    { id: "delivery", complete: stage === QUOTE_STAGE.SENT || !!(quote?.offers || quote?.offerHistory || []).some((offer: any) =>
-      !offer.supersededAt && ["accepted", "accepted_by_provider", "sent"].includes(String(offer.deliveryState || "").toLowerCase())),
-      evidence: { at: (quote?.offers || quote?.offerHistory || []).find((offer: any) => !offer.supersededAt)?.sentAt } },
+    { id: "delivery", complete: stage === QUOTE_STAGE.SENT || !!sentReview,
+      evidence: { at: sentReview?.sentAt || sentReview?.acceptedAt } },
   ];
 
   return (
@@ -928,7 +918,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
 
       {activeTab === "details" && <>
       {commercialStage === "under_review" && <>
-        <ReviewPendingChecklist quoteId={quoteId} lang={lang} onNavigate={() => onNavigate?.("stage")} />
+        <ReviewPendingChecklist quoteId={quoteId} lang={lang} steps={guidedReviewSteps} onNavigate={() => onNavigate?.("stage")} />
         <Card className="border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
           <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="min-w-0">
