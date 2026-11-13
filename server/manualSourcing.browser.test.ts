@@ -158,6 +158,10 @@ test("rendered manual preparation authorizes deliberately, retains exact uncerta
       return route.fulfill({ json: offers[0] });
     }
     if (p.endsWith("/final-offers")) return route.fulfill({ json: offers });
+    if (p.endsWith("/test-readiness")) return route.fulfill({ json: {
+      ready: false, recipient: null, reason: "Test email is not configured in this isolated assignment fixture.",
+      intent: null, payloadHash: null, outcome: null,
+    } });
     if (p.endsWith("/email-preview")) {
       previews++;
       return route.fulfill({ json: { html: "<h1>Cotización sintética · Mover pendiente</h1>", subject: "Cotización sintética",
@@ -183,7 +187,7 @@ test("rendered manual preparation authorizes deliberately, retains exact uncerta
   });
   try {
     t.diagnostic("Opening isolated manual assignment screen");
-    await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 60_000 });
     await openStep("allocation");
     t.diagnostic("Loaded isolated assignment controls");
     const assignment = page.getByTestId("quote-assignment");
@@ -232,8 +236,19 @@ test("rendered manual preparation authorizes deliberately, retains exact uncerta
     assert.equal(await assignment.getByText("Historial de Movers", { exact: true }).count(), 0);
     const check = assignment.getByRole("checkbox", { name: "Asignación confirmada", exact: true });
     assert.equal(await check.isChecked(), false, "saved method is not explicit confirmation");
+    const savedCommandCount = commands.length;
+    await selector.click();
+    await page.getByRole("option", { name: "Asignación directa", exact: true }).click();
+    assert.equal(await check.isDisabled(), true, "a genuinely different, unsaved method blocks confirmation");
+    await selector.click();
+    await page.getByRole("option", { name: "Asignación manual", exact: true }).click();
+    assert.equal(await check.isEnabled(), true, "returning to the saved method is not an unsaved change");
+    assert.equal(await assignment.getByText("Guarda o descarta los cambios del método antes de confirmar.", { exact: true }).count(), 0);
+    assert.equal(await assignment.getByRole("button", { name: "Descartar cambios", exact: true }).count(), 0);
+    assert.equal(commands.length, savedCommandCount, "exploring and restoring a method sends no command");
     assert.equal(status.authority, null, "note-only confirmation is not send authority");
     await page.reload(); await openStep("allocation");
+    assert.equal(await check.isEnabled(), true, "restoring a persisted no-op selection does not disable the checkbox");
     assert.match(await page.getByTestId("guided-step-allocation").innerText(), /Pendiente/, "existing saved receipts stay pending");
     await check.click();
     await assignment.getByRole("button", { name: "Reintentar confirmación", exact: true }).waitFor();

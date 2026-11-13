@@ -27,9 +27,10 @@ export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh, on
     try { sessionStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* in-memory retry remains available */ }
   };
   const selected = draft.route || data.route || "";
-  const editsPending = !!(draft.route || draft.reason || draft.pending);
-  useEffect(() => { onPendingChange?.(editsPending); }, [editsPending, onPendingChange]);
-  const conflict = !!(draft.route || draft.reason) && draft.base !== versions(data) && !draft.pending;
+  // A locally selected value is not an edit when it matches the saved method.
+  // Keep real note edits and exact, unresolved commands protected.
+  const editsPending = !!(draft.reason || draft.pending) || !!draft.route && draft.route !== data.route;
+  const conflict = editsPending && draft.base !== versions(data) && !draft.pending;
   const allowed = editable && data.routeChoice?.canChange === true;
   // Exploring a local choice is not a protected database command. The server
   // separately supplies present role/stage authority; unknown authority fails closed.
@@ -73,6 +74,8 @@ export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh, on
       }
     },
   });
+  useEffect(() => { onPendingChange?.(editsPending || mutation.isPending); },
+    [editsPending, mutation.isPending, onPendingChange]);
   const submit = () => {
     if (draft.pending) { mutation.mutate(draft.pending); return; }
     if (!allowed || conflict || !selected || !needsSave || selected === "manual" && draft.reason.trim().length < 10 || data.routeChoice?.blockers[selected as SourcingRoute]) return;
@@ -95,7 +98,7 @@ export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh, on
       {tr("Editar nota", "Edit note")}</Button>}
     <p className="text-xs text-[#6d6075]">{tr("Elegir un método no confirma un Mover ni autoriza enviar. No crea pago, servicio o reserva de recursos.", "Choosing a method neither confirms a Mover nor authorizes sending. It creates no payment, service or resource reservation.")}</p>
     {selected === "manual" && <p className="text-sm">{tr("La asignación del servicio se gestiona de forma manual, fuera de la plataforma.", "Service assignment is managed manually, outside the platform.")} {tr("No se registra aceptación de un Mover de la plataforma ni reserva de recursos.", "No platform Mover acceptance or resource reservation is recorded.")}</p>}
-    {draft.route && <p className="text-xs" role="status">{tr("Selección sin guardar. Guarda el método; después marca la confirmación.", "Unsaved selection. Save the method, then check the confirmation.")}</p>}
+    {editsPending && <p className="text-xs" role="status">{tr("Selección sin guardar. Guarda el método; después marca la confirmación.", "Unsaved selection. Save the method, then check the confirmation.")}</p>}
     {data.routeChoice?.blocker && <div className="space-y-2"><p role="status" className="text-sm text-amber-900">{blockerText(data.routeChoice.blocker)}</p>
       <Button size="sm" variant="outline" onClick={() => void refresh()}>{tr("Verificar estado", "Verify state")}</Button></div>}
     {selected && data.routeChoice?.blockers[selected as SourcingRoute] &&
@@ -105,7 +108,7 @@ export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh, on
       {(["manual", "direct", "bidding"] as const).map(route => data.routeChoice!.blockers[route] &&
         <p key={route} className="mt-2">{labels[route]}: {blockerText(data.routeChoice!.blockers[route]!)}</p>)}
     </details>}
-    {(draft.route || draft.reason || draft.pending || selected === "manual" && !manualConfirmed) && <Textarea aria-label={selected === "manual" ? tr("Nota de asignación manual", "Manual assignment note") : tr("Motivo del cambio de método", "Method change reason")}
+    {(editsPending || selected === "manual" && !manualConfirmed) && <Textarea aria-label={selected === "manual" ? tr("Nota de asignación manual", "Manual assignment note") : tr("Motivo del cambio de método", "Method change reason")}
       placeholder={selected === "manual" ? tr("Describe cómo se gestionará la asignación (mínimo 10 caracteres)", "Describe how assignment will be managed (at least 10 characters)") : tr("Motivo del cambio de método", "Method change reason")} maxLength={2000} value={draft.reason}
       disabled={!!draft.pending || mutation.isPending} onChange={event => update({ ...draft,
         base: draft.route || draft.reason ? draft.base : versions(data), reason: event.target.value })} />}
@@ -116,7 +119,7 @@ export function SourcingRouteChoice({ quoteId, data, editable, lang, refresh, on
     <Button onClick={submit} disabled={mutation.isPending || (!draft.pending && (!allowed || conflict || !selected || !needsSave || selected === "manual" && draft.reason.trim().length < 10 || !!data.route && !draft.reason.trim() || !!data.routeChoice?.blockers[selected as SourcingRoute]))}>
       {draft.pending ? tr("Reintentar elección", "Retry choice") : mutation.isPending ? tr("Guardando…", "Saving…") : tr("Guardar método", "Save method")}
     </Button>
-    {!draft.pending && (draft.route || draft.reason) && <Button className="ml-2" variant="outline" disabled={mutation.isPending}
+    {!draft.pending && editsPending && <Button className="ml-2" variant="outline" disabled={mutation.isPending}
       onClick={() => update({ route: "", reason: "", base: versions(data), pending: null })}>{tr("Descartar cambios", "Discard changes")}</Button>}
     {draft.pending && !mutation.isPending && <p role="status" className="text-xs">{tr("Resultado sin verificar. Se conserva el mismo comando; no elijas otro método hasta resolverlo.", "Result unverified. The exact command is retained; resolve it before choosing another method.")}</p>}
     {mutation.isError && <p role="alert" className="text-sm text-red-800">{blockerText(mutation.error.message)}</p>}
