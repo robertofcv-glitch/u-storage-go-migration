@@ -5,7 +5,7 @@ export async function seedReviewPricingFixture(pool: { query: (sql: string) => P
     VALUES ('review-fixture-truck','Synthetic review truck','Camión sintético',3.5,3500,25,1500,300,10)
     ON CONFLICT DO NOTHING`);
   await pool.query(`INSERT INTO city_truck_pricing
-    (city_id,truck_type_id,base_rate,hourly_rate,per_km_rate,base_service_hours)
-    VALUES ('city-time-origin','review-fixture-truck',1500,300,10,3)
+    (city_id,truck_type_id,base_rate,hourly_rate,per_km_rate,base_service_hours,quoting_enabled)
+    VALUES ('city-time-origin','review-fixture-truck',1500,300,10,3,true)
     ON CONFLICT DO NOTHING`);
 }

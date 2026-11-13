@@ -23,3 +23,11 @@ export const cityTruckPricingSchema = z.object({
   baseServiceHours: decimal(1, 999.9, true).default("3.0"),
   includedMovers: z.number().int().min(1).max(100).default(2),
 }).strict();
+
+export const cityTruckActivationSchema = z.object({
+  selections: z.array(z.object({
+    truckTypeId: z.string().min(1).max(100),
+    quotingEnabled: z.boolean(),
+  }).strict()).max(200).refine(rows => new Set(rows.map(row => row.truckTypeId)).size === rows.length,
+    "No repitas tipos de camión."),
+}).strict();

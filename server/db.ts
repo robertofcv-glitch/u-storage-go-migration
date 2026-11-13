@@ -7,7 +7,7 @@ import { hasQuoteWriteScope } from "./quotePersistenceContext";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import type { Request } from "express";
-import { cityGeneralPricingSchema, cityTruckPricingSchema } from "@shared/cityPricing";
+import { cityGeneralPricingSchema, cityTruckPricingSchema, cityTruckActivationSchema } from "@shared/cityPricing";
 import { and, eq, sql } from "drizzle-orm";
 import { safeWebsiteView } from "@shared/websiteAnalytics";
 import { logEvent } from "./privateLogging";
@@ -239,7 +239,7 @@ export async function closeAccountDatabase() {
 // AsyncLocalStorage. Only these two allowlisted commands can use it.
 let pricingPool: Pool | undefined;
 export async function persistCityPricing(req: Request, cityId: string,
-  command: "general" | "truck", payload: unknown) {
+  command: "general" | "truck" | "activation", payload: unknown) {
   const { getCallerUserId, getPlatformAdminAccess } = await import("./authMiddleware");
   const actorId = getCallerUserId(req);
   if (!actorId) throw Object.assign(new Error("Authentication required"), { status: 401 });
@@ -250,12 +250,23 @@ export async function persistCityPricing(req: Request, cityId: string,
     throw Object.assign(new Error("This workspace role cannot edit city pricing"), { status: 403 });
   const general = command === "general" ? cityGeneralPricingSchema.parse(payload) : undefined;
   const truck = command === "truck" ? cityTruckPricingSchema.parse(payload) : undefined;
-  if (!general && !truck) throw new Error("Invalid pricing command");
+  const activation = command === "activation" ? cityTruckActivationSchema.parse(payload) : undefined;
+  if (!general && !truck && !activation) throw new Error("Invalid pricing command");
   pricingPool ??= new Pool({ connectionString, max: 2, connectionTimeoutMillis: 10_000,
     statement_timeout: 15_000, ...(process.env.NODE_ENV === "test" ? { idleTimeoutMillis: 100 } : {}) });
   // No general writer handle escapes, even if code retains the returned result.
   const writer = drizzle({ client: pricingPool, schema });
   return writer.transaction(async tx => {
+    if (activation) {
+      const { resolvePlatformContext } = await import("./platformAccessPolicy");
+      const [actor] = await tx.select({ isActive: schema.users.isActive }).from(schema.users)
+        .where(eq(schema.users.id, actorId)).for("share");
+      const current = await resolvePlatformContext(actorId, (req as any).session?.activePlatformRole, tx);
+      const permissions = current.access.effectivePermissions;
+      if (!actor?.isActive || !(permissions.includes("*") ||
+        permissions.includes("module:settings") && permissions.includes("action:settings:manage")))
+        throw Object.assign(new Error("This workspace role cannot edit city pricing"), { status: 403 });
+    }
     const installed = await tx.execute(sql.raw(PLATFORM_AUTHORITY_INSTALLED_SQL));
     if (installed.rows[0]?.installed === true) await tx.execute(sql`select platform_lock_authority(${actorId},
       ${(req as any).session?.activePlatformRole || null}, ARRAY['module:settings','action:settings:manage']::text[])`);
@@ -279,12 +290,32 @@ export async function persistCityPricing(req: Request, cityId: string,
         [saved] = await tx.update(schema.cityTruckPricing).set({ ...truck, updatedAt: new Date() })
           .where(eq(schema.cityTruckPricing.id, existing.id)).returning();
       } else {
-        [saved] = await tx.insert(schema.cityTruckPricing).values({ cityId, ...truck }).returning();
+        [saved] = await tx.insert(schema.cityTruckPricing).values({ cityId, ...truck, quotingEnabled: false }).returning();
       }
+    } else if (activation) {
+      const rates = await tx.select().from(schema.cityTruckPricing).where(eq(schema.cityTruckPricing.cityId, cityId));
+      // Lock shared catalog definitions while validating the global gate.
+      const catalog = await tx.select().from(schema.truckTypes).for("share");
+      const changes: typeof activation.selections = [];
+      for (const selection of activation.selections) {
+        const type = catalog.find(row => row.id === selection.truckTypeId);
+        const rate = rates.find(row => row.truckTypeId === selection.truckTypeId);
+        if (!type || !rate) throw Object.assign(new Error("Configura los precios de este camión antes de activarlo."), { status: 409 });
+        if (selection.quotingEnabled && !type.isActive && rate.quotingEnabled !== true)
+          throw Object.assign(new Error("Este camión está desactivado en el catálogo global."), { status: 409 });
+        if (rate.quotingEnabled !== selection.quotingEnabled) changes.push(selection);
+      }
+      // Validate the whole command before updating; repeats are audit-free no-ops.
+      if (!changes.length) return rates;
+      for (const selection of changes) await tx.update(schema.cityTruckPricing)
+        .set({ quotingEnabled: selection.quotingEnabled, updatedAt: new Date() })
+        .where(and(eq(schema.cityTruckPricing.cityId, cityId), eq(schema.cityTruckPricing.truckTypeId, selection.truckTypeId)));
+      saved = await tx.select().from(schema.cityTruckPricing).where(eq(schema.cityTruckPricing.cityId, cityId));
     }
     await tx.insert(schema.activityLogs).values({ userId: actorId, actorRole: access.activePlatformRole,
       action: "pricing.city_updated", entityType: "city", entityId: cityId,
-      details: { command, fields: Object.keys(general || truck!), ...(truck ? { truckTypeId: truck.truckTypeId } : {}) } });
+       details: { command, fields: Object.keys(general || truck || activation!), ...(truck ? { truckTypeId: truck.truckTypeId } : {}),
+         ...(activation ? { selections: activation.selections } : {}) } });
     return saved;
   });
 }

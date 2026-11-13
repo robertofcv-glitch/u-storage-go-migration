@@ -3,11 +3,11 @@ import { insertCitySchema } from "@shared/schema";
 import { storage } from "./storage";
 import { logEvent, safeErrorMetadata } from "./privateLogging";
 import { persistCityPricing } from "./db";
-import { cityGeneralPricingSchema, cityTruckPricingSchema } from "@shared/cityPricing";
+import { cityGeneralPricingSchema, cityTruckPricingSchema, cityTruckActivationSchema } from "@shared/cityPricing";
 
 export function cityPricingFailure(res: Response, error: unknown, route: string) {
   const statusCode = (error as { status?: number })?.status;
-  if (statusCode && [401, 403, 404].includes(statusCode))
+  if (statusCode && [401, 403, 404, 409].includes(statusCode))
     return res.status(statusCode).json({ message: (error as Error).message });
   const readOnly = safeErrorMetadata(error).code === "25006";
   const status = readOnly ? 423 : 500;
@@ -44,4 +44,11 @@ export const saveCityTruckPricing: RequestHandler = async (req, res) => {
     const pricing = await persistCityPricing(req, req.params.cityId, "truck", parsed.data);
     res.json(pricing);
   } catch (error) { cityPricingFailure(res, error, "/api/admin/cities/:cityId/truck-pricing"); }
+};
+
+export const saveCityTruckActivation: RequestHandler = async (req, res) => {
+  const parsed = cityTruckActivationSchema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ message: "Selección de camiones no válida." }); return; }
+  try { res.json(await persistCityPricing(req, req.params.cityId, "activation", parsed.data)); }
+  catch (error) { cityPricingFailure(res, error, "/api/admin/cities/:cityId/truck-activation"); }
 };

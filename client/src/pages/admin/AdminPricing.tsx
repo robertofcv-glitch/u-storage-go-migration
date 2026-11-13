@@ -19,6 +19,7 @@ import {
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { AdminCityCoverage } from "@/components/coverage/AdminCityCoverage";
+import { CityTruckActivationMenu } from "@/components/admin/CityTruckActivationMenu";
 
 interface PricingTemplate {
   id: string;
@@ -474,6 +475,7 @@ function CitiesTab() {
       // Load truck-specific pricing
       if (res.ok) {
         const pricing: CityTruckPricing[] = await res.json();
+        if (!Array.isArray(pricing)) throw new Error("Invalid saved prices");
         const pricingMap: Record<string, { baseRate: string; hourlyRate: string; perKmRate: string; baseServiceHours: string; includedMovers: string }> = {};
         pricing.forEach(p => {
           pricingMap[p.truckTypeId] = {
@@ -658,7 +660,7 @@ function CitiesTab() {
               const countryInfo = getCountryInfo(c.countryId);
               return (
                 <div key={c.id} className="rounded-lg border">
-                <div className="flex items-center justify-between p-4">
+                <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex-1">
                     <div className="font-medium flex items-center gap-2">
                       {c.name} {c.nameEs && c.nameEs !== c.name && <span className="text-muted-foreground">({c.nameEs})</span>}
@@ -673,11 +675,11 @@ function CitiesTab() {
                       {!c.extraMoverRate && !c.moverHourlyRate && !c.complicatedMoveMultiplier && ' · (configurar precios)'}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button variant={coverageCityId === c.id ? "default" : "outline"} size="sm" onClick={() => setCoverageCityId(coverageCityId === c.id ? null : c.id)}>
                       <MapPin className="mr-1 h-4 w-4" />{coverageCityId === c.id ? (isSpanish ? "Cerrar cobertura" : "Close coverage") : (isSpanish ? "Cobertura" : "Coverage")}
                     </Button>
-                    <Button variant="outline" size="sm" onClick={() => {
+                    <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => {
                       setEditingCityId(c.id);
                       setEditingCityName(c.name);
                       setTruckPricing({});
@@ -686,6 +688,16 @@ function CitiesTab() {
                       <DollarSign className="h-4 w-4 mr-1" />
                       Precios
                     </Button>
+                    <CityTruckActivationMenu
+                      cityId={c.id}
+                      cityName={isSpanish ? c.nameEs || c.name : c.name}
+                      onConfigurePrices={() => {
+                        setEditingCityId(c.id);
+                        setEditingCityName(c.name);
+                        setTruckPricing({});
+                        loadCityTruckPricing(c.id, c);
+                      }}
+                    />
                     <Switch checked={c.isActive ?? false} onCheckedChange={v => updateMutation.mutate({ id: c.id, data: { isActive: v } })} />
                     <Button variant="ghost" size="icon" platformAction="action:pricing:manage" onClick={() => deleteMutation.mutate(c.id)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
                   </div>
@@ -734,7 +746,7 @@ function CitiesTab() {
                 </div>
               </div>
 
-              {truckTypes.filter(t => t.isActive).map((truck) => {
+              {truckTypes.map((truck) => {
                 const pricing = truckPricing[truck.id] || { 
                   baseRate: '', hourlyRate: '', perKmRate: '',
                   baseServiceHours: '3.0', includedMovers: '2'
@@ -756,7 +768,8 @@ function CitiesTab() {
                   <div key={truck.id} className="border rounded-lg p-4">
                     <div className="flex items-center gap-2 mb-3">
                       <Truck className="h-5 w-5 text-primary" />
-                      <span className="font-medium">{truck.name}</span>
+                      <span className="font-medium">{isSpanish ? truck.nameEs || truck.name : truck.name}</span>
+                      {!truck.isActive && <Badge variant="outline">{isSpanish ? "Inactivo global" : "Globally inactive"}</Badge>}
                       <Badge variant="outline">{formatQuantity(truck.capacityTons)}t · {formatQuantity(truck.capacityKg)}kg · {formatQuantity(truck.capacityM3)}m³</Badge>
                     </div>
                     <div className="grid grid-cols-1 gap-4 mb-3 sm:grid-cols-3">
@@ -786,7 +799,7 @@ function CitiesTab() {
                   </div>
                 );
               })}
-              {truckTypes.filter(t => t.isActive).length === 0 && (
+              {truckTypes.length === 0 && (
                 <p className="text-muted-foreground text-center py-8">No hay tipos de camión activos. Configure camiones primero en la pestaña "Camiones".</p>
               )}
             </fieldset>
@@ -847,8 +860,8 @@ function TruckTypesTab() {
         </CardTitle>
         <CardDescription>
           {isSpanish 
-            ? "Define los tipos de camión disponibles. Los precios se configuran en cada ciudad."
-            : "Define available truck types. Pricing is configured per city."}
+            ? "Activar un tipo aquí habilita el catálogo globalmente. La selección para cotizar se controla por separado en cada ciudad."
+            : "Activating a type here enables it in the global catalog. Quote availability is selected separately for each city."}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -879,6 +892,7 @@ function TruckTypesTab() {
                     <Edit className="h-4 w-4" />
                   </Button>
                   <Switch 
+                    aria-label={isSpanish ? `Catálogo global: ${truck.nameEs}` : `Global catalog: ${truck.name}`}
                     checked={truck.isActive ?? false} 
                     onCheckedChange={v => updateMutation.mutate({ id: truck.id, data: { isActive: v } })} 
                   />
@@ -920,8 +934,8 @@ function TruckTypesTab() {
                 </div>
                 <p className="text-xs text-muted-foreground bg-amber-50 p-2 rounded">
                   {isSpanish 
-                    ? "💡 Los cargadores, horas base y precios se configuran por ciudad en la pestaña 'Ciudades'." 
-                    : "💡 Movers, base hours and pricing are configured per city in the 'Cities' tab."}
+                    ? "Los cargadores, horas base y precios se configuran por ciudad en la pestaña 'Ciudades'."
+                    : "Movers, base hours and pricing are configured per city in the 'Cities' tab."}
                 </p>
                 
                 <div className="border-t pt-4 mt-2">

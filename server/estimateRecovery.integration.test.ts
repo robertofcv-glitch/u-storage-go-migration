@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { formatInTimeZone } from "date-fns-tz";
 import { registerRoutes } from "./routes";
 import { pool, db } from "./db";
-import { freshLaunchState, quotes, inventoryItems } from "@shared/schema";
+import { freshLaunchState, quotes, inventoryItems, countries, cities, truckTypes, cityTruckPricing } from "@shared/schema";
 import { storage } from "./storage";
 import { installPrivateConsole, requestLogging } from "./privateLogging";
 import { inspectQuoteBudgetReadiness, ledgerTransaction } from "./services/quoteAbuseBudgets";
@@ -25,6 +25,15 @@ test("estimate admission fails closed, classifies infrastructure and recovers wi
     emailAddresses: [{ id: "primary", emailAddress: INITIAL_ADMIN_EMAIL, verification: { status: "verified" } }],
   }));
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
+  // Route/admission recovery needs a genuinely quote-ready tariff city; a
+  // missing fleet must stop before spending any route-provider capacity.
+  const [country] = await db.insert(countries).values({
+    code: "MX", name: "Mexico", nameEs: "México", currency: "MXN",
+  }).returning();
+  const [city] = await db.insert(cities).values({ countryId: country.id, name: "Ciudad de México" }).returning();
+  const [truck] = await db.select().from(truckTypes).limit(1);
+  await db.insert(cityTruckPricing).values({ cityId: city.id, truckTypeId: truck.id, quotingEnabled: true,
+    baseRate: "1500", hourlyRate: "300", perKmRate: "10" });
   const [quote] = await db.insert(quotes).values({
     isPartial: true, quoteSessionId: "qs_synthetic_estimate", fromAddress: "Synthetic origin",
     toAddress: "Synthetic destination", homeSize: "medium", estimatedDistanceKm: "999", serviceMode: "general_point_to_point",

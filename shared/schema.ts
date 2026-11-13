@@ -1516,6 +1516,9 @@ export const cityTruckPricing = pgTable("city_truck_pricing", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   cityId: varchar("city_id").notNull().references(() => cities.id, { onDelete: 'cascade' }),
   truckTypeId: varchar("truck_type_id").notNull().references(() => truckTypes.id, { onDelete: 'cascade' }),
+  // Nullable only as an installation bridge for Publish's additive schema sync.
+  // The ordered migration resolves legacy NULLs; all new application rows opt out.
+  quotingEnabled: boolean("quoting_enabled"),
   baseRate: decimal("base_rate", { precision: 10, scale: 2 }).notNull(), // Base price for this truck in this city
   hourlyRate: decimal("hourly_rate", { precision: 10, scale: 2 }).notNull(), // Additional hourly rate for the service
   perKmRate: decimal("per_km_rate", { precision: 10, scale: 2 }).notNull(), // Rate per km for distance

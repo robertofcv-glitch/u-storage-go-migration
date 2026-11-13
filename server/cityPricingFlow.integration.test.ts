@@ -41,7 +41,7 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
   const [truck] = await db.insert(truckTypes).values({ name: "Pricing fixture truck", nameEs: "Camión de prueba",
     capacityTons: "3.5", capacityKg: 3500, capacityM3: "30", includedMovers: 2, baseServiceHours: "3",
     baseRate: "100", hourlyRate: "1", perKmRate: "1" }).returning();
-  await db.insert(cityTruckPricing).values({ cityId: city.id, truckTypeId: truck.id, baseRate: "100", hourlyRate: "1", perKmRate: "1" });
+  await db.insert(cityTruckPricing).values({ cityId: city.id, truckTypeId: truck.id, quotingEnabled: true, baseRate: "100", hourlyRate: "1", perKmRate: "1" });
   await db.insert(aiAgentConfig).values({ active: true, greeting: "Hello", greetingEs: "Hola",
     systemPrompt: "Synthetic pricing test", systemPromptEs: "Prueba de precios" });
   const origin = "Calle de prueba 10, Colonia de prueba, Ciudad de México, México";
@@ -179,6 +179,42 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
     assert.deepEqual(await storage.getQuote(protectedQuote.id), protectedBefore, "saving pricing cannot change protected historical quotes");
     assert.equal((await request(`/api/quotes/${protectedQuote.id}/recalculate`, "POST", {})).status, 409);
     assert.deepEqual(await storage.getQuote(protectedQuote.id), protectedBefore);
+    const retainedGuest = await storage.getQuote(guest.id);
+    const retainedAssisted = await storage.getQuote(assisted.id);
+    const activationUrl = `/api/admin/cities/${city.id}/truck-activation`;
+    const toggle = async (quotingEnabled: boolean) => ok(await request(activationUrl, "PUT", {
+      selections: [{ truckTypeId: truck.id, quotingEnabled }],
+    }));
+    await toggle(false);
+    const providerCalls = prompts.length;
+    for (const [body, staff] of [[estimateInput(guest), false], [estimateInput(assisted), true],
+      [metroInput(guest), false], [stateInput(assisted), true]] as const) {
+      const rejected = await request("/api/quotes/calculate-estimate", "POST", body, staff);
+      assert.equal(rejected.status, 409, await rejected.clone().text());
+      assert.equal((await rejected.json()).code, "CITY_TRUCKS_UNAVAILABLE");
+    }
+    const noFleetChat = await request("/api/clara/chat", "POST", { message: "Revisa el inventario.", inventory: items,
+      originCity: origin, originCountry: "MX", language: "es" }, false);
+    assert.equal(noFleetChat.status, 409);
+    assert.equal((await noFleetChat.json()).truckRecommendation, null);
+    assert.equal(prompts.length, providerCalls, "empty fleets must not invoke even the controlled provider");
+    assert.equal((await request("/api/truck-types?city=CDMX&country=MX", "GET", undefined, false)).status, 409);
+    assert.equal((await request("/api/pricing/resolve?city=Estado%20de%20M%C3%A9xico&country=MX", "GET", undefined, false)).status, 409);
+    assert.deepEqual(await storage.getQuote(guest.id), retainedGuest);
+    assert.deepEqual(await storage.getQuote(assisted.id), retainedAssisted);
+    assert.deepEqual(await storage.getQuote(protectedQuote.id), protectedBefore);
+    await toggle(true);
+    const restored = await ok(await request("/api/quotes/calculate-estimate", "POST", estimateInput(guest), false));
+    assert.deepEqual(restored.estimatedCost, after.estimatedCost, "off/on restores retained tariffs, not catalog prices");
+    const [excluded] = await db.insert(truckTypes).values({ name: "Excluded fleet", nameEs: "Camión excluido",
+      capacityTons: "10", capacityKg: 10000, capacityM3: "60", baseRate: "1", hourlyRate: "0", perKmRate: "0" }).returning();
+    await db.insert(cityTruckPricing).values({ cityId: city.id, truckTypeId: excluded.id, quotingEnabled: false,
+      baseRate: "1", hourlyRate: "0", perKmRate: "0" });
+    const filtered = await ok(await request("/api/quotes/calculate-estimate", "POST", estimateInput(assisted)));
+    assert.deepEqual(filtered.estimatedCost, after.estimatedCost, "optimizer cannot choose an excluded cheaper truck");
+    await ok(await request("/api/clara/chat", "POST", { message: "Revisa el inventario.", inventory: items,
+      originCity: origin, originCountry: "MX", language: "es" }, false));
+    assert.ok(!prompts.at(-1)!.includes("Camión excluido"), "Clara receives only eligible fleet definitions");
     // Render the actual sales cards and detail estimate panels from freshly
     // persisted public and assisted records, not hardcoded UI amounts.
     const directory = await mkdtemp(path.join(tmpdir(), "pricing-quote-ui-"));

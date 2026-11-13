@@ -3433,6 +3433,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async upsertCityTruckPricing(data: InsertCityTruckPricing): Promise<CityTruckPricing> {
+    // This tariff helper never grants or changes city activation.
+    const { quotingEnabled: _ignoredActivation, ...tariff } = data;
     // Check if exists
     const [existing] = await db.select().from(cityTruckPricing)
       .where(and(
@@ -3442,12 +3444,12 @@ export class DatabaseStorage implements IStorage {
     
     if (existing) {
       const [updated] = await db.update(cityTruckPricing)
-        .set({ ...data, updatedAt: new Date() })
+        .set({ ...tariff, updatedAt: new Date() })
         .where(eq(cityTruckPricing.id, existing.id))
         .returning();
       return updated;
     } else {
-      const [created] = await db.insert(cityTruckPricing).values(data).returning();
+      const [created] = await db.insert(cityTruckPricing).values({ ...tariff, quotingEnabled: false }).returning();
       return created;
     }
   }
@@ -3534,7 +3536,7 @@ export class DatabaseStorage implements IStorage {
           // Build truck pricing: city_truck_pricing is the AUTHORITATIVE source for all cost fields
           // Only trucks WITH city pricing are included (no city pricing = truck not available in this city)
           const truckPricing = activeTrucks
-            .filter(t => cityTruckPricingMap.has(t.id)) // Only include trucks with city pricing configured
+            .filter(t => cityTruckPricingMap.get(t.id)?.quotingEnabled === true)
             .map(t => {
               const cityPrice = cityTruckPricingMap.get(t.id)!;
               return {
@@ -3553,6 +3555,10 @@ export class DatabaseStorage implements IStorage {
                 perKmRate: parseFloat(cityPrice.perKmRate?.toString() || '10'),
               };
             });
+
+          if (!truckPricing.length) throw Object.assign(
+            new Error("No hay tipos de camión disponibles para cotizar en esta ciudad. Revisa Precios y Tipos de camión."),
+            { code: "CITY_TRUCKS_UNAVAILABLE", status: 409 });
 
           return {
             currency: country.currency,

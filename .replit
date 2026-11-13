@@ -212,12 +212,12 @@ args = "node scripts/run-isolated-tests.mjs server/services/communicationsBrandi
 name = "city-pricing"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/cityPricing.integration.test.ts client/src/lib/saveCityPricing.test.ts server/services/claraContext.test.ts server/estimateRecovery.integration.test.ts server/quoteBudgets.integration.test.ts server/cityPricing.browser.test.ts server/cityPricingFlow.integration.test.ts"
-
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run test:city-truck-quoting"
 
 [[workflows.workflow]]
 name = "website-analytics"

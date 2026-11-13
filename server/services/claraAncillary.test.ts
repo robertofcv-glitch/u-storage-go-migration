@@ -116,7 +116,7 @@ test("eligible current catalog only, configured order, currency and explicit fai
   current = [];
   assert.deepEqual(await loadClaraAncillary(read, "MXN"), { status: "ready", services: [] });
   const context = await loadClaraContext({
-    getResolvedPricing: async () => ({} as any), getActiveAiPricingPrompt: async () => undefined,
+    getResolvedPricing: async () => ({ truckPricing: [] } as any), getActiveAiPricingPrompt: async () => undefined,
     getInventoryCategories: async () => [], getInventoryRooms: async () => [], getTruckTypes: async () => [], getCatalogItems: async () => [],
   }, undefined, undefined, async () => { throw new Error("catalog offline"); });
   assert.deepEqual(context.catalogItems, []);

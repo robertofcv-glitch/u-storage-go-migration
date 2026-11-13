@@ -12,7 +12,7 @@ test("Clara reference reads start together, retain location/pricing and never re
     return new Promise<any>(resolve => releases.push(() => resolve(value)));
   };
   const database = {
-    getResolvedPricing: (city?: string, country?: string) => read("pricing", { city, country, version }),
+    getResolvedPricing: (city?: string, country?: string) => read("pricing", { city, country, version, truckPricing: [] }),
     getActiveAiPricingPrompt: (scope?: string) => read("prompt", { scope, version }),
     getInventoryCategories: () => read("categories", [{ version }]),
     getInventoryRooms: () => read("rooms", [{ version }]),
@@ -26,7 +26,7 @@ test("Clara reference reads start together, retain location/pricing and never re
       "all reads must start before any dependency resolves, not six serial round trips");
     releases.forEach(release => release());
     const value = await result;
-    assert.deepEqual(value.pricing, { city: "Synthetic city", country: "MX", version });
+    assert.deepEqual(value.pricing, { city: "Synthetic city", country: "MX", version, truckPricing: [] });
     assert.deepEqual(value.aiPricingPrompt, { scope: "global", version });
     assert.deepEqual(value.catalogItems, [{ version }]);
   }

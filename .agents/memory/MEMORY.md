@@ -105,3 +105,4 @@
 - [No-link quotation policy](no-link-quotation-policy.md) — quotation sending is independent of collection setup; real contract requirements and existing link holds remain mandatory.
 - [Manual assignment intent](manual-assignment-intent.md) — one offline-assignment note completes the subsection before price/date; exact-agreement authorization belongs later in preview.
 - [User recorded activity](user-recorded-activity.md) — actor evidence only; no signup/login fallback, target-account inference or background-delivery timestamps.
+- [City truck quoting](city-truck-quoting-intent.md) — city choices govern quotation eligibility, not Mover inventory, reservations or automatic repricing.

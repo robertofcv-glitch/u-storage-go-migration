@@ -5,7 +5,8 @@ import { communicationWorkspaceRouter } from "./communicationWorkspaceRouter";
 import { catalogWrite, validateCatalogContent } from "./services/catalogTemplateValidation";
 import { EDITORIAL_PREFIX } from "./services/communicationEditorial";
 import { emailConfig as emailConfiguration } from "@shared/schema";
-import { updateCityPricing, saveCityGeneralPricing, saveCityTruckPricing } from "./cityPricingHandlers";
+import { updateCityPricing, saveCityGeneralPricing, saveCityTruckPricing, saveCityTruckActivation } from "./cityPricingHandlers";
+import { ensureCityTruckQuoting } from "./services/cityTruckQuotingInstall";
 import { requestedDayLabel, appointmentDisplay } from "@shared/quoteDateDisplay";
 import type { Express, Request, Response, NextFunction } from "express";
 import { platformPolicyStream } from "./platformPolicyStream";
@@ -338,6 +339,7 @@ export async function registerRoutes(
 
   // Setup Replit Auth (handles session, passport, login/logout routes)
   await setupAuth(app);
+  if (process.env.NODE_ENV !== "test") await ensureCityTruckQuoting();
   await inspectQuoteBudgetReadiness();
   await initializeQuotePersistence();
   await initializePreQuoteNotifications();
@@ -2880,6 +2882,9 @@ export async function registerRoutes(
               });
             } catch (calcError) {
               console.error('[Quote] Server-side recalculation failed:', calcError);
+              if (["CITY_TRUCKS_UNAVAILABLE", "CITY_PRICING_UNAVAILABLE"].includes((calcError as any)?.code))
+                return res.status(409).json({ code: (calcError as any).code, message: (calcError as Error).message,
+                  quoteId: id, truckRecommendation: null, estimatedCost: null });
               // Continue without updating estimates - better to have AI estimate than none
             }
           }
@@ -3502,6 +3507,8 @@ export async function registerRoutes(
     } catch (error: any) {
       if (sendQuoteBudgetError(res, error)) return;
       console.error("Calculate estimate error:", error);
+      if (error?.code === "CITY_TRUCKS_UNAVAILABLE" || error?.code === "CITY_PRICING_UNAVAILABLE")
+        return res.status(409).json({ code: error.code, message: error.message });
       res.status(500).json({ code: "ESTIMATE_UNAVAILABLE", message: "Estimate temporarily unavailable" });
     }
   });
@@ -6391,6 +6398,8 @@ export async function registerRoutes(
       });
     } catch (error: any) {
       console.error('Recalculate quote error:', error);
+      if (error?.code === "CITY_TRUCKS_UNAVAILABLE" || error?.code === "CITY_PRICING_UNAVAILABLE")
+        return res.status(409).json({ code: error.code, message: error.message });
       res.status(500).json({ message: error.message });
     }
   });
@@ -7357,9 +7366,15 @@ ONLY return valid JSON, no explanations.`;
   // Public endpoint to get active truck types (for quotes)
   app.get("/api/truck-types", async (req: Request, res: Response) => {
     try {
+      const pricing = await storage.getResolvedPricing(
+        typeof req.query.city === "string" ? req.query.city : undefined,
+        typeof req.query.country === "string" ? req.query.country : undefined);
+      const eligibleIds = new Set(pricing.truckPricing.map(truck => truck.truckTypeId));
       const trucks = await storage.getTruckTypes();
-      res.json(trucks.filter(t => t.isActive));
+      res.json(trucks.filter(t => eligibleIds.has(t.id)));
     } catch (error: any) {
+      if (["CITY_TRUCKS_UNAVAILABLE", "CITY_PRICING_UNAVAILABLE"].includes(error?.code))
+        return res.status(409).json({ code: error.code, message: error.message });
       res.status(500).json({ message: error.message });
     }
   });
@@ -7483,11 +7498,14 @@ ONLY return valid JSON, no explanations.`;
       const pricing = await storage.getCityTruckPricing(req.params.cityId);
       res.json(pricing);
     } catch (error: any) {
+      if (["CITY_TRUCKS_UNAVAILABLE", "CITY_PRICING_UNAVAILABLE"].includes(error?.code))
+        return res.status(409).json({ code: error.code, message: error.message });
       res.status(500).json({ message: error.message });
     }
   });
 
   app.post("/api/admin/cities/:cityId/truck-pricing", requireAdmin, saveCityTruckPricing);
+  app.put("/api/admin/cities/:cityId/truck-activation", requireAdmin, saveCityTruckActivation);
 
   app.delete("/api/admin/cities/:cityId/truck-pricing/:truckTypeId", requireAdmin, async (req: Request, res: Response) => {
     try {
@@ -7571,6 +7589,8 @@ ONLY return valid JSON, no explanations.`;
       );
       res.json(pricing);
     } catch (error: any) {
+      if (["CITY_TRUCKS_UNAVAILABLE", "CITY_PRICING_UNAVAILABLE"].includes(error?.code))
+        return res.status(409).json({ code: error.code, message: error.message });
       res.status(500).json({ message: error.message });
     }
   });
@@ -8825,6 +8845,8 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
     } catch (error: any) {
       if (sendQuoteBudgetError(res, error)) return;
       const failure = claraFailureResponse(error, req.body?.language);
+      if (error?.code === "CITY_TRUCKS_UNAVAILABLE" || error?.code === "CITY_PRICING_UNAVAILABLE")
+        return res.status(409).json({ code: error.code, message: error.message, truckRecommendation: null, estimatedCost: null });
       console.warn("[Clara] Chat request failed:", { code: failure.body.code, status: failure.status });
       res.status(failure.status).json(failure.body);
     }

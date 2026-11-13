@@ -36,6 +36,8 @@ export async function loadClaraContext(database: ClaraReferenceStorage, city?: s
       database.getCatalogItems(),
       loadClaraAncillary(readAncillary, currency, selectedIds),
     ]);
-    return { pricing, aiPricingPrompt, categories, rooms, truckTypes, catalogItems, ancillary };
+    const eligibleIds = new Set(pricing.truckPricing.map(truck => truck.truckTypeId));
+    return { pricing, aiPricingPrompt, categories, rooms,
+      truckTypes: truckTypes.filter(truck => eligibleIds.has(truck.id)), catalogItems, ancillary };
   });
 }

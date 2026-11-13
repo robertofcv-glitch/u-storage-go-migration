@@ -111,6 +111,7 @@ try {
         await client.query("BEGIN");
         await client.query(await readFile("migrations/0081_operational_service_numbers.sql", "utf8"));
         await client.query(await readFile("migrations/0082_manual_deferred_sourcing.sql", "utf8"));
+        await client.query(await readFile("migrations/0083_city_truck_quoting.sql", "utf8"));
         await client.query("COMMIT");
         await client.query("CREATE TABLE isolated_test_marker (run_id text NOT NULL)");
         await client.query("INSERT INTO isolated_test_marker VALUES ($1)", [runId]);
