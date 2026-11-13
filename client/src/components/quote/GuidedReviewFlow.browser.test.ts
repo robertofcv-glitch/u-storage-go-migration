@@ -879,7 +879,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.getByText("No valid dates were saved to display.", { exact: true }).waitFor();
     assert.equal(await page.locator(".requested-schedule-calendar").count(), 0);
     // A checked manual subsection plus the saved agreement prepares directly;
-    // missing contracts remain editable inside the guided journey.
+    // archived contract inputs never block the guided journey.
     Object.assign(state, structuredClone(initialState), {
       calculated: true, calculationState: "fresh", offers: [],
       checklist: { contact: true, route: true, inventory: true, scope: true, pricing: true, timing: true },
@@ -896,16 +896,14 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
       reviewConfirmation: { id: "method-check", actorId: "synthetic-admin", at: "2030-01-01T12:00:00Z" } };
     await context.route("**/manual-sourcing", route => route.fulfill({ json: manualStatus }));
     await open("delivery");
-    await page.getByText("Save approved contractual terms.", { exact: false }).waitFor();
+    assert.equal(await page.getByText("Save approved contractual terms.", { exact: false }).count(), 0);
     assert.equal(await page.getByTestId("guided-prepare-offer").isDisabled(), true);
     await open("price");
-    await page.getByLabel("Approved terms", { exact: true }).fill("Condiciones aprobadas expresamente para este servicio.");
-    await page.getByLabel("Exclusions or none", { exact: true }).fill("Sin exclusiones adicionales.");
-    await page.getByRole("checkbox", { name: "I explicitly reviewed the terms, exclusions and current policy.", exact: true }).check();
+    assert.equal(await page.getByLabel("Approved terms", { exact: true }).count(), 0);
+    assert.equal(await page.getByLabel("Exclusions or none", { exact: true }).count(), 0);
     await page.getByRole("button", { name: "Confirm agreement", exact: true }).click();
     await page.getByTestId("guided-agreement-confirmed").waitFor();
-    assert.equal(state.preparationDraft.termsConfirmed, true);
-    assert.equal(state.preparationDraft.policyVersion, "approved-commercial-v1");
+    assert.notEqual(state.preparationDraft.termsConfirmed, true, "no contract approval is manufactured");
     await open("delivery");
     await page.getByTestId("guided-prepare-offer").waitFor();
     await page.waitForFunction(() => (document.querySelector('[data-testid="guided-prepare-offer"]') as HTMLButtonElement)?.disabled === false);
@@ -923,7 +921,8 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.keyboard.press("Enter");
     await page.getByRole("button", { name: "Review email", exact: true }).waitFor();
     assert.equal(preparations.at(-1).manualAgreementId, state.guidedPriceEvidence.id);
-    assert.equal(preparations.at(-1).terms, "Condiciones aprobadas expresamente para este servicio.");
+    assert.equal(preparations.at(-1).terms, "");
+    assert.equal(preparations.at(-1).exclusions, "");
     assert.equal(preparations.at(-1).paymentInstructions, "");
     assert.deepEqual(errors, []);
   } catch (error) {

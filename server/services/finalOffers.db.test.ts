@@ -24,6 +24,7 @@ import { defaultEditorial, saveEditorial } from "./communicationEditorial";
 import { recalculateReviewedQuoteEstimate, reopenQuoteForInventoryRevision, recordCustomerDecision, markQuoteOfferDelivered, recordOfferRevision } from "./serviceOperations";
 import { commercialEvidence } from "./quoteLifecycle";
 import { finalOfferInput, REVIEW_KEYS } from "@shared/finalOffer";
+import { priceDateDraft } from "@shared/reviewPreparation";
 import { DeliveryNeedsReview } from "./durableDelivery";
 import { DefinitiveRejection } from "./durableDelivery";
 import { reconcileFinalOffer } from "./finalOffers";
@@ -40,6 +41,7 @@ import { chooseManualSourcing, confirmManualSourcing, currentManualSourcing, man
   confirmManualAssignment, currentManualAssignment, checkManualAssignment, currentManualAssignmentCheck } from "./manualSourcing";
 import { manualSourcingCommands, dispatchAssignments, sourcingCommitments, sourcingRounds } from "@shared/schema";
 import { renderFinalOfferPreview } from "./finalOffers";
+import { finalOfferPdf } from "../finalOfferPdf";
 import { finalOfferTestReadiness, sendFinalOfferTest, quoteTestPayload } from "./finalOfferTests";
 import { sendAutomatedSupportEmail } from "./supportInboxSend";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
@@ -112,9 +114,10 @@ test("blank optional access, scope and call notes allow preparation and one expl
   const c = await finalReviewContext(db, q);
   assert.deepEqual(c.missing, []);
   assert.ok(REVIEW_KEYS.every(key => c.checklist[key]));
-  await assert.rejects(prepareFinalOffer(q.id, input(q, { terms: "" }), f.actor),
-    (error: any) => error.issues?.some((issue: any) => issue.path.includes("terms")));
-  const offer = await prepareFinalOffer(q.id, input(q, { paymentInstructions: "", paymentAuthorization: undefined }), f.actor);
+  const offer = await prepareFinalOffer(q.id, input(q, { terms: "", exclusions: "", policyVersion: undefined,
+    paymentInstructions: "", paymentAuthorization: undefined }), f.actor);
+  assert.equal(offer.snapshot.contractMode, "common_policy");
+  assert.equal(offer.snapshot.terms, ""); assert.equal(offer.snapshot.exclusions, "");
   let sends = 0;
   const transport = async () => { sends++; return acceptedTransport(); };
   const results = await Promise.allSettled([1, 2, 3].map(() => sendFinalOffer(q.id, offer.id, f.actor, "es", transport)));
@@ -208,6 +211,52 @@ test("manual appointment editing retains price, requires reconfirmation and free
   }))!.snapshot, originalSnapshot, "an earlier frozen offer is never rewritten");
   assert.match(renderFinalOfferPreview(renewed, "es"), new RegExp(formatAppointment(instant,
     { timezone: "America/Mexico_City" }, "es").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+});
+
+test("historical contract and collection drafts are retained read-only without gating the current manual price or new offer", async () => {
+  const f = await manualFixture();
+  const archived = { terms: "Condiciones particulares históricas", exclusions: "Exclusión histórica",
+    termsConfirmed: false, policyVersion: "previous-policy", paymentInstructions: "Old unverified account",
+    paymentAuthorization: "", paymentProvider: "existing" };
+  await db.update(quotes).set({ finalReview: { ...f.q.finalReview,
+    preparationDraft: { ...f.q.finalReview?.preparationDraft, ...archived } } }).where(eq(quotes.id, f.q.id));
+  await f.save({ terms: "Unwanted replacement", exclusions: "Unwanted replacement", termsConfirmed: true });
+  for (const [key, value] of Object.entries(archived)) assert.equal(f.q.finalReview!.preparationDraft[key], value);
+  assert.ok(currentGuidedPriceEvidence(f.q, await finalReviewContext(db, f.q)));
+  const offer = await prepareFinalOffer(f.q.id, { ...f.payload(), terms: undefined, exclusions: undefined,
+    policyVersion: "", paymentInstructions: "", paymentAuthorization: undefined,
+    manualAgreementId: f.q.finalReview!.guidedPriceEvidence.id }, f.actor);
+  assert.equal(offer.snapshot.contractMode, "common_policy");
+  assert.equal(offer.snapshot.terms, ""); assert.equal(offer.snapshot.exclusions, "");
+  assert.equal(offer.paymentRequest!.method, "no_link");
+  assert.doesNotMatch(renderFinalOfferPreview(offer, "es"), /históric|Old unverified|<h2[^>]*>Exclusiones/);
+  await f.reload();
+  assert.equal(f.q.finalReview!.preparationDraft.termsConfirmed, false, "no historical approval is fabricated");
+});
+
+test("old unsent custom offers require explicit reprepare without rewriting their snapshot or original PDF", async () => {
+  const f = await fixture(); let q = await ready(f);
+  const original = await prepareFinalOffer(q.id, input(q, { paymentInstructions: "", paymentAuthorization: undefined }), f.actor);
+  const snapshot = { ...original.snapshot, contractMode: undefined, terms: "Términos históricos particulares",
+    exclusions: "Exclusión particular anterior" };
+  const [legacy] = await db.insert(quoteOfferRevisions).values({ quoteId: q.id, version: original.version + 1,
+    amount: original.amount, currency: original.currency, terms: snapshot.terms,
+    paymentTerms: "", deadline: original.deadline, preparedAt: original.preparedAt,
+    snapshot, paymentRequest: { ...original.paymentRequest, preparationHash: "historical-preparation" } }).returning();
+  const [pdfEs, pdfEn] = await Promise.all([finalOfferPdf(legacy, "es"), finalOfferPdf(legacy, "en")]);
+  await db.insert(quoteFinalOfferStates).values({ quoteId: q.id, offerRevisionId: legacy.id, sendKey: `final-offer:${legacy.id}`,
+    pdfEs: pdfEs.toString("base64"), pdfEn: pdfEn.toString("base64") });
+  await db.update(quotes).set({ priceProposalVersion: legacy.version }).where(eq(quotes.id, q.id));
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  await assert.rejects(assertFinalOfferCurrent(db, q, legacy.id), /Prepara una nueva revisión/);
+  const renewed = await prepareFinalOffer(q.id, input(q, { paymentInstructions: "", paymentAuthorization: undefined }), f.actor);
+  assert.equal(renewed.snapshot.contractMode, "common_policy");
+  assert.ok(renewed.version > legacy.version);
+  const retained = (await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, legacy.id) }))!;
+  assert.deepEqual(retained.snapshot, JSON.parse(JSON.stringify(snapshot)));
+  const state = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, legacy.id) }))!;
+  assert.ok(state.supersededAt); assert.equal(state.acceptedAt, null);
+  assert.equal(state.pdfEs, pdfEs.toString("base64")); assert.equal(state.pdfEn, pdfEn.toString("base64"));
 });
 
 test("send-to-self preserves the exact Spanish preview/PDF and every customer lifecycle field", async () => {
@@ -658,13 +707,17 @@ test("deliberate guided preparation authorizes the checked exact manual agreemen
   await assert.rejects(assertFinalOfferCurrent(db, f.q, offer.id), /not a send authorization/);
 });
 
-test("manual preparation cannot freeze missing contracts, access or stale agreement evidence", async () => {
+test("manual preparation ignores archived contracts but still rejects stale agreements and changed scope", async () => {
   const f = await manualFixture();
   for (const overrides of [{ terms: "" }, { exclusions: "" }, { termsConfirmed: false }, { policyVersion: "old-policy" }]) {
     await f.save(overrides);
-    const body = { ...f.payload(), ...overrides, manualAgreementId: f.q.finalReview!.guidedPriceEvidence.id };
-    await assert.rejects(prepareFinalOffer(f.q.id, body, f.actor));
-    assert.equal(await currentManualSourcing(db, f.q), null);
+    const { termsConfirmed, ...archivedInput } = overrides as any;
+    const body = { ...f.payload(), ...archivedInput, manualAgreementId: f.q.finalReview!.guidedPriceEvidence.id };
+    const offer = await prepareFinalOffer(f.q.id, { ...body, paymentInstructions: "", paymentAuthorization: undefined }, f.actor);
+    assert.equal(offer.snapshot.contractMode, "common_policy");
+    assert.equal(offer.snapshot.terms, ""); assert.equal(offer.snapshot.exclusions, "");
+    assert.equal(offer.snapshot.policyVersion, "approved-commercial-v1");
+    assert.ok(await currentManualSourcing(db, f.q));
   }
   await f.save();
   const old = { ...f.payload(), manualAgreementId: f.q.finalReview!.guidedPriceEvidence.id };
@@ -698,7 +751,8 @@ test("checked manual review prepares, previews the real email and exact PDF, and
     const email = await preview.json();
     assert.equal(email.recipient, f.q.contactEmail);
     assert.match(email.html, /Mover pendiente de asignación/);
-    assert.match(email.html, /Condiciones revisadas expresamente/);
+    assert.doesNotMatch(email.html, /Condiciones revisadas expresamente|<h2[^>]*>Exclusiones/);
+    assert.match(email.html, /pago verificado del 100%/);
     const pdf = await fetch(`${base}${email.attachment.url}`, { headers: { "x-fixture-user": f.actor } });
     assert.equal(pdf.status, 200);
     const bytes = Buffer.from(await pdf.arrayBuffer());
@@ -1123,7 +1177,7 @@ test("withdrawal preserves an unsent agreement but removes its readiness, even w
   await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, withdraw: "contact" }, f.actor);
   q = await reload();
   assert.deepEqual(q.finalReview!.guidedPriceEvidence, agreement);
-  assert.deepEqual(q.finalReview!.preparationDraft, draft);
+  assert.deepEqual(q.finalReview!.preparationDraft, priceDateDraft(draft));
   assert.ok(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)));
   assert.equal((await finalReviewContext(db, q)).checklist.contact, false,
     "missing customer details block customer confirmation and final readiness, not the saved price agreement");
@@ -1240,7 +1294,8 @@ test("agreement confirmation persists atomically without Finance, retires on edi
   assert.equal(firstEvidence.reviewVersion, q.quoteReviewVersion);
   assert.equal(firstEvidence.actorId, f.actor);
   assert.equal(firstEvidence.appointmentInstant, resolveLocalTime(draft.agreedServiceStart, draft.serviceTimezone).toISOString());
-  assert.equal(guidedStandardDefaults(q), null);
+  assert.equal(guidedStandardDefaults(q).policyVersion, "approved-commercial-v1");
+  assert.equal(guidedStandardDefaults(q).terms, "");
   await assert.rejects(confirm(draft, q.quoteReviewVersion - 1), /changed/);
   assert.deepEqual((await reload()).finalReview.guidedPriceEvidence, firstEvidence);
   const payload = () => input(q, { guided: true, amount: draft.amount, subtotal: draft.amount,
@@ -1249,8 +1304,9 @@ test("agreement confirmation persists atomically without Finance, retires on edi
     pricingAgreement: { baseAmount: draft.baseAmount, maneuverAdjustment: "0", reason: draft.pricingReason },
     agreedServiceStart: resolveLocalTime(draft.agreedServiceStart, draft.serviceTimezone).toISOString(),
     agreedServiceLocal: draft.agreedServiceStart, deadline: undefined });
-  await assert.rejects(prepareFinalOffer(q.id, payload(), f.actor), /approved|aprobados|Save the current/i);
-  // Approved sending settings are not invented by agreement confirmation.
+  const withoutCustomContract = await prepareFinalOffer(q.id, payload(), f.actor);
+  assert.equal(withoutCustomContract.snapshot.contractMode, "common_policy");
+  // Legacy contract inputs cannot replace the common policy.
   const complete = { ...draft, terms: approved.terms, exclusions: approved.exclusions,
     paymentInstructions: "", paymentAuthorization: "",
     policyVersion: approved.policyVersion, termsConfirmed: true, paymentProvider: "existing" };
@@ -1499,7 +1555,7 @@ test("same-amount refresh retires an unsent agreement and preview without changi
   q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   assert.deepEqual(q.finalReview!.calculation.result, old.result);
   assert.notEqual(q.finalReview!.calculation.id, old.id);
-  assert.deepEqual(q.finalReview!.preparationDraft, draft);
+  assert.deepEqual(q.finalReview!.preparationDraft, priceDateDraft(draft));
   assert.equal(q.finalReview!.guidedPriceEvidence, null);
   assert.equal(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)), null);
   await assert.rejects(assertFinalOfferCurrent(db, q, offer.id));
@@ -1838,7 +1894,7 @@ test("general notes preserve historical fingerprints and never invent a historic
 
 test("guided review derives action evidence, tax-inclusive pricing and bounded 48-hour validity", async () => {
   const f = await fixture();
-  assert.equal(guidedStandardDefaults(f.q), null);
+  assert.equal(guidedStandardDefaults(f.q).terms, "");
   await saveFinalReview(f.q.id, { expectedReviewVersion: 0, details,
     preparationDraft: cityAppointmentFixture, contactOutcome: "Cliente confirmó por teléfono",
     validate: [], guidedStep: "inventory" }, f.actor);
@@ -1947,6 +2003,8 @@ test("completeness is mandatory and only affected review groups become invalid",
 
 test("review preparation survives reload, is versioned, and phone follow-up never acknowledges a customer revision", async () => {
   const f = await fixture();
+  await db.update(quotes).set({ finalReview: { ...f.q.finalReview,
+    preparationDraft: { terms: "Work in progress", termsConfirmed: false } } }).where(eq(quotes.id, f.q.id));
   await saveFinalReview(f.q.id, { expectedReviewVersion: 0, details,
     contactOutcome: "", validate: [], preparationDraft: { amount: "1160", taxes: "160",
       terms: "Work in progress", pricingReason: "Awaiting a return call", termsConfirmed: false } }, f.actor);
@@ -2023,7 +2081,8 @@ test("prepared snapshots contain exact total, scope, timing, expiry and quote-sc
   const parser = new PDFParse({ data: Buffer.from(state.pdfEn, "base64") });
   try {
     const { text } = await parser.getText();
-    for (const expected of ["1,160.00 MXN", "160.00 MXN", "Sofa <special>", "No crane", details.agreedHours,
+    assert.doesNotMatch(text, /No crane|Approved terms:|Exclusions:/);
+    for (const expected of ["1,160.00 MXN", "160.00 MXN", "Sofa <special>", details.agreedHours,
       "America/Mexico_City", localInput(o.deadline!, "America/Mexico_City").slice(11), "100%", "approved-commercial-v1", "provided separately"]) assert.ok(text.includes(expected), expected);
   } finally { await parser.destroy(); }
   assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id))).length, 0);
@@ -2211,12 +2270,14 @@ test("definitive rejection can retry only its original intent; uncertainty canno
    await sendFinalOffer(q.id, o.id, f.actor, "en", transport);
   assert.equal(calls, 2);
 });
-test("concurrent identical preparations resume one revision; changed terms create a new revision", async () => {
+test("concurrent preparations resume one revision; archived terms are ignored and changed payment content needs a new revision", async () => {
   const f = await fixture(); const q = await ready(f);
   const body = input(q);
   const offers = await Promise.all([prepareFinalOffer(q.id, body, f.actor), prepareFinalOffer(q.id, body, f.actor)]);
   assert.equal(new Set(offers.map(o => o.id)).size, 1);
-  const changed = await prepareFinalOffer(q.id, { ...body, terms: "New reviewed terms for this exact service" }, f.actor);
+  const archived = await prepareFinalOffer(q.id, { ...body, terms: "New reviewed terms for this exact service" }, f.actor);
+  assert.equal(archived.id, offers[0].id, "unused contract edits cannot silently alter the offer");
+  const changed = await prepareFinalOffer(q.id, { ...body, paymentInstructions: "Changed explicitly authorized collection reference" }, f.actor);
   assert.equal(changed.version, offers[0].version + 1);
   const rows = await finalOfferRows(db, q.id);
   assert.equal(rows.filter(x => !x.supersededAt).length, 1);
@@ -2394,8 +2455,9 @@ test("no-link quotation freezes its PDF and send evidence, advances only to sent
   const q = await ready(f);
   const payload = input(q, { paymentInstructions: "", paymentAuthorization: undefined });
   assert.equal(finalOfferInput.safeParse(payload).success, true);
-  for (const patch of [{ terms: "" }, { exclusions: "" }, { policyVersion: "" },
-    { hostedUrl: "not-a-url" }, { hostedUrl: "http://unsafe.example.com", linkVerification: "Documented evidence" },
+  for (const patch of [{ terms: "" }, { exclusions: "" }, { policyVersion: undefined }])
+    assert.equal(finalOfferInput.safeParse({ ...payload, ...patch }).success, true);
+  for (const patch of [{ hostedUrl: "not-a-url" }, { hostedUrl: "http://unsafe.example.com", linkVerification: "Documented evidence" },
     { paymentInstructions: "Cuenta no autorizada" }])
     assert.equal(finalOfferInput.safeParse({ ...payload, ...patch }).success, false);
   const o = await prepareFinalOffer(q.id, payload, f.actor);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { preparationDraftSchema, reviewEstimateHistory, serviceDayProblem, reconcileInclusiveTotal, requestedAgreementSchedule } from "./reviewPreparation";
+import { preparationDraftSchema, reviewEstimateHistory, serviceDayProblem, reconcileInclusiveTotal, requestedAgreementSchedule, priceDateDraft, archivedContractDraft } from "./reviewPreparation";
 import { ancillaryBreakdown, fallbackAncillaryServices } from "./ancillaryServices";
 
 test("preparation drafts allow incomplete work but reject injected evidence and identities", () => {
@@ -8,6 +8,16 @@ test("preparation drafts allow incomplete work but reject injected evidence and 
     { subtotal: "", termsConfirmed: false, pricingReason: "Call pending" });
   for (const key of ["checks", "acceptedAt", "customerAcknowledgedAt", "quoteReviewVersion", "actorId"])
     assert.equal(preparationDraftSchema.safeParse({ [key]: "forged" }).success, false);
+});
+test("price/date payloads exclude archived contracts and all collection configuration without fabricating approval", () => {
+  const draft = { amount: "1000.00", agreedServiceStart: "2035-07-16T09:00", terms: "Historical terms",
+    exclusions: "Historical exception", termsConfirmed: false, policyVersion: "old",
+    paymentInstructions: "Old account", paymentAuthorization: "", paymentProvider: "existing",
+    hostedUrl: "", linkVerification: "" };
+  assert.deepEqual(priceDateDraft(draft), { amount: "1000.00", agreedServiceStart: "2035-07-16T09:00" });
+  assert.deepEqual(archivedContractDraft(draft), { terms: draft.terms, exclusions: draft.exclusions,
+    policyVersion: "old", termsConfirmed: false });
+  assert.deepEqual(archivedContractDraft({}), {});
 });
 test("original, previous and current estimates remain separate while pricing is stale", () => {
   const old = { low: "100", high: "200", currency: "MXN" };

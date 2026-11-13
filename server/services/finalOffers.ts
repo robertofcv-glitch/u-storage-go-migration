@@ -145,7 +145,7 @@ export function currentGuidedPriceEvidence(q: any, c: Awaited<ReturnType<typeof 
 }
 export function guidedOfferCurrent(q: any, c: Awaited<ReturnType<typeof context>>, offer: any) {
   const evidence = currentGuidedPriceEvidence(q, c);
-  return offer.snapshot?.contractMode === "common_policy" && !!evidence &&
+  return (offer.acceptedAt || offer.snapshot?.contractMode === "common_policy") && !!evidence &&
     (!offer.snapshot?.guidedAgreementId || offer.snapshot.guidedAgreementId === evidence.id) &&
     offer.snapshot?.guidedPreparationHash === hash(q.finalReview?.preparationDraft) &&
     offer.snapshot?.guidedSourcingVersion === q.sourcingVersion;
@@ -243,8 +243,12 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
           fail("Las ciudades no corresponden a la ruta guardada. Recarga antes de continuar.");
       }
     }
+    // Retain archived metadata, not omitted price/expiry fields from an older agreement.
+    const storedDraft = localDraft || {};
+    const priceFields = priceDateDraft(storedDraft);
+    const retainedMetadata = Object.fromEntries(Object.entries(storedDraft).filter(([key]) => !(key in priceFields)));
     const effectiveDraft = body.preparationDraft
-      ? { ...(body.guidedStep === "price" ? localDraft : {}),
+      ? { ...(body.guidedStep === "price" ? retainedMetadata : {}),
         ...(body.guidedStep === "price" ? priceDateDraft(body.preparationDraft) :
           Object.fromEntries(Object.entries(body.preparationDraft).filter(([key]) =>
             !["terms", "exclusions", "policyVersion", "termsConfirmed"].includes(key)))),
@@ -511,7 +515,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
         agreementId: q.finalReview?.guidedPriceEvidence?.id || null } : b);
     const prior = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.quoteId, quoteId),
       eq(quoteOfferRevisions.version, q.priceProposalVersion)) });
-    if (prior?.paymentRequest?.preparationHash === preparationHash) {
+    if (prior?.snapshot?.contractMode === "common_policy" && prior.paymentRequest?.preparationHash === preparationHash) {
       await assertFinalOfferCurrent(tx, q, prior.id);
       return prior;
     }
@@ -680,11 +684,14 @@ export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) 
   const s = await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, offerId) });
   const window = await tx.query.quoteOfferPaymentWindows.findFirst({ where: eq(quoteOfferPaymentWindows.offerRevisionId, offerId) });
   if (!s?.acceptedAt) {
+    if (o?.snapshot?.contractMode !== "common_policy")
+      fail("Esta preparación conserva condiciones personalizadas archivadas. Prepara una nueva revisión con la política común antes de enviar.");
     if (q.sourcingRequired && !o?.snapshot?.sourcingCommitmentId && !o?.snapshot?.manualSourcingAuthorityId)
       fail("This prepared offer predates partner selection. Prepare a new reviewed revision.");
     try { await requireSourcingForOffer(tx, q, o?.snapshot?.sourcingCommitmentId, o?.snapshot?.manualSourcingAuthorityId, o?.id); }
     catch (e) { if (e instanceof SourcingError) fail(e.message); throw e; }
-    requireSavedCustomerPrice(q, { ...o?.snapshot, amount: o?.amount, currency: o?.currency });
+    requireSavedCustomerPrice(q, { ...o?.snapshot, amount: o?.amount, currency: o?.currency },
+      o?.snapshot?.contractMode !== "common_policy");
   }
   if (s?.acceptedAt && (!window || window.expiresAt <= new Date() ||
       !["application_only", "external_unverified"].includes(window.deactivationStatus) ||
@@ -736,8 +743,10 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
   const snapshot = o.snapshot || {};
   const paymentRequest = o.paymentRequest || {};
   if (es) {
-    requireSpanish(snapshot.terms, "términos");
-    requireSpanish(snapshot.exclusions, "exclusiones");
+    if (snapshot.contractMode !== "common_policy") {
+      requireSpanish(snapshot.terms, "términos");
+      requireSpanish(snapshot.exclusions, "exclusiones");
+    }
     if (paymentRequest.hostedUrl && paymentRequest.instructions) requireSpanish(paymentRequest.instructions, "instrucciones de pago");
   }
   const quote = snapshot.quote || {};
@@ -795,10 +804,10 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
         ${(snapshot.ancillaryBreakdown?.lines || []).map((line: any) => `<p style="margin:0 0 6px">${escape(es ? line.nameEs || line.name : line.name)}: ${(line.itemLines || []).map((item: any) => `${escape(item.quantity)} × ${escape(es ? item.nameEs || item.name : item.name)}`).join("; ") || escape(line.quantity || 1)}</p>`).join("")}` : ""}
       ${snapshot.details?.specialRequirements ? `<p style="margin:8px 0 0"><strong>${es ? "Requisitos acordados" : "Agreed requirements"}:</strong> ${nl(snapshot.details.specialRequirements)}</p>` : ""}
     </div>
-    <h2 style="margin:0 0 8px;color:#4E2069;font-size:18px">${es ? "Términos aprobados" : "Approved terms"}</h2>
+    ${snapshot.contractMode === "common_policy" ? "" : `<h2 style="margin:0 0 8px;color:#4E2069;font-size:18px">${es ? "Términos aprobados" : "Approved terms"}</h2>
     <div style="margin:0 0 18px;padding:14px 16px;background:#F4EFF7;border-radius:8px;overflow-wrap:anywhere">${nl(snapshot.terms)}</div>
     <h2 style="margin:0 0 8px;color:#4E2069;font-size:18px">${es ? "Exclusiones" : "Exclusions"}</h2>
-    <div style="margin:0 0 22px;padding:14px 16px;border:1px solid #D9D0DF;border-radius:8px;overflow-wrap:anywhere">${nl(snapshot.exclusions)}</div>
+    <div style="margin:0 0 22px;padding:14px 16px;border:1px solid #D9D0DF;border-radius:8px;overflow-wrap:anywhere">${nl(snapshot.exclusions)}</div>`}
     <h2 style="margin:0 0 8px;color:#4E2069;font-size:18px">${es ? "Pago y confirmación" : "Payment and confirmation"}</h2>
     <p style="margin:0 0 12px">${es ? "El pago verificado del 100% en la moneda cotizada y la aceptación expresa de esta revisión son necesarios para confirmar. Esta cotización no es una reserva. Responder con aceptación o enviar un comprobante no confirma el servicio." : "Verified payment of 100% in the quoted currency and explicit acceptance of this revision are required to confirm. This quotation is not a booking. Replying with acceptance or sending a receipt does not confirm the service."}</p>
     ${hostedPayment && paymentRequest.instructions ? `<p style="margin:0 0 12px">${nl(paymentRequest.instructions)}</p>` : ""}
@@ -807,8 +816,8 @@ export function renderFinalOfferPreview(o: any, language: "es" | "en") {
     ${dashboard}
     <p style="margin:0 0 18px">${es ? "Responde a este correo para dejar constancia de tu aceptación de esta revisión; la aceptación no sustituye el pago verificado." : "Reply to this email to record your acceptance of this revision; acceptance does not replace verified payment."}</p>
     <p style="margin:0;padding-top:14px;border-top:1px solid #D9D0DF;color:#62576A;font-size:14px;overflow-wrap:anywhere">${es
-      ? `El PDF adjunto corresponde a la referencia ${escape(reference)}, revisión v${escape(o.version)}. Es el documento de esta oferta y conserva el mismo importe, alcance, horario, términos y exclusiones. Consulta ese PDF y verifica la vigencia antes de proceder.`
-      : `The attached PDF is for reference ${escape(reference)}, revision v${escape(o.version)}. It is the document for this offer and preserves the same amount, scope, timing, terms and exclusions. Consult that PDF and check its validity before proceeding.`}</p>${closing ? `<p style="margin:18px 0 0">${nl(closing)}</p>` : ""}`, language);
+      ? `El PDF adjunto corresponde a la referencia ${escape(reference)}, revisión v${escape(o.version)}. Es el documento de esta oferta y conserva el mismo importe, alcance, horario, ${snapshot.contractMode === "common_policy" ? "y política comercial común" : "términos y exclusiones"}. Consulta ese PDF y verifica la vigencia antes de proceder.`
+      : `The attached PDF is for reference ${escape(reference)}, revision v${escape(o.version)}. It is the document for this offer and preserves the same amount, scope, timing, ${snapshot.contractMode === "common_policy" ? "and common commercial policy" : "terms and exclusions"}. Consult that PDF and check its validity before proceeding.`}</p>${closing ? `<p style="margin:18px 0 0">${nl(closing)}</p>` : ""}`, language);
 }
 export function finalOfferSubject(o: any, language: "es" | "en" = "es") {
   return `${language === "es" ? "Cotización final" : "Final quote"} ${o.snapshot.quote.quoteNumber || o.quoteId} · v${o.version} — ${o.amount} ${o.currency}`.replace(/[\r\n]/g, " ");

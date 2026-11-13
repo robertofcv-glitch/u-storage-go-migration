@@ -26,6 +26,7 @@ import { ReviewInventoryConversation } from "@/components/quote/ReviewInventoryC
 import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
 import { ReviewPendingChecklist } from "@/components/quote/ReviewPendingChecklist";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
+import { ArchivedQuoteContract } from "@/components/quote/ArchivedQuoteContract";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
 import { SentQuoteFollowup } from "@/components/quote/SentQuoteFollowup";
@@ -917,6 +918,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       </section>
 
       {activeTab === "details" && <>
+      <ArchivedQuoteContract draft={reviewDetails.data?.preparationDraft} lang={lang} />
       {commercialStage === "under_review" && <>
         <ReviewPendingChecklist quoteId={quoteId} lang={lang} steps={guidedReviewSteps} onNavigate={() => onNavigate?.("stage")} />
         <Card className="border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">

@@ -126,14 +126,16 @@ test("final review saves and rehydrates the server preparation draft without loc
     await page.getByText("6 items outstanding", { exact: true }).waitFor();
      assert.equal(await page.getByRole("button", { name: "Changes saved", exact: true }).isDisabled(), true,
        "hydrated preparation is clean regardless of object-key insertion order");
-    await page.getByLabel("Explicitly reviewed terms").fill("Confirmed revised scope by phone");
+    assert.equal(await page.getByLabel("Explicitly reviewed terms").count(), 0, "per-quote contract editing is archived");
+    await page.locator("#final-offer-total").fill("1836.00");
     await page.getByRole("button", { name: "Save review", exact: true }).click();
     await page.getByText("Changes saved", { exact: true }).waitFor();
     assert.equal(patchBodies.length, 1);
     assert.equal(patchBodies[0].expectedReviewVersion, 4);
     assert.equal("contactOutcome" in patchBodies[0], false, "unrelated preparation does not overwrite call evidence");
     assert.deepEqual(patchBodies[0].validate, []);
-    assert.equal((patchBodies[0].preparationDraft as Record<string, unknown>).terms, "Confirmed revised scope by phone");
+    assert.equal((patchBodies[0].preparationDraft as Record<string, unknown>).terms, "Agreed scope and access confirmed");
+    assert.equal((patchBodies[0].preparationDraft as Record<string, unknown>).amount, "1836.00");
 
     for (const lang of ["en", "es"]) {
       selectedRoute = null;
@@ -179,7 +181,7 @@ test("final review saves and rehydrates the server preparation draft without loc
     }
 
     await page.reload({ waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => (document.querySelector("#final-offer-terms") as HTMLTextAreaElement | null)?.value === "Confirmed revised scope by phone");
+    assert.equal(await page.locator("#final-offer-terms").count(), 0);
     draft = { ...draft, originCityId: "origin", destinationCityId: "destination",
       serviceTimezone: "America/Tijuana", agreedServiceStart: "2030-07-16T09:00" };
     // Agreement confirmation requires an applicable saved calculation, not just

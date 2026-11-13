@@ -106,8 +106,10 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
       [es ? "Subtotal" : "Subtotal", s.subtotal], [es ? "Impuestos" : "Taxes", s.taxes],
       [es ? "Cargos" : "Fees", s.fees], [es ? "Total final" : "Final total", offer.amount],
     ]) line(label, `${formatAmount(value, language)} ${offer.currency}`);
-    line(es ? "Exclusiones" : "Exclusions", s.exclusions);
-    line(es ? "Términos aprobados" : "Approved terms", s.terms);
+    if (s.contractMode !== "common_policy") {
+      line(es ? "Exclusiones" : "Exclusions", s.exclusions);
+      line(es ? "Términos aprobados" : "Approved terms", s.terms);
+    }
     line(es ? "Versión de política" : "Policy version", s.policyVersion);
     line(es ? "Confirmación" : "Confirmation", es
       ? "Se requiere pago verificado del 100% del total en la moneda cotizada. Aceptación y comprobantes no confirman el servicio."

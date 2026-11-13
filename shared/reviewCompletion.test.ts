@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { savedPriceAgreement, savedReviewCompletion, acceptedAssignmentComplete, manualAssignmentComplete, sentReviewOffer } from "./reviewCompletion";
 import { COMMERCIAL_POLICY } from "./quoteFinance";
 
-test("green sections require their own saved evidence and required contract, never optional notes", () => {
+test("green price/date requires its saved agreement, never archived contract or payment fields", () => {
   const review = {
     checklist: { contact: true, route: true, inventory: true, scope: true, pricing: true, timing: true },
     preparationDraft: { amount: "1500.00", currency: "MXN", agreedServiceStart: "2035-07-16T09:00",
@@ -21,8 +21,8 @@ test("green sections require their own saved evidence and required contract, nev
   for (const missing of [{ terms: "" }, { exclusions: "" }, { termsConfirmed: false }, { policyVersion: "retired" }]) {
     const incomplete = { ...review, preparationDraft: { ...review.preparationDraft, ...missing } };
     assert.equal(savedPriceAgreement(incomplete), true, "saved amount and appointment remain acknowledged");
-    assert.equal(savedReviewCompletion(incomplete).price, false, "a required contract omission cannot be green");
-    assert.equal(savedReviewCompletion(incomplete).route, true, "the contract belongs only to its owning section");
+    assert.equal(savedReviewCompletion(incomplete).price, true, "archived contract fields do not gate price/date");
+    assert.equal(savedReviewCompletion(incomplete).route, true);
   }
   for (const draft of [
     { amount: "1600.00" }, { currency: "USD" }, { agreedServiceStart: "2035-07-16T10:00" }, { serviceTimezone: "invalid" },

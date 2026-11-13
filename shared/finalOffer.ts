@@ -30,7 +30,7 @@ export const finalOfferInput = z.object({
   }).strict().optional(),
   addOnAmounts: z.record(z.string(), money).optional(),
   terms: z.string().trim().max(10000).default(""),
-  exclusions: z.string().trim().max(10000).default(""), policyVersion: text.optional(),
+  exclusions: z.string().trim().max(10000).default(""), policyVersion: z.string().trim().max(100).optional(),
   paymentInstructions: z.string().trim().max(10000).default(""),
   paymentProvider: z.enum(["existing", "toku"]).default("existing"),
   paymentAuthorization: z.string().trim().min(10).max(4000).optional(),

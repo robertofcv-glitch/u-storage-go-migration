@@ -52,7 +52,9 @@ test("seven real parent sections agree with saved controls through preparation, 
     routeCities: { classification: "local",
       pickup: { cityId: "cdmx", city: "Ciudad de México", timezone: "America/Mexico_City" },
       destination: { cityId: "cdmx", city: "Ciudad de México", timezone: "America/Mexico_City" } },
-    preparationDraft: { originCityId: "cdmx", destinationCityId: "cdmx", serviceTimezone: "America/Mexico_City" },
+    preparationDraft: { originCityId: "cdmx", destinationCityId: "cdmx", serviceTimezone: "America/Mexico_City",
+      terms: "Historical custom terms", exclusions: "Historical excluded service", termsConfirmed: false,
+      policyVersion: "old-policy", paymentInstructions: "Old unapproved instructions", paymentAuthorization: "" },
     callSummary: null,
     delivery: { email: { ready: true, reason: "synthetic" }, whatsapp: { ready: false, reason: "isolated" } },
   };
@@ -115,7 +117,13 @@ test("seven real parent sections agree with saved controls through preparation, 
             state.checklist.scope = false;
             state.guidedPriceEvidence = null;
           }
-          if (body.preparationDraft) state.preparationDraft = body.preparationDraft;
+          if (body.preparationDraft) {
+            if (body.guidedStep === "price") {
+              for (const field of ["terms", "exclusions", "termsConfirmed", "policyVersion", "paymentInstructions", "paymentAuthorization", "paymentProvider", "hostedUrl", "linkVerification"])
+                assert.equal(field in body.preparationDraft, false, `price/date must not submit ${field}`);
+            }
+            state.preparationDraft = { ...state.preparationDraft, ...body.preparationDraft };
+          }
           const keys = body.guidedStep === "inventory" ? ["inventory", "scope"] :
             body.guidedStep === "price" ? ["timing"] : body.guidedStep ? [body.guidedStep] : body.validate;
           for (const key of keys) {
@@ -142,7 +150,7 @@ test("seven real parent sections agree with saved controls through preparation, 
       assert.equal(body.agreedServiceStart, state.guidedPriceEvidence.appointmentInstant);
       state.offers = [{ id: "synthetic-offer", version: 1, guided: true, guidedCurrent: true,
         amount: body.amount, currency: "MXN", deadline: "2035-07-16T12:00:00Z",
-        snapshot: { quote: { contactEmail: quote.contactEmail }, terms: body.terms, exclusions: body.exclusions,
+        snapshot: { contractMode: "common_policy", quote: { contactEmail: quote.contactEmail }, terms: body.terms, exclusions: body.exclusions,
           taxInclusiveTotal: body.amount, serviceTimezone: "America/Mexico_City",
           agreedServiceStart: body.agreedServiceStart },
         paymentRequest: {}, paymentReadiness: { state: "no_link", ready: true, dispatchReady: true }, deliveryState: "prepared" }];
@@ -159,7 +167,7 @@ test("seven real parent sections agree with saved controls through preparation, 
       sends++; assert.ok(previews > 0);
       offer().deliveryState = "accepted"; offer().acceptedAt = "2030-01-01T12:00:00Z";
       quote.offers = state.offers;
-      return route.fulfill({ json: { accepted: true } });
+       return route.fulfill({ json: { state: "accepted" } });
     }
     return route.fulfill({ json: [] });
   });
@@ -188,30 +196,53 @@ test("seven real parent sections agree with saved controls through preparation, 
     await open("estimate"); await check("Estimate confirmed"); await status("estimate", true);
     await open("allocation"); await check("Assignment confirmed"); await status("allocation", true);
     await open("price");
+    const priceOnly = page.getByTestId("price-date-only");
+    assert.equal(await priceOnly.locator("#guided-terms, #guided-exclusions, #guided-policy, [id^=guided-payment-]").count(), 0,
+      "contract and payment editors are absent from price/date");
+    assert.ok(await page.evaluate(() => !!(document.querySelector('[data-testid="final-appointment-box"]')!
+      .compareDocumentPosition(document.querySelector('[data-testid="final-price-section"]')!) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      "date/time is presented before price");
     await page.locator("#guided-service-amount").fill("1500");
     await page.locator("#guided-service-start").fill("2035-07-16T09:00");
     await page.getByRole("button", { name: "Confirm agreement", exact: true }).click();
-    await status("price", false);
+    await status("price", true);
     await open("price");
     await page.getByTestId("guided-agreement-confirmed").waitFor();
-    assert.equal(state.preparationDraft.terms, "");
+    assert.equal(state.preparationDraft.terms, "Historical custom terms");
     assert.equal(state.preparationDraft.termsConfirmed, false);
-    assert.equal(await page.getByTestId("guided-review-progress").innerText(), "5 of 7");
+    assert.equal(await page.getByTestId("guided-review-progress").innerText(), "6 of 7");
     await page.getByRole("button", { name: "Show details", exact: true }).click();
     const checklist = page.getByRole("complementary", { name: "Pending review checks" });
-    await checklist.getByText("2 pending sections", { exact: true }).waitFor();
+    await checklist.getByText("1 pending section", { exact: false }).waitFor();
+    await page.getByTestId("archived-quote-contract").locator("summary").click();
+    await page.getByTestId("archived-quote-contract").getByText("Historical custom terms", { exact: true }).waitFor();
+    assert.equal(await page.getByTestId("archived-quote-contract").locator("input,textarea,button").count(), 0);
     assert.equal(await checklist.locator("li").count(), 7, "details projects the same seven sections");
     await page.getByRole("button", { name: "Show stage", exact: true }).click();
     await open("delivery");
+    assert.equal(await page.getByTestId("guided-prepare-offer").isDisabled(), false);
+    assert.equal(await page.getByTestId("quote-payment-preparation").count(), 1);
+    const agreementId = state.guidedPriceEvidence.id;
+    await page.locator("#guided-payment-instructions").fill("Authorized payment instructions");
     assert.equal(await page.getByTestId("guided-prepare-offer").isDisabled(), true);
-    await page.getByText("Save approved contractual terms.", { exact: false }).waitFor();
+    await status("price", true);
+    await page.locator("#guided-payment-authorization").fill("Existing instructions verified for the same total and recipient");
+    assert.equal(await page.getByTestId("guided-prepare-offer").isDisabled(), false);
+    assert.equal(state.guidedPriceEvidence.id, agreementId, "payment edits never clear price/date confirmation");
+    await page.locator("#guided-payment-url").fill("https://payments.example.test/synthetic");
+    assert.equal(await page.getByTestId("guided-prepare-offer").isDisabled(), true, "a supplied link still requires verification");
+    await page.locator("#guided-payment-verification").fill("Verified recipient, currency, exact amount and payment link");
+    assert.equal(await page.getByTestId("guided-prepare-offer").isDisabled(), false);
+    assert.equal(state.guidedPriceEvidence.id, agreementId);
+    await page.locator("#guided-payment-url").fill("");
+    await page.locator("#guided-payment-instructions").fill("");
     assert.equal(await page.getByText("Before preparing the offer, document floor", { exact: false }).count(), 0);
-    await status("route", true); await status("price", false);
+    await status("route", true); await status("price", true);
     await page.reload();
-    await status("price", false);
+    await status("price", true);
     await open("price"); await page.getByTestId("guided-agreement-confirmed").waitFor();
     // Notes are genuinely optional. They stay blank through actual preparation
-    // and explicit delivery; only the missing approved contract is pending.
+    // and explicit delivery. Archived contract content never blocks the journey.
     // Failed withdrawal retains checked evidence. Successful withdrawal and
     // recheck update summary and progress without touching the saved data.
     await open("contact"); failSave = true;
@@ -221,15 +252,12 @@ test("seven real parent sections agree with saved controls through preparation, 
     assert.equal(await page.getByLabel("Contact confirmed", { exact: true }).isChecked(), true);
     await page.getByLabel("Contact confirmed", { exact: true }).click(); await status("contact", false);
     await check("Contact confirmed"); await status("contact", true);
-    // Supply the real contractual controls, then reconfirm the current agreement.
+    // Change the date in its own box, retaining price and archived history.
     await open("price");
     await page.getByTestId("final-appointment-box").getByRole("button", { name: "Edit date", exact: true }).click();
     await page.waitForFunction(() => document.activeElement?.id === "guided-service-start");
     assert.equal(Number(await page.locator("#guided-service-amount").inputValue()), 1500);
     await page.locator("#guided-service-start").fill("2035-07-18T11:30");
-    await page.locator("#guided-terms").fill("Approved synthetic service terms.");
-    await page.locator("#guided-exclusions").fill("No storage rental.");
-    await page.locator("#guided-policy").check();
     await page.getByRole("button", { name: "Confirm agreement", exact: true }).click();
     await page.getByTestId("guided-agreement-confirmed").waitFor(); await status("price", true);
     // Wire money formatting differs from guided display normalization. Neither
@@ -259,6 +287,8 @@ test("seven real parent sections agree with saved controls through preparation, 
     await page.getByTestId("guided-prepare-offer").click();
     await page.getByRole("button", { name: "Send email", exact: true }).waitFor();
     assert.equal(preparations, 1); assert.equal(sends, 0);
+    assert.equal(await page.getByTestId("quote-payment-record").count(), 1, "one customer payment accompanies the prepared offer");
+    assert.equal(await page.getByTestId("quote-payment-preparation").count(), 0, "frozen payment editing requires reprepare");
     await page.getByRole("button", { name: "Review email", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Send quotation", exact: true }).click();
     await page.getByRole("dialog").waitFor();

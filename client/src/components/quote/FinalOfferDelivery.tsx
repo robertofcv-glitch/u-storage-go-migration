@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useCommercialActionSlot } from "@/components/quote/CommercialActionSlot";
 import { Eye, RefreshCw, FlaskConical } from "lucide-react";
+import { formatAmount } from "@shared/numberPresentation";
 
 export type PaymentReadiness = { state: string; ready: boolean; dispatchReady?: boolean; operationId?: string; safeError?: string };
 export type DeliveryReadiness = { email: { ready: boolean; reason: string }; whatsapp: { ready: boolean; reason: string } };
@@ -287,11 +288,15 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     </div>}
     <p className="text-xs">{es ? "Prepara y revisa el PDF; después elige el canal y envía expresamente. El enlace es opcional: si no está vinculado y aprobado, se proporcionará por separado. Solicitar o vincular un enlace es una acción independiente." :
       "Prepare and review the PDF, then choose the channel and explicitly send. A payment link is optional and will otherwise be provided separately. Requesting or binding a link is a separate action."}</p>
+    <section className="space-y-2 rounded border p-3" data-testid="quote-payment-record">
+    <h5 className="text-sm font-semibold">{es ? "Pago del cliente" : "Customer payment"} · {formatAmount(offer.amount, lang)} {offer.currency}</h5>
     <p role="status" className="text-sm">{stateLabels[ready?.state || "existing"]?.[es ? 0 : 1] || ready?.state}
       {ready?.safeError ? ` · ${ready.safeError}` : ""}</p>
     {!offer.paymentRequest?.hostedUrl && dispatchReady && <p className="text-sm">{es
       ? "El enlace de pago se proporcionará por separado. Enviar esta cotización no acredita pago ni confirma el servicio."
-      : "The payment link will be provided separately. Sending this quotation is not proof of payment or service confirmation."}</p>}
+       : "The payment link will be provided separately. Sending this quotation is not proof of payment or service confirmation."}</p>}
+    {offer.paymentRequest?.instructions && <p className="whitespace-pre-wrap text-sm">{offer.paymentRequest.instructions}</p>}
+    </section>
     <Button size="sm" variant="outline" disabled={previewEmail.isPending} onClick={() => previewEmail.mutate()}>
       {previewEmail.isPending ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />}
       {es ? "Revisar correo" : "Review email"}

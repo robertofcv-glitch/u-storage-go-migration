@@ -38,3 +38,18 @@ and historical calculations do not contain display or delivery receipts.
 **How to apply:** Label communication as unverified without recipient-facing
 evidence; distinguish older or unidentified inventory snapshots. Unavailable
 calculation history must not prevent reading or claiming the core Nueva request.
+
+Archive retired review fields without rewriting the historical representation
+used by existing evidence.
+
+**Why:** Some existing agreements and manual-assignment authority bind the whole
+saved preparation payload. Removing archived fields from stored data would
+invalidate otherwise unchanged evidence merely because the interface retired
+those fields.
+
+**How to apply:** Exclude archived contract/collection metadata from active
+price/date commands and dirty comparisons while retaining existing metadata
+unchanged. Preserve the command's normal replacement semantics for actual price
+and expiry fields; retaining an omitted old expiry can invalidate the next
+preparation. New outgoing common-policy content uses a deliberate revision,
+never a rewrite of an older frozen customer document.
