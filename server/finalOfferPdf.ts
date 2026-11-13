@@ -100,7 +100,7 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     ].filter(Boolean).join(", ") || "—");
     if (s.taxInclusiveTotal) {
       if (!s.ancillaryBreakdown) line(es ? "Servicio" : "Service", `${formatAmount(offer.amount, language)} ${offer.currency}`);
-      if (s.pricingAgreement?.reason) line(es ? "Explicación del precio" : "Price explanation", s.pricingAgreement.reason);
+      if (s.pricingAgreement?.reason && !s.pricingConsiderationsInternal) line(es ? "Explicación del precio" : "Price explanation", s.pricingAgreement.reason);
       line(es ? "Total final · impuestos incluidos" : "Final total · taxes included", `${formatAmount(offer.amount, language)} ${offer.currency}`);
     } else for (const [label, value] of [
       [es ? "Subtotal" : "Subtotal", s.subtotal], [es ? "Impuestos" : "Taxes", s.taxes],

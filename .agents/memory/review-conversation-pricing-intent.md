@@ -88,6 +88,16 @@ optional original-range reuse or deliberate recalculation, and direct-versus-bid
 The final price needs an explanation outside the calculated range; use date/time
 inputs until a fleet-availability selection experience is ready.
 
+“Descuentos y consideraciones” is an internal agreement note, optional within
+the service-only range and still subject to the existing minimum explanation
+outside it. Do not discard it when a price moves back inside the range.
+
+**Why:** The owner requested commercial context even for within-range amounts,
+without authorizing new internal notes in customer emails or PDFs.
+
+**How to apply:** Preserve notes with the exact agreement, keep historical sent
+artifacts unchanged, and make any future customer-facing use a separate decision.
+
 **Why:** The owner requested stage-specific editing and visible pending checks
 rather than showing all quote information indiscriminately.
 

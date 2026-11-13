@@ -246,7 +246,9 @@ export function registerFinalOfferRouter() {
       if (!o) return res.json({ offer: null, revisions });
       // Do not expose internal customer validation, staff IDs or link-verification notes.
        const { fingerprints, reviewVersion, deadlineOverride, renewalAuthorization, manualSourcingAuthorityId, ...snapshot } = o.snapshot;
-      const { linkVerification, authorization, preparationHash, ...paymentRequest } = o.paymentRequest;
+       if (snapshot.pricingConsiderationsInternal && snapshot.pricingAgreement)
+         snapshot.pricingAgreement = { ...snapshot.pricingAgreement, reason: "" };
+       const { linkVerification, authorization, preparationHash, ...paymentRequest } = o.paymentRequest;
       const window = await paymentWindow(db, q.id, o.id);
       const cancellation = await db.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) });
       const rawState = await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) });

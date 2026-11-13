@@ -182,7 +182,9 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   const reviewKey = [`/api/admin/quotes/${quoteId}/final-review`];
   const offersKey = [`/api/admin/quotes/${quoteId}/final-offers`];
   const reviewMutationKey = ["save-final-review", quoteId];
-  const reviewSavePending = useIsMutating({ mutationKey: reviewMutationKey }) > 0;
+  const reviewWrites = useIsMutating({ mutationKey: reviewMutationKey });
+  const calculationWrites = useIsMutating({ mutationKey: ["recalculate-review", quoteId] });
+  const reviewSavePending = reviewWrites + calculationWrites > 0;
   const review = useQuery<ReviewPayload>({
     queryKey: reviewKey,
     queryFn: () => request(`/api/admin/quotes/${quoteId}/final-review`),
@@ -392,7 +394,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
       amount: validDecimal(amount) ? guidedTotal.toFixed(2) : "", subtotal: validDecimal(amount) ? guidedTotal.toFixed(2) : "",
       baseSubtotal: Number.isFinite(guidedServiceAmount) ? guidedServiceAmount.toFixed(2) : "",
       taxes: "0", fees: "0", baseAmount: Number.isFinite(guidedServiceAmount) ? guidedServiceAmount.toFixed(2) : "",
-      maneuverAdjustment: "0", pricingReason: guidedOutsideRange ? guidedPriceReason.trim() : "",
+      maneuverAdjustment: "0", pricingReason: guidedPriceReason.trim(),
     } : {}),
   };
   const preparationDraft = guidedPreparationMode ? priceDateDraft(completePreparationDraft) : completePreparationDraft;
@@ -609,6 +611,12 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
       void refresh();
     },
   });
+  // All mounted sections share this lock, including same-tick double clicks.
+  function recalculateSaved() {
+    if (queryClient.isMutating({ mutationKey: reviewMutationKey }) ||
+        queryClient.isMutating({ mutationKey: ["recalculate-review", quoteId] })) return;
+    recalculate.mutate();
+  }
   const estimateConfirmation = useMutation({
     mutationKey: reviewMutationKey,
     mutationFn: (estimateConfirmed: boolean) => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
@@ -1131,7 +1139,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           recalculate.isPending && { message: tx(lang, "Cálculo pendiente. Espera el resultado.", "Calculation pending. Wait for the result.") },
         ]} />
         <Button disabled={!canPrepare || linkedService || data.readOnly || estimateConfirmation.isPending || reviewSavePending || review.isFetching || review.isError || recalculate.isPending || !guidedEstimateReady}
-          onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular rango", "Recalculate range")}</Button>
+          onClick={recalculateSaved}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular rango", "Recalculate range")}</Button>
         {!guidedEstimateReady && <p role="status" className="text-xs text-amber-900">{!guidedOriginReady
           ? tx(lang, "Guarda una ciudad de origen configurada en Ruta y bodega antes de recalcular.", "Save a configured origin city in Route & storage before recalculating.")
           : tx(lang, "Guarda direcciones e inventario válidos antes de calcular; no es necesario confirmar otras secciones.", "Save valid addresses and inventory before calculating; other section approvals are not required.")}</p>}
@@ -1212,6 +1220,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
             ? `${money(String(displayedRange.low), displayedRange.currency)} – ${money(String(displayedRange.high), displayedRange.currency)}`
             : tx(lang, "Sin rango preliminar guardado disponible", "No saved preliminary range available")}</p>
           <p className="mt-1 text-xs">{data.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : tx(lang, "Sin verificación vigente del alcance", "Scope is not currently verified")}</p>
+          {displayedRange?.at && <p className="mt-1 text-xs">{tx(lang, "Calculado", "Calculated")}: {new Date(displayedRange.at).toLocaleString(lang)}</p>}
           <p className="mt-1 text-xs">{tx(lang, "Rango preliminar aplicable", "Applicable preliminary range")}: {applicableRange && estimateCurrency
             ? `${money(String(applicableRange.low), estimateCurrency)} – ${money(String(applicableRange.high), estimateCurrency)}`
             : tx(lang, "Sin rango verificable vigente", "No verifiable current range")}</p>
@@ -1220,17 +1229,30 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           {customerMetrics.length > 0 && <p className="mt-2 text-xs" data-testid="agreement-pricing-context">
             {tx(lang, "Contexto guardado con el rango", "Context saved with the range")}: {customerMetrics.map(metric => metric.text).join(" · ")}
           </p>}
+          <Button type="button" variant="outline" className="mt-3"
+            disabled={!canPrepare || linkedService || data.readOnly || reviewSavePending || review.isFetching || review.isError || !guidedEstimateReady}
+            onClick={recalculateSaved}>
+            {recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+            {tx(lang, "Recalcular rango", "Recalculate range")}
+          </Button>
+          {recalculate.isPending && <p role="status" className="mt-2 text-xs">{tx(lang, "Calculando con los datos guardados. No cambia el importe ni la fecha y requiere nuevas confirmaciones.", "Calculating saved information. Amount and appointment stay unchanged; new confirmations are required.")}</p>}
+          {recalculate.isError && <p role="alert" className="mt-2 text-sm text-[#8e352c]">{(recalculate.error as Error).message}</p>}
+          {!guidedEstimateReady && <p className="mt-2 text-xs text-amber-900">{tx(lang, "Revisa el inventario, las direcciones guardadas y la ciudad configurada del origen antes de recalcular.", "Review the inventory, saved addresses and configured origin city before recalculating.")}</p>}
         </div>
         <div className="rounded-lg border border-dashed border-[#d9d0df] p-3 text-sm" data-testid="guided-additions-context">
           <h4 className="font-semibold">{tx(lang, "Adicionales seleccionados · referencia", "Selected add-ons · reference")}</h4>
           {guidedAncillaryItems.length ? <ul className="mt-2 space-y-2">{guidedAncillaryItems.map(item => <li key={item.id}>
             <span className="font-medium">{lang === "es" ? item.nameEs : item.name} · {item.currency}</span>
             {item.items?.filter(entry => (item.itemQuantities?.[entry.id] || 0) > 0).map(entry => <p key={entry.id} className="pl-3 text-xs">{lang === "es" ? entry.nameEs : entry.name} × {formatQuantity(item.itemQuantities![entry.id])}{entry.unitPrice ? ` · ${money(entry.unitPrice, item.currency)}` : tx(lang, " · precio no disponible", " · price unavailable")}</p>)}
+            {Object.entries(item.itemQuantities || {}).filter(([id, quantity]) => quantity > 0 && !item.items?.some(entry => entry.id === id)).map(([id, quantity]) =>
+              <p key={id} className="pl-3 text-xs text-amber-900">{id} × {formatQuantity(quantity)} · {tx(lang, "Datos de catálogo no disponibles", "Catalog information unavailable")}</p>)}
             <p className="text-xs text-[#6d6075]">{item.pricingMode === "fixed" && item.fixedAmount ? money(item.fixedAmount, item.currency)
               : item.pricingMode === "percentage" && item.percentageRate ? `${item.percentageRate}%`
               : item.pricingMode === "catalog" ? tx(lang, "Según cantidades seleccionadas", "Based on selected quantities") : tx(lang, "Precio sujeto a revisión", "Price requires review")}</p>
             {(item.unavailable || item.active === false) && <p className="text-xs text-amber-900">{tx(lang, "No disponible · revisa la selección", "Unavailable · review the selection")}</p>}
-          </li>)}</ul> : <p className="mt-1 text-xs">{tx(lang, "Sin adicionales seleccionados", "No selected add-ons")}</p>}
+          </li>)}</ul> : <p className="mt-1 text-xs">{Array.isArray(data.ancillary?.selected)
+            ? tx(lang, "No hay servicios adicionales seleccionados", "No additional services selected")
+            : tx(lang, "No se pudieron verificar los servicios adicionales seleccionados", "Selected additional services could not be verified")}</p>}
         </div>
         {ancillaryItems.length > 0 && (!ancillaryCurrenciesMatch || ancillaryUnavailableNeedsReconfirmation) && <p role="alert" className="text-sm text-amber-900">{tx(lang, "Los adicionales actuales tienen disponibilidad pendiente o moneda incompatible. Revisa la selección; no se convierten precios ni se reemplaza el total guardado.", "Current add-ons have unresolved availability or incompatible currency. Review the selection; prices are not converted and the saved total is not replaced.")}</p>}
         {data.guidedPriceEvidence ? <div className={`space-y-3 rounded-xl border p-4 ${guidedEvidenceCurrent ? "border-[#b6cbbd] bg-[#edf7f1]" : "border-amber-300 bg-amber-50"}`} data-testid="guided-agreement-confirmed">
@@ -1243,7 +1265,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           <p className="text-2xl font-bold tabular-nums text-[#24152e]">{money(String(savedGuidedDraft.amount), String(savedGuidedDraft.currency || currency))}</p>
           <p className="text-xs">{tx(lang, "Total del cliente · impuestos y adicionales incluidos", "Customer total · taxes and add-ons included")}</p>
           <p className="text-xs">{tx(lang, "Base del servicio para comparar con la estimación", "Service base used for estimate comparison")}: {savedGuidedDraft.baseAmount ? money(String(savedGuidedDraft.baseAmount), String(savedGuidedDraft.currency || currency)) : "—"}</p>
-          {savedGuidedDraft.pricingReason && <p className="text-xs">{tx(lang, "Justificación guardada", "Saved pricing explanation")}: {String(savedGuidedDraft.pricingReason)}</p>}
+          <p className="whitespace-pre-wrap text-xs" data-testid="saved-price-considerations">{tx(lang, "Descuentos y consideraciones", "Discounts and considerations")}: {String(savedGuidedDraft.pricingReason || "").trim() || tx(lang, "Sin consideraciones registradas", "No considerations recorded")}</p>
           {!guidedEvidenceCurrent && <p role="alert" className="text-xs text-amber-950">{tx(lang, "Los campos guardados no coinciden con evidencia vigente. El acuerdo no está confirmado para preparar; usa Editar acuerdo y confirma de nuevo.", "Saved fields do not match current evidence. This agreement is not confirmed for preparation; use Edit agreement and confirm again.")}</p>}
           <p className="text-xs">{tx(lang, "Confirmado por", "Confirmed by")} {savedEvidence?.actorName || savedEvidence?.actorId || tx(lang, "actor registrado", "recorded actor")}
             {guidedEvidenceCurrent && savedEvidence?.at ? ` · ${new Date(savedEvidence.at).toLocaleString(lang)}` : ""}</p>
@@ -1256,7 +1278,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           <div className="grid gap-3 sm:grid-cols-2">
             <div><Label htmlFor="guided-service-amount">{tx(lang, "Total final para el cliente · impuestos incluidos", "Final customer total · taxes included")}</Label><Input id="guided-service-amount" aria-invalid={amount !== "" && (!validDecimal(amount) || !guidedTotalValid)} aria-describedby="guided-service-amount-error" inputMode="decimal" value={amount} disabled={!canPrepare || versionConflict || saveReview.isPending} onChange={event => setAmount(event.target.value)} /><CommercialFieldError id="guided-service-amount-error" message={amount === "" ? tx(lang, "Escribe el total final acordado; no se enviará un cero por campo vacío.", "Enter the agreed final total; an empty field will not be sent as zero.") : !validDecimal(amount) ? tx(lang, "Escribe un importe válido con hasta dos decimales.", "Enter a valid amount with up to two decimals.") : !guidedTotalValid ? tx(lang, "El total no puede reconciliarse exactamente con los adicionales actuales; revisa el importe, disponibilidad y moneda.", "This total cannot be reconciled exactly with current add-ons; review amount, availability, and currency.") : undefined} /></div>
             <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3"><p className="text-xs text-[#6d6075]">{tx(lang, "Adicionales ya incluidos en el total", "Add-ons already included in total")}</p>
-              <p className="mt-1 font-semibold">{validDecimal(amount) && guidedAncillaryBreakdown ? money(String(guidedAddOnTotal), currency) : "—"}</p></div>
+              <p className="mt-1 font-semibold">{validDecimal(amount) && guidedAncillaryBreakdown && ancillaryCurrenciesMatch && !ancillaryUnavailableNeedsReconfirmation ? money(String(guidedAddOnTotal), currency) : "—"}</p></div>
           </div>
           <div className="max-w-xs"><Label htmlFor="guided-agreement-currency">{tx(lang, "Moneda del acuerdo", "Agreement currency")}</Label>
             <PlatformSelect id="guided-agreement-currency" value={currency} disabled={!canPrepare || versionConflict || saveReview.isPending} onChange={event => setCurrency(event.target.value)}>
@@ -1270,12 +1292,14 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
               <p className="mt-1 text-xs text-[#6d6075]">{tx(lang, "Base del servicio para comparar con la estimación", "Service base used for estimate comparison")}: {Number.isFinite(guidedServiceAmount) ? money(guidedServiceAmount.toFixed(2), currency) : "—"}</p></div>
             <strong data-testid="guided-tax-inclusive-total" className="text-2xl tabular-nums text-[#4e2069]">{validDecimal(amount) ? money(amount, currency) : "—"}</strong>
           </div>
-          {guidedOutsideRange && <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
-            <Label htmlFor="guided-price-reason">{tx(lang, "Explica el precio de servicio fuera del rango", "Explain the service price outside the range")}</Label>
-            <Textarea id="guided-price-reason" aria-invalid={guidedPriceReason.trim().length < 10} aria-describedby="guided-price-reason-error" value={guidedPriceReason} disabled={!canPrepare || versionConflict || saveReview.isPending} onChange={event => setGuidedPriceReason(event.target.value)} rows={2} />
-            <CommercialFieldError id="guided-price-reason-error" message={guidedPriceReason.trim().length < 10 ? tx(lang, "Explica el precio con al menos 10 caracteres.", "Explain the price in at least 10 characters.") : undefined} />
-            <p className="text-xs text-amber-900">{tx(lang, `Base de servicio comparada: ${money(guidedServiceAmount.toFixed(2), currency)} · rango: ${money(String(applicableRange!.low), estimateCurrency)}–${money(String(applicableRange!.high), estimateCurrency)} ${estimateCurrency}.`, `Compared service base: ${money(guidedServiceAmount.toFixed(2), currency)} · range: ${money(String(applicableRange!.low), estimateCurrency)}–${money(String(applicableRange!.high), estimateCurrency)} ${estimateCurrency}.`)}</p>
-          </div>}
+          <div className="space-y-2 rounded-lg border border-[#d9d0df] p-3">
+            <Label htmlFor="guided-price-reason">{tx(lang, "Descuentos y consideraciones", "Discounts and considerations")}</Label>
+            <Textarea id="guided-price-reason" maxLength={4000} aria-invalid={guidedOutsideRange && guidedPriceReason.trim().length < 10} aria-describedby="guided-price-reason-help guided-price-reason-error" value={guidedPriceReason} disabled={!canPrepare || versionConflict || reviewSavePending} onChange={event => setGuidedPriceReason(event.target.value)} rows={2} />
+            <p id="guided-price-reason-help" className="text-xs text-[#6d6075]">{guidedOutsideRange
+              ? tx(lang, "Explica el precio de servicio fuera del rango", "Explain the service price outside the range")
+              : tx(lang, "Nota interna opcional, también para importes dentro del rango.", "Optional internal note, including amounts within the range.")}</p>
+            <CommercialFieldError id="guided-price-reason-error" message={guidedOutsideRange && guidedPriceReason.trim().length < 10 ? tx(lang, "Explica el precio con al menos 10 caracteres.", "Explain the price in at least 10 characters.") : undefined} />
+          </div>
           <details className="rounded-lg border border-[#d9d0df] p-3 text-sm">
             <summary className="cursor-pointer">{tx(lang, "Vigencia de la oferta", "Offer validity")}</summary>
             <p className="my-2 text-xs text-[#6d6075]">{tx(lang, "Por defecto: 48 horas, con el límite de seguridad previo al servicio. Una ampliación requiere la autorización existente de Finanzas.", "Default: 48 hours, bounded by the existing service safety limit. Extensions require existing Finance authority.")}</p>
@@ -1307,7 +1331,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
             saveReview.isPending && { message: tx(lang, "Guardado pendiente. Espera el resultado.", "Save pending. Wait for the result.") },
           ]} />
           <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={!canPrepare || data.readOnly || versionConflict || saveReview.isPending || !data.calculated || !applicableRange || !guidedTotalValid || !agreedServiceStart || !serviceTimezoneValid || !guidedScheduleValid || !agreementEvidenceValid}
+            <Button type="button" disabled={!canPrepare || data.readOnly || linkedService || versionConflict || reviewSavePending || review.isFetching || !data.calculated || !applicableRange || !guidedTotalValid || !agreedServiceStart || !serviceTimezoneValid || !guidedScheduleValid || !agreementEvidenceValid}
               onClick={() => { setActionError(""); saveReview.mutate(undefined); }}>
               {saveReview.isPending ? tx(lang, "Guardando…", "Saving…") : tx(lang, "Confirmar acuerdo", "Confirm agreement")}
             </Button>
@@ -1570,7 +1594,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
       </section>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4">
         <div><p className="font-semibold text-[#24152e]">{tx(lang, "Cálculo comercial", "Commercial calculation")}</p><p className="text-xs text-[#6d6075]">{data.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : data?.calculated ? tx(lang, "Cálculo actualizado para esta revisión.", "Calculation is current for this review.") : tx(lang, "Recalcula con las direcciones y el inventario guardados.", "Recalculate using saved addresses and inventory.")}</p></div>
-         <Button variant="outline" disabled={!canPrepare || linkedService || data.readOnly || estimateConfirmation.isPending || reviewSavePending || review.isFetching || review.isError || recalculate.isPending || !guidedEstimateReady} onClick={() => recalculate.mutate()}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular rango", "Recalculate range")}</Button>
+         <Button variant="outline" disabled={!canPrepare || linkedService || data.readOnly || estimateConfirmation.isPending || reviewSavePending || review.isFetching || review.isError || recalculate.isPending || !guidedEstimateReady} onClick={recalculateSaved}>{recalculate.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}{tx(lang, "Recalcular rango", "Recalculate range")}</Button>
          <p className="text-xs">{tx(lang, "Se usan las direcciones, el inventario y la ciudad guardados, no los cambios locales sin guardar. No se requieren otras confirmaciones.", "Uses saved addresses, inventory and city, not unsaved local edits. No other approvals are required.")}</p>
          {!!recalculate.error && /pricing/i.test((recalculate.error as Error).message) && <a
            href="/admin/dashboard/pricing" target="_blank" rel="noopener noreferrer" className="text-sm underline">

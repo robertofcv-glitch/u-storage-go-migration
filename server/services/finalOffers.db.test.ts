@@ -1531,6 +1531,35 @@ test("unchanged refresh reads new city rates, repeats intentionally, and recover
   }
 });
 
+test("within-range considerations persist with the exact agreement without entering new customer PDFs", async () => {
+  const f = await fixture();
+  let q = await ready(f);
+  const c = await finalReviewContext(db, q);
+  const range = c.estimateEvidence!.applicability.range!;
+  const amount = ((Number(range.low) + Number(range.high)) / 2).toFixed(2);
+  const note = "PRIVATE_PRICE_RETENTION_CONSIDERATION";
+  const draft = { ...cityAppointmentFixture, amount, subtotal: amount, baseAmount: amount,
+    baseSubtotal: amount, currency: range.currency, taxes: "0", fees: "0",
+    maneuverAdjustment: "0", pricingReason: note,
+    agreedServiceStart: localInput(q.moveDate!, "America/Mexico_City"), serviceTimezone: "America/Mexico_City" };
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details,
+    guidedStep: "price", validate: [], preparationDraft: draft }, f.actor);
+  q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.equal(q.finalReview!.preparationDraft.pricingReason, note);
+  assert.ok(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)));
+  const offer = await prepareFinalOffer(q.id, input(q, { guided: true, amount, subtotal: amount,
+    baseSubtotal: amount, taxes: "0", fees: "0",
+    pricingAgreement: { baseAmount: amount, maneuverAdjustment: "0", reason: note },
+    agreedServiceStart: resolveLocalTime(draft.agreedServiceStart, draft.serviceTimezone).toISOString(),
+    agreedServiceLocal: draft.agreedServiceStart, deadline: undefined }), f.actor);
+  assert.equal(offer.snapshot.pricingConsiderationsInternal, true);
+  assert.doesNotMatch(renderFinalOfferPreview(offer, "es"), new RegExp(note));
+  const { PDFParse } = await import("pdf-parse");
+  const parser = new PDFParse({ data: await finalOfferPdf(offer, "es") });
+  try { assert.doesNotMatch((await parser.getText()).text, new RegExp(note)); }
+  finally { await parser.destroy(); }
+});
+
 test("same-amount refresh retires an unsent agreement and preview without changing the agreed draft", async () => {
   const f = await fixture();
   let q = await ready(f);

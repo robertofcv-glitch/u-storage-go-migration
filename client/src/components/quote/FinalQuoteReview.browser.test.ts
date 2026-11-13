@@ -196,7 +196,7 @@ test("final review saves and rehydrates the server preparation draft without loc
     assert.match(await page.getByTestId("guided-tax-inclusive-total").innerText(), /1,935\.00 MXN/,
       "the single guided amount is the tax-inclusive customer total");
     await page.locator("#guided-service-amount").fill("1900.00");
-    await page.getByLabel("Explain the service price outside the range").waitFor();
+    await page.getByText("Explain the service price outside the range", { exact: true }).waitFor();
     assert.match(await page.getByTestId("guided-tax-inclusive-total").innerText(), /1,900\.00 MXN/);
     await page.locator("#guided-service-amount").fill("1600.00");
     await page.waitForFunction(() => [...document.querySelectorAll("button")]

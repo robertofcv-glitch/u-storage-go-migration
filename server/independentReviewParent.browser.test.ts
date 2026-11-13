@@ -165,6 +165,27 @@ test("real review parent isolates dirty and failed contact edits from saved-evid
     await open("price");
     await page.locator("#guided-service-amount").fill("1500.00");
     await page.locator("#guided-service-start").fill("2035-07-16T09:00");
+    const priceSection = page.getByTestId("final-price-section");
+    await priceSection.getByRole("button", { name: "Recalculate range", exact: true }).click();
+    await page.getByRole("button", { name: "Discard changes", exact: true }).waitFor();
+    assert.equal(await page.locator("#guided-service-amount").inputValue(), "1500.00");
+    assert.equal(await page.locator("#guided-service-start").inputValue(), "2035-07-16T09:00");
+    assert.equal(await contactInput.inputValue(), "unsaved@example.test");
+    assert.equal(state.preparationDraft.amount, undefined);
+    // Reload explicitly discards the stale editor; other parent cases below
+    // retain their original independently drafted route/inventory checks.
+    await page.reload();
+    await contactInput.fill("unsaved@example.test");
+    await open("route");
+    await page.getByRole("button", { name: "Edit origin and destination access notes", exact: true }).click();
+    await page.getByLabel("Origin access", { exact: true }).fill("Unsaved access note");
+    await open("inventory");
+    await page.getByRole("button", { name: "Edit inventory", exact: true }).click();
+    await page.getByTestId("button-increase-quantity-chair").click();
+    await page.keyboard.press("Escape");
+    await open("price");
+    await page.locator("#guided-service-amount").fill("1500.00");
+    await page.locator("#guided-service-start").fill("2035-07-16T09:00");
     await page.getByRole("button", { name: "Confirm agreement", exact: true }).click();
     await page.getByTestId("guided-agreement-confirmed").waitFor();
     assert.equal(state.preparationDraft.amount, "1500.00");

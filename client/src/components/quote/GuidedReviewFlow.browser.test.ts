@@ -203,6 +203,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
       }
       calculations++; state.calculated = true; state.calculationState = "fresh"; state.checklist.pricing = false;
       state.checkEvidence.pricing = null;
+      state.guidedPriceEvidence = null;
       state.lastCalculation = { at: "2030-01-01T12:00:00Z", result: { low: 900, high: 1500, currency: "MXN" },
         summary: { truckCount: 1, loaders: 2, hours: 4 } };
       state.estimateApplicability = { state: "recalculated_current", range: state.lastCalculation.result,
@@ -272,7 +273,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.getByRole("button", { name: "Edit origin and destination access notes", exact: true }).click();
     await page.getByLabel("Origin access", { exact: true }).fill("Unsubmitted sibling route draft");
     const beforeGuidedCalculation = patches.length;
-    await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
+    await page.getByTestId("guided-review-content-estimate").getByRole("button", { name: "Recalculate range", exact: true }).click();
     await page.getByRole("button", { name: "Discard changes", exact: true }).first().waitFor();
     await page.getByRole("checkbox", { name: "Estimate confirmed", exact: true }).click();
     await page.waitForFunction(() => (document.querySelector('[aria-label="Estimate confirmed"]') as HTMLInputElement)?.checked);
@@ -281,6 +282,76 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     assert.equal(await page.locator("#guided-service-amount").inputValue(), "1250.00");
     assert.equal(state.details.originAccess, noteBefore);
     assert.notEqual(state.preparationDraft.amount, "1250.00");
+    // Price-local recalculation uses the same saved command, even without edits
+    // or sibling approvals, and never saves local commercial inputs.
+    await open("price");
+    const price = page.getByTestId("final-price-section");
+    const recalcPrice = price.getByRole("button", { name: "Recalculate range", exact: true });
+    const beforePriceDraft = structuredClone(state.preparationDraft);
+    const beforePricePatches = patches.length;
+    const beforePriceRequests = calculationRequests.length;
+    pauseCalculation = true;
+    await recalcPrice.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+    await page.waitForFunction(() => document.querySelector('[data-testid="final-price-section"] [role="status"]') !== null);
+    assert.equal(await recalcPrice.isDisabled(), true);
+    assert.equal(calculationRequests.length, beforePriceRequests + 1);
+    pauseCalculation = false; releaseCalculation!();
+    await price.getByText("Recalculated range matches saved addresses and inventory.", { exact: true }).waitFor();
+    assert.equal(state.checklist.pricing, false);
+    assert.deepEqual(state.preparationDraft, beforePriceDraft);
+    assert.equal(patches.length, beforePricePatches);
+    await page.locator("#guided-service-amount").fill("1350.00");
+    await page.locator("#guided-service-start").fill("2030-07-18T10:30");
+    await page.getByLabel("Discounts and considerations", { exact: true }).fill("Repeat customer consideration");
+    await recalcPrice.click();
+    await page.getByRole("button", { name: "Discard changes", exact: true }).waitFor();
+    assert.equal(await page.locator("#guided-service-amount").inputValue(), "1350.00");
+    assert.equal(await page.locator("#guided-service-start").inputValue(), "2030-07-18T10:30");
+    assert.equal(await page.getByLabel("Discounts and considerations", { exact: true }).inputValue(), "Repeat customer consideration");
+    assert.deepEqual(state.preparationDraft, beforePriceDraft);
+    await open("price"); // Explicitly discard local edits before saving a new agreement.
+    await page.getByLabel("Discounts and considerations", { exact: true }).fill("Internal retention discount");
+    await price.getByRole("button", { name: "Confirm agreement", exact: true }).click();
+    await page.getByTestId("guided-agreement-confirmed").waitFor();
+    assert.equal(state.preparationDraft.pricingReason, "Internal retention discount");
+    await page.reload();
+    await page.getByTestId("saved-price-considerations").getByText(/Internal retention discount/).waitFor();
+    await mkdir("screenshots", { recursive: true });
+    await price.screenshot({ path: "screenshots/final-price-saved.png" });
+    const confirmedDraft = structuredClone(state.preparationDraft);
+    await recalcPrice.click();
+    await page.locator("#guided-service-amount").waitFor();
+    assert.equal(state.guidedPriceEvidence, null, "new calculation requires deliberate agreement reconfirmation");
+    assert.equal(state.checklist.pricing, false);
+    assert.deepEqual(state.preparationDraft, confirmedDraft);
+    assert.equal(await page.getByLabel("Discounts and considerations", { exact: true }).inputValue(), confirmedDraft.pricingReason);
+    failCalculation = true;
+    await recalcPrice.click();
+    await price.getByRole("alert").filter({ hasText: "Synthetic pricing unavailable" }).waitFor();
+    assert.match(await price.getByTestId("guided-range-comparison").innerText(), /900\.00 MXN.*1,500\.00 MXN/s);
+    assert.match(await price.getByTestId("guided-range-comparison").innerText(), /Refresh failed/);
+    assert.equal(await price.getByRole("button", { name: "Confirm agreement", exact: true }).isDisabled(), true);
+    await page.reload();
+    await price.getByText("Refresh failed. The last range is retained; recalculate before preparing an offer.", { exact: true }).waitFor();
+    assert.equal(await page.locator("#guided-service-amount").inputValue(), confirmedDraft.amount);
+    assert.equal(await page.getByLabel("Discounts and considerations", { exact: true }).inputValue(), confirmedDraft.pricingReason);
+    failCalculation = false;
+    state.ancillary = { selected: [] };
+    await page.reload();
+    await price.getByText("No additional services selected", { exact: true }).waitFor();
+    await page.goto(`http://127.0.0.1:${address.port}/?guidedStep=price&lang=es`);
+    await price.getByText("No hay servicios adicionales seleccionados", { exact: true }).waitFor();
+    state.ancillary = { selected: [{ id: "boxes", name: "Boxes", nameEs: "Cajas", currency: "USD",
+      pricingMode: "catalog", items: [{ id: "small", name: "Small", nameEs: "Chica", unitPrice: "35.25", active: true }],
+      itemQuantities: { small: 3, missing: 2 } }] };
+    await open("price");
+    await price.getByText("Small × 3 · 35.25 USD", { exact: true }).waitFor();
+    await price.getByText("missing × 2 · Catalog information unavailable", { exact: true }).waitFor();
+    await price.getByRole("alert").filter({ hasText: "incompatible currency" }).waitFor();
+    assert.equal(await price.getByRole("button", { name: "Confirm agreement", exact: true }).isDisabled(), true);
+    state.ancillary = undefined;
+    await page.reload();
+    await price.getByText("Selected additional services could not be verified", { exact: true }).waitFor();
     // Start the existing regression journey with its original independent fixture.
     Object.keys(state).forEach(key => delete state[key]);
     Object.assign(state, initialState);
@@ -499,8 +570,13 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     assert.equal(await page.getByTestId("guided-tax-inclusive-total").innerText(), "—");
     assert.ok(await page.getByRole("button", { name: "Confirm agreement", exact: true }).isDisabled());
     await page.locator("#guided-service-amount").fill("1800.00");
-    await page.getByLabel("Explain the service price outside the range").waitFor();
+    await page.getByText("Explain the service price outside the range", { exact: true }).waitFor();
+    await page.getByLabel("Discounts and considerations", { exact: true }).fill("Short");
+    assert.equal(await page.getByRole("button", { name: "Confirm agreement", exact: true }).isDisabled(), true);
     await page.locator("#guided-service-amount").fill("1300.00");
+    assert.equal(await page.getByRole("button", { name: "Confirm agreement", exact: true }).isEnabled(), true,
+      "the ten-character requirement applies only outside the service range");
+    await page.getByLabel("Discounts and considerations", { exact: true }).fill("");
     failNextPriceSave = true;
     await page.getByRole("button", { name: "Confirm agreement", exact: true }).focus();
     await page.keyboard.press("Enter");
@@ -520,6 +596,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByTestId("guided-agreement-confirmed").waitFor();
     assert.equal(await page.locator("#guided-service-amount").count(), 0, "confirmed fields remain locked until explicit edit");
+    assert.match(await page.getByTestId("saved-price-considerations").innerText(), /No considerations recorded/);
     assert.match(await page.getByTestId("guided-additions-context").innerText(), /Packing.*200\.00 MXN/s);
     assert.match(await page.getByTestId("guided-range-comparison").innerText(), /900\.00 MXN.*1,500\.00 MXN/s);
     assert.match(await page.getByTestId("final-appointment-box").innerText(), /Confirmed.*2030-07-16 09:00.*America\/Mexico_City/s);
@@ -704,7 +781,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     assert.match(await page.getByTestId("applicable-estimate-range").innerText(), /900\.00 MXN.*1,500\.00 MXN/);
     await open("price");
     assert.match(await page.getByTestId("guided-range-comparison").innerText(), /No verifiable current range/);
-    assert.equal(await page.getByLabel("Explain the service price outside the range").count(), 0,
+    assert.equal(await page.getByText("Explain the service price outside the range", { exact: true }).count(), 0,
       "explicit null applicable range does not fall back to historical values or emit an outside-range warning");
     state.estimateApplicability = { state: "unverifiable", range: null, changes: [], evidenceId: null,
       reason: "original_inputs_unavailable" };
@@ -725,7 +802,8 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
       await page.getByTestId("requested-schedule-context").waitFor();
       assert.equal(await page.locator("#guided-service-start").inputValue(), "", "date/window alone never supplies a clock");
       assert.equal(await page.locator("#guided-service-amount").inputValue(), "", "no estimate is selected as final total");
-      assert.equal(await page.locator("#guided-price-reason").count(), 0, "blank is not outside the range");
+      assert.equal(await page.locator("#guided-price-reason").count(), 1, "considerations remain available for an incomplete price");
+      assert.equal(await page.locator("#guided-price-reason").getAttribute("aria-invalid"), "false", "blank amount is not outside the range");
       assert.ok(await page.getByRole("button", { name: lang === "es" ? "Confirmar acuerdo" : "Confirm agreement", exact: true }).isDisabled());
     }
     await open("estimate");
@@ -755,7 +833,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.locator("#guided-service-start").fill("2030-07-16T09:00");
     assert.ok(await page.getByRole("button", { name: "Confirm agreement", exact: true }).isDisabled(),
       "old draft currency cannot silently become a confirmed amount in a new range currency");
-    assert.equal(await page.locator("#guided-price-reason").count(), 0, "different currencies are not compared");
+    assert.equal(await page.locator("#guided-price-reason").getAttribute("aria-invalid"), "false", "different currencies are not compared");
     await page.getByRole("combobox", { name: "Agreement currency", exact: true }).click();
     await page.getByRole("option", { name: "USD", exact: true }).click();
     await page.getByText("Offer validity", { exact: true }).click();

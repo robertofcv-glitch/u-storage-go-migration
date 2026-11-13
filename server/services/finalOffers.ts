@@ -644,7 +644,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
         fulfillment: { version: 1, mode: "deferred_mover", mover: "pending", resources: "not_reserved", serviceEnd: null } } : {}),
       ...(breakdown ? { ancillaryBreakdown: breakdown, ancillaryReview: c.ancillary.selected } : {}),
       details: c.details, terms: b.terms, exclusions: b.exclusions, subtotal: b.subtotal, taxes: b.taxes, fees: b.fees,
-      ...(b.guided ? { taxInclusiveTotal: true, guidedPreparationHash: hash(q.finalReview.preparationDraft),
+      ...(b.guided ? { taxInclusiveTotal: true, pricingConsiderationsInternal: true, guidedPreparationHash: hash(q.finalReview.preparationDraft),
         guidedAgreementId: q.finalReview.guidedPriceEvidence.id,
         guidedSourcingVersion: q.sourcingVersion } : {}),
       ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
