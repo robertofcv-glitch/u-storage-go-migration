@@ -146,6 +146,35 @@ protections.
 
 ## Approved mailbox identity
 
+### One sender approval for explicit outgoing communications
+
+The owner removed the duplicate sender-approval requirement for other explicit
+application emails when the existing production administrator-invitation sender
+is already approved. In `replit-production-only` mode, the app reuses that exact
+connection configuration and freshly verifies the singleton connection and
+`hola-go@u-storagelogistics.com` profile. It never reconnects or changes OAuth.
+
+Readiness is read-only. The first explicit send can record an outgoing-only
+runtime mailbox using the private support writer, preserving the canonical
+historical cutoff, label and existing ticket evidence. It uses a fresh message
+generation, leaves Gmail reading disabled, and does not rewrite business sender
+configuration. Any existing runtime mailbox policy takes precedence, including
+an explicit pause and controlled-recipient restrictions.
+
+This reuses **sender** approval, not permission to read Gmail or replay queues.
+Automatic intake/confirmation workers retain their separate general-release
+checks. Staff authorization, reviewed recipients/content, exact send intent,
+source-history checks, human takeover, migration guards and uncertain-delivery
+handling remain enforced. Database write restrictions remain real blockers;
+they must not be repaired by disabling business-pool protections.
+
+- Default for all email communications configured in this platform:
+  `hola-go@u-storagelogistics.com`, unless the owner explicitly indicates
+  otherwise. A saved legacy sender selection is not an explicit exception.
+  A different sending identity requires its own reviewed provider and
+  authorization changes; this rule does not activate sending or change bindings.
+- Provider-managed authentication emails remain independently configured.
+  Their sender must be verified separately, not inferred from Gmail readiness.
 - New licensed Workspace user with Gmail enabled: `hola-go@u-storagelogistics.com`.
 - Display name: **U-Storage Go**.
 - Primary address is both From and Reply-To. No aliases, personal accounts,

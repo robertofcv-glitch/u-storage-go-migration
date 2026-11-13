@@ -9,6 +9,7 @@ import { fingerprint } from "./durableDelivery";
 import { activeMailbox, sharedContentMailbox, auditInbox, inboxEnvironment, mailboxKey, mailboxTransaction, requireMailbox, ensureSharedMailbox } from "./supportInboxRepository";
 import { gmailProvider, InboxError, verifyBoundProvider, type GmailProvider } from "./supportGmailProvider";
 import type { Mailbox } from "./supportGmailProvider";
+import { canReusePlatformEmailSender, verifyPlatformEmailSender } from "./platformEmailSender";
 
 /** Provider records, not proof of external delivery. Owner receipt/routing
  * evidence and release approval are a distinct, subsequent action. */
@@ -36,7 +37,7 @@ export const previewInput = z.object({
   sharingEvidence: z.string().trim().min(20).max(2000),
   bindingIsolationVerified: z.literal(true),
 }).strict();
-export async function mailboxStatus(ownerCanConfigure = false): Promise<MailboxStatus> {
+export async function mailboxStatus(ownerCanConfigure = false, provider?: GmailProvider): Promise<MailboxStatus> {
   const store = await inspectSupportStore();
   let m: Mailbox | null = null, content: Mailbox | null = null;
   let storeReason = store.reason;
@@ -46,22 +47,33 @@ export async function mailboxStatus(ownerCanConfigure = false): Promise<MailboxS
   }
   const scopeMatches = !!m && !!content && m.address === content.address &&
     m.address === SUPPORT_MAILBOX && m.cutoff.getTime() === content.cutoff.getTime() && m.labelId === content.labelId;
+  let outgoingSender: { connectionId: string } | null = null;
+  let senderReason: string | null = null;
+  if (store.ready && !storeReason && !m && canReusePlatformEmailSender()) {
+    try {
+      if (content && content.address !== SUPPORT_MAILBOX) throw new InboxError("WRONG_MAILBOX", "Wrong mailbox.");
+      outgoingSender = await verifyPlatformEmailSender(provider);
+    } catch (error) {
+      senderReason = error instanceof InboxError ? error.code.toLowerCase() : "provider_unavailable";
+    }
+  }
+  const outgoingReady = !!outgoingSender && !migrationModeEnabled();
   return {
     approvedAddress: SUPPORT_MAILBOX, senderName: SUPPORT_SENDER_NAME, from: SUPPORT_MAILBOX, replyTo: SUPPORT_MAILBOX,
-    configured: !!m, connectionId: m?.connectionId ?? null, environment: inboxEnvironment(),
+    configured: !!m, connectionId: m?.connectionId ?? outgoingSender?.connectionId ?? null, environment: inboxEnvironment(),
     shared: process.env.SUPPORT_INBOX_STORE_MODE !== "replit-production-only", storeReady: store.ready && !storeReason,
     readReady: inboxProviderActivationAllowed() && !!m?.readEnabled && !!m.verifiedAt && scopeMatches,
     // Provider acceptance is unverified until the approved round-trip.
-    sendReady: inboxProviderActivationAllowed() && !!m?.sendEnabled && !!m.verifiedAt && !migrationModeEnabled() && scopeMatches,
-    identityVerified: !!m?.verifiedAt, readEnabled: m?.readEnabled ?? false, sendEnabled: m?.sendEnabled ?? false,
+    sendReady: outgoingReady || (inboxProviderActivationAllowed() && !!m?.sendEnabled && !!m.verifiedAt && !migrationModeEnabled() && scopeMatches),
+    identityVerified: !!m?.verifiedAt || !!outgoingSender, readEnabled: m?.readEnabled ?? false, sendEnabled: m?.sendEnabled ?? !!outgoingSender,
     cutoff: m?.cutoff.toISOString() ?? content?.cutoff.toISOString() ?? null, labelId: m?.labelId ?? content?.labelId ?? null,
     lastSyncedAt: m?.lastSyncedAt?.toISOString() ?? null, syncError: m?.syncError ?? null,
     retryAt: m?.retryAt?.toISOString() ?? null, generation: m?.generation ?? null,
-    transactionalPolicy: m?.transactionalPolicy === "allow" ? "allow" : "pause",
+    transactionalPolicy: m?.transactionalPolicy === "allow" || outgoingSender ? "allow" : "pause",
     controlledRecipient: m?.activationRecipient ?? null,
     roundTripVerified: !!m?.roundTripEvidence || (!!m && await hasRecordedRoundTrip(m)),
     generalReleaseApproved: !!m?.roundTripEvidence && !m.activationRecipient,
-    reason: storeReason || (!inboxProviderActivationAllowed() ? "prelaunch_paused" : !m ? "owner_authorization_required" :
+    reason: storeReason || senderReason || (outgoingSender ? (outgoingReady ? "outgoing_sender_ready" : "outbound_paused") : !inboxProviderActivationAllowed() ? "prelaunch_paused" : !m ? "owner_authorization_required" :
       !scopeMatches ? "shared_scope_conflict" : !m.verifiedAt ? "identity_verification_required" :
       !m.readEnabled ? "intake_approval_required" : migrationModeEnabled() ? "outbound_paused" :
       !m.sendEnabled ? "sending_approval_required" : "configured_unverified_delivery"),

@@ -10,6 +10,7 @@ import { buildMime } from "./supportInboxMime";
 import { gmailProvider, InboxError, type GmailProvider } from "./supportGmailProvider";
 import { platformInvitationMessage } from "./platformInvitationMessage";
 import { measureInvitationPhase } from "./platformInvitationTiming";
+import { platformEmailSenderSettings, verifyPlatformEmailSender } from "./platformEmailSender";
 
 // Independent, owner-approved production capability. This never changes
 // MIGRATION_MODE, shared mailbox activation, workers or general email policy.
@@ -17,33 +18,11 @@ export const invitationOnlyEnabled = () =>
   process.env.NODE_ENV === "production" && process.env.ADMIN_INVITATION_EMAIL_ENABLED === "true";
 
 function settings() {
-  const connectionId = process.env.ADMIN_INVITATION_GMAIL_CONNECTION_ID;
-  const rawOrigin = process.env.APP_URL;
-  if (!invitationOnlyEnabled() || !connectionId || !rawOrigin)
-    throw new InboxError("INVITATION_EMAIL_NOT_CONFIGURED", "Invitation-only email is not configured.", 423);
-  const origin = new URL(rawOrigin);
-  if (origin.protocol !== "https:" || origin.username || origin.password ||
-      origin.pathname !== "/" || origin.search || origin.hash)
-    throw new InboxError("TRUSTED_APPLICATION_ORIGIN_REQUIRED", "A trusted application origin is required.", 423);
-  return { connectionId, origin: origin.origin };
+  return platformEmailSenderSettings();
 }
 
 export async function verifyInvitationSender(provider: GmailProvider) {
-  const { connectionId } = settings();
-  return measureInvitationPhase("invitation-provider-verification", async () => {
-    // Independent read-only metadata requests can overlap. Do not share/cache
-    // either result between callers or across the final dispatch boundary.
-    // Settling both preserves binding-error precedence and consumes rejections.
-    const [connections, profile] = await Promise.allSettled([
-      provider.connections(), provider.profile(),
-    ]);
-    if (connections.status === "rejected") throw connections.reason;
-    if (connections.value.length !== 1 || connections.value[0].id !== connectionId)
-      throw new InboxError("CONNECTION_CHANGED", "The approved Gmail binding changed.", 423);
-    if (profile.status === "rejected") throw profile.reason;
-    if (profile.value.emailAddress.toLowerCase() !== SUPPORT_MAILBOX)
-      throw new InboxError("WRONG_MAILBOX", "Gmail is not the approved platform sender.", 423);
-  });
+  return measureInvitationPhase("invitation-provider-verification", () => verifyPlatformEmailSender(provider));
 }
 
 export async function invitationOnlyReadiness(provider: GmailProvider = gmailProvider()) {

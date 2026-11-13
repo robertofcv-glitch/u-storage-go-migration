@@ -14,18 +14,20 @@ live testing when they wanted superadmin recognition and feature availability ch
 sending real mail. Distinguish those results from an unverified live loading
 failure; do not claim a production repair or bypass missing prerequisites.
 
-The owner separately approved configuring and enabling administrator-invitation
-emails only, while keeping all other outbound services paused.
+The owner initially approved configuring and enabling administrator-invitation
+emails only, while keeping all other outbound services paused. The owner later
+superseded the invitation-only sender-approval boundary: if invitations can use
+the approved sender, other communications must not require duplicate sender
+approval.
 
-**Why:** After the missing invitation storage was diagnosed, the owner requested
-working invitation delivery and explicitly selected “Enable administrator
-invitations only (recommended).”
+**Why:** The owner called the additional approval unnecessary when quotation
+email was blocked despite working invitations.
 
-**How to apply:** Limit this approval to explicit administrator-invitation
-operations. Do not disable global migration safeguards, activate general email or
-workers, or replay old queues. Verify the approved sender binding and retain
-durable provider evidence. Do not send a real invitation without a selected
-recipient or describe provider acceptance as confirmed inbox delivery.
+**How to apply:** Reuse the same verified production sender for explicit outgoing
+communications. Preserve explicit pauses, recipient review, permissions, durable
+evidence and independent Gmail-reading/queue-release safeguards. Do not reconnect
+a healthy sender, replay old queues or treat acceptance as receipt. Real sends
+still require the selected recipient and explicit send action.
 
 The owner wants to load a list of administrators and invite each person with a
 specific platform role.

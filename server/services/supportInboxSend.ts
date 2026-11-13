@@ -9,6 +9,7 @@ import { durableDelivery, fingerprint, classifyProviderCall } from "./durableDel
 import { buildMime, safeMailText, validateAttachments, type StoredAttachment } from "./supportInboxMime";
 import { gmailProvider, InboxError, verifyBoundProvider, type GmailProvider, type Mailbox } from "./supportGmailProvider";
 import { mailboxTransaction, requireMailbox, ticketForMailbox, auditInbox, messageDto, ensureSharedMailbox, inboxEnvironment, mailboxKey } from "./supportInboxRepository";
+import { outgoingMailbox } from "./supportOutgoingMailbox";
 
 export type AutomationContext = {
   policy: "transactional" | "conversational"; ticketId?: string; quoteId?: string; templateKey?: string;
@@ -144,7 +145,12 @@ async function dispatchIntent(id: string, payload: SendPayload, provider: GmailP
           const result = await provider.send(raw, ticket.provider_thread_id ?? undefined);
           if (!result.id || !result.threadId) throw new Error("Gmail acceptance identifiers missing");
           return JSON.stringify(result);
-        }));
+        })).catch(error => {
+          if (["25006", "42501"].includes((error as { code?: string })?.code ?? ""))
+            throw new InboxError("EMAIL_DELIVERY_STORAGE_RESTRICTED",
+              "El registro de entregas de correo tiene restricciones de escritura. Revisa ese permiso por separado; no cambies Gmail ni desactives las protecciones de la base de negocio.", 423);
+          throw error;
+        });
       const result = JSON.parse(accepted);
       if (ticket.provider_thread_id && ticket.provider_thread_id !== result.threadId)
         throw new InboxError("THREAD_CONFLICT", "Accepted email returned an unexpected thread; review provider evidence.");
@@ -176,7 +182,20 @@ export async function sendStaffEmail(input: unknown, intent: string, actorId: st
   intentIdentity(intent);
   let payload!: SendPayload;
   const hash = fingerprint(scope?.customerId ? [input, ticketId ?? null, scope.customerId] : [input, ticketId ?? null]);
-  const message = await mailboxTransaction(async (client, mailbox) => {
+  const message = await mailboxTransaction(async (client, current) => {
+    if (!current) {
+      // A missing runtime row must not let invalid/out-of-scope staff requests
+      // construct a provider or record an outgoing-only sender approval.
+      const parsed = ticketId ? replyInput.parse(input) : newConversationInput.parse(input);
+      if (ticketId) {
+        const { rows: [ticket] } = await client.query(
+          "SELECT * FROM support_tickets WHERE id=$1 AND mailbox_id=$2", [ticketId, sharedMailboxKey]);
+        if (!ticket) throw new InboxError("NOT_FOUND", "Conversation not found", 404);
+        authorize?.(ticket);
+      }
+      await scope?.authorizeRecipients(parsed.to, "cc" in parsed ? parsed.cc : []);
+    }
+    const mailbox = await outgoingMailbox(client, current, provider);
     requireMailbox(mailbox);
     if (ticketId) authorize?.(await ticketForMailbox(client, mailbox, ticketId));
     const key = `support-gmail:${sharedMailboxKey}:${inboxEnvironment()}:${mailbox.generation}:${fingerprint(intent)}`;
@@ -231,7 +250,8 @@ export async function sendAutomatedSupportEmail(
   const payload: SendPayload = { to: [to], cc: [], subject, body: context.plainText ?? safeMailText(html), html, attachments,
     references: [], ticketId: context.ticketId, actorId: "system", origin: "system", context };
   const hash = fingerprint([to, subject, html, attachment ?? null, context]);
-  const message = await mailboxTransaction(async (client, mailbox) => {
+  const message = await mailboxTransaction(async (client, current) => {
+    const mailbox = await outgoingMailbox(client, current, provider);
     requireMailbox(mailbox);
     allowedToSend(mailbox);
     controlledRecipients(mailbox, [to], []);

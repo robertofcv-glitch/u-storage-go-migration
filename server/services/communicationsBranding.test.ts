@@ -135,6 +135,10 @@ test("MIME contains official PNG inline via CID, usable plain text and the same 
     attachments: [{ id: "synthetic-pdf", filename: "Cotizacion_final_v2.pdf", mimeType: "application/pdf",
       size: data.length, downloadable: true, data: data.toString("base64") }] });
   const parsed = await simpleParser(Buffer.from(raw, "base64url"), { skipImageLinks: true });
+  assert.deepEqual(parsed.from?.value.map(({ address, name }) => ({ address, name })),
+    [{ address: "hola-go@u-storagelogistics.com", name: "U-Storage Go" }]);
+  assert.deepEqual(parsed.replyTo?.value.map(({ address }) => address),
+    ["hola-go@u-storagelogistics.com"]);
   assert.equal(parsed.subject, preview.subject);
   assert.equal(parsed.text?.trim(), preview.text.trim());
   assert.match(String(parsed.html), /src="cid:/);

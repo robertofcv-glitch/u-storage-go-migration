@@ -75,6 +75,16 @@ selection is not approval to switch a shared connection or activate services.
 **How to apply:** Use the primary mailbox address for both From and Reply-To.
 Obtain separate impact, OAuth, intake and controlled-send approvals.
 
+Use `hola-go@u-storagelogistics.com` for all communications configured here
+unless the owner explicitly indicates otherwise.
+
+**Why:** The owner explicitly extended the mailbox rule to all configured
+communications, not just support replies.
+
+**How to apply:** Treat this as the default communications identity. Preserve
+explicit exceptions and independent provider controls; this instruction does
+not authorize connection changes, synchronization or sending.
+
 The owner reports that the old Gmail connection is used only by this app, with
 no other apps affected.
 

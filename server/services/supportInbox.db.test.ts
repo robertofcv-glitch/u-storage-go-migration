@@ -225,6 +225,130 @@ beforeEach(async () => {
     [SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, newConnection, customer]);
   await mailboxTransaction(async (client, mailbox) => ensureSharedMailbox(client, mailbox!));
 });
+async function withExistingProductionSender(work: (provider: FakeGmail) => Promise<void>) {
+  const keys = ["NODE_ENV", "SUPPORT_INBOX_STORE_MODE", "ADMIN_INVITATION_EMAIL_ENABLED",
+    "ADMIN_INVITATION_GMAIL_CONNECTION_ID", "APP_URL"];
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  Object.assign(process.env, { NODE_ENV: "production", SUPPORT_INBOX_STORE_MODE: "replit-production-only",
+    ADMIN_INVITATION_EMAIL_ENABLED: "true", ADMIN_INVITATION_GMAIL_CONNECTION_ID: newConnection,
+    APP_URL: "https://example.test" });
+  try { await work(new FakeGmail()); }
+  finally {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+}
+test("explicit outgoing email reuses the verified invitation sender without approving intake or rewriting historical scope", async () => {
+  await withExistingProductionSender(async provider => {
+    const before = (await pool.query("SELECT * FROM support_mailboxes WHERE id='email:shared'")).rows[0];
+    const status = await mailboxStatus(true, provider);
+    assert.equal(status.sendReady, true);
+    assert.equal(status.readReady, false);
+    assert.equal(status.generalReleaseApproved, false);
+    assert.equal(status.transactionalPolicy, "allow");
+    assert.equal(status.reason, "outgoing_sender_ready");
+    assert.equal(await activeMailbox(), null, "readiness must not create a runtime approval");
+    const first = await sendAutomatedSupportEmail(customer, "Prueba", "<p>Prueba</p>", undefined,
+      "new-explicit-platform-send", { policy: "transactional" }, provider);
+    assert.equal(first.state, "accepted");
+    const current = (await activeMailbox())!;
+    assert.equal(current.connectionId, newConnection);
+    assert.equal(current.sendEnabled, true);
+    assert.equal(current.readEnabled, false);
+    assert.equal(current.roundTripEvidence, null);
+    const after = (await pool.query("SELECT * FROM support_mailboxes WHERE id='email:shared'")).rows[0];
+    assert.deepEqual(after, before, "existing content, cutoff and label must not change");
+    await sendAutomatedSupportEmail(customer, "Prueba", "<p>Prueba</p>", undefined,
+      "new-explicit-platform-send", { policy: "transactional" }, provider);
+    assert.equal(provider.sends.length, 1, "same explicit intent must not resend");
+    await assert.rejects(syncSupportInbox(provider));
+    assert.equal(provider.queries.length, 0);
+    assert.equal(provider.bodiesFetched.length, 0);
+  });
+});
+test("reusing the platform sender preserves binding checks, migration pause and explicit runtime policies", async () => {
+  await withExistingProductionSender(async provider => {
+    provider.primary = "unapproved@example.test";
+    assert.equal((await mailboxStatus(true, provider)).sendReady, false);
+    await assert.rejects(sendAutomatedSupportEmail(customer, "Prueba", "Prueba", undefined,
+      "wrong-platform-account", { policy: "transactional" }, provider), { code: "WRONG_MAILBOX" });
+    assert.equal(await activeMailbox(), null);
+    provider.primary = SUPPORT_MAILBOX;
+    provider.binding = OLD_GMAIL_CONNECTION;
+    assert.equal((await mailboxStatus(true, provider)).reason, "connection_changed");
+    await assert.rejects(sendAutomatedSupportEmail(customer, "Prueba", "Prueba", undefined,
+      "wrong-platform-binding", { policy: "transactional" }, provider), { code: "CONNECTION_CHANGED" });
+    provider.binding = newConnection;
+    process.env.MIGRATION_MODE = "true";
+    try {
+      assert.equal((await mailboxStatus(true, provider)).sendReady, false);
+      await assert.rejects(sendAutomatedSupportEmail(customer, "Prueba", "Prueba", undefined,
+        "paused-platform-sender", { policy: "transactional" }, provider), /paused/);
+      assert.equal(await activeMailbox(), null);
+    } finally { process.env.MIGRATION_MODE = "false"; }
+    await pool.query(`INSERT INTO support_mailboxes(
+      id,address,sender_name,connection_id,environment,cutoff,approved_by,approval_digest,verified_at)
+      SELECT 'email:production',address,sender_name,$1,'production',cutoff,'owner','explicit-pause',now()
+      FROM support_mailboxes WHERE id='email:shared'`, [newConnection]);
+    assert.equal((await mailboxStatus(true, provider)).sendReady, false);
+    await assert.rejects(sendAutomatedSupportEmail(customer, "Prueba", "Prueba", undefined,
+      "explicit-pause-retained", { policy: "transactional" }, provider), { code: "OUTBOUND_PAUSED" });
+    assert.equal(provider.sends.length, 0);
+  });
+});
+test("human sends reuse the approved platform sender but new approval cannot replay retained send intents", async () => {
+  await withExistingProductionSender(async provider => {
+    await sendStaffEmail({ to: [customer], subject: "Atención", body: "Mensaje explícito", attachments: [] },
+      "new-human-platform-send", "production:fixture-owner", undefined, provider);
+    assert.equal(provider.sends.length, 1);
+    assert.equal((await activeMailbox())!.readEnabled, false);
+    await pool.query("UPDATE support_email_messages SET state='pending' WHERE dispatch_environment='production'");
+    await pool.query("DELETE FROM support_mailboxes WHERE id='email:production'");
+    await assert.rejects(sendStaffEmail({ to: [customer], subject: "Atención", body: "Mensaje explícito", attachments: [] },
+      "new-human-platform-send", "production:fixture-owner", undefined, provider), { code: "OLD_INTENT_DENIED" });
+    assert.equal(provider.sends.length, 1);
+    assert.equal(await activeMailbox(), null, "failed reuse rolls back mailbox initialization");
+  });
+});
+test("out-of-scope staff requests cannot initialize a sender or construct a provider", async () => {
+  await withExistingProductionSender(async () => {
+    const { rows: [ticket] } = await pool.query(`INSERT INTO support_tickets(mailbox_id,subject,participants)
+      VALUES('email:shared','Private','["customer@example.test"]') RETURNING id`);
+    await assert.rejects(sendStaffEmail(
+      { to: [customer], cc: [], body: "Must not send", parentId: randomUUID(), mode: "reply", attachments: [] },
+      "unauthorized-platform-send", "production:fixture-owner", ticket.id,
+      () => { throw Error("Provider must remain lazy"); },
+      () => { throw new InboxError("NOT_FOUND", "Conversation not found", 404); }), { code: "NOT_FOUND" });
+    assert.equal(await activeMailbox(), null);
+  });
+});
+test("business delivery-storage restrictions remain a separate blocker and never trigger a provider send", async () => {
+  await withExistingProductionSender(async provider => {
+    const options = pool.options.options;
+    const setBusinessReadOnly = async (enabled: boolean) => {
+      const clients = await Promise.all(Array.from({ length: Math.max(pool.totalCount, 1) }, () => pool.connect()));
+      try {
+        for (const client of clients)
+          await client.query(`SET default_transaction_read_only=${enabled ? "on" : "off"}`);
+      } finally { for (const client of clients) client.release(); }
+    };
+    try {
+      pool.options.options = "-c default_transaction_read_only=on";
+      await setBusinessReadOnly(true);
+      await assert.rejects(sendAutomatedSupportEmail(customer, "Prueba", "Prueba", undefined,
+        "restricted-delivery-storage", { policy: "transactional" }, provider),
+      { code: "EMAIL_DELIVERY_STORAGE_RESTRICTED" });
+      assert.equal(provider.sends.length, 0);
+      assert.equal((await mailboxStatus(true, provider)).storeReady, true);
+      assert.equal((await pool.query("SHOW default_transaction_read_only")).rows[0].default_transaction_read_only, "on");
+    } finally {
+      pool.options.options = options;
+      await setBusinessReadOnly(false);
+    }
+  });
+});
 async function importedTicket(p: FakeGmail) {
   await syncSupportInbox(p);
   return (await pool.query("SELECT * FROM support_tickets ORDER BY updated_at LIMIT 1")).rows[0];
