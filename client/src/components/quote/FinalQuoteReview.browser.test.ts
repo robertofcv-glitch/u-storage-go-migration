@@ -45,7 +45,8 @@ test("final review saves and rehydrates the server preparation draft without loc
   };
   const patchBodies: Array<Record<string, unknown>> = [];
   const sourcingCommands: Array<{ path: string; body: Record<string, unknown> }> = [];
-  let selectedRoute: "direct" | "bidding" | null = null;
+  let selectedRoute: "manual" | "direct" | "bidding" | null = null;
+  let savedAppointmentEvidence = false, reviewReadOnly = false;
   let localCityEvidence = false;
   let commitmentStatus = "pending";
   let calculated = false;
@@ -99,7 +100,11 @@ test("final review saves and rehydrates the server preparation draft without loc
       ...(localCityEvidence ? { routeCities: { classification: "local",
         pickup: { cityId: "origin", city: "Ciudad de México", timezone: "America/Mexico_City" },
         destination: { cityId: "origin", city: "Ciudad de México", timezone: "America/Mexico_City" } } } : {}),
-      calculated, offers: [], preparationDraft: draft,
+      calculated, offers: [], preparationDraft: draft, readOnly: reviewReadOnly,
+      guidedPriceEvidence: savedAppointmentEvidence ? {
+        id: "saved-appointment", amount: draft.amount, currency: draft.currency,
+        appointmentInstant: "2030-07-16T15:00:00.000Z",
+      } : null,
       ...(calculated ? { estimateApplicability: { state: "recalculated_current",
         range: { low: "1300", high: "1700", currency: "MXN" }, changes: [], evidenceId: "synthetic-current-range" } } : {}),
       estimateHistory: { original: { low: "1000", high: "1500", currency: "MXN" }, previous: null, current: { low: "1300", high: "1700", currency: "MXN" }, staleChanges: [] },
@@ -378,6 +383,26 @@ test("final review saves and rehydrates the server preparation draft without loc
     assert.equal(await page.getByRole("combobox", { name: "Origin city", exact: true }).count(), 0);
     assert.equal(await page.getByRole("combobox", { name: "Destination city", exact: true }).count(), 0);
     assert.equal(patchBodies.length, savedPatches, "local-route projection never autosaves a form");
+    // Only Manual exposes local appointment editing on a saved agreement.
+    // Direct and bidding retain their upstream scheduling path.
+    savedAppointmentEvidence = true;
+    for (const route of ["direct", "bidding", "manual"] as const) {
+      selectedRoute = route;
+      await page.goto(`${base}?guidedStep=price&lang=es`);
+      const box = page.getByTestId("final-appointment-box");
+      await page.getByTestId("guided-agreement-confirmed").waitFor();
+      assert.equal(await box.getByRole("button", { name: "Editar fecha", exact: true }).count(),
+        route === "manual" ? 1 : 0);
+      assert.equal(await box.locator('input[type="datetime-local"]').count(), 0);
+    }
+    for (const permissionReadOnly of [true, false]) {
+      reviewReadOnly = !permissionReadOnly;
+      await page.goto(`${base}?guidedStep=price&lang=es${permissionReadOnly ? "&readOnly=1" : ""}`);
+      const editDate = page.getByTestId("final-appointment-box").getByRole("button", { name: "Editar fecha", exact: true });
+      await editDate.waitFor();
+      assert.equal(await editDate.isDisabled(), true, "both permission and environment read-only states block edits");
+    }
+    assert.equal(patchBodies.length, savedPatches, "rendering scheduling actions never writes an agreement");
   } finally {
     await context.close();
     await browser.close();

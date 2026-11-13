@@ -139,16 +139,19 @@ test("seven real parent sections agree with saved controls through preparation, 
       assert.equal(body.paymentInstructions, "");
       assert.equal(body.hostedUrl, undefined);
       assert.equal(body.amount, state.preparationDraft.amount);
+      assert.equal(body.agreedServiceStart, state.guidedPriceEvidence.appointmentInstant);
       state.offers = [{ id: "synthetic-offer", version: 1, guided: true, guidedCurrent: true,
         amount: body.amount, currency: "MXN", deadline: "2035-07-16T12:00:00Z",
         snapshot: { quote: { contactEmail: quote.contactEmail }, terms: body.terms, exclusions: body.exclusions,
-          taxInclusiveTotal: body.amount, serviceTimezone: "America/Mexico_City" },
+          taxInclusiveTotal: body.amount, serviceTimezone: "America/Mexico_City",
+          agreedServiceStart: body.agreedServiceStart },
         paymentRequest: {}, paymentReadiness: { state: "no_link", ready: true, dispatchReady: true }, deliveryState: "prepared" }];
       return route.fulfill({ json: offer() });
     }
     if (p.endsWith("/test-readiness")) return route.fulfill({ json: { ready: false, reason: "isolated" } });
     if (p.endsWith("/email-preview")) {
       previews++;
+      assert.equal(offer().snapshot.agreedServiceStart, state.guidedPriceEvidence.appointmentInstant);
       return route.fulfill({ json: { html: "<p>Exact synthetic quotation</p>", subject: "Synthetic quotation",
         recipient: quote.contactEmail, version: 1, language: "es", paymentLinkPending: true } });
     }
@@ -220,7 +223,10 @@ test("seven real parent sections agree with saved controls through preparation, 
     await check("Contact confirmed"); await status("contact", true);
     // Supply the real contractual controls, then reconfirm the current agreement.
     await open("price");
-    await page.locator("#guided-edit-agreement").click();
+    await page.getByTestId("final-appointment-box").getByRole("button", { name: "Edit date", exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.id === "guided-service-start");
+    assert.equal(Number(await page.locator("#guided-service-amount").inputValue()), 1500);
+    await page.locator("#guided-service-start").fill("2035-07-18T11:30");
     await page.locator("#guided-terms").fill("Approved synthetic service terms.");
     await page.locator("#guided-exclusions").fill("No storage rental.");
     await page.locator("#guided-policy").check();

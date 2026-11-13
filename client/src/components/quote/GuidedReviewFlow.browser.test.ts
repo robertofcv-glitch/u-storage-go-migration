@@ -74,6 +74,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
   let pauseCalculation = false;
   let cityTimezone = "America/Mexico_City";
   let failNextPriceSave = false, conflictNextPriceSave = false, failNextEdit = false;
+  let rejectNextEdit = 0;
   let sourcingState: any = { required: false, readiness: [], current: null };
   let failNextWithdrawal = false, conflictNextWithdrawal = false;
   let pauseWithdrawal = false, releaseWithdrawal: (() => void) | undefined;
@@ -86,6 +87,9 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
       { id: "destination", name: "Destino", timezone: "America/Mexico_City", isActive: true },
     ] });
     if (pathname.endsWith("/sourcing")) return route.fulfill({ json: sourcingState });
+    if (pathname.endsWith("/manual-sourcing")) return route.fulfill({ json: {
+      route: sourcingState.route || null, ready: true, editable: true, blocker: null,
+    } });
     if (pathname.endsWith("/final-review/call")) {
       const body = request.postDataJSON(); calls.push(body);
       if (callRecords.has(body.key)) return route.fulfill({ json: { callSummary: state.callSummary } });
@@ -127,6 +131,10 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
         if (body.agreementAction === "edit" && failNextEdit) {
           failNextEdit = false;
           return route.fulfill({ status: 503, json: { message: "Edit unavailable" } });
+        }
+        if (body.agreementAction === "edit" && rejectNextEdit) {
+          const status = rejectNextEdit; rejectNextEdit = 0;
+          return route.fulfill({ status, json: { message: "Edit rejected" } });
         }
         if (body.guidedStep === "price" && failNextPriceSave) {
           failNextPriceSave = false;
@@ -515,12 +523,49 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     assert.match(await page.getByTestId("guided-additions-context").innerText(), /Packing.*200\.00 MXN/s);
     assert.match(await page.getByTestId("guided-range-comparison").innerText(), /900\.00 MXN.*1,500\.00 MXN/s);
     assert.match(await page.getByTestId("final-appointment-box").innerText(), /Confirmed.*2030-07-16 09:00.*America\/Mexico_City/s);
+    sourcingState = { required: true, route: "manual", readiness: [], current: null };
+    await page.reload();
+    const appointment = page.getByTestId("final-appointment-box");
+    const editDate = appointment.getByRole("button", { name: "Edit date", exact: true });
+    await editDate.waitFor();
+    await mkdir("generated-artifacts/agreement-review", { recursive: true });
+    await appointment.screenshot({ path: "generated-artifacts/agreement-review/manual-confirmed.png" });
+    for (const status of [403, 409]) {
+      rejectNextEdit = status;
+      const agreementBefore = structuredClone(state.guidedPriceEvidence);
+      await editDate.click();
+      await appointment.getByRole("alert").waitFor();
+      assert.deepEqual(state.guidedPriceEvidence, agreementBefore);
+      assert.equal(await page.locator("#guided-service-start").count(), 0);
+    }
     failNextEdit = true;
-    await page.getByRole("button", { name: "Edit agreement", exact: true }).click();
+    await editDate.click();
+    await appointment.getByRole("alert").filter({ hasText: /service is unavailable/i }).waitFor();
     await page.getByTestId("guided-agreement-confirmed").waitFor();
     assert.equal(state.guidedPriceEvidence?.id, `agreement-${state.quoteReviewVersion}`, "failed edit leaves saved agreement intact");
-    await page.getByRole("button", { name: "Edit agreement", exact: true }).click();
+    await editDate.focus();
+    await page.keyboard.press("Enter");
     await page.getByRole("textbox", { name: /Final customer total/ }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === "guided-service-start");
+    assert.equal(await page.locator("#guided-service-start").inputValue(), "2030-07-16T09:00");
+    assert.equal(await page.locator("#guided-service-amount").inputValue(), "1300.00");
+    assert.match(await appointment.innerText(), /Draft · unconfirmed/);
+    await appointment.screenshot({ path: "generated-artifacts/agreement-review/manual-editing.png" });
+    await page.locator("#guided-service-start").fill("2030-07-18T11:30");
+    failNextPriceSave = true;
+    await page.getByRole("button", { name: "Confirm agreement", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: /service is unavailable/i }).first().waitFor();
+    assert.equal(await page.locator("#guided-service-start").inputValue(), "2030-07-18T11:30");
+    assert.equal(state.preparationDraft.agreedServiceStart, "2030-07-16T09:00");
+    await page.getByRole("button", { name: "Confirm agreement", exact: true }).click();
+    await page.getByTestId("guided-agreement-confirmed").waitFor();
+    await page.reload();
+    await editDate.waitFor();
+    assert.match(await appointment.innerText(), /2030-07-18 11:30/);
+    assert.equal(state.guidedPriceEvidence.appointmentInstant, "2030-07-18T17:30:00.000Z");
+    await editDate.click();
+    await page.getByRole("textbox", { name: /Final customer total/ }).waitFor();
+    sourcingState = { required: false, readiness: [], current: null };
     assert.equal(patches.at(-1).agreementAction, "edit");
     assert.equal(patches.at(-1).guidedStep, undefined);
     assert.equal(state.guidedPriceEvidence, null, "deliberate edit invalidates evidence before editor appears");
@@ -549,14 +594,14 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     await page.getByTestId("guided-agreement-confirmed").waitFor();
     await open("delivery");
     await page.getByTestId("guided-delivery-agreement-summary").getByText(/1,300\.00 MXN/).waitFor();
-    assert.match(await page.getByTestId("guided-delivery-agreement-summary").innerText(), /2030-07-16 09:00.*America\/Mexico_City/);
+    assert.match(await page.getByTestId("guided-delivery-agreement-summary").innerText(), /2030-07-18 11:30.*America\/Mexico_City/);
     await page.getByTestId("guided-prepare-offer").click();
     await page.getByText("frozen@example.test", { exact: false }).first().waitFor();
     assert.equal(preparations.length, 1);
     assert.equal(preparations[0].guided, true);
     assert.equal(preparations[0].amount, "1300.00");
     assert.equal(preparations[0].baseSubtotal, "1100.00");
-    assert.equal(preparations[0].agreedServiceStart, "2030-07-16T15:00:00.000Z");
+    assert.equal(preparations[0].agreedServiceStart, "2030-07-18T17:30:00.000Z");
     assert.equal(preparations[0].deadline, undefined, "validity is owned by the server at preparation");
     const priorContactCheck = state.checklist.contact;
     state.checklist.contact = false;

@@ -172,6 +172,44 @@ async function manualFixture() {
   return { ...f, reload, save, confirm, fields, payload, get q() { return q; } };
 }
 
+test("manual appointment editing retains price, requires reconfirmation and freezes the new exact appointment", async () => {
+  const f = await manualFixture();
+  await f.save();
+  const originalDraft = structuredClone(f.q.finalReview!.preparationDraft);
+  await f.confirm();
+  const original = await prepareFinalOffer(f.q.id, f.payload(), f.actor);
+  await f.reload();
+  const originalSnapshot = structuredClone(original.snapshot);
+  const edit = (version: number) => saveFinalReview(f.q.id, {
+    expectedReviewVersion: version, details: f.q.finalReview!.details, validate: [], agreementAction: "edit",
+  }, f.actor);
+  await assert.rejects(edit(f.q.quoteReviewVersion - 1), /changed/);
+  await f.reload();
+  assert.ok(f.q.finalReview!.guidedPriceEvidence);
+  await edit(f.q.quoteReviewVersion);
+  await f.reload();
+  assert.equal(f.q.finalReview!.guidedPriceEvidence, null);
+  assert.deepEqual(f.q.finalReview!.preparationDraft, originalDraft, "editing retires authority, not saved values");
+  await assert.rejects(assertFinalOfferCurrent(db, f.q, original.id));
+  const appointment = localInput(new Date(Date.now() + 17 * 86400000), "America/Mexico_City");
+  await f.save({ agreedServiceStart: appointment });
+  assert.equal(f.q.finalReview!.preparationDraft.amount, originalDraft.amount);
+  const instant = resolveLocalTime(appointment, "America/Mexico_City").toISOString();
+  assert.equal(f.q.finalReview!.guidedPriceEvidence.appointmentInstant, instant);
+  await assert.rejects(assertFinalOfferCurrent(db, f.q, original.id), /./);
+  await f.confirm();
+  const renewed = await prepareFinalOffer(f.q.id, { ...f.payload(),
+    agreedServiceStart: instant, agreedServiceLocal: appointment }, f.actor);
+  assert.equal(renewed.amount, original.amount);
+  assert.equal(renewed.snapshot.agreedServiceStart, instant);
+  assert.notEqual(renewed.snapshot.guidedAgreementId, original.snapshot.guidedAgreementId);
+  assert.deepEqual((await db.query.quoteOfferRevisions.findFirst({
+    where: eq(quoteOfferRevisions.id, original.id),
+  }))!.snapshot, originalSnapshot, "an earlier frozen offer is never rewritten");
+  assert.match(renderFinalOfferPreview(renewed, "es"), new RegExp(formatAppointment(instant,
+    { timezone: "America/Mexico_City" }, "es").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+});
+
 test("send-to-self preserves the exact Spanish preview/PDF and every customer lifecycle field", async () => {
   const f = await fixture(), q = await ready(f);
   const o = await prepareFinalOffer(q.id, input(q, { paymentInstructions: "", paymentAuthorization: undefined }), f.actor);

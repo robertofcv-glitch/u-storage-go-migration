@@ -561,19 +561,26 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
     },
     onError: async error => { handleActionError(error); await refresh(); },
   });
+  const [focusAppointment, setFocusAppointment] = useState(false);
+  useEffect(() => {
+    if (!focusAppointment || review.data?.guidedPriceEvidence || reviewSavePending) return;
+    const input = document.getElementById("guided-service-start");
+    if (input) { input.focus(); setFocusAppointment(false); }
+  }, [focusAppointment, review.data?.guidedPriceEvidence, reviewSavePending]);
   const editAgreement = useMutation({
     mutationKey: reviewMutationKey,
-    mutationFn: () => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
+    mutationFn: (_target?: "appointment") => request(`/api/admin/quotes/${quoteId}/final-review`, "PATCH", {
       agreementAction: "edit",
       expectedReviewVersion: savedVersion.current ?? review.data?.quoteReviewVersion ?? 0,
       details: review.data?.details || blankDetails,
       validate: [],
     }),
-    onSuccess: async () => {
+    onSuccess: async (_result, target) => {
       setActionError("");
       await refresh();
       savedVersion.current = queryClient.getQueryData<ReviewPayload>(reviewKey)?.quoteReviewVersion ?? savedVersion.current;
       setVersionEpoch(epoch => epoch + 1);
+      if (target === "appointment") setFocusAppointment(true);
     },
     onError: error => { handleActionError(error); void review.refetch(); },
   });
@@ -817,6 +824,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
     : maneuverReason.trim().length >= 10 && maneuverEvidence.trim().length >= 10;
   const agreementBaseValid = ((Number(maneuverAdjustment) || 0) === 0 ? (!baseAmount || validDecimal(baseAmount)) : validDecimal(baseAmount)) && effectiveBaseAmount >= 0;
   const sourcingRequired = data?.sourcingRequired === true || sourcing.data?.required === true;
+  const agreementEditLocked = !canPrepare || !!data?.readOnly || linkedService || versionConflict ||
+    reviewSavePending || review.isFetching || review.isError;
   const manualAuthorized = manual.isSuccess && manual.data.route === "manual" && !!manual.data.authority && !manual.data.blocker;
   const manualReviewed = manual.isSuccess && manualAssignmentComplete(manual.data);
   const manualPreparationReady = manualAuthorized || guidedPreparationMode && manualReviewed;
@@ -1199,11 +1208,24 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
             <h4 className="font-semibold text-[#24152e]">{tx(lang, "Fecha y hora final", "Final date and time")}</h4>
             <Badge variant="outline">{guidedEvidenceCurrent ? tx(lang, "Confirmada", "Confirmed") : data.guidedPriceEvidence ? tx(lang, "Requiere revisión", "Needs review") : tx(lang, "Borrador · sin confirmar", "Draft · unconfirmed")}</Badge>
           </header>
-          {data.guidedPriceEvidence ? <p className="text-sm font-semibold">{savedAppointmentDisplay}</p> : <>
+          {data.guidedPriceEvidence && sourcing.data?.route === "manual" && <div className="space-y-2"><Button
+            type="button" variant="outline" size="sm" disabled={agreementEditLocked}
+            aria-controls="guided-service-start"
+            onClick={() => { setActionError(""); editAgreement.mutate("appointment"); }}>
+            {editAgreement.isPending && editAgreement.variables === "appointment"
+              ? tx(lang, "Abriendo edición…", "Opening edit…") : tx(lang, "Editar fecha", "Edit date")}
+          </Button><p className="text-xs text-[#6d6075]">{tx(lang,
+            "Editar fecha abre el acuerdo completo y requiere confirmar de nuevo fecha, hora y precio. No actualiza las cotizaciones ya preparadas.",
+            "Editing the date opens the whole agreement and requires reconfirming date, time and price. Previously prepared quotations are not updated.")}</p></div>}
+          {editAgreement.variables === "appointment" && editAgreement.isPending &&
+            <p role="status" className="text-sm">{tx(lang, "Abriendo el acuerdo guardado; la fecha y el precio se conservan.", "Opening the saved agreement; date and price are retained.")}</p>}
+          {editAgreement.variables === "appointment" && editAgreement.isError && actionError &&
+            <p role="alert" className="text-sm text-[#8e352c]">{actionError}</p>}
+          {data.guidedPriceEvidence ? <p className="text-sm font-semibold">{savedAppointmentDisplay}</p> : <fieldset className="space-y-3" disabled={agreementEditLocked}>
             {!routeCitiesReady ? <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{tx(lang, "Vuelve a Ruta y bodega para resolver y guardar las ciudades antes de acordar fecha y hora.", "Return to Route & storage to resolve and save the cities before agreeing date and time.")}</p> : <p className="text-xs text-[#6d6075]">
               {originCity?.name || review.data.appointmentSetup?.pickup?.city} · {serviceTimezone} {destinationZone !== serviceTimezone ? `→ ${destinationCity?.name || review.data.appointmentSetup?.destination?.city} · ${destinationZone}` : ""}</p>}
             <div><Label htmlFor="guided-service-start">{tx(lang, "Fecha y hora acordadas · hora local del origen", "Agreed date and time · origin local time")}</Label>
-              <Input id="guided-service-start" aria-invalid={!agreedServiceStart || serviceTimezoneValid && !guidedScheduleValid} aria-describedby="guided-service-start-error" type="datetime-local" value={agreedServiceStart} disabled={!canPrepare || versionConflict || saveReview.isPending} onChange={event => { setAgreedServiceStart(event.target.value); setServiceDisambiguation(""); }} /><CommercialFieldError id="guided-service-start-error" message={!agreedServiceStart ? tx(lang, "Selecciona la fecha y hora acordadas.", "Select the agreed date and time.") : undefined} /></div>
+              <Input id="guided-service-start" aria-invalid={!agreedServiceStart || serviceTimezoneValid && !guidedScheduleValid} aria-describedby="guided-service-start-error" type="datetime-local" value={agreedServiceStart} disabled={agreementEditLocked} onChange={event => { setAgreedServiceStart(event.target.value); setServiceDisambiguation(""); }} /><CommercialFieldError id="guided-service-start-error" message={!agreedServiceStart ? tx(lang, "Selecciona la fecha y hora acordadas.", "Select the agreed date and time.") : undefined} /></div>
             <p className="text-xs text-[#6d6075]">{tx(lang, "Seleccionar no confirma la cita. Confirma fecha, hora y precio juntos con Confirmar acuerdo.", "Selecting does not confirm the appointment. Confirm date, time and price together with Confirm agreement.")}</p>
             {manual.data?.route === "manual" && <div className="space-y-2 rounded-lg border border-amber-300 p-3 text-sm">
               <p>{tx(lang, "Puedes acordar cualquier fecha y hora local futura. La solicitud original se conserva; las diferencias requieren reconocimiento y motivo.", "You may agree any future local date and time. The original request is retained; differences require acknowledgment and a reason.")}</p>
@@ -1220,7 +1242,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
               </PlatformSelect>
             </label>}
             {agreedServiceStart && serviceTimezoneValid && serviceCandidates.length === 0 && <p role="alert" className="text-xs text-amber-900">{tx(lang, "Esta hora local no existe por el cambio horario. Elige otra hora.", "This local time does not exist due to the timezone transition. Choose another time.")}</p>}
-          </>}
+          </fieldset>}
         </section>
         <section aria-label={tx(lang, "Precio final", "Final price")} className="space-y-4 border-t border-[#d9d0df] pt-5" data-testid="final-price-section">
         <header><h3 className="font-semibold text-[#24152e]">{tx(lang, "Precio final", "Final price")}</h3>
@@ -1266,8 +1288,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           {!guidedEvidenceCurrent && <p role="alert" className="text-xs text-amber-950">{tx(lang, "Los campos guardados no coinciden con evidencia vigente. El acuerdo no está confirmado para preparar; usa Editar acuerdo y confirma de nuevo.", "Saved fields do not match current evidence. This agreement is not confirmed for preparation; use Edit agreement and confirm again.")}</p>}
           <p className="text-xs">{tx(lang, "Confirmado por", "Confirmed by")} {savedEvidence?.actorName || savedEvidence?.actorId || tx(lang, "actor registrado", "recorded actor")}
             {guidedEvidenceCurrent && savedEvidence?.at ? ` · ${new Date(savedEvidence.at).toLocaleString(lang)}` : ""}</p>
-          <Button id="guided-edit-agreement" type="button" variant="outline" size="sm" disabled={!canPrepare || versionConflict || editAgreement.isPending}
-            onClick={() => { setActionError(""); editAgreement.mutate(); }}>
+          <Button id="guided-edit-agreement" type="button" variant="outline" size="sm" disabled={agreementEditLocked}
+            onClick={() => { setActionError(""); editAgreement.mutate(undefined); }}>
             {editAgreement.isPending ? tx(lang, "Abriendo edición…", "Opening edit…") : tx(lang, "Editar acuerdo", "Edit agreement")}
           </Button>
         </div> : <>
