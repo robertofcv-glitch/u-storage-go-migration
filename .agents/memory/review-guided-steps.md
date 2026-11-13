@@ -9,9 +9,10 @@ completes by an explicit manual check (1–4) or by its evidence/action (accepte
 selection, saved price/date, sending). Estimate applicability is separate from manual approval:
 retaining an eligible range and recalculating both require “Estimación confirmada”.
 Every new successful calculation requires renewed approval, even with identical amounts.
-Only secondary content belongs in Detalles completos or Finanzas. Required access
-facts, approved terms, explicit exclusions/none and current policy confirmation
-must have owning controls in the guided route and price sections.
+Only secondary content belongs in Detalles completos or Finanzas. Truly required
+contractual fields must have owning controls in the guided price section.
+Generic access notes and general call comments are optional for quote preparation
+and sending, not hidden prerequisites outside the green section statuses.
 
 **Why:** Owner rejected the stacked, repetitive workspace ("as clean as possible"; one subsection
 per step; leave unnecessary content in full details).
@@ -22,9 +23,9 @@ as reviewer approval; do not collapse Estimación after recalculation.
 
 The call summary covers the whole opportunity and belongs outside the seven
 steps. Customer, route and inventory checks validate saved data, not whether a
-call note was written. General call evidence is still required before preparing
-the final offer, but informational notes alone must not invalidate commercial
-data evidence or count as policy follow-up attempts.
+call note was written. General call comments are optional for preparing/sending
+the final offer. Informational notes alone must not invalidate commercial data
+evidence or count as policy follow-up attempts.
 
 **Why:** The owner explicitly separated documenting a customer conversation from
 confirming the saved information.
@@ -158,8 +159,9 @@ rounding adjustment or missing commercial approval to make it fit.
 additions exactly once.
 
 **How to apply:** Compare the reconciled service component to a service-only
-preliminary range. Approved contractual terms remain required at preparation,
-not at price/date agreement save. Payment setup is optional for quotation sending;
+preliminary range. Approved contractual terms remain required at preparation;
+do not confuse saving amount/date evidence with marking its whole owning section
+ready to send when genuine required contract data is absent. Payment setup is optional for quotation sending;
 see [No-link quotation policy](no-link-quotation-policy.md). Agreement editing is
 deliberate and requires reconfirmation, even when the same values are retained.
 
@@ -175,14 +177,18 @@ remained disabled.
 including reloads and delayed sibling reads. Do not normalize absent optional
 values into a user edit or broaden the exact saved agreement to hide a mismatch.
 
-Section approval must reflect only its owning current saved evidence. Required
-access facts and contractual terms/policy remain aggregate preparation requirements,
-not extra conditions for address acknowledgement or price/date completion.
-Unsaved local edits block preparation/sending but do not erase saved approval.
+Section approval must reflect its owning current saved evidence. All applicable
+pre-send sections being green must mean the quotation can proceed to preparation
+and explicit sending, subject to current authority and actual delivery readiness.
+Generic access/call notes cannot create hidden blockers. Genuinely required
+contract fields must be reflected in their owning section's readiness rather
+than hidden behind an already-green status. Unsaved local edits block
+preparation/sending but do not erase saved approval.
 
-**Why:** Both checked addresses with blank access notes and saved appointments
-without approved contracts were incorrectly shown as pending. Differently
-formatted saved money also looked like a staff edit after hydration.
+**Why:** The owner clarified: "if a section is in green we should be able to send
+quote" and that fields such as notes are optional. This supersedes the earlier
+aggregate-only access/call-documentation requirement. Differently formatted
+saved money also previously looked like a staff edit after hydration.
 
 **How to apply:** Share saved-evidence predicates across controls and summaries.
 Compare genuine guided edits to the hydrated form, retain exact server agreement
