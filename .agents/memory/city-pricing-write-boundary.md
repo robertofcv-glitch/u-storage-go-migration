@@ -38,3 +38,15 @@ service coverage, infer contractual/calendar cities, extend the same mapping to
 other states, or reprice saved quotes. A country-only "México" does not establish
 Estado de México. Read current CDMX rates rather
 than maintaining a second copied tariff.
+
+Mexico's backup rates and fees must read the current Ciudad de México tariff;
+CDMX is an explicit alias for Ciudad de México, including after a postal code.
+Configured tariffs for other cities and other countries remain independent.
+
+**Why:** The owner requested the Mexico City rates as the backup after an
+abbreviated CDMX pickup silently used cheaper legacy country defaults.
+
+**How to apply:** Read current city truck rates and city fees together, rather
+than copying a second price list. This is pricing authority only, not inferred
+service coverage or appointment-city authority. Do not automatically reprice
+historical quotations.

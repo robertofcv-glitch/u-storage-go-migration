@@ -2,6 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { pricingCityAlias } from "./pricingCityAliases";
 
+test("CDMX abbreviations resolve without mistaking street names for the city", () => {
+  for (const address of ["CDMX", "Mexico City", "Ciudad de México",
+    "Av. Insurgentes Sur 1831, Guadalupe Inn, Alvaro Obregon, 01020 CDMX"]) {
+    assert.equal(pricingCityAlias(address, "MX"), "Ciudad de México");
+  }
+  assert.equal(pricingCityAlias("Calle CDMX 12, Puebla, México", "MX"), undefined);
+  assert.equal(pricingCityAlias("CDMX", "CO"), undefined);
+});
+
 test("approved Nezahualcóyotl municipality evidence uses CDMX tariffs", () => {
   for (const origin of [
     "Calle 7, Agrícola Pantitlán, Ciudad Nezahualcóyotl, Méx., México",

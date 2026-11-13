@@ -3495,25 +3495,40 @@ export class DatabaseStorage implements IStorage {
       source: 'default',
     };
 
-    // Try to find city first
-    if (cityName) {
+    // Resolve a configured city first. Mexico's backup is the live CDMX
+    // tariff, not the unrelated legacy prices on truck_types.
+    {
       // A reviewed pricing alias reads the current city tariff on every call;
       // never copy prices or let a missing alias target use old truck defaults.
       const alias = pricingCityAlias(cityName, countryCode);
       const aliasCountry = alias ? await this.getCountryByCode("MX") : undefined;
-      const city = alias
+      let city = alias
         ? aliasCountry ? await this.getCityByName(alias, aliasCountry.id) : undefined
-        : await this.getCityByName(cityName);
+        : cityName ? await this.getCityByName(cityName) : undefined;
       if (alias && (!city?.isActive || !aliasCountry?.isActive)) {
         throw Object.assign(new Error("The configured pricing city is unavailable."), {
           code: "CITY_PRICING_UNAVAILABLE",
         });
+      }
+      if (!city && (!countryCode?.trim() || countryCode.trim().toUpperCase() === "MX")) {
+        const mexico = await this.getCountryByCode("MX");
+        city = mexico ? await this.getCityByName("Ciudad de México", mexico.id) : undefined;
+        if (!mexico?.isActive || !city?.isActive) {
+          throw Object.assign(new Error("The configured Mexico backup tariff is unavailable."), {
+            code: "CITY_PRICING_UNAVAILABLE",
+          });
+        }
       }
       if (city) {
         const country = await this.getCountry(city.countryId);
         if (country) {
           // Get city-specific truck pricing
           const cityTruckPricingData = await this.getCityTruckPricing(city.id);
+          if (country.code === "MX" && cityTruckPricingData.length === 0) {
+            throw Object.assign(new Error("The configured city tariff is unavailable."), {
+              code: "CITY_PRICING_UNAVAILABLE",
+            });
+          }
           const cityTruckPricingMap = new Map(cityTruckPricingData.map(p => [p.truckTypeId, p]));
 
           // Build truck pricing: city_truck_pricing is the AUTHORITATIVE source for all cost fields

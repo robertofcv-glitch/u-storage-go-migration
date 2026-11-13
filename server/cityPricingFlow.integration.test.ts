@@ -110,6 +110,8 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
     assert.deepEqual(metroBefore.estimatedCost, before.estimatedCost);
     const stateBefore = await ok(await request("/api/quotes/calculate-estimate", "POST", stateInput(guest), false));
     assert.deepEqual(stateBefore.estimatedCost, before.estimatedCost);
+    const fallbackBefore = await storage.getResolvedPricing("Unknown pickup locality", "MX");
+    assert.equal(fallbackBefore.truckPricing[0].baseRate, 100);
     await ok(await request(`/api/admin/cities/${city.id}/pricing`, "PUT",
       { extraMoverRate: "917.25", moverHourlyRate: "321.75", complicatedMoveMultiplier: "1.47", defaultDistanceKm: "23.50" }));
     await ok(await request(`/api/admin/cities/${city.id}/truck-pricing`, "POST",
@@ -126,8 +128,20 @@ test("saved Mexico City pricing reaches real Clara prompts and fresh public/assi
     const stateResolved = await storage.getResolvedPricing(stateOrigin, "MX");
     assert.equal(stateResolved.cityId, city.id);
     assert.deepEqual(stateResolved.truckPricing, resolved.truckPricing);
-    // A neighborhood occupies address component 1. Slicing it loses city pricing.
-    assert.equal((await storage.getResolvedPricing(origin.split(",")[1].trim(), "MX")).source, "country");
+    // Missing/unrecognized Mexican city evidence uses the current CDMX backup,
+    // including every city fee, not legacy truck-level prices.
+    for (const pickup of [undefined, "Colonia de prueba", "01020 CDMX",
+      "Av. Insurgentes Sur 1831, Guadalupe Inn, Alvaro Obregon, 01020 CDMX"]) {
+      assert.deepEqual(await storage.getResolvedPricing(pickup, "MX"), resolved);
+    }
+    assert.deepEqual(await storage.getResolvedPricing(), resolved);
+    assert.notDeepEqual(await storage.getResolvedPricing("Unknown pickup locality", "MX"), fallbackBefore,
+      "Backup fees and truck rates must immediately follow city pricing edits");
+    const [otherCountry] = await db.insert(countries).values({
+      code: "CO", name: "Colombia", nameEs: "Colombia", currency: "COP",
+    }).returning();
+    assert.equal((await storage.getResolvedPricing("Unknown city", otherCountry.code)).source, "country");
+    assert.equal((await storage.getResolvedPricing("Unknown city", otherCountry.code)).currency, "COP");
     const chat = await ok(await request("/api/clara/chat", "POST", { message: "Revisa el inventario.", inventory: items,
       originCity: origin, originCountry: "MX", language: "es" }, false));
     assert.equal(prompts.length, 1);
