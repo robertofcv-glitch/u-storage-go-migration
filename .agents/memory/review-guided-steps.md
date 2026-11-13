@@ -220,3 +220,13 @@ Contract/archive and payment content do not belong inside that section.
 All payment-related considerations in commercial review belong in the final
 Vista previa y envío section, when sending the quote. Keep historical contract
 information in the archive, without adding another commercial approval.
+
+Within Precio y fecha, assign the final date/time first and then the final price,
+in that order.
+
+**Why:** The owner says dates can at some point affect price, with some dates
+cheaper or more expensive.
+
+**How to apply:** Preserve the date-first layout and existing deliberate agreement
+confirmation. Do not infer or invent calendar surcharges/discounts from this
+ordering instruction.

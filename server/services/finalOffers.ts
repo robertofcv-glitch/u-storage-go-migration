@@ -17,7 +17,7 @@ import { quoteOfferPaymentWindows } from "@shared/schema";
 import { COMMERCIAL_POLICY, paymentDeadline, paymentPolicyText } from "@shared/quoteFinance";
 import { ancillaryReviewContext } from "./ancillaryServices";
 import { ancillaryBreakdown } from "@shared/ancillaryServices";
-import { approvedReviewContract, preparationDraftSchema, serviceDayProblem, reviewEstimateHistory, estimateRange, reconcileInclusiveTotal } from "@shared/reviewPreparation";
+import { priceDateDraft, archivedContractDraft, preparationDraftSchema, serviceDayProblem, reviewEstimateHistory, estimateRange, reconcileInclusiveTotal } from "@shared/reviewPreparation";
 import { readExistingStorageMetadata } from "./existingStorageMetadata";
 import { moneyMinor } from "@shared/quoteLifecycle";
 import { outgoingOffer, outgoingPdf, paymentReadiness } from "./finalOfferPayments";
@@ -121,13 +121,11 @@ async function context(tx: any, q: any, frozen?: any) {
     estimateEvidence };
 }
 export async function finalReviewContext(tx: any, q: any) { return context(tx, q); }
-/** Only explicitly approved saved configuration can supply text or payment authority.
- * There is no global legal/payment template in the current product. */
-export function guidedStandardDefaults(q: any) {
-  const d = q.finalReview?.preparationDraft;
-  if (!approvedReviewContract(d)) return null;
-  return Object.fromEntries(["terms", "exclusions", "paymentInstructions", "policyVersion", "paymentProvider",
-    "paymentAuthorization", "hostedUrl", "linkVerification"].map(key => [key, d[key] || (key === "paymentProvider" ? "existing" : "")]));
+/** No global full legal contract exists. Reuse only the approved common policy;
+ * never promote archived custom text or collection instructions to defaults. */
+export function guidedStandardDefaults(_q: any) {
+  return { terms: "", exclusions: "", policyVersion: COMMERCIAL_POLICY.version,
+    paymentInstructions: "", paymentProvider: "existing", paymentAuthorization: "", hostedUrl: "", linkVerification: "" };
 }
 export function currentGuidedPriceEvidence(q: any, c: Awaited<ReturnType<typeof context>>) {
   const evidence = q.finalReview?.guidedPriceEvidence;
@@ -147,20 +145,20 @@ export function currentGuidedPriceEvidence(q: any, c: Awaited<ReturnType<typeof 
 }
 export function guidedOfferCurrent(q: any, c: Awaited<ReturnType<typeof context>>, offer: any) {
   const evidence = currentGuidedPriceEvidence(q, c);
-  return !!evidence &&
+  return offer.snapshot?.contractMode === "common_policy" && !!evidence &&
     (!offer.snapshot?.guidedAgreementId || offer.snapshot.guidedAgreementId === evidence.id) &&
     offer.snapshot?.guidedPreparationHash === hash(q.finalReview?.preparationDraft) &&
     offer.snapshot?.guidedSourcingVersion === q.sourcingVersion;
 }
 /** A prepared revision must use the independently saved commercial price.
  * Do not derive it from a bid, compensation, legacy finalPrice or an estimate. */
-function requireSavedCustomerPrice(q: any, price: any) {
+function requireSavedCustomerPrice(q: any, price: any, archivedContractBinding = false) {
   if (!q.sourcingRequired && !price.guided) return;
   const draft = q.finalReview?.preparationDraft;
   if (!draft || (moneyMinor(draft.amount) ?? 0n) <= 0n ||
     draft.currency !== price.currency || ["amount", "subtotal", "taxes", "fees"].some(key =>
       moneyMinor(draft[key]) === null || moneyMinor(draft[key]) !== moneyMinor(price[key])) ||
-    ["terms", "exclusions"].some(key => (draft[key] || "") !== (price[key] || "")))
+    archivedContractBinding && ["terms", "exclusions"].some(key => (draft[key] || "") !== (price[key] || "")))
     fail("Save the current final customer price, currency and exact breakdown before preparing/sending. Partner compensation is separate.");
   const signedMinor = (value: string) => value.startsWith("-")
     ? -(moneyMinor(value.slice(1)) ?? 0n) : moneyMinor(value);
@@ -246,7 +244,11 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
       }
     }
     const effectiveDraft = body.preparationDraft
-      ? { ...body.preparationDraft, ...(derivedLocal ? {
+      ? { ...(body.guidedStep === "price" ? localDraft : {}),
+        ...(body.guidedStep === "price" ? priceDateDraft(body.preparationDraft) :
+          Object.fromEntries(Object.entries(body.preparationDraft).filter(([key]) =>
+            !["terms", "exclusions", "policyVersion", "termsConfirmed"].includes(key)))),
+        ...archivedContractDraft(localDraft), ...(derivedLocal ? {
         originCityId: localDraft.originCityId, destinationCityId: localDraft.destinationCityId,
         serviceTimezone: localDraft.serviceTimezone,
       } : {}) } : localDraft;
@@ -285,7 +287,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     // Retire authority rather than letting restoring old field values resurrect
     // an earlier confirmation or preview.
     if (body.agreementAction || materialDetails.length || citiesChanged ||
-        body.preparationDraft && hash(body.preparationDraft) !== hash(q.finalReview?.preparationDraft))
+        body.preparationDraft && hash(effectiveDraft) !== hash(q.finalReview?.preparationDraft))
       finalReview.guidedPriceEvidence = null;
     if (materialDetails.length) {
       const history = reviewEstimateHistory(q);
@@ -472,8 +474,8 @@ export async function supersedeFinalOffers(tx: any, q: any) {
 export async function prepareFinalOffer(quoteId: string, input: unknown, actorId: string) {
   // Guided preparation owns its bounded validity; legacy callers still provide a deadline.
   const candidate = input as Record<string, unknown> | null;
-  const b = finalOfferInput.parse(candidate?.guided === true && candidate.deadline === undefined
-    ? { ...candidate, deadline: new Date() } : input);
+  const b = finalOfferInput.parse({ ...candidate, terms: "", exclusions: "", policyVersion: COMMERCIAL_POLICY.version,
+    ...(candidate?.guided === true && candidate.deadline === undefined ? { deadline: new Date() } : {}) });
   return inQuoteCommercialTransaction(async tx => {
     let q = await lockFinalQuote(tx, quoteId);
     editable(q, b.expectedReviewVersion);
@@ -521,10 +523,6 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       throw new FinalOfferError("Guarda el precio y la fecha del alcance vigente antes de preparar.", 409, ["guidedAgreement"]);
     if (b.guided) {
       const draft = q.finalReview.preparationDraft;
-      const defaults = guidedStandardDefaults(q);
-      if (!defaults || Object.keys(defaults).some(key => (b as any)[key] !== defaults[key] &&
-          !((b as any)[key] === undefined && defaults[key] === "")))
-        fail("Confirma los términos, exclusiones y política vigente en Precio y fecha antes de preparar. Los datos de pago suministrados deben conservar su autorización.");
       if (moneyMinor(b.taxes) !== 0n || moneyMinor(b.fees) !== 0n ||
           moneyMinor(b.pricingAgreement?.maneuverAdjustment || "0") !== 0n ||
           moneyMinor(b.baseSubtotal ?? b.subtotal) !== moneyMinor(draft.baseSubtotal) ||
@@ -647,7 +645,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
         guidedSourcingVersion: q.sourcingVersion } : {}),
       ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
       editorial: await loadEditorial("reviewed_final_quote", tx),
-      communicationVersion: 4, customerDashboardUrl: dashboardUrl, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
+      communicationVersion: 4, contractMode: "common_policy", customerDashboardUrl: dashboardUrl, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
       agreedServiceStart: serviceStart.toISOString(), serviceTimezone: b.serviceTimezone,
       appointmentContext: { version: 1, pickup: { ...pickup!, local: b.agreedServiceLocal || null,
         disambiguation: b.serviceDisambiguation || null }, destination: destination!,

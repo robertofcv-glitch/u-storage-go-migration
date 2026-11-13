@@ -1,5 +1,4 @@
 import { resolveLocalTime } from "./cityTime";
-import { approvedReviewContract } from "./reviewPreparation";
 
 type Review = {
   checklist?: Record<string, boolean>;
@@ -27,7 +26,7 @@ export function savedReviewCompletion(review?: Review) {
     route: !!review?.checklist?.route,
     inventory: !!review?.checklist?.inventory && !!review?.checklist?.scope,
     estimate: !!review?.checklist?.pricing,
-    price: savedPriceAgreement(review) && approvedReviewContract(review?.preparationDraft),
+    price: savedPriceAgreement(review),
   };
 }
 

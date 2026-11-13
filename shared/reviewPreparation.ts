@@ -5,11 +5,23 @@ import { calendarDate, localTimeCandidates } from "./cityTime";
 import { isValidTimezone } from "./timezone";
 import { COMMERCIAL_POLICY } from "./quoteFinance";
 
-/** Required saved contract approval, shared by readiness and section summaries. */
+/** Historical contract metadata only; never an active quotation prerequisite. */
 export function approvedReviewContract(draft?: Record<string, unknown> | null) {
   return draft?.termsConfirmed === true && typeof draft.terms === "string" && !!draft.terms.trim() &&
     typeof draft.exclusions === "string" && !!draft.exclusions.trim() &&
     draft.policyVersion === COMMERCIAL_POLICY.version;
+}
+
+/** Price/date commands never author contract or collection configuration. */
+export function priceDateDraft<T extends Record<string, any>>(draft: T) {
+  const { terms, exclusions, policyVersion, termsConfirmed, paymentInstructions,
+    paymentAuthorization, paymentProvider, hostedUrl, linkVerification, ...price } = draft;
+  return price;
+}
+
+export function archivedContractDraft(draft?: Record<string, any> | null) {
+  return Object.fromEntries(["terms", "exclusions", "policyVersion", "termsConfirmed"]
+    .filter(key => draft?.[key] !== undefined).map(key => [key, draft![key]]));
 }
 
 /** Reconcile an explicit all-in total against the existing catalog formula.
