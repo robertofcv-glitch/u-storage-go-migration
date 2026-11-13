@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { accessIsDocumented, canonical } from "@shared/finalOffer";
+import { canonical } from "@shared/finalOffer";
 import { ancillaryBreakdown } from "@shared/ancillaryServices";
 import { reconcileInclusiveTotal } from "@shared/reviewPreparation";
 import { FinalOfferDelivery, type DeliveryReadiness, type PaymentReadiness } from "./FinalOfferDelivery";
@@ -33,7 +33,7 @@ import { ManualSourcingPanel, useManualSourcing, manualSourcingKey } from "./Man
 import { inventoryEstimateCopy, validSubmissionInventory } from "@shared/quoteSubmission";
 import { utcToWallClockInput } from "@shared/timezone";
 import { COMMERCIAL_POLICY, paymentPolicyText } from "@shared/quoteFinance";
-import { savedReviewCompletion, manualAssignmentComplete, acceptedAssignmentComplete } from "@shared/reviewCompletion";
+import { savedPriceAgreement, savedReviewCompletion, manualAssignmentComplete, acceptedAssignmentComplete } from "@shared/reviewCompletion";
 
 type Lang = "es" | "en";
 type ReviewDetails = { originAccess: string; destinationAccess: string; agreedHours: string; specialRequirements: string };
@@ -327,7 +327,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   };
   function handleActionError(cause: unknown) {
     const error = cause as Error & { status?: number; fields?: string[] };
-    const known = error.status === 400 || error.status === 409 ? (error.fields || []).filter(field => !!fieldTargets[field]) : [];
+    const known = error.status === 400 || error.status === 409 || error.status === 422 ? (error.fields || []).filter(field => !!fieldTargets[field]) : [];
     setServerFields(known);
     setActionError(error.status && error.status >= 500
       ? tx(lang, "El servicio no está disponible. Tus cambios se conservan. Verifica el estado antes de reintentar.", "The service is unavailable. Your edits are preserved. Verify the state before retrying.")
@@ -784,7 +784,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   const savedEvidence = data?.guidedPriceEvidence;
   const completed = savedReviewCompletion(data);
   const localMatchesSavedDraft = !preparationDirty && !reviewChangesDirty && !versionConflict;
-  const guidedEvidenceCurrent = completed.price;
+  const guidedEvidenceCurrent = savedPriceAgreement(data);
   const currentGuidedEvidence = guidedEvidenceCurrent;
   const offerIsGuided = currentOffer?.guided === true || currentOffer?.snapshot?.taxInclusiveTotal != null;
   const activeOfferStale = !!currentOffer && (currentOffer.guidedCurrent === false || offerIsGuided && !currentGuidedEvidence);
@@ -793,10 +793,9 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   const linkDeactivated = !!currentOffer?.deactivationEvidence;
   const requiredTotal = (Number(subtotal) || 0) + (Number(taxes) || 0) + (Number(fees) || 0);
   const totalMatches = amount !== "" && Math.abs(Number(amount) - requiredTotal) < 0.005;
-  const accessValid = accessIsDocumented(details.originAccess) && accessIsDocumented(details.destinationAccess);
   const accessTermsHint = tx(lang,
-    "Documenta en ambos domicilios: piso, elevador, estacionamiento y restricciones de entrada.",
-    "For both addresses document floor, elevator, parking, and entry restrictions.");
+    "Notas opcionales: documenta los datos conocidos de piso, elevador, estacionamiento y restricciones. No impiden preparar ni enviar la cotización.",
+    "Optional notes: record known floor, elevator, parking and entry details. They do not prevent preparing or sending the quote.");
   const allValidated = groups.every(group => data?.checklist?.[group.key]);
   const savedOriginCityId = String(data?.preparationDraft?.originCityId || "");
   const guidedOriginSaved = !!savedOriginCityId;
@@ -827,11 +826,11 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   const guidedTotalValid = Number.isFinite(guidedTotal) && guidedTotal > 0 && validDecimal(amount) &&
     !!applicableRange && currency === estimateCurrency &&
     ancillaryCurrenciesMatch && !ancillaryUnavailableNeedsReconfirmation && (!hasAncillaryItems || !!guidedAncillaryBreakdown);
-  const canCreate = canPrepare && !data?.readOnly && !reviewSavePending && !contactEditsPending && !preparationBlocker && !linkedService && !sourcingBlocksOffer && !data?.missing?.includes("general_call_summary") && data?.calculated && allValidated &&
+  const canCreate = canPrepare && !data?.readOnly && !reviewSavePending && !contactEditsPending && !preparationBlocker && !linkedService && !sourcingBlocksOffer && data?.calculated && allValidated &&
     (guidedPreparationMode ? guidedTotalValid && guidedEvidenceCurrent : totalMatches) && !preparationDirty && !reviewChangesDirty && !versionConflict &&
     adjustmentValid && agreementEvidenceValid && agreementBaseValid && Number(exactBaseSubtotal) >= 0 &&
     terms.trim().length > 0 && exclusions.trim().length > 0 && termsConfirmed && policyVersion === COMMERCIAL_POLICY.version &&
-     (guidedPreparationMode || deadline) && agreedServiceStart && serviceTimezoneValid && guidedScheduleValid && originCityId && destinationCityId && isValidTimezone(destinationZone) && (guidedPreparationMode || deadlineOverrideComplete) && accessValid && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
+     (guidedPreparationMode || deadline) && agreedServiceStart && serviceTimezoneValid && guidedScheduleValid && originCityId && destinationCityId && isValidTimezone(destinationZone) && (guidedPreparationMode || deadlineOverrideComplete) && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
     (paymentProvider === "toku" ? currency === "MXN" : hostedUrl.trim() ? linkVerification.trim().length >= 10 : !paymentInstructions.trim() || paymentAuthorization.trim().length >= 10) &&
     ancillaryCurrenciesMatch &&
     !ancillaryUnavailableNeedsReconfirmation &&
@@ -854,13 +853,11 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
       step: ({ contact: "contact", route: "route", inventory: "inventory", scope: "inventory", pricing: "estimate", timing: "price" } as const)[group.key],
     })),
     !data?.calculated && { message: data?.estimateApplicability ? estimateStatusText(data.estimateApplicability, lang) : tx(lang, "Recalcula la estimación y confírmala en esta sección.", "Recalculate the estimate, then confirm it in this section."), step: "estimate" },
-    data?.missing?.includes("general_call_summary") === true && { message: tx(lang, "Guarda el comentario general de llamada.", "Save the general call comment."), fieldId: `call-summary-${quoteId}` },
     sourcingBlocksOffer && { message: manual.isError || sourcing.isError
       ? tx(lang, "La asignación no pudo verificarse por un problema técnico. Abre Asignación y reintenta; no falta una aceptación conocida.", "Allocation could not be verified due to a technical problem. Open Allocation and retry; this is not a known missing acceptance.")
       : manual.data?.route === "manual"
       ? tx(lang, "Guarda la nota y marca Asignación confirmada. Si no se puede verificar el registro protegido, reintenta en Asignación.", "Save the note and check Assignment confirmed. If the protected record cannot be verified, retry in Allocation.")
       : tx(lang, "Revisa la asignación vigente y la aceptación del Mover.", "Review the current allocation and Mover acceptance."), step: "allocation" },
-    !accessValid && { message: tx(lang, "Antes de preparar la oferta, documenta piso, elevador, estacionamiento y restricciones en las notas de acceso. Esto no impide confirmar las direcciones.", "Before preparing the offer, document floor, elevator, parking and entry restrictions in access notes. This does not prevent confirming addresses."), step: "route", fieldId: "route-origin-access" },
     (!originCityId || !destinationCityId || !isValidTimezone(destinationZone)) && { message: tx(lang, "Guarda las ciudades y sus zonas horarias.", "Save the cities and their timezones."), step: "route" },
     (!agreedServiceStart || !serviceTimezoneValid || !guidedScheduleValid) && { message: tx(lang, "Completa una fecha y hora válidas del servicio.", "Complete a valid service date and time."), step: "price", fieldId: "guided-service-start" },
     (guidedPreparationMode ? !guidedTotalValid : !totalMatches) && { message: tx(lang, "Revisa el importe, desglose y moneda.", "Review the amount, breakdown and currency."), step: "price", fieldId: "guided-service-amount" },
@@ -991,11 +988,6 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
         <Button variant="outline" size="sm" onClick={() => window.location.reload()}>{tx(lang, "Descartar cambios", "Discard changes")}</Button>
       </div>}
       {guidanceError}
-      {["price", "delivery"].includes(guidedStep) && data.missing?.includes("general_call_summary") && <p role="status" className="text-sm text-amber-900">
-        <a href="#review-call-summary" className="underline" onClick={() => document.querySelector<HTMLTextAreaElement>("#review-call-summary textarea")?.focus()}>
-          {tx(lang, "Guarda el comentario general de llamada antes de preparar la oferta.", "Save the general call comment before preparing the offer.")}
-        </a>
-      </p>}
       {guidedStep === "contact" && <section className="space-y-3">
         <p className="text-xs text-[#6d6075]">{tx(lang, "Confirma los datos guardados. El comentario general de llamada se registra fuera de estos pasos.", "Confirm the saved details. Record the general call comment outside these steps.")}</p>
         {checkButton("contact", tx(lang, "Contacto confirmado", "Contact confirmed"), completed.contact)}
@@ -1062,7 +1054,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           {!destinationCityReady && <label className="text-sm">{tx(lang, "Ciudad de destino", "Destination city")}<PlatformSelect className="mt-1 block w-full rounded border p-2" disabled={!canPrepare || versionConflict || saveReview.isPending || !cityQuery.isSuccess} value={destinationCityId} onChange={event => { setDestinationCityId(event.target.value); setDestinationCityExplicitlyReviewed(true); }}><option value="">{tx(lang, "Seleccionar ciudad configurada", "Select configured city")}</option>{cityQuery.data?.filter(city => city.isActive && typeof city.timezone === "string" && isValidTimezone(city.timezone)).map(city => <option key={city.id} value={city.id}>{city.name} · {city.timezone}</option>)}</PlatformSelect></label>}
           {(cityQuery.isError || data.routeCities?.pickup.issue === "unavailable" || data.routeCities?.destination.issue === "unavailable") && <p role="alert" className="text-xs text-[#8e352c] sm:col-span-2">{tx(lang, "No se pudo cargar el catálogo de ciudades.", "City settings could not be loaded.")} <Button variant="link" onClick={() => { void cityQuery.refetch(); void review.refetch(); }}>{tx(lang, "Reintentar", "Retry")}</Button></p>}
         </section>}
-        {!accessValid && <p className="text-xs text-[#6d6075]">{tx(lang, "Las direcciones se confirman por separado. Antes de preparar la cotización, documenta piso, elevador, estacionamiento y restricciones en ambos accesos; no se verifican datos desconocidos.", "Addresses are confirmed separately. Before preparing the quote, document floor, elevator, parking and restrictions at both addresses; unknown details are not verified.")}</p>}
+        <p className="text-xs text-[#6d6075]">{accessTermsHint}</p>
         {checkButton("route", tx(lang, "Direcciones confirmadas", "Addresses confirmed"), completed.route)}
       </section>}
       {guidedStep === "inventory" && <section className="space-y-3">
@@ -1070,7 +1062,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           <p className="text-sm text-[#514657]">{tx(lang, "La confirmación cubre la lista y los grupos de inventario y alcance. Guarda primero cualquier cambio de lista o adicional.", "This confirmation covers the list plus inventory and service-scope groups. Save any list or add-on changes first.")}</p></div>
         <div><Label>{tx(lang, "Requisitos especiales del alcance", "Special scope requirements")}</Label>
           <Textarea disabled={!canPrepare || versionConflict} value={details.specialRequirements} onChange={event => updateDetails("specialRequirements", event.target.value)} rows={2}
-            placeholder={tx(lang, "Instrucciones especiales relacionadas con artículos o servicios.", "Special instructions related to items or services.")} /></div>
+            placeholder={tx(lang, "Opcional: instrucciones especiales conocidas sobre artículos o servicios.", "Optional: known special instructions related to items or services.")} /></div>
         {checkButton("inventory", tx(lang, "Inventario confirmado", "Inventory confirmed"),
           completed.inventory)}
       </section>}
@@ -1149,6 +1141,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
         <fieldset className="space-y-3 rounded-lg border border-[#d9d0df] p-3"
           disabled={!canPrepare || data.readOnly || versionConflict || saveReview.isPending || !!data.guidedPriceEvidence}>
           <legend className="px-1 font-semibold">{tx(lang, "Contrato revisado", "Reviewed contract")}</legend>
+          {!completed.price && <p role="status" className="text-sm text-amber-900">{tx(lang, "Esta sección seguirá pendiente hasta guardar el precio, la cita y los términos, exclusiones y política aprobados. Si ya guardaste el acuerdo, usa Editar acuerdo para completarlo.", "This section remains pending until the price, appointment and approved terms, exclusions and policy are saved. If the agreement is already saved, use Edit agreement to complete it.")}</p>}
           <p className="text-xs text-[#6d6075]">{tx(lang, "Captura solo términos aprobados y exclusiones reales, o indica expresamente que no hay. Esta revisión administrativa no registra aceptación del cliente. Para modificar un acuerdo confirmado, usa Editar acuerdo.", "Enter only approved terms and actual exclusions, or explicitly state none. This staff review does not record customer acceptance. Use Edit agreement to change a confirmed agreement.")}</p>
           <div><Label htmlFor="guided-terms">{tx(lang, "Términos aprobados", "Approved terms")}</Label>
             <Textarea id="guided-terms" value={terms} rows={4} onChange={e => { setTerms(e.target.value); setTermsConfirmed(false); }} /></div>
@@ -1560,7 +1553,6 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           <div><Label>{tx(lang, "Requisitos especiales", "Special requirements")}</Label><Textarea disabled={!canPrepare || versionConflict} value={details.specialRequirements} onChange={event => updateDetails("specialRequirements", event.target.value)} rows={2} /></div>
           <div className="md:col-span-2"><ReviewCallSummary quoteId={quoteId} lang={lang} editable={canPrepare} /></div>
         </div>
-        {!accessValid && <p className="flex items-center gap-2 text-xs text-amber-800"><AlertTriangle className="h-4 w-4" />{accessTermsHint}</p>}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-[#6d6075]">{tx(lang, "Cada confirmación usa los datos guardados y se guarda por separado. Los cambios locales se guardan con Guardar revisión.", "Each confirmation uses saved information and is saved independently. Save local edits with Save review.")}</p>
           <Button variant="outline" size="sm" disabled={!canPrepare || versionConflict || saveReview.isPending || (!preparationDirty && !reviewChangesDirty)} onClick={() => saveReview.mutate(undefined)}>{saveReview.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}{tx(lang, preparationDirty || reviewChangesDirty ? "Guardar revisión" : "Cambios guardados", preparationDirty || reviewChangesDirty ? "Save review" : "Changes saved")}</Button>

@@ -195,3 +195,9 @@ Compare genuine guided edits to the hydrated form, retain exact server agreement
 bindings, and keep actionable aggregate guidance visible even with a valid frozen
 offer. An owning manual-assignment response does not need a matching second
 query snapshot merely to display its saved checkbox status.
+
+Apply the optional-note rule throughout completeness, pricing and preparation/
+sending checks, not only at the visible checklist. A secondary pricing check can
+otherwise reintroduce a mandatory call note after the screen appears ready.
+Genuinely changed saved scope still retains its existing immutable-evidence rules;
+optional does not mean silently rewriting a sent offer.

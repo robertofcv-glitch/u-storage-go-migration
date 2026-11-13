@@ -46,14 +46,14 @@ test("seven real parent sections agree with saved controls through preparation, 
     estimatedCost: "1000", estimatedCostHigh: "2000", estimatedCurrency: "MXN",
   };
   const state: any = {
-    details: { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "None" },
+    details: { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" },
     checklist: {}, checkEvidence: {}, offers: [], calculated: true, sourcingRequired: true,
     estimateApplicability: { state: "original_reused", range: { low: 1000, high: 2000, currency: "MXN" }, changes: [], evidenceId: "original" },
     routeCities: { classification: "local",
       pickup: { cityId: "cdmx", city: "Ciudad de México", timezone: "America/Mexico_City" },
       destination: { cityId: "cdmx", city: "Ciudad de México", timezone: "America/Mexico_City" } },
     preparationDraft: { originCityId: "cdmx", destinationCityId: "cdmx", serviceTimezone: "America/Mexico_City" },
-    callSummary: { text: "Synthetic saved call summary" },
+    callSummary: null,
     delivery: { email: { ready: true, reason: "synthetic" }, whatsapp: { ready: false, reason: "isolated" } },
   };
   let manualMode = true, failSave = false, delaySourcing = false;
@@ -131,7 +131,7 @@ test("seven real parent sections agree with saved controls through preparation, 
         return route.fulfill({ json: { quoteReviewVersion: quote.quoteReviewVersion } });
       }
       return route.fulfill({ json: { ...state, quoteReviewVersion: quote.quoteReviewVersion,
-        missing: !state.details.originAccess ? ["operational_access: documented facts required"] : [] } });
+        missing: [] } });
     }
     if (p.endsWith("/final-offers") && body) {
       preparations++;
@@ -188,34 +188,27 @@ test("seven real parent sections agree with saved controls through preparation, 
     await page.locator("#guided-service-amount").fill("1500");
     await page.locator("#guided-service-start").fill("2035-07-16T09:00");
     await page.getByRole("button", { name: "Confirm agreement", exact: true }).click();
-    await status("price", true);
+    await status("price", false);
     await open("price");
     await page.getByTestId("guided-agreement-confirmed").waitFor();
     assert.equal(state.preparationDraft.terms, "");
     assert.equal(state.preparationDraft.termsConfirmed, false);
-    assert.equal(await page.getByTestId("guided-review-progress").innerText(), "6 of 7");
+    assert.equal(await page.getByTestId("guided-review-progress").innerText(), "5 of 7");
     await page.getByRole("button", { name: "Show details", exact: true }).click();
     const checklist = page.getByRole("complementary", { name: "Pending review checks" });
-    await checklist.getByText("1 pending sections", { exact: true }).waitFor();
+    await checklist.getByText("2 pending sections", { exact: true }).waitFor();
     assert.equal(await checklist.locator("li").count(), 7, "details projects the same seven sections");
     await page.getByRole("button", { name: "Show stage", exact: true }).click();
     await open("delivery");
     assert.equal(await page.getByTestId("guided-prepare-offer").isDisabled(), true);
     await page.getByText("Save approved contractual terms.", { exact: false }).waitFor();
-    await page.getByText("Before preparing the offer, document floor", { exact: false }).waitFor();
-    await status("route", true); await status("price", true);
+    assert.equal(await page.getByText("Before preparing the offer, document floor", { exact: false }).count(), 0);
+    await status("route", true); await status("price", false);
     await page.reload();
-    await status("price", true);
+    await status("price", false);
     await open("price"); await page.getByTestId("guided-agreement-confirmed").waitFor();
-    // A genuine input change is not a sibling approval. Edit deliberately and
-    // preserve the completed route while its separate access facts are saved.
-    await open("route");
-    await page.getByRole("button", { name: "Edit origin and destination access notes", exact: true }).click();
-    await page.getByLabel("Origin access", { exact: true }).fill("Floor 1, elevator yes, parking reserved, entry clear");
-    await page.getByLabel("Destination access", { exact: true }).fill("Floor 0, elevator no, parking reserved, entry clear");
-    await page.getByTestId("guided-review-content-route").getByRole("button", { name: "Save changes", exact: true }).click();
-    await status("price", false); await status("inventory", false); await status("route", true);
-    await open("inventory"); await check("Inventory confirmed");
+    // Notes are genuinely optional. They stay blank through actual preparation
+    // and explicit delivery; only the missing approved contract is pending.
     // Failed withdrawal retains checked evidence. Successful withdrawal and
     // recheck update summary and progress without touching the saved data.
     await open("contact"); failSave = true;
@@ -227,6 +220,7 @@ test("seven real parent sections agree with saved controls through preparation, 
     await check("Contact confirmed"); await status("contact", true);
     // Supply the real contractual controls, then reconfirm the current agreement.
     await open("price");
+    await page.locator("#guided-edit-agreement").click();
     await page.locator("#guided-terms").fill("Approved synthetic service terms.");
     await page.locator("#guided-exclusions").fill("No storage rental.");
     await page.locator("#guided-policy").check();
@@ -241,6 +235,10 @@ test("seven real parent sections agree with saved controls through preparation, 
     await navigation;
     await status("allocation", true);
     await open("delivery");
+    assert.equal(state.details.originAccess, "");
+    assert.equal(state.details.destinationAccess, "");
+    assert.equal(state.details.specialRequirements, "");
+    assert.equal(state.callSummary, null);
     await page.waitForFunction(() => !!document.querySelector('[data-testid="guided-prepare-offer"]'));
     delaySourcing = false; releaseSourcing?.();
     await page.waitForFunction(() => !(document.querySelector('[data-testid="guided-prepare-offer"]') as HTMLButtonElement)?.disabled);

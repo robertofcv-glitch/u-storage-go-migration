@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { QuoteWizard, type QuoteFormData } from "@/components/quote/QuoteWizard";
 import { useToast } from "@/hooks/use-toast";
 import { useAssistedCustomerStart, type AssistedCustomer as Customer } from "@/hooks/useAssistedCustomerStart";
-import { assistedQuoteRequest as jsonRequest } from "@/lib/assistedQuoteRequest";
+import { assistedQuoteRequest as jsonRequest, assistedCompletionMessage } from "@/lib/assistedQuoteRequest";
 import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
 import type { CoverageResult } from "@/components/coverage/coverage-api";
 import { SubmittedStorage } from "@/components/quote/SubmittedStorage";
@@ -168,11 +168,12 @@ function AssistedQuoteFlow() {
         toast({ variant: "destructive", title: isSpanish ? "Completa el inventario" : "Complete inventory", description: message });
         return;
       }
-      const message = isSpanish ? "No pudimos confirmar el envío. Reintenta con esta misma cotización; si ya se guardó, recuperaremos su confirmación sin crear otra solicitud." : "We couldn't confirm submission. Retry this same quote; if it was saved, we'll recover its receipt without creating another request.";
+      const { message, uncertain } = assistedCompletionMessage(caught, isSpanish);
       setError(message);
       toast({
         variant: "destructive",
-        title: isSpanish ? "Envío sin confirmar" : "Submission not verified",
+        title: uncertain ? (isSpanish ? "Envío sin confirmar" : "Submission not verified") :
+          (isSpanish ? "No se pudo completar" : "Could not complete"),
         description: message,
       });
     }

@@ -1,4 +1,5 @@
 import { resolveLocalTime } from "./cityTime";
+import { approvedReviewContract } from "./reviewPreparation";
 
 type Review = {
   checklist?: Record<string, boolean>;
@@ -6,9 +7,8 @@ type Review = {
   preparationDraft?: Record<string, unknown> | null;
 };
 
-/** The API has already checked fingerprints, calculation and sourcing bindings.
- * Draft editors and aggregate contractual readiness never confer/withdraw approval. */
-export function savedReviewCompletion(review?: Review) {
+/** The API has already checked fingerprints, calculation and sourcing bindings. */
+export function savedPriceAgreement(review?: Review) {
   const draft = review?.preparationDraft;
   const evidence = review?.guidedPriceEvidence;
   let appointment: string | undefined;
@@ -17,13 +17,17 @@ export function savedReviewCompletion(review?: Review) {
       appointment = resolveLocalTime(String(draft.agreedServiceStart), String(draft.serviceTimezone),
         draft.serviceDisambiguation as "earlier" | "later" | undefined || undefined).toISOString();
   } catch { /* An unresolved saved appointment cannot authorize the agreement. */ }
+  return !!evidence?.id && evidence.amount === draft?.amount && evidence.currency === draft?.currency &&
+    !!appointment && evidence.appointmentInstant === appointment;
+}
+
+export function savedReviewCompletion(review?: Review) {
   return {
     contact: !!review?.checklist?.contact,
     route: !!review?.checklist?.route,
     inventory: !!review?.checklist?.inventory && !!review?.checklist?.scope,
     estimate: !!review?.checklist?.pricing,
-    price: !!evidence?.id && evidence.amount === draft?.amount && evidence.currency === draft?.currency &&
-      !!appointment && evidence.appointmentInstant === appointment,
+    price: savedPriceAgreement(review) && approvedReviewContract(review?.preparationDraft),
   };
 }
 

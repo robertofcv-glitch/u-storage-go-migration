@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { savedReviewCompletion, acceptedAssignmentComplete, manualAssignmentComplete, sentReviewOffer } from "./reviewCompletion";
+import { savedPriceAgreement, savedReviewCompletion, acceptedAssignmentComplete, manualAssignmentComplete, sentReviewOffer } from "./reviewCompletion";
+import { COMMERCIAL_POLICY } from "./quoteFinance";
 
-test("section completion follows saved current evidence, not preparation prerequisites", () => {
+test("green sections require their own saved evidence and required contract, never optional notes", () => {
   const review = {
     checklist: { contact: true, route: true, inventory: true, scope: true, pricing: true, timing: true },
     preparationDraft: { amount: "1500.00", currency: "MXN", agreedServiceStart: "2035-07-16T09:00",
-      serviceTimezone: "America/Mexico_City", terms: "", exclusions: "", termsConfirmed: false },
+      serviceTimezone: "America/Mexico_City", terms: "Approved terms", exclusions: "No storage rental",
+      termsConfirmed: true, policyVersion: COMMERCIAL_POLICY.version },
     guidedPriceEvidence: { id: "agreement", amount: "1500.00", currency: "MXN", appointmentInstant: "2035-07-16T15:00:00.000Z" },
   };
   assert.deepEqual(savedReviewCompletion(review), { contact: true, route: true, inventory: true, estimate: true, price: true });
@@ -16,6 +18,12 @@ test("section completion follows saved current evidence, not preparation prerequ
     assert.equal(result.price, true, "withdrawing a sibling check is not agreement drift");
   }
   assert.equal(savedReviewCompletion({ ...review, guidedPriceEvidence: null }).price, false);
+  for (const missing of [{ terms: "" }, { exclusions: "" }, { termsConfirmed: false }, { policyVersion: "retired" }]) {
+    const incomplete = { ...review, preparationDraft: { ...review.preparationDraft, ...missing } };
+    assert.equal(savedPriceAgreement(incomplete), true, "saved amount and appointment remain acknowledged");
+    assert.equal(savedReviewCompletion(incomplete).price, false, "a required contract omission cannot be green");
+    assert.equal(savedReviewCompletion(incomplete).route, true, "the contract belongs only to its owning section");
+  }
   for (const draft of [
     { amount: "1600.00" }, { currency: "USD" }, { agreedServiceStart: "2035-07-16T10:00" }, { serviceTimezone: "invalid" },
   ]) assert.equal(savedReviewCompletion({ ...review, preparationDraft: { ...review.preparationDraft, ...draft } }).price, false);

@@ -83,13 +83,14 @@ async function fixture() {
   q.finalReview = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.finalReview;
   return { actor: actor.id, customer: customer.id, q };
 }
-async function ready(f: Awaited<ReturnType<typeof fixture>>) {
-  await saveFinalReview(f.q.id, { expectedReviewVersion: f.q.quoteReviewVersion, details,
-    preparationDraft: cityAppointmentFixture, contactOutcome: "Customer confirmed all details by phone at review", validate: ["inventory", "route", "timing", "contact", "scope"] }, f.actor);
+async function ready(f: Awaited<ReturnType<typeof fixture>>, reviewDetails = details,
+  contactOutcome = "Customer confirmed all details by phone at review") {
+  await saveFinalReview(f.q.id, { expectedReviewVersion: f.q.quoteReviewVersion, details: reviewDetails,
+    preparationDraft: cityAppointmentFixture, contactOutcome, validate: ["inventory", "route", "timing", "contact", "scope"] }, f.actor);
   let q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
   await recalculateReviewedQuoteEstimate({ quoteId: q.id, expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor });
   q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
-  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details, contactOutcome: "Customer confirmed all details by phone at review", validate: ["pricing"] }, f.actor);
+  await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, details: reviewDetails, contactOutcome, validate: ["pricing"] }, f.actor);
   return (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
 }
 function input(q: any, extra: any = {}) {
@@ -104,6 +105,27 @@ function input(q: any, extra: any = {}) {
 }
 const acceptedTransport = async () => ({ id: "synthetic-provider-accepted-message", state: "accepted" }) as any;
 const rejectDb = (pattern: RegExp) => (e: any) => pattern.test(`${e.message} ${e.cause?.message}`);
+
+test("blank optional access, scope and call notes allow preparation and one explicit customer send", async () => {
+  const f = await fixture();
+  const q = await ready(f, { ...details, originAccess: "", destinationAccess: "", specialRequirements: "" }, "");
+  const c = await finalReviewContext(db, q);
+  assert.deepEqual(c.missing, []);
+  assert.ok(REVIEW_KEYS.every(key => c.checklist[key]));
+  await assert.rejects(prepareFinalOffer(q.id, input(q, { terms: "" }), f.actor),
+    (error: any) => error.issues?.some((issue: any) => issue.path.includes("terms")));
+  const offer = await prepareFinalOffer(q.id, input(q, { paymentInstructions: "", paymentAuthorization: undefined }), f.actor);
+  let sends = 0;
+  const transport = async () => { sends++; return acceptedTransport(); };
+  const results = await Promise.allSettled([1, 2, 3].map(() => sendFinalOffer(q.id, offer.id, f.actor, "es", transport)));
+  assert.ok(results.some(result => result.status === "fulfilled" && result.value.state === "accepted"));
+  for (const result of results) if (result.status === "rejected")
+    assert.match(result.reason.message, /Send outcome unresolved/, "an in-flight exact claim blocks parallel dispatch");
+  assert.equal((await sendFinalOffer(q.id, offer.id, f.actor, "es", transport)).state, "accepted",
+    "a later retry returns retained acceptance without sending again");
+  assert.equal(sends, 1);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.commercialStage, "sent");
+});
 
 async function manualFixture() {
   const f = await fixture();
@@ -1268,7 +1290,7 @@ test("linked unchanged intake range is reused through price/date, preview and se
     // Reuse is optional: reads and independent review confirmations do not calculate.
     assert.equal(q.quoteReviewVersion, 0);
     assert.equal(q.finalReview, null);
-    await assert.rejects(prepareFinalOffer(q.id, input(q), f.actor), /GENERAL_CALL_REQUIRED/);
+    await assert.rejects(prepareFinalOffer(q.id, input(q), f.actor), /Confirma el rango|Complete customer/);
     const approved = input(initial.quote);
     const amount = "1500.00";
     const draft = { ...cityAppointmentFixture, amount, subtotal: amount, baseSubtotal: amount, baseAmount: amount,
@@ -1357,7 +1379,7 @@ test("missing historical inputs permit a new verifiable calculation without inve
   assert.equal(fresh.calculated, true);
   assert.equal(fresh.estimateEvidence?.original, null);
   assert.equal(fresh.estimateEvidence?.applicability.state, "recalculated_current");
-  await assert.rejects(prepareFinalOffer(reloaded.id, input(reloaded), f.actor), /GENERAL_CALL_REQUIRED/);
+  await assert.rejects(prepareFinalOffer(reloaded.id, input(reloaded), f.actor), /Confirma el rango|Complete customer/);
 });
 
 test("unchanged refresh reads new city rates, repeats intentionally, and recovers only an exact lost acknowledgment", async () => {
@@ -1462,7 +1484,7 @@ test("saved addresses confirm without access prose, while city and operational a
   assert.equal(c.checklist.route, true);
   assert.equal(c.checklist.contact, true);
   assert.equal(c.missing.some(value => value.startsWith("route:")), false);
-  assert.ok(c.missing.some(value => value.startsWith("operational_access:")));
+  assert.equal(c.missing.some(value => value.startsWith("operational_access:")), false);
   assert.equal(q.finalReview!.details.originAccess, "");
   assert.equal(q.finalReview!.preparationDraft, undefined, "acknowledgement cannot invent configured cities");
   await assert.rejects(recalculateReviewedQuoteEstimate({ quoteId: q.id,
@@ -1652,7 +1674,7 @@ test("general call evidence is exact, atomic, retry-safe and independent of save
   await saveFinalReview(f.q.id, { expectedReviewVersion: 0, details, validate: [], guidedStep: "contact" }, f.actor);
   let q = await reload();
   assert.equal((await finalReviewContext(db, q)).checklist.contact, true, "no call required to validate customer data");
-  assert.ok((await finalReviewContext(db, q)).missing.includes("general_call_summary"));
+  assert.equal((await finalReviewContext(db, q)).missing.includes("general_call_summary"), false);
   const text = "  Revisamos cliente, ruta e inventario.\nAcordamos llamar mañana; enlace https://example.test/a.  ";
   const body = { key: crypto.randomUUID(), text, expectedReviewVersion: q.quoteReviewVersion, expectedCallId: null };
   const results = await Promise.all([saveReviewCall(q.id, body, f.actor), saveReviewCall(q.id, body, f.actor)]);
@@ -1703,7 +1725,8 @@ test("general call evidence is exact, atomic, retry-safe and independent of save
   await recordManualActivity(q.id, f.actor, { key: crypto.randomUUID(), operation: "void",
     targetId: corrected.id, reason: "The recorded call belonged to a different opportunity" });
   q = await reload();
-  assert.ok((await finalReviewContext(db, q)).missing.includes("general_call_summary"), "voided evidence cannot fulfill readiness");
+  assert.equal((await finalReviewContext(db, q)).missing.includes("general_call_summary"), false,
+    "voiding an optional activity never becomes a quote preparation prerequisite");
 });
 
 test("general call writes enforce authority and serialize concurrent section changes without losing evidence", async () => {
@@ -1864,7 +1887,7 @@ test("guided review derives action evidence, tax-inclusive pricing and bounded 4
 
 test("completeness is mandatory and only affected review groups become invalid", async () => {
   const f = await fixture();
-  await assert.rejects(prepareFinalOffer(f.q.id, input(f.q), f.actor), /GENERAL_CALL_REQUIRED/);
+  await assert.rejects(prepareFinalOffer(f.q.id, input(f.q), f.actor), /Confirma el rango|Complete customer/);
   const q = await ready(f);
   const c = await finalReviewContext(db, q);
   assert.deepEqual(c.missing, []);

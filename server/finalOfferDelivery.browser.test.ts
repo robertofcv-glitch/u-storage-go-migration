@@ -41,6 +41,7 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       let requests = 0, binds = 0, sends = 0, shares = 0, previews = 0, pdfs = 0;
       let testSends = 0, readinessReads = 0, testOutcome: string | null = null;
       let previewHash = "stale-reviewed-payload";
+      let sendMode = "validation", reconciliations = 0;
       await page.route("**/fixture-state", route => route.fulfill({ json: offer }));
       await page.route("**/api/admin/quotes/fixture/final-offers/offer/**", async route => {
         const url = new URL(route.request().url());
@@ -87,8 +88,22 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
           return route.fulfill({ json: { state: "bound" } });
         }
         if (url.pathname.endsWith("/send")) {
-          sends++; offer.deliveryState = "review";
+          sends++;
+          if (sendMode === "validation") return route.fulfill({ status: 400, json: { message: "Required recipient must be corrected in Customer." } });
+          offer.deliveryState = "review";
+          if (sendMode === "lost-accepted") {
+            offer.deliveryState = "accepted"; offer.acceptedAt = new Date().toISOString();
+            return route.abort("failed");
+          }
+          if (sendMode === "lost") return route.abort("failed");
           return route.fulfill({ status: 409, json: { message: "Ambiguous outcome: do not resend" } });
+        }
+        if (url.pathname.endsWith("/reconcile")) {
+          reconciliations++;
+          assert.deepEqual(route.request().postDataJSON(), {});
+          if (sendMode !== "lost") return route.fulfill({ status: 409, json: { message: "No durable provider acceptance found; do not resend." } });
+          offer.deliveryState = "accepted"; offer.acceptedAt = new Date().toISOString();
+          return route.fulfill({ json: { state: "accepted" } });
         }
         if (url.pathname.endsWith("/share")) {
           shares++;
@@ -202,13 +217,48 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
        assert.equal(sends, 0, "opening the confirmation does not contact the provider");
        await confirmation.getByText("fixture@example.test", { exact: false }).waitFor();
        await confirmation.getByTestId("confirm-offer-send").click();
+        await confirmation.getByRole("alert").filter({ hasText: "Required recipient" }).waitFor();
+        assert.equal(await confirmation.getByTestId("confirm-offer-send").isEnabled(), true,
+          "a specific validation rejection is not uncertain provider delivery");
+        assert.equal(await page.getByRole("button", { name: lang === "es" ? "Verificar envío" : "Check send status", exact: true }).count(), 0);
+        sendMode = "review";
+        await confirmation.getByTestId("confirm-offer-send").click();
        await confirmation.getByRole("alert").filter({ hasText: "Ambiguous outcome" }).waitFor();
        assert.equal(await confirmation.getByTestId("confirm-offer-send").isDisabled(), true);
        await confirmation.getByRole("button", { name: lang === "es" ? "Cancelar" : "Cancel", exact: true }).click();
-      assert.equal(await send.isDisabled(), true); assert.equal(sends, 1);
+       assert.equal(await send.isDisabled(), true); assert.equal(sends, 2);
       await go(); assert.equal(await send.isDisabled(), true);
+       const verify = page.getByRole("button", { name: lang === "es" ? "Verificar envío" : "Check send status", exact: true });
+       await verify.click();
+       await page.getByRole("alert").filter({ hasText: "No durable provider acceptance" }).last().waitFor();
+       assert.equal(await send.isDisabled(), true);
+       assert.equal(sends, 2, "reconciliation without evidence cannot resend or fabricate acceptance");
+       offer.deliveryState = "prepared"; sendMode = "lost";
+       await go(); await send.click();
+       await page.getByTestId("confirm-offer-send").click();
+       await page.getByRole("alert").filter({ hasText: lang === "es" ? "no se pudo confirmar" : "could not be confirmed" }).first().waitFor();
+       assert.equal(await page.getByTestId("confirm-offer-send").isDisabled(), true);
+       await page.getByTestId("offer-send-confirmation").getByRole("button", { name: lang === "es" ? "Cancelar" : "Cancel", exact: true }).click();
+       await verify.click();
+       await page.getByText(lang === "es" ? "Proveedor aceptó el correo." : "Provider accepted the email.", { exact: false }).waitFor();
+       assert.equal(sends, 3); assert.equal(reconciliations, 2);
+       assert.equal(await send.isDisabled(), true);
+       await go(); assert.equal(await send.isDisabled(), true);
+       assert.equal(sends, 3, "lost response and reload resolve the existing revision, never another send");
+       offer.deliveryState = "prepared"; offer.acceptedAt = null; sendMode = "lost-accepted";
+       await go(); await send.click();
+       await page.getByTestId("confirm-offer-send").click();
+       await page.getByText(lang === "es" ? "Proveedor aceptó el correo." : "Provider accepted the email.", { exact: false }).waitFor();
+       await page.getByRole("alert").filter({ hasText: lang === "es" ? "no se pudo confirmar" : "could not be confirmed" }).waitFor({ state: "hidden" });
+       assert.equal(await send.isDisabled(), true);
+       assert.equal(await verify.count(), 0, "a refreshed authoritative acceptance resolves a lost HTTP response directly");
+       assert.equal(sends, 4); assert.equal(reconciliations, 2);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
       await page.close();
     }
-  } finally { await browser.close(); await vite.close(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(directory, { recursive: true, force: true }); }
+   } catch (error) {
+     for (const context of browser.contexts()) for (const page of context.pages())
+       console.error("Synthetic delivery state:", (await page.locator("body").innerText()).slice(-6000));
+     throw error;
+   } finally { await browser.close(); await vite.close(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(directory, { recursive: true, force: true }); }
 });

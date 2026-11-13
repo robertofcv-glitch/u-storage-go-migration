@@ -3,6 +3,14 @@ import { ancillaryBreakdown, type AncillaryService } from "./ancillaryServices";
 import { moneyMinor } from "./quoteLifecycle";
 import { calendarDate, localTimeCandidates } from "./cityTime";
 import { isValidTimezone } from "./timezone";
+import { COMMERCIAL_POLICY } from "./quoteFinance";
+
+/** Required saved contract approval, shared by readiness and section summaries. */
+export function approvedReviewContract(draft?: Record<string, unknown> | null) {
+  return draft?.termsConfirmed === true && typeof draft.terms === "string" && !!draft.terms.trim() &&
+    typeof draft.exclusions === "string" && !!draft.exclusions.trim() &&
+    draft.policyVersion === COMMERCIAL_POLICY.version;
+}
 
 /** Reconcile an explicit all-in total against the existing catalog formula.
  * Never add catalog charges to an amount the customer already agreed to pay. */

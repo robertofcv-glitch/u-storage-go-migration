@@ -66,6 +66,7 @@ function CallSummary({ quoteId, lang, editable }: { quoteId: string; lang: "es" 
   return <section id="review-call-summary" data-testid="review-call-summary" aria-labelledby={`call-label-${quoteId}`}
     className="min-w-0 space-y-3 rounded-xl border border-[#d9d0df] bg-[#fffdfa] p-4">
     <Label id={`call-label-${quoteId}`} htmlFor={`call-summary-${quoteId}`}>{es ? "Comentario general de llamada" : "General call comment"}</Label>
+    <p className="text-xs text-muted-foreground">{es ? "Opcional. No impide preparar ni enviar la cotización." : "Optional. Does not prevent preparing or sending the quote."}</p>
     <p className="text-xs text-[#6d6075]">{es
       ? "Registra toda la información revisada y el seguimiento acordado. Cada guardado conserva el historial; no confirma secciones ni envía mensajes."
       : "Record all reviewed information and agreed follow-up. Each save preserves history; it does not confirm sections or send messages."}</p>

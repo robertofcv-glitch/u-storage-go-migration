@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { db, inQuoteCommercialTransaction } from "../db";
 import { quotes, users, inventoryItems, quoteServices, services, quoteAddOns, addOns, quoteIntakeAttachments,
   quoteOfferRevisions, quoteFinalOfferStates, quoteActivityLog, quoteCustomerDecisions, quoteCancellations, tokuLinks, tokuOperations } from "@shared/schema";
-import { canonical, REVIEW_KEYS, finalOfferInput, reviewDetailsSchema, accessIsDocumented } from "@shared/finalOffer";
+import { canonical, REVIEW_KEYS, finalOfferInput, reviewDetailsSchema } from "@shared/finalOffer";
 import { z } from "zod";
 import { commercialEvidence, retainedReviewOfferLocked, setAuditActor } from "./quoteLifecycle";
 import { finalOfferPdf } from "../finalOfferPdf";
@@ -17,7 +17,7 @@ import { quoteOfferPaymentWindows } from "@shared/schema";
 import { COMMERCIAL_POLICY, paymentDeadline, paymentPolicyText } from "@shared/quoteFinance";
 import { ancillaryReviewContext } from "./ancillaryServices";
 import { ancillaryBreakdown } from "@shared/ancillaryServices";
-import { preparationDraftSchema, serviceDayProblem, reviewEstimateHistory, estimateRange, reconcileInclusiveTotal } from "@shared/reviewPreparation";
+import { approvedReviewContract, preparationDraftSchema, serviceDayProblem, reviewEstimateHistory, estimateRange, reconcileInclusiveTotal } from "@shared/reviewPreparation";
 import { readExistingStorageMetadata } from "./existingStorageMetadata";
 import { moneyMinor } from "@shared/quoteLifecycle";
 import { outgoingOffer, outgoingPdf, paymentReadiness } from "./finalOfferPayments";
@@ -97,18 +97,13 @@ async function context(tx: any, q: any, frozen?: any) {
   const missing: string[] = [];
   if (!inventory.length || inventory.some((x: any) => !x.itemName || x.quantity <= 0)) missing.push("inventory");
    if (!q.fromAddress?.trim() || !q.toAddress?.trim()) missing.push("route: saved origin and destination addresses required");
-   // Address acknowledgement is not verification of unknown operational facts.
-   // Keep the existing operational prerequisite at offer preparation, independently.
-   if (!accessIsDocumented(details.originAccess || "") || !accessIsDocumented(details.destinationAccess || ""))
-     missing.push("operational_access: floor, elevator, parking and access required before preparing an offer");
+   // Generic operational observations and call comments are optional at quotation.
+   // Their saved contents still participate in existing material-scope bindings.
   const guidedScheduleSaved = q.finalReview?.guidedPriceEvidence &&
     q.finalReview?.preparationDraft?.agreedServiceStart && q.finalReview?.preparationDraft?.serviceTimezone;
   if ((!q.moveDate || !details.agreedHours?.trim()) && !guidedScheduleSaved) missing.push("timing: agreed date and hours required");
    if (!guidedScheduleSaved && q.moveDate && q.blockedMoveDates?.includes(new Date(q.moveDate).toISOString().slice(0, 10))) missing.push("timing: agreed date is blocked");
   if (!q.contactName?.trim() || !z.string().email().safeParse(q.contactEmail).success || !q.contactPhone?.trim()) missing.push("contact");
-  if (!details.specialRequirements?.trim()) missing.push("scope: special requirements or explicit none required");
-   if (!(q.finalReview?.callSummary ? q.finalReview.callSummary.text : q.finalReview?.contactOutcome)?.trim())
-     missing.push("general_call_summary");
   if (!frozen && ancillary.selected.some((s: any) => s.unavailable)) missing.push("scope: unavailable add-on cannot be included in a new offer");
   const calculation = q.finalReview?.calculation;
   const verifiedCalculation = !!frozen || (calculation?.outcome === "succeeded" &&
@@ -130,8 +125,7 @@ export async function finalReviewContext(tx: any, q: any) { return context(tx, q
  * There is no global legal/payment template in the current product. */
 export function guidedStandardDefaults(q: any) {
   const d = q.finalReview?.preparationDraft;
-  if (!d?.termsConfirmed || !d.terms?.trim() || !d.exclusions?.trim() ||
-      d.policyVersion !== COMMERCIAL_POLICY.version) return null;
+  if (!approvedReviewContract(d)) return null;
   return Object.fromEntries(["terms", "exclusions", "paymentInstructions", "policyVersion", "paymentProvider",
     "paymentAuthorization", "hostedUrl", "linkVerification"].map(key => [key, d[key] || (key === "paymentProvider" ? "existing" : "")]));
 }
@@ -521,8 +515,6 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     }
     const c = await context(tx, q);
     q = c.quote;
-    if (c.missing.includes("general_call_summary"))
-      fail("GENERAL_CALL_REQUIRED: Save the general call comment above the review steps before preparing the offer.");
     if (!c.calculated || !c.checklist.pricing)
       fail("Confirma el rango vigente con Estimación confirmada en Estimación antes de preparar.");
     if (b.guided && !currentGuidedPriceEvidence(q, c))
@@ -549,12 +541,8 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
           (b.deadlineOverrideEvidence || "") !== (draft.deadlineOverrideEvidence || "").trim())
         fail("La vigencia debe usar los valores guardados del acuerdo.");
     }
-    if (c.missing.includes("general_call_summary"))
-      fail("GENERAL_CALL_REQUIRED: Save the general call comment above the review steps before preparing the offer.");
     if (c.missing.length || !c.calculated || REVIEW_KEYS.some(k => !c.checklist[k])) {
       const fields = [
-        ...(!accessIsDocumented(c.details.originAccess || "") ? ["details.originAccess"] : []),
-        ...(!accessIsDocumented(c.details.destinationAccess || "") ? ["details.destinationAccess"] : []),
         ...REVIEW_KEYS.filter(k => !c.checklist[k]),
       ];
       throw new FinalOfferError(`Complete customer validation and current calculation/approval before finalizing: ${c.missing.join(", ")}`, 409, fields);
@@ -575,8 +563,8 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       const exactBase = moneyMinor(baseAmount)! + (negative ? -magnitude : magnitude);
       if (exactBase < 0n || exactBase !== moneyMinor(b.baseSubtotal ?? b.subtotal))
         fail("Base amount plus maneuver adjustment must equal the exact base subtotal, excluding add-ons");
-      if ((!b.guided && reason.trim().length < 10) || !(q.finalReview?.callSummary ? q.finalReview.callSummary.text : q.finalReview?.contactOutcome)?.trim())
-        fail("Pricing agreement requires justification and documented customer contact");
+      if (!b.guided && reason.trim().length < 10)
+        fail("Pricing agreement requires documented justification");
     }
     let breakdown;
     if (c.ancillary.selected.length) {
