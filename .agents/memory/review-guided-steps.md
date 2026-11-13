@@ -9,8 +9,8 @@ completes by an explicit manual check (1–4) or by its evidence/action (accepte
 selection, saved price/date, sending). Estimate applicability is separate from manual approval:
 retaining an eligible range and recalculating both require “Estimación confirmada”.
 Every new successful calculation requires renewed approval, even with identical amounts.
-Only secondary content belongs in Detalles completos or Finanzas. Truly required
-contractual fields must have owning controls in the guided price section.
+Only secondary content belongs in Detalles completos or Finanzas. Per-quote
+contract editing/review is now archived, not part of guided price readiness.
 Generic access notes and general call comments are optional for quote preparation
 and sending, not hidden prerequisites outside the green section statuses.
 
@@ -159,9 +159,8 @@ rounding adjustment or missing commercial approval to make it fit.
 additions exactly once.
 
 **How to apply:** Compare the reconciled service component to a service-only
-preliminary range. Approved contractual terms remain required at preparation;
-do not confuse saving amount/date evidence with marking its whole owning section
-ready to send when genuine required contract data is absent. Payment setup is optional for quotation sending;
+preliminary range. Per-quote contract fields/review no longer gate preparation
+or section readiness; preserve the common approved policy instead. Payment setup is optional for quotation sending;
 see [No-link quotation policy](no-link-quotation-policy.md). Agreement editing is
 deliberate and requires reconfirmation, even when the same values are retained.
 
@@ -180,9 +179,8 @@ values into a user edit or broaden the exact saved agreement to hide a mismatch.
 Section approval must reflect its owning current saved evidence. All applicable
 pre-send sections being green must mean the quotation can proceed to preparation
 and explicit sending, subject to current authority and actual delivery readiness.
-Generic access/call notes cannot create hidden blockers. Genuinely required
-contract fields must be reflected in their owning section's readiness rather
-than hidden behind an already-green status. Unsaved local edits block
+Generic access/call notes cannot create hidden blockers. Archived per-quote
+contract fields must not affect section readiness. Unsaved active local edits block
 preparation/sending but do not erase saved approval.
 
 **Why:** The owner clarified: "if a section is in green we should be able to send
@@ -201,3 +199,24 @@ sending checks, not only at the visible checklist. A secondary pricing check can
 otherwise reintroduce a mandatory call note after the screen appears ready.
 Genuinely changed saved scope still retains its existing immutable-evidence rules;
 optional does not mean silently rewriting a sent offer.
+
+For now the owner wants no per-customer contract edits or exclusions: the contract
+is the same for all customers and considers everything. Keep the customization
+capability/data archived for possible later use, and remove it from the commercial
+flow, approvals and prerequisites.
+
+**Why:** The owner explicitly superseded the per-quote contract-review requirement.
+
+**How to apply:** Do not reintroduce terms/exclusions/review checkboxes as price,
+preparation or send gates. Preserve historical agreements and already sent
+snapshots; do not invent shared legal copy or fabricate staff/customer approval.
+
+Precio y fecha must contain only price- and date-related things, nothing extra.
+Contract/archive and payment content do not belong inside that section.
+
+**Why:** The owner explicitly reinforced the section's scope.
+
+**How to apply:** Keep amount and appointment context/editing/confirmation there.
+All payment-related considerations in commercial review belong in the final
+Vista previa y envío section, when sending the quote. Keep historical contract
+information in the archive, without adding another commercial approval.
