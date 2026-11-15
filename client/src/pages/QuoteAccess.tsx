@@ -64,7 +64,7 @@ export default function QuoteAccess() {
       const data = await response.json();
       if (!response.ok) { setMessage(data.message || copy.denied); return; }
       sessionStorage.removeItem(pendingKey);
-      navigate(`/dashboard/quotes/${encodeURIComponent(data.quoteId)}`);
+      navigate(`/dashboard/quotes/${encodeURIComponent(data.quoteId)}?workspace=${encodeURIComponent(data.workspace || "personal")}`);
     } catch { setMessage(copy.unavailable); }
     finally { setBusy(false); }
   }
@@ -149,7 +149,10 @@ export default function QuoteAccess() {
             <Input id="quote-email" value={email} type="email" maxLength={254} onChange={e => setEmail(e.target.value)} disabled={busy || Boolean(mode)} autoComplete="email" /></div>
           {clerkSignedIn ? <>
             <Button className="w-full" disabled={busy || !isAuthenticated} onClick={() => void openQuote()}>{es ? "Abrir mi cotización" : "Open my quote"}</Button>
-            <button className="text-sm underline" disabled={busy} onClick={() => void signOut({ redirectUrl: `${basePath}/quote-access` })}>{es ? "Usar otro correo (cerrar sesión)" : "Use another email (sign out)"}</button>
+            <button className="text-sm underline" disabled={busy} onClick={() => {
+              sessionStorage.setItem(pendingKey, JSON.stringify({ reference, email }));
+              void signOut({ redirectUrl: `${basePath}/quote-access?reference=${encodeURIComponent(reference)}` });
+            }}>{es ? "Usar otro correo (cerrar sesión)" : "Use another email (sign out)"}</button>
           </> : <>
             {mode && <div className="space-y-2"><label htmlFor="quote-code">{es ? "Código de verificación" : "Verification code"}</label>
               <Input id="quote-code" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" />

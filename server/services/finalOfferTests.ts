@@ -4,7 +4,7 @@ import { db, pool } from "../db";
 import { users } from "@shared/schema";
 import { hasPlatformManagement, hasPlatformPermission } from "@shared/platformAdmin";
 import { getPlatformAdminAccess } from "../authMiddleware";
-import { FinalOfferError, assertFinalOfferCurrent, lockFinalQuote, finalOfferMessage, finalOfferSubject, finalOfferText } from "./finalOffers";
+import { FinalOfferError, assertFinalOfferCurrent, assertFinalOfferContact, lockFinalQuote, finalOfferMessage, finalOfferSubject, finalOfferText } from "./finalOffers";
 import { outgoingOffer, outgoingPdf, paymentReadiness } from "./finalOfferPayments";
 import { mailboxStatus } from "./supportMailboxControl";
 import { sendAutomatedSupportEmail } from "./supportInboxSend";
@@ -35,7 +35,7 @@ async function recipientFor(tx: any, actor: TestActor) {
   if (!account?.isActive || !email || email !== actor.verifiedEmail?.trim().toLowerCase() ||
       !z.email().safeParse(email).success)
     throw new FinalOfferError("Verifica el correo de tu cuenta e inicia sesión de nuevo para enviarte una prueba.", 403);
-  return email;
+  return { email, name: account.fullName || [account.firstName, account.lastName].filter(Boolean).join(" ") || "Administrador sin nombre registrado" };
 }
 
 export function quoteTestPayload(o: any, s: any, recipient: string) {
@@ -54,6 +54,7 @@ async function reviewed(tx: any, quoteId: string, offerId: string, actor: TestAc
   const recipient = await recipientFor(tx, actor);
   const q = await lockFinalQuote(tx, quoteId);
   const { offer, state } = await assertFinalOfferCurrent(tx, q, offerId);
+  assertFinalOfferContact(q, offer);
   if (state.acceptedAt || state.deliveryState !== "prepared" && state.deliveryState !== "failed" ||
       state.deactivationEvidence)
     throw new FinalOfferError("Revisa el estado del envío al cliente; usa una revisión preparada y vigente para la prueba.");
@@ -61,9 +62,9 @@ async function reviewed(tx: any, quoteId: string, offerId: string, actor: TestAc
     throw new FinalOfferError("Resuelve el bloqueo del enlace existente y vuelve a revisar el correo antes de probar.");
   const { revalidateQuoteCoverage } = await import("./serviceCoverage");
   await revalidateQuoteCoverage(q, tx);
-  const payload = quoteTestPayload(offer, state, recipient);
+  const payload = quoteTestPayload(offer, state, recipient.email);
   if (!payload.attachment.data) throw new FinalOfferError("Falta el PDF de esta revisión. Prepara y revisa una nueva versión.");
-  return { payload, payloadHash: quoteTestPreviewHash(offer, state, actor.id, recipient) };
+  return { payload, recipientName: recipient.name, payloadHash: quoteTestPreviewHash(offer, state, actor.id, recipient.email) };
 }
 
 function outcome(row: any) {
@@ -112,7 +113,7 @@ export async function finalOfferTestReadiness(quoteId: string, offerId: string, 
       const unresolved = previous && ["pending", "review"].includes(previous.state);
       const sequence = row ? Number(row.key.split(":").at(-1)) + (unresolved ? 0 : 1) : 1;
       const reason = await policy(prepared.payload.recipient);
-      return { ready: !reason && !unresolved, recipient: prepared.payload.recipient, reason,
+      return { ready: !reason && !unresolved, recipient: prepared.payload.recipient, recipientName: prepared.recipientName, reason,
         intent: `${prefixFor(actor, offerId)}${sequence}`, payloadHash: prepared.payloadHash, outcome: previous };
     });
   } catch (error) {

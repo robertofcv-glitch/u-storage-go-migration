@@ -5,7 +5,7 @@ import { and, eq, desc, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { quotes, quoteFinalOfferStates, quoteOfferRevisions, quoteActivityLog } from "@shared/schema";
 import { requireAdmin, requireAdminPermission, requirePlatformPermission, requireClient, getActiveUserId } from "./authMiddleware";
-import { FinalOfferError, lockFinalQuote, finalReviewContext, finalOfferRows, saveFinalReview, prepareFinalOffer, sendFinalOffer, reconcileFinalOffer, assertFinalOfferCurrent, finalOfferMessage, finalOfferSubject, guidedStandardDefaults, currentGuidedPriceEvidence, guidedOfferCurrent } from "./services/finalOffers";
+import { FinalOfferError, lockFinalQuote, finalReviewContext, finalOfferRows, saveFinalReview, prepareFinalOffer, sendFinalOffer, reconcileFinalOffer, assertFinalOfferCurrent, assertFinalOfferContact, finalOfferMessage, finalOfferSubject, guidedStandardDefaults, currentGuidedPriceEvidence, guidedOfferCurrent } from "./services/finalOffers";
 import { setAuditActor } from "./services/quoteLifecycle";
 import { paymentWindow } from "./services/quoteFinance";
 import { quoteCancellations, quotePriceAdjustments } from "@shared/schema";
@@ -32,6 +32,7 @@ import { lookupReviewDrivingRoute } from "./services/reviewDrivingRoute";
 import { distanceFailureStatus } from "./services/distanceService";
 import rateLimit from "express-rate-limit";
 import { finalOfferTestReadiness, sendFinalOfferTest, quoteTestPreviewHash } from "./services/finalOfferTests";
+import { publicFinalOfferSnapshot } from "@shared/finalOfferPresentation";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
 const errors = (res: any, e: any) => res.status(e instanceof z.ZodError ? 400 : e.status || 500).json({
@@ -103,6 +104,7 @@ export function registerFinalOfferRouter() {
       }));
       res.json({ quoteReviewVersion: q.quoteReviewVersion, sourcingRequired: q.sourcingRequired, details: c.details, contactOutcome: q.finalReview?.contactOutcome || "",
         callSummary: q.finalReview?.callSummary || null,
+        contact: { contactName: q.contactName, contactEmail: q.contactEmail, contactPhone: q.contactPhone },
         requestedSchedule: requestedAgreementSchedule(q,
           "timezone" in routeCities.pickup ? routeCities.pickup.timezone || "" : ""),
         routeCities,
@@ -138,7 +140,7 @@ export function registerFinalOfferRouter() {
           return { email: { ready: m.sendReady && m.transactionalPolicy === "allow" &&
             (!m.controlledRecipient || m.controlledRecipient === q.contactEmail),
             reason: m.reason },
-            whatsapp: { ready: false, reason: "sender_and_template_approval_unverified" } };
+             whatsapp: { ready: true, reason: "manual_handoff_only" } };
         })() });
     } catch (e) {
       if (e instanceof FinalOfferError || e instanceof TokuError || e instanceof z.ZodError) return errors(res, e);
@@ -165,27 +167,43 @@ export function registerFinalOfferRouter() {
       } catch (e) { errors(res, e); }
     });
   }
-  r.get("/admin/quotes/:quoteId/final-offers/:offerId/share", ...admin, async (req, res) => {
+   const share = async (req: any, res: any) => {
     try {
-      const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
-      if (!q) throw new FinalOfferError("Quote not found", 404);
-      const { offer, state } = await assertFinalOfferCurrent(db, q, req.params.offerId);
-      if (!(await paymentReadiness(db, offer, state)).dispatchReady || state.deactivationEvidence)
-        throw new FinalOfferError("Payment request is not ready");
-      res.json(finalOfferShare(outgoingOffer(offer, state), new URL(finalOfferDashboardUrl(q.id)).origin, "es"));
+      const expected = req.method === "POST"
+        ? z.object({ payloadHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(req.body).payloadHash : null;
+      const payload = await db.transaction(async tx => {
+      const q = await lockFinalQuote(tx, req.params.quoteId);
+      const { offer, state } = await assertFinalOfferCurrent(tx, q, req.params.offerId);
+      assertFinalOfferContact(q, offer);
+      if (!state.acceptedAt || state.deliveryState !== "accepted" || q.commercialStage !== "sent" || state.deactivationEvidence)
+        throw new FinalOfferError("Primero envía la oferta final por correo. WhatsApp solo comparte una oferta enviada, vigente y consultable.");
+      if (!(await paymentReadiness(tx, offer, state)).dispatchReady)
+        throw new FinalOfferError("Revisa el bloqueo del enlace de pago existente antes de compartir.");
+      const result = finalOfferShare(outgoingOffer(offer, state), new URL(finalOfferDashboardUrl(q.id)).origin, "es");
+      if (!result.recipient || !result.recipientName)
+        throw new FinalOfferError("Falta un nombre o teléfono internacional inequívoco. Corrige el contacto por el flujo autorizado; incluye el código de país con +.");
+      const payloadHash = createHash("sha256").update(JSON.stringify([offer.id, offer.version, result])).digest("hex");
+      if (expected && expected !== payloadHash)
+        throw new FinalOfferError("El contacto o mensaje cambió. Cierra y vuelve a revisar la previsualización; no se sustituirá el destino.");
+      return { ...result, payloadHash };
+      });
+      res.json(payload);
     } catch (e) { errors(res, e); }
-  });
-  r.get("/admin/quotes/:quoteId/final-offers/:offerId/email-preview", ...admin, async (req, res) => {
+   };
+   r.get("/admin/quotes/:quoteId/final-offers/:offerId/share", ...admin, share);
+   r.post("/admin/quotes/:quoteId/final-offers/:offerId/share-check", ...admin, share);
+   r.get("/admin/quotes/:quoteId/final-offers/:offerId/email-preview", ...admin, async (req, res) => {
     try {
       const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
       if (!q) throw new FinalOfferError("Quote not found", 404);
       const { offer, state } = await assertFinalOfferCurrent(db, q, req.params.offerId);
+      assertFinalOfferContact(q, offer);
       const readiness = await paymentReadiness(db, offer, state);
       const outgoing = outgoingOffer(offer, state);
       if (!readiness.dispatchReady) throw new FinalOfferError("Resuelve el bloqueo del enlace existente antes de enviar; no se sustituye por un envío sin enlace.");
       res.json({ html: finalOfferMessage(outgoing, "es"), subject: finalOfferSubject(outgoing),
         testPayloadHash: quoteTestPreviewHash(offer, state, getActiveUserId(req)!, (req as any).clerkVerifiedEmail?.trim().toLowerCase() || ""),
-        recipient: offer.snapshot.quote.contactEmail, version: offer.version, language: "es",
+        recipient: offer.snapshot.quote.contactEmail, recipientName: offer.snapshot.quote.contactName, version: offer.version, language: "es",
         attachment: { filename: `Cotizacion_final_v${offer.version}.pdf`,
           url: `/api/admin/quotes/${q.id}/final-offers/${offer.id}/pdf?language=es`,
           sha256: createHash("sha256").update(Buffer.from(outgoingPdf(state, "es"), "base64")).digest("hex") },
@@ -194,8 +212,10 @@ export function registerFinalOfferRouter() {
   });
   r.post("/admin/quotes/:quoteId/final-offers/:offerId/send", ...admin, async (req, res) => {
     try {
-      const b = z.object({ language: z.enum(["es", "en"]) }).strict().parse(req.body);
-      res.json(await sendFinalOffer(req.params.quoteId, req.params.offerId, getActiveUserId(req)!, b.language));
+       const b = z.object({ language: z.enum(["es", "en"]),
+         recipientBinding: z.object({ name: z.string(), email: z.email(), phone: z.string() }).strict(),
+       }).strict().parse(req.body);
+       res.json(await sendFinalOffer(req.params.quoteId, req.params.offerId, getActiveUserId(req)!, b.language, undefined, b.recipientBinding));
     } catch (e) { errors(res, e); }
   });
   r.get("/admin/quotes/:quoteId/final-offers/:offerId/test-readiness", ...admin, async (req, res) => {
@@ -256,7 +276,8 @@ export function registerFinalOfferRouter() {
         !!rawState && (await paymentReadiness(db, o, rawState)).ready;
       const priceAdjustments = await customerQuoteAdjustments(q.id);
       res.json({ revisions, offer: { id: o.id, version: o.version, priceAdjustments, amount: o.amount, currency: o.currency, deadline: window?.expiresAt || o.deadline,
-        acceptedAt: o.acceptedAt, snapshot, paymentRequest: { ...paymentRequest, ...(!payable ? { hostedUrl: undefined } : {}) },
+        acceptedAt: o.acceptedAt, snapshot: o.snapshot.communicationVersion >= 5 ? publicFinalOfferSnapshot(o.snapshot) : snapshot,
+        paymentRequest: { ...paymentRequest, ...(!payable ? { hostedUrl: undefined } : {}) },
         payable, expired: new Date(window?.expiresAt || o.deadline!) <= new Date(), timezone: window?.timezone || snapshot.serviceTimezone,
         cancellation: cancellation ? { status: cancellation.status, refundStatus: cancellation.refundStatus, refundAmount: cancellation.refundAmount } : null } });
     } catch (e) { errors(res, e); }

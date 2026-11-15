@@ -1,3 +1,16 @@
+# Quotation links and workspace recovery
+
+New final-offer emails and manual WhatsApp messages use only the public folio
+in `/quote-access?reference=…`. The link is not a bearer credential and includes
+no email, phone, private quote UUID or address. The existing verified-email
+claim flow is still required. A known folio/contact cannot replace an owner.
+
+After successful access, the existing owner is redirected into Personal or the
+quote's company workspace. Company recovery additionally verifies active client
+membership; a suspended/revoked membership is denied. Guest contact matching
+cannot create company authority. Switching identities preserves the public folio
+through sign-out, while ordinary company resource guards continue to apply.
+
 # Claimable quote client profiles
 
 ## Contract

@@ -1,7 +1,7 @@
 import MailComposer from "nodemailer/lib/mail-composer";
 import { simpleParser } from "mailparser";
 import sanitizeHtml from "sanitize-html";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { emailAddress, SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, type InboxAttachment } from "@shared/emailInbox";
 import { InboxError } from "./supportGmailProvider";
 import { EMAIL_LOGO } from "./emailPresentation";
@@ -40,21 +40,37 @@ export async function buildMime(input: {
   if (/[\r\n]/.test(input.subject) || input.subject.length > 998)
     throw new InboxError("INVALID_HEADER", "Invalid email subject", 400);
   // MailComposer (unlike the higher-level Nodemailer transport) does not
-  // implement attachDataUrls. Embed only our exact official asset explicitly.
+  // implement attachDataUrls. Explicitly embed our logo and at most one bounded,
+  // hash-bound frozen route PNG. Never fetch a URL from email HTML.
   const hasBrandLogo = input.html?.includes(EMAIL_LOGO);
   const logoCid = "official-logo@u-storage-go";
+  let html = hasBrandLogo ? input.html!.split(EMAIL_LOGO).join(`cid:${logoCid}`) : input.html;
+  const routeAttachments: { filename: string; content: Buffer; cid: string; contentDisposition: "inline"; contentType: string }[] = [];
+  html = html?.replace(/data-final-offer-route="([a-f0-9]{64})" src="data:image\/png;base64,([A-Za-z0-9+/=]+)"/g,
+    (match, hash: string, base64: string) => {
+      if (routeAttachments.length || base64.length > 400_000)
+        throw new InboxError("INVALID_ROUTE_IMAGE", "Invalid frozen route image", 400);
+      const content = Buffer.from(base64, "base64");
+      if (!content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
+          createHash("sha256").update(content).digest("hex") !== hash)
+        throw new InboxError("INVALID_ROUTE_IMAGE", "Invalid frozen route image", 400);
+      const cid = `route-${hash}@u-storage-go`;
+      routeAttachments.push({ filename: "ruta-cotizacion.png", content, cid, contentDisposition: "inline", contentType: "image/png" });
+      return `data-final-offer-route="${hash}" src="cid:${cid}"`;
+    });
   const mime = new MailComposer({
     from: { name: SUPPORT_SENDER_NAME, address: SUPPORT_MAILBOX },
     replyTo: SUPPORT_MAILBOX,
     to: input.to.map(address => ({ address: emailAddress.parse(address), name: "" })),
     cc: input.cc.map(address => ({ address: emailAddress.parse(address), name: "" })),
-    subject: input.subject, text: input.body, html: hasBrandLogo ? input.html!.split(EMAIL_LOGO).join(`cid:${logoCid}`) : input.html,
+    subject: input.subject, text: input.body, html,
     messageId: validateRfcId(input.messageId),
     inReplyTo: input.parentRfcId ? validateRfcId(input.parentRfcId) : undefined,
     references: input.references.map(validateRfcId),
     headers: input.environment && ["development", "production"].includes(input.environment)
       ? { "X-UStorage-Environment": input.environment } : undefined,
     attachments: [
+      ...routeAttachments,
       ...input.attachments.map(a => ({ filename: a.filename, contentType: a.mimeType, content: Buffer.from(a.data!, "base64") })),
       ...(hasBrandLogo ? [{ filename: "U-Storage-Go.png", contentType: "image/png",
         content: Buffer.from(EMAIL_LOGO.split(",")[1], "base64"), cid: logoCid, contentDisposition: "inline" as const }] : []),

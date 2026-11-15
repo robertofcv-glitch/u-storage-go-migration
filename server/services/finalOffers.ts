@@ -32,6 +32,9 @@ import { reviewEstimateEvidence } from "./reviewEstimateEvidence";
 import { estimateApprovalBinding, estimateInputs, estimateIsConfirmed } from "@shared/estimateEvidence";
 import { localRoutePreparation } from "./routeCityReview";
 import { legacyFinalOfferEmail } from "./legacyFinalOfferEmail";
+import { finalOfferPresentation, finalOfferRecipient, type RecipientBinding } from "@shared/finalOfferPresentation";
+import { visualFinalOfferEmail } from "./visualFinalOfferEmail";
+import { prepareRouteImage, routeImagesEnabled, type OfferRouteImage } from "./finalOfferRouteImage";
 
 export class FinalOfferError extends Error {
   constructor(message: string, public status = 409, public fields?: string[]) { super(message); }
@@ -103,7 +106,7 @@ async function context(tx: any, q: any, frozen?: any) {
     q.finalReview?.preparationDraft?.agreedServiceStart && q.finalReview?.preparationDraft?.serviceTimezone;
   if ((!q.moveDate || !details.agreedHours?.trim()) && !guidedScheduleSaved) missing.push("timing: agreed date and hours required");
    if (!guidedScheduleSaved && q.moveDate && q.blockedMoveDates?.includes(new Date(q.moveDate).toISOString().slice(0, 10))) missing.push("timing: agreed date is blocked");
-  if (!q.contactName?.trim() || !z.string().email().safeParse(q.contactEmail).success || !q.contactPhone?.trim()) missing.push("contact");
+  if (!q.contactName?.trim() || !z.string().email().safeParse(q.contactEmail).success) missing.push("contact");
   if (!frozen && ancillary.selected.some((s: any) => s.unavailable)) missing.push("scope: unavailable add-on cannot be included in a new offer");
   const calculation = q.finalReview?.calculation;
   const verifiedCalculation = !!frozen || (calculation?.outcome === "succeeded" &&
@@ -475,13 +478,21 @@ export async function supersedeFinalOffers(tx: any, q: any) {
       .where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
   }
 }
-export async function prepareFinalOffer(quoteId: string, input: unknown, actorId: string) {
+export async function prepareFinalOffer(quoteId: string, input: unknown, actorId: string,
+  imageProvider: typeof prepareRouteImage = prepareRouteImage) {
   // Guided preparation owns its bounded validity; legacy callers still provide a deadline.
   const candidate = input as Record<string, unknown> | null;
   const b = finalOfferInput.parse({ ...candidate, terms: "", exclusions: "", policyVersion: COMMERCIAL_POLICY.version,
     ...(candidate?.guided === true && candidate.deadline === undefined ? { deadline: new Date() } : {}) });
-  return inQuoteCommercialTransaction(async tx => {
+  let route: { binding: string; result: OfferRouteImage } | undefined;
+  class NeedRouteImage extends Error {
+    constructor(public binding: string, public from: string, public to: string) { super("Prepare route outside transaction"); }
+  }
+  const prepare = () => inQuoteCommercialTransaction(async tx => {
     let q = await lockFinalQuote(tx, quoteId);
+    if (route && route.binding !== hash({ quoteId, review: b.expectedReviewVersion, from: q.fromAddress,
+      to: q.toAddress, contact: finalOfferRecipient(q) }))
+      fail("El contacto o la ruta cambiaron durante la preparación. Actualiza y revisa antes de continuar; no se sustituirá el destinatario.");
     editable(q, b.expectedReviewVersion);
     if (await retainedReviewOfferLocked(tx, q))
       fail("Existing frozen commitments remain protected; use controlled reopening before replacing an offer");
@@ -631,7 +642,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       "fromPlaceId", "toPlaceId", "fromBranchId", "toBranchId", "storageBranchId", "storageBranchBrand",
       "storageMoveType", "storageSizeLabel", "storageSizeM2", "storageSelectedUnitSnapshot", "storageReservationStatus",
       "requiredVehicleWeightKg", "requiredVehicleVolumeM3", "requiredCrewCount"].map(k => [k, (c.quote as any)[k]]));
-    const dashboardUrl = finalOfferDashboardUrl(quoteId);
+    const dashboardUrl = finalOfferAccessUrl(q.quoteNumber);
     const attachments = await tx.select({ id: quoteIntakeAttachments.id, fileName: quoteIntakeAttachments.fileName,
       mimeType: quoteIntakeAttachments.mimeType, fileSize: quoteIntakeAttachments.fileSize })
       .from(quoteIntakeAttachments).where(and(eq(quoteIntakeAttachments.quoteId, q.id), eq(quoteIntakeAttachments.status, "ready")));
@@ -649,7 +660,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
         guidedSourcingVersion: q.sourcingVersion } : {}),
       ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
       editorial: await loadEditorial("reviewed_final_quote", tx),
-      communicationVersion: 4, contractMode: "common_policy", customerDashboardUrl: dashboardUrl, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
+      communicationVersion: 5, contractMode: "common_policy", customerDashboardUrl: dashboardUrl, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
       agreedServiceStart: serviceStart.toISOString(), serviceTimezone: b.serviceTimezone,
       appointmentContext: { version: 1, pickup: { ...pickup!, local: b.agreedServiceLocal || null,
         disambiguation: b.serviceDisambiguation || null }, destination: destination!,
@@ -660,6 +671,13 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       paymentRequirement: "full_payment", reviewVersion: q.quoteReviewVersion,
       contactDataOnly: q.finalReview?.contactDataOnly === true,
       fingerprintVersion: q.finalReview?.fingerprintVersion || 1, fingerprints: c.fingerprints }));
+    const routeBinding = hash({ quoteId, review: b.expectedReviewVersion, from: quote.fromAddress,
+      to: quote.toAddress, contact: finalOfferRecipient(quote) });
+    if (route && route.binding !== routeBinding) fail("La revisión cambió durante la preparación de la imagen. Revisa y vuelve a preparar.");
+    if (!route && (routeImagesEnabled() || imageProvider !== prepareRouteImage))
+      throw new NeedRouteImage(routeBinding, quote.fromAddress, quote.toAddress);
+    snapshot.routeImage = route?.result || { state: "unavailable", reason: "disabled" };
+    snapshot.presentation = finalOfferPresentation({ snapshot, version, amount: b.amount, currency: b.currency, deadline: b.deadline });
     const paymentRequest = { id: randomUUID(), quoteId, amount: b.amount, currency: b.currency,
       method: b.paymentProvider === "toku" ? "toku_pending" : b.hostedUrl ? "hosted_link" : b.paymentInstructions ? "authorized_existing" : "no_link",
       preparationHash, authorization: b.paymentAuthorization,
@@ -678,10 +696,21 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     if (manual) await (await import("./manualSourcing")).bindManualSourcingOffer(tx, preparedQuote, manual, offer, actorId);
     return offer;
   });
+  try { return await prepare(); }
+  catch (error) {
+    if (!(error instanceof NeedRouteImage)) throw error;
+    // The transaction has rolled back; no provider call holds the quote lock.
+    let result: OfferRouteImage;
+    try { result = await imageProvider(error.from, error.to); }
+    catch { result = { state: "unavailable", reason: "unavailable" }; }
+    route = { binding: error.binding, result };
+    return prepare(); // All authority/contact/price/currentness checks run again.
+  }
 }
 export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) {
   const o = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.id, offerId), eq(quoteOfferRevisions.quoteId, q.id)) });
   const s = await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, offerId) });
+  if (o?.snapshot && !s?.acceptedAt) assertFinalOfferContact(q, o);
   const window = await tx.query.quoteOfferPaymentWindows.findFirst({ where: eq(quoteOfferPaymentWindows.offerRevisionId, offerId) });
   if (!s?.acceptedAt) {
     if (o?.snapshot?.contractMode !== "common_policy")
@@ -725,6 +754,17 @@ export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) 
   return { offer: o, state: s };
 }
 const escape = (v: any) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+export function assertFinalOfferContact(q: any, offer: any, binding?: RecipientBinding) {
+  const frozen = finalOfferRecipient(offer.snapshot?.quote);
+  if (canonical(finalOfferRecipient(q)) !== canonical(frozen) ||
+      binding && canonical(binding) !== canonical(frozen))
+    fail("Quote details changed: el contacto cambió respecto a la revisión o confirmación. Actualiza y revisa el contacto por el flujo autorizado antes de continuar; no se sustituirá el destinatario.");
+  return frozen;
+}
+export function finalOfferAccessUrl(reference: string | null | undefined) {
+  if (!reference?.trim()) fail("Falta el folio público. Revisa la cotización antes de preparar el acceso.");
+  return `${new URL(finalOfferDashboardUrl("")).origin}/quote-access?reference=${encodeURIComponent(reference!)}`;
+}
 export function finalOfferDashboardUrl(quoteId: string) {
   let origin: URL;
   try { origin = new URL(process.env.APP_URL || ""); }
@@ -738,6 +778,7 @@ export function finalOfferMessage(o: any, language: "es" | "en") {
   return renderFinalOfferPreview(o, deliveryLanguage(language));
 }
 export function renderFinalOfferPreview(o: any, language: "es" | "en") {
+  if (o.snapshot?.communicationVersion === 5) return visualFinalOfferEmail(o);
   if ((o.snapshot?.communicationVersion || 1) < 4) return legacyFinalOfferEmail(o, language);
   const es = language === "es";
   const snapshot = o.snapshot || {};
@@ -879,7 +920,7 @@ export async function reconcileFinalOffer(quoteId: string, offerId: string, acto
   });
 }
 /** Hold the quote lock across provider dispatch: editing/reopening cannot overtake a send. */
-export async function sendFinalOffer(quoteId: string, offerId: string, actorId: string, language: "es" | "en", transport: Transport = sendAutomatedSupportEmail) {
+export async function sendFinalOffer(quoteId: string, offerId: string, actorId: string, language: "es" | "en", transport: Transport = sendAutomatedSupportEmail, recipientBinding?: RecipientBinding) {
   language = deliveryLanguage(language);
   if (transport === sendAutomatedSupportEmail) {
     const mailbox = await mailboxStatus();
@@ -893,10 +934,12 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
   let prepared: any;
   await db.transaction(async tx => {
     const q = await lockFinalQuote(tx, quoteId);
+    const candidate = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.id, offerId), eq(quoteOfferRevisions.quoteId, quoteId)) });
+    if (candidate) assertFinalOfferContact(q, candidate, recipientBinding);
     const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
     if (s.deactivationEvidence) fail("Payment request was deactivated/reconciled; prepare a new offer");
     if (s.acceptedAt) { prepared = { accepted: true }; return; }
-    if (s.deliveryLanguage && ![2, 3, 4].includes(o.snapshot?.communicationVersion))
+    if (s.deliveryLanguage && ![2, 3, 4, 5].includes(o.snapshot?.communicationVersion))
       fail("Contenido histórico inmutable: prepara una nueva revisión autorizada en español.");
     if (s.deliveryLanguage) assertFrozenSpanish(s.deliveryLanguage);
     const {revalidateQuoteCoverage}=await import("./serviceCoverage");
@@ -913,6 +956,7 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
     return await db.transaction(async tx => {
       const q = await lockFinalQuote(tx, quoteId);
       const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
+      assertFinalOfferContact(q, o, recipientBinding);
       const {revalidateQuoteCoverage}=await import("./serviceCoverage");
       await revalidateQuoteCoverage(q,tx);
       if (!(await paymentReadiness(tx, o, s)).dispatchReady || s.deactivationEvidence) fail("Payment link is no longer ready");

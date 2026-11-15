@@ -8,7 +8,7 @@ import { quoteAccessCopy, quoteAccessRequestSchema, quoteContactEmailSchema, val
 import { getActiveUserId } from "./authMiddleware";
 import { isAuthenticated } from "./clerkAuth";
 import { storage } from "./storage";
-import { clientWorkspace } from "./clientWorkspace";
+import { clientWorkspace, assertClientCompanyAssociation, ClientWorkspaceError } from "./clientWorkspace";
 import { resolveQuoteEligibility, QuoteEligibilityError } from "./services/quoteEligibilityService";
 import { prepareQuoteIdentity } from "./quoteAccessIdentity";
 import { logEvent } from "./privateLogging";
@@ -186,11 +186,20 @@ export function quoteAccessRouter() {
       res.status(403).json({ message: copyFor(req).denied }); return;
     }
     try {
-      const quoteId = await db.transaction(async tx => {
+      const destination = await db.transaction(async tx => {
         const [quote] = await tx.select().from(quotes).where(eq(quotes.quoteNumber, parsed.data.reference)).for("update");
         if (!quote || quote.isPartial) return null;
         // Existing owners can return, but contact-email matches never replace one.
-        if (quote.userId) return quote.userId === userId ? quote.id : null;
+        if (quote.userId) {
+          if (quote.userId !== userId) return null;
+          if (quote.companyId) {
+            try { await assertClientCompanyAssociation(userId, quote.companyId); }
+            catch (error) { if (error instanceof ClientWorkspaceError) return null; throw error; }
+            return { quoteId: quote.id, workspace: quote.companyId };
+          }
+          return { quoteId: quote.id };
+        }
+        if (quote.companyId) return null; // Contact matching never creates company authority.
         const [submission] = await tx.select().from(guestQuoteSubmissions)
           .where(and(eq(guestQuoteSubmissions.quoteId, quote.id), eq(guestQuoteSubmissions.contactEmail, verifiedEmail!)));
         if (!submission) return null;
@@ -200,10 +209,10 @@ export function quoteAccessRouter() {
             ? { workflowStatus: "solicited" } : {}),
         }).where(and(eq(quotes.id, quote.id), sql`${quotes.userId} IS NULL`));
         await tx.update(guestQuoteSubmissions).set({ claimedAt: new Date() }).where(eq(guestQuoteSubmissions.quoteId, quote.id));
-        return quote.id;
+        return { quoteId: quote.id };
       });
-      if (!quoteId) { res.status(403).json({ message: copyFor(req).denied }); return; }
-      res.json({ quoteId });
+      if (!destination) { res.status(403).json({ message: copyFor(req).denied }); return; }
+      res.json(destination);
     } catch (error) {
       logEvent("quote.persistence_failed", { error, quoteStage: "claim", status: 503 }, "error");
       res.status(503).json({ message: copyFor(req).unavailable });

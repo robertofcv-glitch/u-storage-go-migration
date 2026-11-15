@@ -28,6 +28,7 @@ import { OptionalMoveOutStorageSize } from "@/components/quote/OptionalMoveOutSt
 import { savedInventoryLoad } from "@shared/inventoryLoad";
 import { storageTransfer } from "@shared/storageTransfer";
 import { inventoryEstimateCopy, validSubmissionInventory } from "@shared/quoteSubmission";
+import { frozenFinalOfferPresentation } from "@shared/finalOfferPresentation";
 
 interface QuoteDetails {
   canAct?: boolean;
@@ -93,6 +94,7 @@ interface FinalOffer {
   refundAmount?: string | null;
   cancellation?: { status?: string | null; refundStatus?: string | null; refundAmount?: string | null } | null;
   snapshot: {
+    communicationVersion?: number;
     quote?: Partial<QuoteDetails>;
     inventory?: QuoteDetails["inventoryItems"];
     services?: unknown[];
@@ -210,6 +212,9 @@ export default function ClientQuoteDetails() {
 
   const activeOffer = dispatchData?.activeOffer;
   const finalOffer = finalOfferQuery.data?.offer || null;
+  const presentation = finalOffer && (finalOffer.snapshot.communicationVersion || 0) >= 5
+    ? frozenFinalOfferPresentation(finalOffer)
+    : null;
   const quote = {
     ...data.quote,
     ...(dispatchData?.quote || {}),
@@ -249,8 +254,10 @@ export default function ClientQuoteDetails() {
   const hasCollectionData = Boolean(collection || quote.collectionStatus || quote.collectionState || quote.paymentDeadline);
   const offerTimezone = finalOffer?.timezone || finalOffer?.serviceTimezone || (finalOffer?.snapshot as any)?.serviceTimezone || "";
   const offerDeadlineText = (() => {
-    if (!finalOffer?.deadline) return "—";
-    return formatAppointment(finalOffer.deadline, { timezone: offerTimezone }, lang);
+     if (presentation?.validUntil) return presentation.validUntil;
+     const validUntil = finalOffer?.deadline;
+     if (!validUntil) return "—";
+     return formatAppointment(validUntil, { timezone: offerTimezone }, lang);
   })();
   const cancellationStatusValue = finalOffer?.cancellation?.status || (quote as any).cancellationStatus || (quote as any).cancellation?.status;
   const refundStatusValue = finalOffer?.refundStatus || finalOffer?.cancellation?.refundStatus || (quote as any).refundStatus || (quote as any).cancellation?.refundStatus;
@@ -267,7 +274,7 @@ export default function ClientQuoteDetails() {
   const transfer = storageTransfer(quote.storageBranchSnapshot);
 
   return <DashboardLayout links={sidebarLinks} userType="client">
-    <div className="mx-auto flex max-w-6xl flex-col gap-5">
+    <div className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-5 [overflow-wrap:anywhere]">
       {quote.storageContractStatus === "existing" && quote.storageMoveType === "into_storage" &&
         <ExistingStorageAssessment readOnly assistedMode={false} isSpanish={lang === "es"}
           area={String(quote.storageExistingAreaM2 ?? "")} height={String(quote.storageExistingHeightM ?? "")}
@@ -294,19 +301,20 @@ export default function ClientQuoteDetails() {
            <a className="underline" target="_blank" rel="noreferrer" href={`/api/client/quotes/${quoteId}/final-offers/${r.id}/pdf?language=${lang}`}>v{r.version} · {formatAmount(r.amount, lang)} {r.currency}</a>
          </li>)}</ul></details>}
        {isDispatch && finalOffer && <Card className="overflow-hidden border-[#ee9c68] bg-[#fff8f2] shadow-sm">
-         <CardHeader className="bg-[#351d3d] text-[#fff8f2]"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#f7b17c]">{copy(lang, "Oferta final", "Final offer")} · v{finalOffer.version}</p><CardTitle className="mt-1 text-[#fff8f2]">{copy(lang, "Tu propuesta confirmada", "Your accountable offer")}</CardTitle></div><Badge className="border border-white/20 bg-white/10 text-white">{copy(lang, "Pago completo requerido", "Full payment required")}</Badge></div></CardHeader>
+          <CardHeader className="bg-[#351d3d] text-[#fff8f2]"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#f7b17c]">{copy(lang, "Oferta final", "Final offer")} · v{presentation?.revision ?? finalOffer.version}{presentation?.reference ? ` · ${presentation.reference}` : ""}</p><CardTitle className="mt-1 text-[#fff8f2]">{copy(lang, "Tu cotización final", "Your final quotation")}</CardTitle></div><Badge className="border border-white/20 bg-white/10 text-white">{copy(lang, "Pago completo requerido", "Full payment required")}</Badge></div></CardHeader>
          <CardContent className="space-y-5 p-5">
-            <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-sm text-[#644f59]">{copy(lang, "Total de la oferta", "Offer total")}</p><p className="text-4xl font-semibold text-[#351d3d]">{formatAmount(finalOffer.amount, lang)} <span className="text-base font-normal">{finalOffer.currency}</span></p></div><p className="text-sm text-[#644f59]">{copy(lang, "Válida hasta", "Valid until")}<br /><strong>{offerDeadlineText}</strong></p></div>
+             <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-sm text-[#644f59]">{copy(lang, "Total de la oferta", "Offer total")}</p><p className="text-4xl font-semibold text-[#351d3d]">{presentation?.total ?? formatAmount(finalOffer.amount, lang)} <span className="text-base font-normal">{presentation?.currency ?? finalOffer.currency}</span></p>{presentation?.customerName && <p className="mt-1 text-sm text-[#644f59]">{presentation.customerName}</p>}</div><p className="text-sm text-[#644f59]">{copy(lang, "Válida hasta", "Valid until")}<br /><strong>{offerDeadlineText}</strong></p></div>
             {(offerCancelled || offerExpired || refundStatus) && <div role="status" className={`rounded-lg border p-3 text-sm ${offerCancelled || offerExpired ? "border-amber-200 bg-amber-50 text-amber-950" : "border-[#d9c4bd] bg-[#f7f1ed] text-[#644f59]"}`}>
               {offerCancelled ? copy(lang, "Esta oferta está cancelada.", "This offer is cancelled.") : offerExpired ? copy(lang, "Esta oferta venció y ya no se puede aceptar.", "This offer has expired and can no longer be accepted.") : null}
               {cancellationStatus && <p>{copy(lang, "Estado de cancelación", "Cancellation status")}: <b>{cancellationStatus}</b></p>}
               {refundStatus && <p>{copy(lang, "Estado del reembolso", "Refund status")}: <b>{refundStatus}</b>{finalOffer.refundAmount || finalOffer.cancellation?.refundAmount ? ` · ${formatAmount(finalOffer.refundAmount || finalOffer.cancellation?.refundAmount, lang)} ${finalOffer.currency}` : ""}</p>}
             </div>}
            <div className="grid gap-3 md:grid-cols-2">
-             <div className="rounded-lg border border-[#ead9cf] bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Alcance congelado", "Frozen scope")}</p><p className="mt-2 text-sm font-medium">{quote.inventoryItems?.length || 0} {copy(lang, "grupos de inventario", "inventory groups")}</p><ul className="mt-2 space-y-1 text-sm text-[#644f59]">{quote.inventoryItems?.map((item, index) => <li key={item.id || index}>{item.quantity} × {item.itemName}{item.room ? ` · ${item.room}` : ""}</li>)}</ul>{finalOffer.snapshot.services?.length ? <p className="mt-3 text-sm"><b>{copy(lang, "Servicios", "Services")}:</b> {finalOffer.snapshot.services.map(item => customerOfferItemName(item, lang)).join(", ")}</p> : null}{finalOffer.snapshot.addOns?.length ? <p className="mt-2 text-sm"><b>{copy(lang, "Adicionales", "Add-ons")}:</b> {finalOffer.snapshot.addOns.map(item => customerOfferItemName(item, lang)).join(", ")}</p> : null}</div>
-             <div className="space-y-3 rounded-lg border border-[#ead9cf] bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Ruta y horario acordado", "Route & agreed timing")}</p><div><p className="text-xs text-muted-foreground">{copy(lang, "Origen", "Origin")}</p><p className="text-sm">{quote.fromAddress || "—"}</p></div><div><p className="text-xs text-muted-foreground">{copy(lang, "Destino", "Destination")}</p><p className="text-sm">{quote.toAddress || "—"}</p></div><AppointmentSummary snapshot={finalOffer.snapshot} lang={lang} /><p className="text-sm"><b>{copy(lang, "Días solicitados", "Requested days")}:</b> {requestedDayLabel(quote, lang)}</p><p className="text-sm"><b>{copy(lang, "Horas acordadas", "Agreed hours")}:</b> {finalOffer.snapshot.details?.agreedHours || "—"}</p><p className="text-sm"><b>{copy(lang, "Acceso en origen", "Origin access")}:</b> {finalOffer.snapshot.details?.originAccess || "—"}</p><p className="text-sm"><b>{copy(lang, "Acceso en destino", "Destination access")}:</b> {finalOffer.snapshot.details?.destinationAccess || "—"}</p>{finalOffer.snapshot.details?.specialRequirements && <p className="text-sm"><b>{copy(lang, "Requisitos especiales", "Special requirements")}:</b> {finalOffer.snapshot.details.specialRequirements}</p>}</div>
+               <div className="rounded-lg border border-[#ead9cf] bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Alcance congelado", "Frozen scope")}</p>{presentation ? <ul className="mt-2 space-y-1 text-sm text-[#644f59]">{presentation.scope.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul> : <><p className="mt-2 text-sm font-medium">{quote.inventoryItems?.length || 0} {copy(lang, "grupos de inventario", "inventory groups")}</p><ul className="mt-2 space-y-1 text-sm text-[#644f59]">{quote.inventoryItems?.map((item, index) => <li key={item.id || index}>{item.quantity} × {item.itemName}{item.room ? ` · ${item.room}` : ""}</li>)}</ul>{finalOffer.snapshot.services?.length ? <p className="mt-3 text-sm"><b>{copy(lang, "Servicios", "Services")}:</b> {finalOffer.snapshot.services.map(item => customerOfferItemName(item, lang)).join(", ")}</p> : null}{finalOffer.snapshot.addOns?.length ? <p className="mt-2 text-sm"><b>{copy(lang, "Adicionales", "Add-ons")}:</b> {finalOffer.snapshot.addOns.map(item => customerOfferItemName(item, lang)).join(", ")}</p> : null}</>}{presentation?.conditions.length ? <div className="mt-3 border-t border-[#ead9cf] pt-3"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Condiciones", "Conditions")}</p><ul className="mt-1 space-y-1 text-sm text-[#644f59]">{presentation.conditions.map((item, index) => <li key={`condition-${index}`}>{item}</li>)}</ul></div> : null}</div>
+              <div className="space-y-3 rounded-lg border border-[#ead9cf] bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Ruta y horario acordado", "Route & agreed timing")}</p><div><p className="text-xs text-muted-foreground">{copy(lang, "Origen", "Origin")}</p><p className="break-words text-sm [overflow-wrap:anywhere]">{presentation?.fromAddress ?? quote.fromAddress ?? "—"}</p></div><div><p className="text-xs text-muted-foreground">{copy(lang, "Destino", "Destination")}</p><p className="break-words text-sm [overflow-wrap:anywhere]">{presentation?.toAddress ?? quote.toAddress ?? "—"}</p></div>{presentation?.routeImage ? <img className="w-full rounded-md" src={presentation.routeImage} alt={copy(lang, "Ruta de servicio", "Service route")} /> : presentation?.routeImageNotice && <p className="rounded-md bg-[#f7f1ed] p-3 text-xs leading-5 text-[#644f59]">{presentation.routeImageNotice}</p>}<AppointmentSummary snapshot={finalOffer.snapshot} lang={lang} />{presentation?.serviceDate && <p className="text-sm"><b>{copy(lang, "Fecha del servicio", "Service date")}:</b> {presentation.serviceDate}</p>}<p className="text-sm"><b>{copy(lang, "Días solicitados", "Requested days")}:</b> {requestedDayLabel(quote, lang)}</p><p className="text-sm"><b>{copy(lang, "Horas acordadas", "Agreed hours")}:</b> {finalOffer.snapshot.details?.agreedHours || "—"}</p><p className="text-sm"><b>{copy(lang, "Acceso en origen", "Origin access")}:</b> {finalOffer.snapshot.details?.originAccess || "—"}</p><p className="text-sm"><b>{copy(lang, "Acceso en destino", "Destination access")}:</b> {finalOffer.snapshot.details?.destinationAccess || "—"}</p>{finalOffer.snapshot.details?.specialRequirements && <p className="text-sm"><b>{copy(lang, "Requisitos especiales", "Special requirements")}:</b> {finalOffer.snapshot.details.specialRequirements}</p>}</div>
            </div>
            <div className="grid gap-3 md:grid-cols-2">
+             {presentation?.routeImage && <p className="text-xs leading-5 text-muted-foreground">{presentation.routeImageAttribution} · <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">Licencia de datos</a> · <a className="underline" href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">Geoapify</a></p>}
              <div className="rounded-lg bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Términos revisados", "Reviewed terms")}</p><p className="mt-2 whitespace-pre-wrap text-sm">{finalOffer.snapshot.terms || "—"}</p><p className="mt-3 text-sm"><b>{copy(lang, "Exclusiones", "Exclusions")}:</b> {finalOffer.snapshot.exclusions || copy(lang, "Ninguna indicada", "None stated")}</p><p className="mt-2 text-sm"><b>{copy(lang, "Política", "Policy")}:</b> {finalOffer.snapshot.policyVersion || "—"}</p></div>
               <div className="rounded-lg bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[#8d3f3a]">{copy(lang, "Desglose", "Price breakdown")}</p><div className="mt-2 space-y-2 text-sm">
                 {finalOffer.snapshot.ancillaryBreakdown && <><p className="flex justify-between"><span>{copy(lang, "Base del servicio", "Service base")}</span><b>{formatAmount(finalOffer.snapshot.ancillaryBreakdown.baseSubtotal, lang)} {finalOffer.currency}</b></p>

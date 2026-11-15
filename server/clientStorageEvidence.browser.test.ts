@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import express from "express";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
+import sharp from "sharp";
 
 test("customer saved request shows destination and optional origin evidence without rental actions", { timeout: 90_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "client-storage-evidence-"));
@@ -27,12 +28,14 @@ test("customer saved request shows destination and optional origin evidence with
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const origin = `http://127.0.0.1:${address.port}`;
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
+  const imageBytes = await sharp({ create: { width: 1024, height: 512, channels: 3, background: "#eeeeee" } }).png().toBuffer();
   try {
     for (const language of ["es", "en"]) for (const direction of ["into_storage", "out_of_storage"]) {
-      const page = await browser.newPage({ viewport: language === "es" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
+      const page = await browser.newPage({ viewport: { width: language === "es" ? 320 : 430, height: 900 } });
       const errors: string[] = [], writes: string[] = [];
       let inventory: any[] = [];
       let frozen = false;
+      let withImage = false;
       page.on("pageerror", e => errors.push(e.message));
       await page.route("**/*", async route => {
         const req = route.request(), url = new URL(req.url());
@@ -42,7 +45,14 @@ test("customer saved request shows destination and optional origin evidence with
         if (url.pathname === "/api/client/dispatch/quotes/evidence/detail") return route.fulfill({ json: { quote: {}, activeOffer: null, assignment: null } });
         if (url.pathname === "/api/client/quotes/evidence/final-offer") return route.fulfill({ json: { offer: frozen ? {
           id: "frozen", version: 1, amount: "77777", currency: "MXN", deadline: "2035-11-20T18:00:00Z",
-          snapshot: { quote: {}, inventory: [] }, payable: false,
+          snapshot: { communicationVersion: 5,
+            quote: { quoteNumber: "RK-SYNTHETIC", contactName: "Frozen customer",
+              fromAddress: `Origen congelado ${"direccionmuyextensa".repeat(8)}`, toAddress: "Destino congelado" },
+            inventory: [], serviceTimezone: "America/Mexico_City",
+            ...(withImage ? { routeImage: { state: "ready",
+              dataUrl: `data:image/png;base64,${imageBytes.toString("base64")}`,
+              attribution: "© OpenStreetMap contributors · Powered by Geoapify" } } : {}),
+          }, payable: false,
         } : null } });
         if (url.pathname === "/api/client/quotes/evidence") return route.fulfill({ json: { quote: {
           id: "evidence", quoteNumber: "RK-SYNTHETIC", userId: "fixture-customer", canAct: frozen,
@@ -80,6 +90,20 @@ test("customer saved request shows destination and optional origin evidence with
         await page.getByText(language === "es" ? "Total de la oferta" : "Offer total", { exact: true }).waitFor();
         assert.match(await page.locator("body").innerText(), /77,777/, "Frozen contractual amounts survive missing current inventory");
         assert.doesNotMatch(await page.locator("body").innerText(), /98,765|99,999/);
+        await page.getByText("Imagen de ruta no disponible. Consulta las direcciones de origen y destino.", { exact: true }).waitFor();
+        await page.getByText("Destino congelado", { exact: true }).first().waitFor();
+        assert.equal(await page.locator("html").evaluate(el => el.scrollWidth <= window.innerWidth), true,
+          "frozen customer summary and long route address fit a narrow phone");
+        withImage = true;
+        await page.reload();
+        const routeImage = page.locator('img[alt="Ruta de servicio"], img[alt="Service route"]');
+        await routeImage.waitFor();
+        await routeImage.evaluate((img: HTMLImageElement) => img.decode());
+        assert.equal(await routeImage.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth === 1024), true);
+        await page.getByText(/OpenStreetMap contributors/).waitFor();
+        // Image blocking never removes the written frozen route.
+        await routeImage.evaluate(img => img.remove());
+        await page.getByText("Destino congelado", { exact: true }).first().waitFor();
       }
       assert.deepEqual(writes, []);
       assert.deepEqual(errors, []);

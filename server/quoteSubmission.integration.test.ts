@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
-import { companies, freshLaunchState, guestQuoteSubmissions, preQuoteNotifications, quotes, users, quoteProspects, clientProspects, services, quoteServices, inventoryItems } from "@shared/schema";
+import { companies, companyMemberships, countries, cities, truckTypes, cityTruckPricing, freshLaunchState, guestQuoteSubmissions, preQuoteNotifications, quotes, users, quoteProspects, clientProspects, services, quoteServices, inventoryItems } from "@shared/schema";
 import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 import { createHmac } from "node:crypto";
@@ -21,6 +21,14 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
   process.env.SESSION_SECRET = "synthetic_quote_session_secret";
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
   await storage.updateUstorageSettings({ generalMovesEnabled: true });
+  // Explicit approved synthetic backup tariff; never rely on legacy truck defaults.
+  const [country] = await db.insert(countries).values({ code: "MX", name: "Mexico", nameEs: "México", currency: "MXN" }).returning();
+  const [city] = await db.insert(cities).values({ countryId: country.id, name: "Mexico City", nameEs: "Ciudad de México",
+    timezone: "America/Mexico_City" }).returning();
+  const [truck] = await db.insert(truckTypes).values({ name: "Synthetic quote truck", nameEs: "Camión sintético",
+    capacityTons: "3.5", capacityKg: 3500, capacityM3: "30", includedMovers: 2, baseRate: "1500", hourlyRate: "300", perKmRate: "10" }).returning();
+  await db.insert(cityTruckPricing).values({ cityId: city.id, truckTypeId: truck.id, quotingEnabled: true,
+    baseRate: "1500", hourlyRate: "300", perKmRate: "10" });
   const provider: Record<string, { email: string; verified?: boolean }> = {
     owner: { email: "quote-owner@example.test" },
     other: { email: "other@example.test" },
@@ -506,6 +514,27 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
          assert.match(payload.text, /Cajas \(Caja chica × 4\)/, "Outbound receipts remain Spanish regardless of interface language");
          assert.doesNotMatch(JSON.stringify(payload), /PRIVATE|9876|unitPrice|fixedAmount/);
        }
+     });
+     await t.test("secure reference recovery selects only the authorized owner's personal or active company workspace", async () => {
+       const owner = (await storage.getUserByEmail(provider.owner.email))!;
+       const [company] = await db.insert(companies).values({ name: "Synthetic recovery company", ownerUserId: owner.id }).returning();
+       const [membership] = await db.insert(companyMemberships).values({
+         companyId: company.id, userId: owner.id, role: "owner", status: "active",
+       }).returning();
+       const [companyQuote] = await db.insert(quotes).values({ quoteNumber: `RECOVERY-${randomUUID()}`,
+         userId: owner.id, companyId: company.id, contactEmail: provider.owner.email, contactPhone: "+525512345678",
+         fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "studio", isPartial: false,
+         serviceMode: "general_point_to_point", workflowMode: "dispatch",
+       }).returning();
+       const claim = { reference: companyQuote.quoteNumber, email: provider.owner.email };
+       const recovered = await request("/api/quote-access/claim", claim, "owner");
+       assert.equal(recovered.status, 200);
+       assert.deepEqual(await recovered.json(), { quoteId: companyQuote.id, workspace: company.id });
+       assert.equal((await request("/api/quote-access/claim", { ...claim, email: provider.other.email }, "other")).status, 403);
+       await db.update(companyMemberships).set({ status: "revoked" }).where(eq(companyMemberships.id, membership.id));
+       const denied = await request("/api/quote-access/claim", claim, "owner");
+       assert.equal(denied.status, 403);
+       assert.equal((await storage.getQuote(companyQuote.id))?.userId, owner.id);
      });
      await t.test("embedded email-only and phone-only first capture persists locally; exhausted allocation budget fails atomically", async () => {
       for (const contact of [{ contactEmail: "embedded@example.test", contactPhone: undefined },

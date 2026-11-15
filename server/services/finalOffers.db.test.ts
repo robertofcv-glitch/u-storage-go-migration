@@ -75,10 +75,10 @@ async function fixture() {
   await db.insert(userRoles).values([{ userId: actor.id, role: "admin" }, { userId: actor.id, role: "super_admin" },
     { userId: actor.id, role: "client" }]);
   await db.insert(userRoles).values({ userId: customer.id, role: "client" });
-  const [inserted] = await db.insert(quotes).values({ userId: customer.id, fromAddress: "Origin synthetic address",
+  const [inserted] = await db.insert(quotes).values({ userId: customer.id, quoteNumber: `UG-${crypto.randomUUID().slice(0, 8)}`, fromAddress: "Origin synthetic address",
     toAddress: "Destination synthetic address", homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch",
     moveDate: new Date(Date.now() + 10 * 86400_000), contactName: "Synthetic Customer", contactEmail: customer.email,
-    contactPhone: "5550000000", followUpOwnerId: actor.id }).returning();
+    contactPhone: "+525512345678", followUpOwnerId: actor.id }).returning();
   const [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review" }).where(eq(quotes.id, inserted.id)).returning();
   await db.insert(inventoryItems).values({ quoteId: q.id, itemName: "Sofa <special>", quantity: 2, room: "Living room", notes: "Wrap carefully" });
   await seedChangedEstimateEvidence(db, q);
@@ -107,6 +107,136 @@ function input(q: any, extra: any = {}) {
 }
 const acceptedTransport = async () => ({ id: "synthetic-provider-accepted-message", state: "accepted" }) as any;
 const rejectDb = (pattern: RegExp) => (e: any) => pattern.test(`${e.message} ${e.cause?.message}`);
+
+test("route image preparation runs before freezing, replays without another lookup and preserves exact stored evidence", async () => {
+  const f = await fixture(), q = await ready(f);
+  const { default: sharp } = await import("sharp");
+  const { createHash } = await import("node:crypto");
+  const { routeInputHash } = await import("./finalOfferRouteImage");
+  const png = await sharp({ create: { width: 1024, height: 512, channels: 3, background: "#dddddd" } }).png().toBuffer();
+  let lookups = 0;
+  const provider = async (from: string, to: string) => {
+    lookups++;
+    assert.equal(from, q.fromAddress); assert.equal(to, q.toAddress);
+    assert.equal((await db.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, q.id))).length, 0);
+    return { state: "ready" as const, provider: "geoapify" as const, dataUrl: `data:image/png;base64,${png.toString("base64")}`,
+      sha256: createHash("sha256").update(png).digest("hex"), inputHash: routeInputHash(from, to),
+      width: 1024, height: 512, attribution: "© OpenStreetMap contributors · Powered by Geoapify" };
+  };
+  const body = input(q, { paymentInstructions: "", paymentAuthorization: undefined });
+  const offer = await prepareFinalOffer(q.id, body, f.actor, provider);
+  const original = JSON.stringify(offer.snapshot);
+  const stored = (await finalOfferRows(db, q.id))[0];
+  assert.equal(offer.snapshot.presentation.routeImage, offer.snapshot.routeImage.dataUrl);
+  assert.match(renderFinalOfferPreview(offer, "es"), /data-final-offer-route=/);
+  assert.equal((await prepareFinalOffer(q.id, body, f.actor, provider)).id, offer.id);
+  assert.equal(lookups, 1);
+  await sendFinalOffer(q.id, offer.id, f.actor, "es", (async (_to: string, _subject: string, html: string) => {
+    assert.match(html, /data-final-offer-route=/);
+    return acceptedTransport();
+  }) as any);
+  const after = (await finalOfferRows(db, q.id))[0];
+  assert.equal(JSON.stringify(after.snapshot), original);
+  assert.equal(after.pdfEs, stored.pdfEs);
+});
+
+test("provider failure freezes a usable no-map revision, and missing phone does not block email", async () => {
+  const f = await fixture();
+  await db.update(quotes).set({ contactPhone: "" }).where(eq(quotes.id, f.q.id));
+  const q = await ready(f);
+  let lookups = 0;
+  const provider = async () => { lookups++; throw new Error("synthetic provider timeout"); };
+  const body = input(q, { paymentInstructions: "", paymentAuthorization: undefined });
+  const offer = await prepareFinalOffer(q.id, body, f.actor, provider);
+  assert.equal(offer.snapshot.routeImage.state, "unavailable");
+  assert.equal(offer.snapshot.presentation.routeImage, null);
+  const html = renderFinalOfferPreview(offer, "es");
+  assert.match(html, /Imagen de ruta no disponible/);
+  assert.match(html, /Origin synthetic address/);
+  assert.match(html, /Destination synthetic address/);
+  assert.equal((await prepareFinalOffer(q.id, body, f.actor, provider)).id, offer.id);
+  assert.equal(lookups, 1, "provider recovery never retrofits an already frozen fallback");
+  await sendFinalOffer(q.id, offer.id, f.actor, "es", acceptedTransport as any);
+  assert.ok((await finalOfferRows(db, q.id))[0].acceptedAt);
+});
+
+test("contact edits during image preparation cannot freeze a silently replaced destination", async () => {
+  const f = await fixture(), q = await ready(f);
+  await assert.rejects(prepareFinalOffer(q.id, input(q), f.actor, async () => {
+    // This update would block if preparation held its quote transaction over IO.
+    await db.update(quotes).set({ contactEmail: "changed-during-route@example.test" }).where(eq(quotes.id, q.id));
+    return { state: "unavailable", reason: "unavailable" };
+  }), /changed|cambió|contact|missing|details/i);
+  assert.equal((await db.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, q.id))).length, 0);
+});
+
+test("manual WhatsApp revalidates sent current review, exact full destination and payload without delivery evidence", async () => {
+  const f = await fixture();
+  const q = await ready(f);
+  const o = await prepareFinalOffer(q.id, input(q, { paymentInstructions: "", paymentAuthorization: undefined }), f.actor);
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { (req as any).clerkLocalUserId = req.get("x-fixture-user"); next(); });
+  app.use("/api", registerFinalOfferRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  const call = (path: string, body?: any, actor = f.actor) => fetch(
+    `${base}/api/admin/quotes/${q.id}/final-offers/${o.id}/${path}`, {
+      method: body ? "POST" : "GET", headers: { "x-fixture-user": actor, Origin: base, "Content-Type": "application/json" },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  try {
+    assert.equal((await call("share", undefined, f.customer)).status, 403);
+    const provisional = await call("share");
+    assert.equal(provisional.status, 409);
+    assert.match((await provisional.json()).message, /Primero envía/);
+    assert.equal((await call("send", { language: "es" })).status, 400, "send confirmation must bind its reviewed recipient");
+    const wrong = await call("send", { language: "es",
+      recipientBinding: { name: "Wrong recipient", email: q.contactEmail, phone: q.contactPhone } });
+    assert.equal(wrong.status, 409);
+    let calls = 0;
+    await assert.rejects(sendFinalOffer(q.id, o.id, f.actor, "es", async () => {
+      calls++; return acceptedTransport();
+    }, { name: "Wrong recipient", email: q.contactEmail!, phone: q.contactPhone! }), /contacto cambió/);
+    assert.equal(calls, 0, "a changed confirmation cannot reach any transport");
+    await sendFinalOffer(q.id, o.id, f.actor, "es", acceptedTransport);
+    const before = {
+      quote: await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }),
+      offer: await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, o.id) }),
+      state: await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }),
+      decisions: await db.select().from(quoteCustomerDecisions).where(eq(quoteCustomerDecisions.quoteId, q.id)),
+      activity: await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id)),
+    };
+    const response = await call("share");
+    assert.equal(response.status, 200);
+    const preview = await response.json();
+    assert.equal(preview.recipientName, q.contactName);
+    assert.equal(preview.displayPhone, "+525512345678");
+    assert.equal(new URL(preview.waUrl).pathname, "/525512345678");
+    assert.equal(new URL(preview.waUrl).searchParams.get("text"), preview.message);
+    assert.ok(preview.message.includes(`/quote-access?reference=${q.quoteNumber}`));
+    assert.ok(!preview.message.includes(q.id));
+    assert.ok(!preview.message.includes(q.contactEmail!));
+    const confirmed = await call("share-check", { payloadHash: preview.payloadHash });
+    assert.equal(confirmed.status, 200);
+    assert.deepEqual(await confirmed.json(), preview);
+    assert.equal((await call("share-check", { payloadHash: "0".repeat(64) })).status, 409);
+    assert.deepEqual(await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }), before.quote);
+    assert.deepEqual(await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, o.id) }), before.offer);
+    assert.deepEqual(await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }), before.state);
+    assert.deepEqual(await db.select().from(quoteCustomerDecisions).where(eq(quoteCustomerDecisions.quoteId, q.id)), before.decisions);
+    assert.deepEqual(await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id)), before.activity);
+    await db.update(quotes).set({ contactPhone: "+525587654321" }).where(eq(quotes.id, q.id));
+    const drift = await call("share-check", { payloadHash: preview.payloadHash });
+    assert.equal(drift.status, 409);
+    assert.match((await drift.json()).message, /contacto cambió/);
+    assert.deepEqual(await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, o.id) }), before.offer);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
 
 test("blank optional access, scope and call notes allow preparation and one explicit customer send", async () => {
   const f = await fixture();
@@ -735,7 +865,7 @@ test("checked manual review prepares, previews the real email and exact PDF, and
   await f.save(contract);
   const o = await prepareFinalOffer(f.q.id, { ...f.payload(), ...contract, paymentAuthorization: undefined,
     manualAgreementId: f.q.finalReview!.guidedPriceEvidence.id }, f.actor);
-  assert.equal(o.snapshot.communicationVersion, 4);
+  assert.equal(o.snapshot.communicationVersion, 5);
   let sends = 0;
   const captured: any[] = [];
   const app = express();
@@ -1173,7 +1303,7 @@ test("withdrawal preserves an unsent agreement but removes its readiness, even w
   const agreement = q.finalReview!.guidedPriceEvidence;
   assert.ok(currentGuidedPriceEvidence(q, await finalReviewContext(db, q)));
   // A withdrawal must not require data to qualify for a new confirmation.
-  await db.update(quotes).set({ contactPhone: "" }).where(eq(quotes.id, q.id));
+  await db.update(quotes).set({ contactEmail: "" }).where(eq(quotes.id, q.id));
   await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, withdraw: "contact" }, f.actor);
   q = await reload();
   assert.deepEqual(q.finalReview!.guidedPriceEvidence, agreement);
@@ -1183,7 +1313,7 @@ test("withdrawal preserves an unsent agreement but removes its readiness, even w
     "missing customer details block customer confirmation and final readiness, not the saved price agreement");
   await assert.rejects(saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion,
     guidedStep: "contact", details, validate: [] }, f.actor), /missing contact/);
-  await db.update(quotes).set({ contactPhone: f.q.contactPhone }).where(eq(quotes.id, q.id));
+  await db.update(quotes).set({ contactEmail: f.q.contactEmail }).where(eq(quotes.id, q.id));
   await saveFinalReview(q.id, { expectedReviewVersion: q.quoteReviewVersion, guidedStep: "contact", details, validate: [] }, f.actor);
   q = await reload();
   assert.deepEqual(q.finalReview!.guidedPriceEvidence, agreement);
@@ -1254,7 +1384,7 @@ test("a saved pricing-city change makes the previous result historical, not appr
   // The destination fixture city has no approved city truck rates. Saving it
   // as origin does not authorize country/default truck-rate substitution.
   await assert.rejects(recalculateReviewedQuoteEstimate({ quoteId: q.id,
-    expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor }), /pricing|rates/i);
+    expectedReviewVersion: q.quoteReviewVersion, actorId: f.actor }), /pricing|rates|Precios y Tipos de camión/i);
   q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   const failed = await finalReviewContext(db, q);
   assert.ok(failed.estimateEvidence?.displayed, "missing pricing retains the historical range");
@@ -2170,7 +2300,7 @@ test("concurrent sends use one transport, immutable PDF and recipient; provider 
    assert.equal(payload![3].data, s.pdfEs);
    assert.equal(s.deliveryLanguage, "es", "An explicit English parameter cannot enable English delivery");
    assert.ok(payload![2].includes(formatAppointment(o.deadline!, o.snapshot!.appointmentContext.pickup, "es")));
-  assert.ok(payload![2].includes(o.amount));
+  assert.ok(payload![2].includes(o.snapshot.presentation.total));
   assert.ok(s.acceptedAt);
   const sent = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   assert.equal(sent.commercialStage, "sent");
@@ -2381,8 +2511,10 @@ test("managed request/binding races preserve one debt, immutable terms and origi
   assert.notEqual(outgoingPdf(bound, "es"), original.pdfEs);
   assert.equal(bound.paymentBinding!.pdfEsHash, hashPayload(outgoingPdf(bound, "es")));
   const { finalOfferShare } = await import("@shared/finalOfferDelivery");
-  assert.ok(finalOfferShare(outgoingOffer(f.o, bound), "https://payments.example.test", "es").message
-    .includes(bound.paymentBinding!.paymentRequest.hostedUrl));
+  const share = finalOfferShare(outgoingOffer(f.o, bound), "https://application.example.test", "es");
+  assert.ok(share.message.includes(`/quote-access?reference=${encodeURIComponent(f.o.snapshot.quote.quoteNumber)}`));
+  assert.ok(!share.message.includes(bound.paymentBinding!.paymentRequest.hostedUrl),
+    "manual WhatsApp shares secure quote access, never a payment token");
   const { PDFParse } = await import("pdf-parse");
   const boundParser = new PDFParse({ data: Buffer.from(outgoingPdf(bound, "es"), "base64") });
   try {
@@ -2531,7 +2663,7 @@ test("no-link quotation freezes its PDF and send evidence, advances only to sent
       { headers: { "x-fixture-user": f.actor } });
     const shared = await adminGet("share");
     assert.equal(shared.status, 200, "sharing uses the approved app origin, not payment-provider configuration");
-    assert.match((await shared.json()).message, /El enlace de pago se proporcionará por separado/);
+    assert.ok((await shared.json()).message.includes(`/quote-access?reference=${encodeURIComponent(q.quoteNumber!)}`));
     const preview = await adminGet("email-preview");
     assert.equal(preview.status, 200);
     const body = await preview.json();

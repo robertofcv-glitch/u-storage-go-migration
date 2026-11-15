@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useCommercialActionSlot } from "@/components/quote/CommercialActionSlot";
 import { Eye, RefreshCw, FlaskConical } from "lucide-react";
 import { formatAmount } from "@shared/numberPresentation";
+import { whatsappRecipient } from "@shared/finalOfferDelivery";
 
 export type PaymentReadiness = { state: string; ready: boolean; dispatchReady?: boolean; operationId?: string; safeError?: string };
 export type DeliveryReadiness = { email: { ready: boolean; reason: string }; whatsapp: { ready: boolean; reason: string } };
@@ -30,13 +31,13 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
 }) {
   const es = lang === "es";
   const [channel, setChannel] = useState("email");
-  const [handoff, setHandoff] = useState<{ message: string; waUrl: string | null } | null>(null);
+   const [handoff, setHandoff] = useState<{ message: string; waUrl: string | null; recipient?: string; recipientName?: string; displayPhone?: string; payloadHash?: string; state?: string; sentByApplication?: boolean } | null>(null);
   const [notice, setNotice] = useState("");
   const [sendUncertain, setSendUncertain] = useState(false);
   const [sendAccepted, setSendAccepted] = useState(false);
   const [sendConfirmationOpen, setSendConfirmationOpen] = useState(false);
-   const [emailPreview, setEmailPreview] = useState<{ html: string; subject: string; recipient: string; version: number; language: "es"; paymentLinkPending: boolean; testPayloadHash?: string; attachment?: { filename: string; url: string; sha256: string } } | null>(null);
-  type TestReadiness = { ready: boolean; recipient: string; reason: string; intent: string; payloadHash: string; outcome: { state: "accepted" | "blocked" | "failed" | "review" | "pending" } | null };
+    const [emailPreview, setEmailPreview] = useState<{ html: string; subject: string; recipient: string; recipientName?: string; version: number; language: "es"; paymentLinkPending: boolean; testPayloadHash?: string; attachment?: { filename: string; url: string; sha256: string } } | null>(null);
+   type TestReadiness = { ready: boolean; recipient: string; recipientName?: string; reason: string; intent: string; payloadHash: string; outcome: { state: "accepted" | "blocked" | "failed" | "review" | "pending" } | null };
   const [testReadiness, setTestReadiness] = useState<TestReadiness | null>(null);
   const [testBusy, setTestBusy] = useState(false);
   const [testUncertain, setTestUncertain] = useState(false);
@@ -103,9 +104,49 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
      }
     return result;
   }
+   const frozenContact = offer.snapshot?.quote || {};
+   const frozenName = String(frozenContact.contactName || "");
+   const frozenEmail = String(frozenContact.contactEmail || "");
+   const frozenPhone = String(frozenContact.contactPhone || "");
+    const normalizedPhone = whatsappRecipient(frozenPhone);
+    const internationalPhoneProvided = !!normalizedPhone;
+   const sharingBusy = useRef(false);
+   const shareIsEligible = !!offer.acceptedAt && !locked;
+   const openWhatsApp = async () => {
+     if (!shareIsEligible || sharingBusy.current) return;
+     sharingBusy.current = true;
+     setNotice("");
+     try {
+       const preview = await call(`share?language=${lang}`);
+       if (preview.state !== "manual_handoff" || preview.sentByApplication !== false ||
+           !preview.payloadHash || !preview.recipient || !preview.recipientName ||
+           !preview.displayPhone || !preview.message || !preview.waUrl) {
+         throw new Error(es ? "La vista previa de WhatsApp no está disponible para esta oferta." : "WhatsApp preview is unavailable for this offer.");
+       }
+       setHandoff(preview);
+     } catch (error) { onError(safeActionError(error)); }
+     finally { sharingBusy.current = false; }
+   };
+   const confirmWhatsAppOpen = async () => {
+     if (!handoff?.payloadHash) return;
+     const popup = window.open("about:blank", "_blank");
+     try {
+       const confirmed = await call("share-check", { payloadHash: handoff.payloadHash });
+       if (confirmed.payloadHash !== handoff.payloadHash || confirmed.recipient !== handoff.recipient ||
+           confirmed.recipientName !== handoff.recipientName || confirmed.displayPhone !== handoff.displayPhone ||
+           confirmed.message !== handoff.message || confirmed.waUrl !== handoff.waUrl ||
+           confirmed.state !== "manual_handoff" || confirmed.sentByApplication !== false) {
+         popup?.close();
+         throw new Error(es ? "El contacto o mensaje cambió. Genera una vista previa nueva." : "The contact or message changed. Prepare a new preview.");
+       }
+       if (popup) popup.location.href = confirmed.waUrl;
+       else window.location.assign(confirmed.waUrl);
+     } catch (error) { popup?.close(); onError(safeActionError(error)); }
+   };
    const action = useMutation({
     onMutate: () => ({ generation: testGeneration.current }),
-    mutationFn: (command: string) => command === "send" ? call("send", { language: lang }) :
+     mutationFn: (command: string) => command === "send" ? call("send", { language: lang,
+       recipientBinding: { name: frozenName, email: frozenEmail, phone: frozenPhone } }) :
       call(`payment/${command}`, { expectedVersion: offer.version }),
     onSuccess: async (result, command, context) => {
       if (context?.generation !== testGeneration.current) return;
@@ -152,11 +193,6 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       action.reset(); onError("");
     }
   }, [offer.id, offer.acceptedAt]);
-  const sharing = useMutation({
-    mutationFn: () => call(`share?language=${lang}`),
-    onSuccess: setHandoff,
-    onError: error => onError(safeActionError(error)),
-  });
   const previewEmail = useMutation({
     mutationFn: async () => {
       const generation = testGeneration.current;
@@ -247,9 +283,9 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     return labels[state]?.[spanish ? 0 : 1] || state;
   }
   const testControls = (inPreview = false) => <div className={inPreview ? "space-y-2" : "mt-3 space-y-2"}>
-    <p className="text-xs"><b>{es ? "Destino de la prueba" : "Test destination"}:</b> {testReadiness?.recipient || (testReadiness ? "—" : (es ? "Consultando…" : "Loading…"))}</p>
+     <p className="break-words text-sm [overflow-wrap:anywhere]"><b>{es ? "Enviar prueba a" : "Send test to"}:</b> {testReadiness?.recipientName || (es ? "Administrador verificado" : "Verified administrator")} · {testReadiness?.recipient || (testReadiness ? "—" : (es ? "Consultando…" : "Loading…"))}</p>
     <p className="text-xs">{es
-      ? "Esta prueba solo se envía al destinatario interno indicado. No contacta al cliente ni cambia el estado de entrega de la oferta."
+       ? "La prueba solo se envía al administrador indicado. No contacta al cliente ni cambia el estado de entrega de la oferta."
       : "This test is sent only to the internal destination shown. It does not contact the customer or change the offer delivery status."}</p>
     {testReadiness?.reason && <p className="text-xs text-amber-900">{testReadiness.reason}</p>}
     {previewTestChanged && <p role="alert" className="text-xs">{es ? "El correo cambió. Cierra y vuelve a revisar la vista previa antes de probar." : "The email changed. Close and review the preview again before testing."}</p>}
@@ -263,7 +299,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       </Button> : <Button size="sm" variant="outline" disabled={!canPrepare || locked || previewTestChanged || testBusy || !testReadiness?.ready || !testReadiness?.intent || !testReadiness?.payloadHash || (!repeatPrepared && !!testReadiness?.outcome)}
         onClick={() => void sendTest()}>
         {testBusy ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <FlaskConical className="mr-2 h-4 w-4" />}
-        {testBusy ? (es ? "Enviando prueba…" : "Sending test…") : es ? "Enviarme prueba" : "Send me test"}
+         {testBusy ? (es ? "Enviando prueba…" : "Sending test…") : es ? "Enviarme prueba" : "Send me test"}
       </Button>}
     </div>
   </div>;
@@ -274,8 +310,22 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       "The outcome could not be confirmed. Check send status; no new email will be started.")
     : action.error ? safeActionError(action.error) : "";
   const sendButton = <Button ref={sendTriggerRef} size="sm" className="w-full sm:w-auto"
-    disabled={!canPrepare || locked || !dispatchReady || !delivery?.email.ready || action.isPending || unresolved || accepted}
-    onClick={() => { setSendConfirmationOpen(true); }}>{action.isPending ? (es ? "Procesando…" : "Processing…") : es ? "Enviar correo" : "Send email"}</Button>;
+     disabled={!canPrepare || locked || !dispatchReady || !delivery?.email.ready || !frozenName.trim() || !frozenEmail.trim() || action.isPending || unresolved || accepted}
+     onClick={() => { void openSendConfirmation(); }}>{action.isPending ? (es ? "Procesando…" : "Processing…") : es ? "Enviar correo" : "Send email"}</Button>;
+   const openSendConfirmation = async () => {
+     try {
+       const fresh = await call("email-preview");
+       if (String(fresh.recipient || "") !== frozenEmail ||
+           String(fresh.recipientName || "") !== frozenName || !frozenEmail.trim() || !frozenName.trim()) {
+         setEmailPreview(fresh);
+         onError(es ? "El contacto de la revisión no coincide con la vista previa actual. Verifica el contacto mediante el flujo autorizado antes de enviar." :
+           "The revision contact does not match the current preview. Verify the contact through the approved flow before sending.");
+         return;
+       }
+       setSendConfirmationOpen(true);
+       onError("");
+     } catch (error) { onError(safeActionError(error)); }
+   };
   return <div className="space-y-3 border-t pt-3">
     {actionSlot && createPortal(sendButton, actionSlot)}
     <h4 className="font-semibold">{es ? "Enviar cotización" : "Send quote"}</h4>
@@ -315,7 +365,13 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       <p className="w-full text-xs">{es ? "El enlace se solicita para esta revisión. Vincularlo genera el PDF de envío; actualizar consulta el estado y recuperar solo conserva evidencia local, sin recrear operaciones ni crear deuda." : "The link is requested for this revision. Binding generates the outgoing PDF; refreshing reads the state and recovery only retains local evidence, without recreating operations or creating debt."}</p>
     </div>}
     {ready?.operationId && <p className="text-xs">{es ? "Operación para Finanzas" : "Finance operation"}: {ready.operationId}</p>}
-    <p className="text-sm"><b>{es ? "Destinatario congelado" : "Frozen recipient"}:</b> {offer.snapshot?.quote?.contactEmail}</p>
+     <div className="rounded-md border border-[#ead9cf] bg-[#fffaf6] p-3">
+       <p className="text-sm font-semibold">{es ? "Contacto de esta revisión" : "Contact on this revision"}</p>
+        <p className="mt-1 break-words text-sm [overflow-wrap:anywhere]">{frozenName.trim() ? frozenName : "—"}</p>
+        <p className="break-words text-sm [overflow-wrap:anywhere]">{frozenEmail.trim() ? frozenEmail : "—"}</p>
+       <p className="break-words text-sm [overflow-wrap:anywhere]">{frozenPhone || (es ? "Teléfono no indicado" : "Phone not provided")}</p>
+     </div>
+     <p className="break-words text-sm font-semibold [overflow-wrap:anywhere]">{es ? "Enviar cotización a" : "Send quote to"}: {frozenName.trim() ? frozenName : "—"} · {frozenEmail.trim() ? frozenEmail : "—"}</p>
     <label className="block text-sm">{es ? "Canal de entrega" : "Delivery channel"}
       <PlatformSelect className="ml-2 rounded border p-2" value={channel} onChange={e => { setChannel(e.target.value); setHandoff(null); }}>
         <option value="email">{es ? "Correo verificable (principal)" : "Verifiable email (primary)"}</option>
@@ -326,17 +382,37 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       {!delivery?.email.ready && <p className="text-xs text-amber-900">{es ? "Correo no habilitado" : "Email not enabled"} · {delivery?.email.reason || "readiness_unknown"}</p>}
       {!actionSlot && sendButton}
     </> : <>
-      <p className="text-xs text-amber-900">{es ? "El proveedor WhatsApp no tiene aprobación verificable de remitente/plantilla. Copiar o abrir no envía desde la aplicación ni cambia a Enviada." :
-        "WhatsApp sender/template approval is unverified. Copying or opening does not send through the application or mark the offer Sent."}</p>
-      <Button size="sm" disabled>{es ? "Envío no habilitado" : "Send unavailable"}</Button>
-      <Button variant="outline" size="sm" disabled={locked || !dispatchReady || sharing.isPending} onClick={() => sharing.mutate()}>{es ? "Preparar mensaje manual" : "Prepare manual message"}</Button>
-      {handoff && <div className="space-y-2"><pre className="whitespace-pre-wrap rounded border p-3 text-xs">{handoff.message}</pre>
+       {!shareIsEligible && <p className="text-sm text-amber-900">{es
+         ? "WhatsApp estará disponible cuando esta oferta se haya enviado y siga vigente. Una oferta provisional no se puede compartir."
+         : "WhatsApp is available after this offer has been sent and while it remains valid. A provisional offer cannot be shared."}</p>}
+         <p className="break-words text-sm font-semibold [overflow-wrap:anywhere]">{`${es ? "Abrir WhatsApp para" : "Open WhatsApp for"}: ${frozenName.trim() ? frozenName : "—"} · ${handoff?.displayPhone || (normalizedPhone ? `+${normalizedPhone}` : frozenPhone) || "—"}`}</p>
+       {!internationalPhoneProvided && <p className="text-xs text-amber-900">{es
+         ? "El teléfono debe incluir código internacional con + o 00. Corrige el contacto por el flujo existente; no se añadirá un prefijo."
+         : "The phone must include an international code with + or 00. Correct the contact through the existing flow; no prefix will be added."}</p>}
+       <Button variant="outline" size="sm" disabled={!shareIsEligible || !internationalPhoneProvided} onClick={() => void openWhatsApp()}>{es ? "Compartir WhatsApp" : "Share WhatsApp"}</Button>
+       {handoff && <div className="space-y-2">
+         <p className="break-words text-sm font-semibold [overflow-wrap:anywhere]">{`${es ? "Abrir WhatsApp para" : "Open WhatsApp for"}: ${handoff.recipientName || (frozenName.trim() ? frozenName : "—")} · ${handoff.displayPhone || "—"}`}</p>
+         <pre className="whitespace-pre-wrap break-words rounded border p-3 text-xs [overflow-wrap:anywhere]">{handoff.message}</pre>
+         <Button variant="outline" size="sm" onClick={() => void confirmWhatsAppOpen()}>{es ? "Abrir WhatsApp" : "Open WhatsApp"}</Button>
         <Button variant="outline" size="sm" onClick={async () => {
-          try { await navigator.clipboard.writeText(handoff.message); setNotice(es ? "Mensaje copiado · no enviado" : "Message copied · not sent"); }
-          catch { onError(es ? "No se pudo copiar. Selecciona el mensaje para copiar manualmente." : "Copy failed. Select the message to copy manually."); }
+           try {
+             const checked = await call("share-check", { payloadHash: handoff.payloadHash });
+             if (checked.payloadHash !== handoff.payloadHash || checked.message !== handoff.message ||
+                 checked.recipient !== handoff.recipient || checked.recipientName !== handoff.recipientName ||
+                 checked.displayPhone !== handoff.displayPhone || checked.waUrl !== handoff.waUrl) {
+               throw new Error(es ? "El contacto o mensaje cambió. Genera una vista previa nueva." : "The contact or message changed. Prepare a new preview.");
+             }
+             await navigator.clipboard.writeText(checked.message);
+             setNotice(es ? "Mensaje copiado · no enviado" : "Message copied · not sent");
+           }
+           catch (error) {
+             const message = error instanceof Error ? error.message : "";
+             onError(message.includes("cambió") || message.includes("changed")
+               ? message
+               : es ? "No se pudo copiar. Selecciona el mensaje para copiar manualmente." : "Copy failed. Select the message to copy manually.");
+           }
         }}>{es ? "Copiar mensaje" : "Copy message"}</Button>
-        {handoff.waUrl ? <a href={handoff.waUrl} target="_blank" rel="noopener noreferrer" className="ml-3 underline">{es ? "Abrir WhatsApp (no enviado)" : "Open WhatsApp (not sent)"}</a> :
-          <p className="text-xs text-amber-900">{es ? "Número inválido: corrige el contacto mediante una nueva revisión." : "Invalid phone: correct contact in a new review."}</p>}
+         <p className="text-xs">{es ? "Abrir o copiar no significa enviado. El destinatario se verifica de nuevo antes de compartir." : "Opening or copying does not mean sent. The recipient is checked again before sharing."}</p>
       </div>}
     </>}
     {notice && <p role="status" className="text-xs">{notice}</p>}
@@ -352,7 +428,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
         </DialogHeader>
         {emailPreview && <div className="space-y-3">
           <div className="grid gap-2 rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3 text-sm sm:grid-cols-3">
-            <p className="min-w-0 break-all"><strong>{es ? "Destinatario congelado" : "Frozen recipient"}:</strong> {emailPreview.recipient}</p>
+             <p className="min-w-0 break-words [overflow-wrap:anywhere]"><strong>{es ? "Enviar cotización a" : "Send quote to"}:</strong> {emailPreview.recipientName || frozenName || "—"} · {emailPreview.recipient}</p>
             <p className="min-w-0 break-words sm:col-span-2"><strong>{es ? "Asunto" : "Subject"}:</strong> {emailPreview.subject}</p>
             <p><strong>{es ? "Revisión" : "Revision"}:</strong> v{emailPreview.version} · {emailPreview.language.toUpperCase()}</p>
           </div>
@@ -368,8 +444,8 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
         <DialogFooter className="flex-col items-stretch sm:flex-row sm:items-center">
           <div className="w-full sm:mr-auto sm:max-w-md">{testControls(true)}</div>
           <Button variant="outline" onClick={() => setEmailPreview(null)}>{es ? "Cerrar vista previa" : "Close preview"}</Button>
-          <Button disabled={!canPrepare || locked || !dispatchReady || !delivery?.email.ready || unresolved || accepted || action.isPending}
-            onClick={() => { setEmailPreview(null); setSendConfirmationOpen(true); }}>{es ? "Enviar cotización" : "Send quotation"}</Button>
+         <Button disabled={!canPrepare || locked || !dispatchReady || !delivery?.email.ready || !frozenName.trim() || !frozenEmail.trim() || unresolved || accepted || action.isPending}
+             onClick={() => { setEmailPreview(null); void openSendConfirmation(); }}>{es ? "Enviar cotización" : "Send quotation"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -384,11 +460,32 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
             ? `Se enviará por correo la revisión v${offer.version} en PDF al destinatario congelado de esta oferta. Esta acción contacta al cliente y solo aporta evidencia de envío cuando el proveedor la acepta.`
             : `Revision v${offer.version} will be emailed as a PDF to this offer's frozen recipient. This contacts the customer and counts as delivery evidence only when accepted by the provider.`}</DialogDescription>
         </DialogHeader>
-        <p className="break-all rounded-md bg-muted/50 p-3 text-sm"><b>{es ? "Destinatario" : "Recipient"}:</b> {offer.snapshot?.quote?.contactEmail || "—"}</p>
+         <p className="break-words rounded-md bg-muted/50 p-3 text-sm [overflow-wrap:anywhere]"><b>{es ? "Enviar cotización a" : "Send quote to"}: {frozenName.trim() ? frozenName : "—"} · {frozenEmail.trim() ? frozenEmail : "—"}</b></p>
         {action.error && <p role="alert" className="text-sm text-destructive">{actionFailure}</p>}
         <DialogFooter><Button variant="outline" disabled={action.isPending} onClick={() => setSendConfirmationOpen(false)}>{es ? "Cancelar" : "Cancel"}</Button>
-          <Button data-testid="confirm-offer-send" disabled={!canPrepare || locked || !dispatchReady || !delivery?.email.ready || action.isPending || unresolved || accepted}
-            onClick={() => { if (sendLock.current || action.isPending) return; sendLock.current = true; action.mutate("send", { onSettled: () => { sendLock.current = false; } }); }}>
+           <Button data-testid="confirm-offer-send" disabled={!canPrepare || locked || !dispatchReady || !delivery?.email.ready || !frozenName.trim() || !frozenEmail.trim() || action.isPending || unresolved || accepted}
+             onClick={async () => {
+               if (sendLock.current || action.isPending) return;
+               sendLock.current = true;
+               let submitted = false;
+               try {
+                 const fresh = await call("email-preview");
+                 if (String(fresh.recipient || "") !== frozenEmail ||
+                     String(fresh.recipientName || "") !== frozenName || !frozenEmail.trim() || !frozenName.trim()) {
+                   setEmailPreview(fresh);
+                   setSendConfirmationOpen(false);
+                   onError(es ? "El contacto cambió o no coincide. Revisa la oferta y actualiza el contacto antes de enviar." :
+                     "The contact changed or does not match. Review the offer and update the contact before sending.");
+                   return;
+                 }
+                 submitted = true;
+                 action.mutate("send", { onSettled: () => { sendLock.current = false; } });
+               } catch (error) {
+                 onError(safeActionError(error));
+               } finally {
+                 if (!submitted) sendLock.current = false;
+               }
+             }}>
             {action.isPending ? (es ? "Enviando…" : "Sending…") : (es ? "Confirmar y enviar" : "Confirm and send")}
           </Button></DialogFooter>
       </DialogContent>

@@ -118,6 +118,7 @@
     "input-otp": "^1.4.2",
     "jsqr": "^1.4.0",
     "jszip": "^3.10.1",
+    "libphonenumber-js": "^1.13.16",
     "lucide-react": "^0.545.0",
     "mailparser": "^3.12.4",
     "mammoth": "^1.13.0",

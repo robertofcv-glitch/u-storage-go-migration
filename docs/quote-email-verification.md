@@ -1,5 +1,94 @@
 # Quote email verification
 
+## Visual quotation and manual WhatsApp changes
+
+**Owner-approved initial mode:** the quotation is usable without a map while
+the new provider account is activated, and also if the integration fails.
+Geoapify integration is prepared but **disabled by default**. No account, API or
+paid subscription has been activated. Google route results are not reused to
+create a retained image: its temporary coordinate caching exception does not
+establish permission to retain derived PNGs indefinitely in frozen emails.
+Removing the basemap would not solve that restriction.
+
+For a separately approved future activation, server configuration requires
+`GEOAPIFY_ROUTE_IMAGES_ENABLED=true`, `GEOAPIFY_ROUTE_IMAGES_APPROVED=true` and
+`GEOAPIFY_API_KEY` stored as a secret. These were **not set** during implementation.
+Outbound-pause protection still takes precedence. Confirm commercial/overage
+terms and the treatment of customer locations before enabling anything.
+
+The adapter independently geocodes addresses, obtains a driving route and PNG
+from Geoapify, and stores the image/hash with the new revision. Requests have
+time/size limits, no redirects and no automatic retries. A shared rolling ledger
+limits this app to five generation attempts per 24 hours and one per minute;
+these are generation limits, not a guarantee about the provider's credit billing
+or usage by other applications on the same account. Missing configuration, quota,
+ambiguous geocoding, invalid geometry, timeout or provider failure leaves the
+explicit text fallback. Address text is always present, even with a PNG.
+
+An image or fallback is frozen once. Later activation/recovery never replaces a
+prepared/sent revision or its PDF. A new authorized preparation is required.
+Provider lookup runs outside the quote transaction; the review and contact are
+checked again under the lock before freezing. The email transport embeds the
+hash-verified PNG via CID and never fetches an image URL during message rendering.
+
+Source reviewed 2026-11-13:
+https://developers.google.com/maps/documentation/routes/policies
+
+New communication version 5 freezes a Spanish public presentation alongside its
+revision. Previous versions keep their renderers and original PDF bytes. Customer
+and administrator-test HTML use that same presentation and the same stored PDF.
+The customer view uses an allowlisted commercial snapshot, not calculation,
+pricing-justification, review or staff-authorization data.
+
+Customer recipient and internal test recipient are distinct, fully visible and
+not shortened on mobile. The server compares frozen contact fields and the
+confirmation's recipient binding before customer delivery. A contact change
+requires the existing authorized contact/review flow, never a silent replacement.
+
+Manual WhatsApp requires an accepted, current, unexpired final offer in Enviada.
+The server normalizes only explicit valid international numbers, without guessing
+a country or correcting obsolete prefixes. The preview binds the exact message,
+recipient and URL to a hash; opening/copying checks it again. These reads never
+create send, delivery, reading, acceptance, payment or booking evidence.
+Messages contain a greeting, public folio and secure `/quote-access?reference=…`
+link, not private quote IDs, contact query parameters, payment tokens or addresses.
+The existing verified-email access path remains authoritative and restores the
+owner's Personal/Empresa destination; company membership alone does not grant
+another customer's quotation.
+
+### Owner verification guide after integration
+
+This is a manual acceptance guide for the owner after merging and republishing,
+not an instruction for automated tests to publish or send live messages.
+
+1. Use a dedicated test quotation whose customer email and international phone
+   you control. Do not use a real customer's quotation for this check.
+2. Prepare a **new** reviewed revision. Historical preparations are intentionally
+   not restyled or rewritten.
+3. Open **Revisar correo**. Check the full name/email in “Enviar cotización a”,
+   folio, revision, total/currency, origin-local appointment/validity, route text,
+   scope and PDF. With the current disabled configuration, expect the explicit fallback.
+4. Check “Enviar prueba a” shows your own administrator name and verified email.
+   Use **Enviarme prueba**, not **Enviar correo**. This does not contact the
+   customer or advance the quotation.
+5. Inspect the actual received test in Gmail, Outlook and iPhone Mail, including
+   a narrow 320–430 px display, enlarged text and blocked images. Check the plain
+   text alternative and exact attached PDF. Browser layout/MIME tests do **not**
+   certify real email-client compatibility.
+6. WhatsApp remains disabled until the dedicated final offer has genuinely been
+   sent and is still current. Only the owner may authorize that separate customer
+   send to their own test contact; do not send to a real customer for validation.
+7. On that sent test offer, choose **Compartir WhatsApp**. Compare the complete
+   name/international phone and preview message, then choose **Abrir WhatsApp**.
+   Stop in the composer **without sending**. Try **Copiar mensaje** if the app
+   does not open. Opening/copying must not alter the commercial stage.
+8. Open the safe link with the authorized identity and again with a different
+   identity. Verify private information is shown only after authorized access
+   and that the correct Personal/Empresa space is selected.
+
+No SQL queries are needed for these checks. Preview/test automated validation
+uses disposable databases and simulated transports; outbound remains paused.
+
 For the current complete catalog mapping, Spanish-only policy, presentation
 changes and synthetic verification boundaries, see
 [communications branding review](communications-brand-review.md).
