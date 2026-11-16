@@ -10,6 +10,7 @@ import { QuoteTable, type QuoteTableState } from "./QuoteTable";
 
 export type SalesQuoteRow = {
   id: string;
+  advancedWithoutSending?: boolean;
   quoteNumber?: string | null;
   contactName?: string | null;
   contactEmail?: string | null;
@@ -97,6 +98,9 @@ function QuoteCard<T extends SalesQuoteRow>({
       data-testid={`quote-row-${quote.id}`}
       className="sales-quote-card group min-w-0 rounded-xl border border-[#4e2069]/15 bg-card p-3.5 shadow-[0_2px_8px_rgba(36,21,46,0.035)] transition-[transform,opacity] duration-200 hover:-translate-y-0.5 hover:border-[#4e2069]/35 hover:shadow-[0_8px_20px_rgba(36,21,46,0.08)] focus-within:border-[#4e2069]/45 motion-reduce:transform-none motion-reduce:transition-none"
     >
+      {quote.advancedWithoutSending && <Badge variant="outline" className="mb-2 border-amber-300 bg-amber-50 text-amber-900">
+        {spanish ? "Avanzada sin enviar" : "Advanced without sending"}
+      </Badge>}
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-2 gap-y-2">
         <span className="min-w-0 max-w-full break-all font-mono text-[11px] font-semibold leading-5 text-[#4e2069]" title={identifier}>
           {identifier}

@@ -15,6 +15,7 @@ import { ancillaryBreakdown } from "@shared/ancillaryServices";
 import { reconcileInclusiveTotal, priceDateDraft } from "@shared/reviewPreparation";
 import { QuotePaymentPreparation } from "./QuotePaymentPreparation";
 import { QuotePaymentLinkRecords } from "./QuotePaymentLinkRecords";
+import { QuoteAdministrativeAdvance } from "./QuoteAdministrativeAdvance";
 import { FinalOfferDelivery, type DeliveryReadiness, type PaymentReadiness } from "./FinalOfferDelivery";
 import { resolveLocalTime, localTimeCandidates, formatAppointment, type Disambiguation } from "@shared/cityTime";
 import { AppointmentSummary } from "./AppointmentSummary";
@@ -1344,6 +1345,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
         </section>
       </section>}
       {guidedStep === "delivery" && <section className="space-y-4">
+        <QuoteAdministrativeAdvance key={`advance-${quoteId}`} quoteId={quoteId} lang={lang} onChanged={refresh} />
         <QuotePaymentLinkRecords key={quoteId} quoteId={quoteId} lang={lang} onUseLink={url => {
           setPaymentProvider("existing"); setHostedUrl(url); setLinkVerification("");
           setPaymentInstructions(""); setPaymentAuthorization("");
@@ -1701,6 +1703,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           setPaymentProvider("existing"); setHostedUrl(url); setLinkVerification("");
           setPaymentInstructions(""); setPaymentAuthorization("");
         }} />
+        <QuoteAdministrativeAdvance key={`advance-${quoteId}`} quoteId={quoteId} lang={lang} onChanged={refresh} />
         <div><Label htmlFor="final-offer-payment-instructions">{tx(lang, "Instrucciones de pago", "Payment instructions")}</Label><Textarea id="final-offer-payment-instructions" value={paymentInstructions} onChange={event => setPaymentInstructions(event.target.value)} rows={2} /></div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className={`text-xs ${totalMatches ? "text-[#28513b]" : "text-amber-900"}`}>{tx(lang, "Subtotal ajustado + impuestos + cargos", "Adjusted subtotal + taxes + fees")}: {money(String(requiredTotal), currency)}{totalMatches ? "" : ` · ${tx(lang, "El total no coincide", "Total does not match")}`}</p>

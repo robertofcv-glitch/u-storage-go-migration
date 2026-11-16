@@ -150,7 +150,7 @@ test("seven real parent sections agree with saved controls through preparation, 
       assert.equal(body.agreedServiceStart, state.guidedPriceEvidence.appointmentInstant);
       state.offers = [{ id: "synthetic-offer", version: 1, guided: true, guidedCurrent: true,
         amount: body.amount, currency: "MXN", deadline: "2035-07-16T12:00:00Z",
-        snapshot: { contractMode: "common_policy", quote: { contactEmail: quote.contactEmail }, terms: body.terms, exclusions: body.exclusions,
+        snapshot: { contractMode: "common_policy", quote: { contactName: quote.contactName, contactEmail: quote.contactEmail, contactPhone: quote.contactPhone }, terms: body.terms, exclusions: body.exclusions,
           taxInclusiveTotal: body.amount, serviceTimezone: "America/Mexico_City",
           agreedServiceStart: body.agreedServiceStart },
         paymentRequest: {}, paymentReadiness: { state: "no_link", ready: true, dispatchReady: true }, deliveryState: "prepared" }];
@@ -161,7 +161,7 @@ test("seven real parent sections agree with saved controls through preparation, 
       previews++;
       assert.equal(offer().snapshot.agreedServiceStart, state.guidedPriceEvidence.appointmentInstant);
       return route.fulfill({ json: { html: "<p>Exact synthetic quotation</p>", subject: "Synthetic quotation",
-        recipient: quote.contactEmail, version: 1, language: "es", paymentLinkPending: true } });
+        recipient: quote.contactEmail, recipientName: quote.contactName, version: 1, language: "es", paymentLinkPending: true } });
     }
     if (p.endsWith("/send")) {
       sends++; assert.ok(previews > 0);
@@ -295,7 +295,7 @@ test("seven real parent sections agree with saved controls through preparation, 
     assert.equal(sends, 0, "opening preview never sends");
     await page.getByRole("dialog").getByRole("button", { name: /Confirm|Send email/ }).click();
     await status("delivery", true);
-    assert.equal(sends, 1); assert.equal(previews, 1);
+    assert.equal(sends, 1); assert.ok(previews >= 2, "Confirmation revalidates the exact frozen recipient");
     assert.equal(await page.getByTestId("guided-review-progress").innerText(), "7 of 7");
     await page.reload(); await status("delivery", true);
     assert.equal(await page.getByTestId("guided-review-progress").innerText(), "7 of 7");

@@ -457,6 +457,7 @@ test("old unsent custom offers require explicit reprepare without rewriting thei
   assert.equal(state.pdfEs, pdfEs.toString("base64")); assert.equal(state.pdfEn, pdfEn.toString("base64"));
 });
 
+const selfTestMailboxCutoff = new Date(Date.now() - 3600_000);
 for (const historical of [false, true]) test(`send-to-self preserves the exact Spanish preview/PDF and every customer lifecycle field (${historical ? "historical expired" : "current"})`, async () => {
   const f = await fixture();
   if (historical) {
@@ -491,11 +492,12 @@ for (const historical of [false, true]) test(`send-to-self preserves the exact S
   const oldMode = process.env.SUPPORT_INBOX_STORE_MODE;
   process.env.SUPPORT_INBOX_STORE_MODE = "replit-production";
   await pool.query(`INSERT INTO support_store_identity(id) VALUES('ustorage-go-support') ON CONFLICT DO NOTHING`);
-  await pool.query("DELETE FROM support_mailboxes WHERE id='email:development'");
   await pool.query(`INSERT INTO support_mailboxes(id,address,sender_name,connection_id,environment,cutoff,
     read_enabled,send_enabled,verified_at,transactional_policy,activation_recipient,approved_by,approval_digest)
-    VALUES('email:development',$1,$2,'quote-test-fixture','development',now()-interval '1 hour',true,true,now(),'allow',$3,'fixture','fixture')`,
-    [SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, actor.verifiedEmail]);
+    VALUES('email:development',$1,$2,'quote-test-fixture','development',$4,true,true,now(),'allow',$3,'fixture','fixture')
+    ON CONFLICT(id) DO UPDATE SET activation_recipient=EXCLUDED.activation_recipient,
+      send_enabled=true, read_enabled=true, verified_at=EXCLUDED.verified_at, transactional_policy='allow'`,
+    [SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, actor.verifiedEmail, selfTestMailboxCutoff]);
   const { mailboxTransaction, ensureSharedMailbox } = await import("./supportInboxRepository");
   await mailboxTransaction(async (c, m) => ensureSharedMailbox(c, m!));
   try {
@@ -564,9 +566,14 @@ for (const historical of [false, true]) test(`send-to-self preserves the exact S
     assert.equal((await finalOfferTestReadiness(q.id, o.id, actor)).outcome?.state, "pending");
     await pool.query("UPDATE delivery_operations SET lease_until=now()-interval '1 minute' WHERE key=$1", [uncertain.intent]);
     assert.equal((await finalOfferTestReadiness(q.id, o.id, actor)).outcome?.state, "review");
-    // Customer delivery remains independently eligible and still advances only on customer acceptance.
-    await sendFinalOffer(q.id, o.id, f.actor, "es", acceptedTransport);
-    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.commercialStage, "sent");
+    if (!historical) {
+      // Actual customer delivery remains separate from administrator tests.
+      await sendFinalOffer(q.id, o.id, f.actor, "es", acceptedTransport);
+      assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.commercialStage, "sent");
+    } else {
+      assert.deepEqual(await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }), originalQuote,
+        "Historical administrator tests do not need or fabricate a customer send");
+    }
   } finally {
     await pool.query("DELETE FROM support_email_messages WHERE template_key='quote_pdf_test'");
     await pool.query("DELETE FROM support_tickets WHERE subject LIKE '[PRUEBA]%'");

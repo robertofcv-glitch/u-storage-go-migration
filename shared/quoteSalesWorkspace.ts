@@ -1,4 +1,5 @@
 import { COMMERCIAL_STAGES, commercialGroup, type CommercialStage, type CommercialState } from "./quoteLifecycle";
+import { administrativelyAdvanced } from "./quoteAdministrativeProgression";
 
 export type SalesStage = CommercialStage | "needs_review" | "draft";
 export const SALES_STAGES: SalesStage[] = ["draft", ...COMMERCIAL_STAGES, "needs_review"];
@@ -13,6 +14,8 @@ export type SalesQuoteLike = {
   commercialStage?: string | null;
   commercialState?: CommercialState | string | null;
   commercialEvidenceUnavailable?: boolean;
+  advancedWithoutSending?: boolean;
+  finalReview?: any;
 };
 
 /** The read projection (or explicit persisted commercial stage) takes precedence
@@ -26,6 +29,9 @@ export function isSalesDraft(q: SalesQuoteLike): boolean {
 
 export function salesStage(q: SalesQuoteLike): SalesStage {
   if (isSalesDraft(q)) return "draft";
+  // Same next-step work queue, explicitly labelled as not sent in its cards.
+  // This never changes commercialState, delivery evidence or payment authority.
+  if (administrativelyAdvanced(q)) return "sent";
   const state = q.commercialState ?? q.commercialStage;
   if (COMMERCIAL_STAGES.includes(state as CommercialStage)) return state as CommercialStage;
   // Also normalize older successful list responses that stranded unstaged

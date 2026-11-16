@@ -233,7 +233,7 @@ export function QuoteTable<T extends SalesQuoteRow>({
                     </th>
                     <td className="px-3 py-2.5">
                       <Badge variant="outline" className="max-w-full border-0 px-2 py-1 text-[10px] font-semibold leading-tight" style={{ color: SALES_STAGE_COLORS[stage], backgroundColor: `${SALES_STAGE_COLORS[stage]}18` }}>
-                        {stageLabel(stage, spanish)}
+                        {quote.advancedWithoutSending ? spanish ? "Avanzada sin enviar" : "Advanced without sending" : stageLabel(stage, spanish)}
                       </Badge>
                       {commercialGroup(stage) === "closed" && <p className="mt-1 text-[10px] font-medium text-muted-foreground">{COMMERCIAL_GROUP_LABELS.closed[spanish ? "es" : "en"]}</p>}
                       {quote.commercialClassificationFallback && <p className="mt-1 max-w-52 text-[11px] text-muted-foreground">{label("New · historical classification, not a new submission.", "Nueva · clasificación histórica; no es una nueva solicitud.")}</p>}

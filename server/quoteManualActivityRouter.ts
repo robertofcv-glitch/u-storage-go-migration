@@ -11,6 +11,7 @@ import { setAuditActor } from "./services/quoteLifecycle";
 import { fingerprint } from "./services/durableDelivery";
 import { hasPlatformManagement } from "@shared/platformAdmin";
 import { paymentLinkRecords, recordPaymentLink } from "./services/quotePaymentLinkRecords";
+import { administrativeProgression, advanceQuoteWithoutSending } from "./services/quoteAdministrativeProgression";
 
 const actionType = "quote.manual_activity";
 function fail(message: string, status = 409): never { throw Object.assign(new Error(message), { status }); }
@@ -72,6 +73,24 @@ export async function recordManualActivity(quoteId: string, actorId: string, raw
 }
 export function quoteManualActivityRouter() {
   const router = Router();
+  router.use("/admin/quotes/:quoteId/administrative-progression", requireAuth, requireAdmin, requireQuoteViewing);
+  router.get("/admin/quotes/:quoteId/administrative-progression", async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    try {
+      const access = await getPlatformAdminAccess(getCallerUserId(req)!, (req as any).session?.activePlatformRole);
+      res.json({ ...await administrativeProgression(req.params.quoteId),
+        canManage: hasPlatformManagement(access.effectivePermissions, "action:quotes:manage") });
+    } catch (error: any) { res.status(error.status || 503).json({ message: "No se pudo verificar el avance administrativo." }); }
+  });
+  router.post("/admin/quotes/:quoteId/administrative-progression", requireAdminPermission("canManageQuotes"), async (req, res) => {
+    try { res.json(await advanceQuoteWithoutSending(req.params.quoteId, getCallerUserId(req)!, req.body)); }
+    catch (error: any) {
+      res.status(error.name === "ZodError" ? 400 : error.status || 503).json({
+        message: error.name === "ZodError" ? "Confirma que entiendes que no se enviará correo." :
+          error.status ? error.message : "No se pudo guardar el avance. Consulta el estado antes de reintentar.",
+      });
+    }
+  });
   router.use("/admin/quotes/:quoteId/payment-link-records", requireAuth, requireAdmin, requireQuoteViewing);
   router.get("/admin/quotes/:quoteId/payment-link-records", async (req, res) => {
     res.set("Cache-Control", "private, no-store");

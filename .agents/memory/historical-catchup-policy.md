@@ -19,3 +19,24 @@ changes, verified money, customer consent, duplicate-send protection, or
 external payment-link holds. A historical service date is not evidence that
 execution occurred. Record actual edits and sends at the current time; never
 backdate delivery evidence or rewrite frozen customer documents.
+
+Historical quotations and existing TOKU/payment links may be kept purely as
+records, including links created earlier or already expired. Creating the
+record need not send anything or create another provider charge. Archival
+references are not payment verification and do not reactivate expired links.
+
+**Why:** The owner explicitly wants records for services already rendered,
+even when the quotation will never be sent, plus a fail-safe for existing links.
+
+Keep preview and administrator test-send available for historical quotations.
+Tests go only to the verified administrator and must not count as customer
+delivery.
+
+The owner approved an explicit “advanced without sending” action with a
+warning. This stage records sending/progression only: do not check or require
+payment or acceptance to advance. Use existing roles and permissions, record
+the administrator's actual action/time, and never fabricate a customer send.
+
+**Why:** The owner said the payment step comes next and will imply acceptance,
+but that payment/acceptance UX/UI is separate future work. Do not implement
+that next-stage workflow as part of quotation preparation or progression.

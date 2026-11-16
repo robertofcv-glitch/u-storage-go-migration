@@ -122,9 +122,52 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
         throw new Error("Unexpected orchestration request " + url.pathname);
       });
       const go = () => page.goto(`http://127.0.0.1:${address.port}/__delivery?lang=${lang}`);
+      const archived: any[] = [];
+      let archiveAttempts = 0, archiveKey: string | null = null, administrativelyAdvanced = false;
+      await page.route("**/api/admin/quotes/fixture/payment-link-records", async route => {
+        if (route.request().method() === "GET") return route.fulfill({ json: { canManage: true, records: archived } });
+        const body = route.request().postDataJSON();
+        archiveAttempts++;
+        if (archiveAttempts === 1) {
+          archiveKey = body.key;
+          return route.fulfill({ status: 503, json: { message: "Temporary archive interruption" } });
+        }
+        assert.equal(body.key, archiveKey, "Archive retries retain their original command identity");
+        const record = { ...body, id: "archived-link", recordedAt: new Date().toISOString(), actorName: "Archive administrator", recordOnly: true };
+        archived.push(record);
+        return route.fulfill({ status: 201, json: record });
+      });
+      await page.route("**/api/admin/quotes/fixture/administrative-progression", async route => {
+        if (route.request().method() === "POST") {
+          const body = route.request().postDataJSON();
+          assert.equal(body.acknowledgeNoSend, true);
+          assert.equal(Object.hasOwn(body, "payment"), false);
+          assert.equal(Object.hasOwn(body, "acceptance"), false);
+          administrativelyAdvanced = body.action === "advance";
+        }
+        return route.fulfill({ json: { canManage: true, available: true, advanced: administrativelyAdvanced } });
+      });
       await go();
       await page.getByTestId("historical-quotation-warning").waitFor();
       await page.getByTestId("historical-catchup-warning").waitFor();
+      const archive = page.getByTestId("quote-payment-link-records");
+      await archive.locator("summary").click();
+      await archive.getByLabel(lang === "es" ? "Enlace existente" : "Existing link", { exact: true }).fill("https://pay.example.com/toku/historical");
+      await archive.getByLabel(lang === "es" ? "Creación del enlace (opcional)" : "Link creation date (optional)", { exact: true }).fill("2020-02-01");
+      await archive.getByLabel(lang === "es" ? "Vencimiento del enlace (opcional)" : "Link expiry date (optional)", { exact: true }).fill("2020-03-01");
+      const archiveSave = archive.getByRole("button", { name: lang === "es" ? "Guardar referencia" : "Save reference", exact: true });
+      await archiveSave.click();
+      await archive.getByRole("alert").waitFor();
+      assert.equal(await archive.getByLabel(lang === "es" ? "Enlace existente" : "Existing link", { exact: true }).inputValue(), "https://pay.example.com/toku/historical");
+      await archiveSave.click();
+      await archive.locator("article").getByText(lang === "es" ? /Vencido · solo archivo/ : /Expired · archive only/).waitFor();
+      assert.equal(archived.length, 1);
+      assert.equal(await archive.getByRole("button", { name: lang === "es" ? "Usar en envío" : "Use for sending", exact: true }).count(), 0);
+      const progression = page.getByTestId("quote-administrative-advance");
+      await progression.getByRole("button", { name: lang === "es" ? "Avanzar sin enviar" : "Advance without sending", exact: true }).click();
+      await page.getByRole("dialog").getByRole("button", { name: lang === "es" ? "Confirmar avance" : "Confirm progression", exact: true }).click();
+      await progression.getByRole("heading", { name: lang === "es" ? "Avanzada sin enviar" : "Advanced without sending", exact: true }).waitFor();
+      assert.equal(sends, 0); assert.equal(requests, 0); assert.equal(testSends, 0);
       const testButtonName = lang === "es" ? "Enviarme prueba" : "Send me test";
       const testButton = page.getByRole("button", { name: testButtonName, exact: true }).first();
       await testButton.waitFor();

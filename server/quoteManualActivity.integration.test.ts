@@ -7,6 +7,8 @@ import { db } from "./db";
 import { users, userRoles, quotes, quoteActivityLog, quoteFollowupAttempts, platformRoles, platformRoleModules, tokuLinks, quotePaymentReceipts, quoteOfferRevisions } from "@shared/schema";
 import { quoteManualActivityRouter } from "./quoteManualActivityRouter";
 import { opportunityTimelineRouter } from "./opportunityTimelineRouter";
+import { salesStage } from "@shared/quoteSalesWorkspace";
+import { commercialQuoteReadProjection } from "./services/quoteLifecycle";
 
 test("historical payment-link references persist without sending, charging or changing quote authority", async () => {
   const [staff, customer, viewer] = await db.insert(users).values([
@@ -56,6 +58,31 @@ test("historical payment-link references persist without sending, charging or ch
     assert.deepEqual(await db.query.quotes.findFirst({ where: eq(quotes.id, quote.id) }), before);
     for (const table of [tokuLinks, quotePaymentReceipts, quoteOfferRevisions])
       assert.equal((await db.select().from(table).where(eq(table.quoteId, quote.id))).length, 0);
+    const advance = (body: object, uid: string = staff.id) => fetch(url.replace("payment-link-records", "administrative-progression"), {
+      method: "POST", headers: { "Content-Type": "application/json", "x-fixture-user": uid }, body: JSON.stringify(body),
+    });
+    const command = { key: randomUUID(), action: "advance", acknowledgeNoSend: true };
+    assert.equal((await advance(command, customer.id)).status, 403);
+    assert.equal((await advance(command, viewer.id)).status, 403);
+    assert.equal((await advance({ ...command, acknowledgeNoSend: false })).status, 400);
+    assert.equal((await advance({ ...command, paymentVerified: true })).status, 400);
+    const forwards = await Promise.all([advance(command), advance(command)]);
+    for (const response of forwards) assert.equal(response.status, 200, await response.clone().text());
+    const progressed = (await db.query.quotes.findFirst({ where: eq(quotes.id, quote.id) }))!;
+    assert.equal(progressed.commercialStage, before!.commercialStage, "Administrative placement cannot fabricate a sent commercial commitment");
+    assert.equal(progressed.commercialSentAt, before!.commercialSentAt);
+    assert.equal(progressed.priceClientResponse, before!.priceClientResponse);
+    const projection = await commercialQuoteReadProjection(progressed);
+    assert.equal(projection.advancedWithoutSending, true);
+    assert.equal(salesStage({ ...progressed, ...projection }), "sent");
+    assert.equal((progressed.finalReview as any).administrativeProgression.emailSent, false);
+    assert.equal((progressed.finalReview as any).administrativeProgression.paymentVerified, false);
+    assert.equal((progressed.finalReview as any).administrativeProgression.acceptanceVerified, false);
+    assert.equal((await advance({ ...command, action: "reopen" })).status, 409);
+    assert.equal((await advance({ key: randomUUID(), action: "reopen", acknowledgeNoSend: true })).status, 200);
+    const reopened = (await db.query.quotes.findFirst({ where: eq(quotes.id, quote.id) }))!;
+    assert.equal((await commercialQuoteReadProjection(reopened)).advancedWithoutSending, false);
+    assert.equal((await (await call()).json()).records[0].id, saved.id, "Returning to review retains archived link evidence");
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 

@@ -8,6 +8,7 @@ import { COMMERCIAL_STAGES, classifyHistoricalQuote, hasFullVerifiedPayment, tra
   type CommercialStage } from "@shared/quoteLifecycle";
 import { commercialReadSchemaReady } from "./quoteReadSchema";
 import { MANUAL_LOSS_REASONS } from "@shared/quoteFinance";
+import { administrativelyAdvanced } from "@shared/quoteAdministrativeProgression";
 
 export class QuoteLifecycleError extends Error {
   constructor(message: string, public status = 409, public details?: Record<string, unknown>) { super(message); }
@@ -40,6 +41,7 @@ export async function commercialQuoteReadProjection(quote: any, schemaReady?: bo
   const classification = classifyHistoricalQuote(quote, evidence);
   return {
     commercialState: classification.stage,
+    advancedWithoutSending: administrativelyAdvanced(quote),
     commercialEvidenceUnavailable: needsEvidence && !available,
     commercialClassificationFallback: needsEvidence && !!classification.fallback,
   };
