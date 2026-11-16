@@ -9,6 +9,7 @@ import { createServer, request, type Server, type IncomingHttpHeaders } from 'no
 import { gzipSync } from 'node:zlib';
 import express from 'express';
 import { createClerkFrontendProxy, createClerkProxyAgent, CLERK_PROXY_PATH } from './clerkProxyMiddleware';
+import { installPrivateConsole, requestLogging } from '../privateLogging';
 
 async function listen(server: Server): Promise<number> {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -79,6 +80,8 @@ test('Clerk proxy reuses TLS connections without sharing caller state or retryin
       '-addext', 'subjectAltName=IP:127.0.0.1',
     ], { stdio: 'ignore' });
     const cert = await readFile(certPath);
+    const lines: string[] = [];
+    const restore = installPrivateConsole(line => lines.push(line));
     const agent = createClerkProxyAgent({ ca: cert });
     const observed: Array<{ url: string; cookie?: string; authorization?: string; body: string }> = [];
     let tlsConnections = 0;
@@ -93,7 +96,16 @@ test('Clerk proxy reuses TLS connections without sharing caller state or retryin
       assert.equal(req.headers['clerk-secret-key'], 'synthetic-proxy-secret');
       assert.equal(req.headers['clerk-proxy-url'], 'https://synthetic.example.test/api/__clerk');
       assert.equal(req.headers.connection, 'keep-alive');
-      if (req.url === '/v1/environment') {
+      if (req.url?.startsWith('/v1/client/sessions/synthetic-reset/tokens')) {
+        req.socket.destroy();
+      } else if (req.url === '/provider-failure') {
+        res.writeHead(503, { 'content-type': 'application/json' });
+        res.end('{"error":"synthetic_provider_failure"}');
+      } else if (req.url === '/truncated') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.write('{"incomplete":');
+        setImmediate(() => req.socket.destroy());
+      } else if (req.url === '/v1/environment') {
         res.writeHead(200, { 'content-encoding': 'gzip', 'content-type': 'application/json' });
         res.write(compressed.subarray(0, 7));
         res.end(compressed.subarray(7));
@@ -119,6 +131,7 @@ test('Clerk proxy reuses TLS connections without sharing caller state or retryin
     upstream.on('secureConnection', () => { tlsConnections++; });
     const upstreamPort = await listen(upstream);
     const app = express();
+    app.use(requestLogging);
     app.use(CLERK_PROXY_PATH, createClerkFrontendProxy('synthetic-proxy-secret', {
       target: `https://127.0.0.1:${upstreamPort}`, agent,
     }));
@@ -168,10 +181,49 @@ test('Clerk proxy reuses TLS connections without sharing caller state or retryin
       assert.deepEqual(JSON.parse(denied.body.toString()), { error: 'synthetic_denial' });
       assert.equal(observed.length, 6, 'one upstream request per caller, with no automatic token retry');
       assert.equal(tlsConnections, 1, 'six independent callers reuse one upstream TLS connection');
+
+      const providerFailure = await fetchProxy(port, '/provider-failure');
+      assert.equal(providerFailure.status, 503, 'upstream status is preserved, not treated as session expiry');
+      assert.equal(providerFailure.body.toString(), '{"error":"synthetic_provider_failure"}');
+      assert.equal(providerFailure.headers['content-length'], String(providerFailure.body.length));
+
+      const reset = await fetchProxy(port, '/v1/client/sessions/synthetic-reset/tokens?private=synthetic-token', {
+        method: 'POST', body: 'synthetic-private-body',
+        headers: { authorization: 'Bearer synthetic-token', 'x-request-id': 'untrusted-correlation' },
+      });
+      assert.equal(reset.status, 502);
+      assert.equal(reset.body.length, 0);
+      assert.equal(reset.headers['content-length'], '0');
+      assert.equal(reset.headers['transfer-encoding'], undefined);
+      assert.equal(reset.headers['cache-control'], 'no-store');
+      assert.equal(observed.length, 8, 'a failed token request is never retried');
+
+      const truncated = await fetchProxy(port, '/truncated');
+      assert.equal(truncated.status, 502);
+      assert.equal(truncated.body.length, 0, 'an incomplete response is not returned as successful JSON');
+      assert.equal(truncated.headers['content-length'], '0');
+
+      const events = lines.map(line => JSON.parse(line));
+      const failures = events.filter(event => event.event === 'auth.proxy_failed');
+      const httpFailure = failures.find(event => event.stage === 'proxy-response');
+      assert.equal(httpFailure.status, 503);
+      assert.equal(httpFailure.requestId, providerFailure.headers['x-request-id']);
+      const transportFailure = failures.find(event => event.stage === 'proxy-request');
+      assert.equal(transportFailure.code, 'ECONNRESET');
+      assert.equal(transportFailure.requestId, reset.headers['x-request-id'],
+        'a reused socket must not attribute an error to its previous caller');
+      assert.match(transportFailure.requestId, /^[0-9a-f-]{36}$/);
+      assert.ok(failures.some(event => event.stage === 'proxy-body' &&
+        event.requestId === truncated.headers['x-request-id']));
+      assert.ok(events.filter(event => event.event === 'http.request').every(event =>
+        event.route === '/api/__clerk/*'));
+      assert.doesNotMatch(lines.join('\n'),
+        /synthetic-caller|synthetic-session|synthetic-reset|synthetic-token|synthetic-private-body|synthetic-proxy-secret|untrusted-correlation/);
     } finally {
       agent.destroy();
       await close(server);
       await close(upstream);
       await rm(directory, { recursive: true, force: true });
+      restore();
     }
   });

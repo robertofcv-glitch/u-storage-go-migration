@@ -18,6 +18,29 @@ const sensitive = {
   customer: { email: privateValues[3], name: privateValues[4], address: privateValues[5] },
 };
 
+test("shutdown and proxy diagnostics allow only authored stages and safe classifications", () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    logEvent("server.stopping", { stage: "sigterm" });
+    logEvent("server.stopped", { result: "ready" });
+    logEvent("auth.proxy_failed", { stage: "proxy-request", status: 502,
+      error: Object.assign(new Error(privateValues.join(" ")), { code: "ECONNRESET" }) }, "warn");
+    logEvent("auth.proxy_failed", { stage: privateValues[0] });
+    logEvent("server.stopping", { stage: privateValues[3] });
+    const events = lines.map(line => JSON.parse(line));
+    assert.equal(events[0].stage, "sigterm");
+    assert.equal(events[1].result, "ready");
+    assert.equal(events[2].stage, "proxy-request");
+    assert.equal(events[2].code, "ECONNRESET");
+    assert.equal(events[3].stage, undefined);
+    assert.equal(events[4].stage, undefined);
+    assertPrivate(lines);
+  } finally {
+    restore();
+  }
+});
+
 test("deletion failures identify only authored guards and never expose SQL context or messages", () => {
   const lines: string[] = [];
   const restore = installPrivateConsole(line => lines.push(line));

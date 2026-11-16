@@ -19,10 +19,12 @@
  *   app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
  */
 
-import type { IncomingHttpHeaders } from 'http';
+import type { IncomingHttpHeaders, IncomingMessage } from 'http';
+import { AsyncResource } from 'node:async_hooks';
 import { Agent, type AgentOptions } from 'node:https';
 import type { RequestHandler } from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
+import { logEvent } from '../privateLogging';
 
 const CLERK_FAPI = 'https://frontend-api.clerk.dev';
 export const CLERK_PROXY_PATH = '/api/__clerk';
@@ -86,7 +88,9 @@ export function createClerkFrontendProxy(
   secretKey: string,
   { target = CLERK_FAPI, agent = clerkProxyAgent }: { target?: string; agent?: Agent } = {},
 ): RequestHandler {
-  return createProxyMiddleware({
+  type FailureStage = 'proxy-request' | 'proxy-response' | 'proxy-body';
+  const report = new WeakMap<IncomingMessage, (stage: FailureStage, status: number, error?: unknown) => void>();
+  const proxy = createProxyMiddleware({
     target,
     // http-proxy otherwise disables pooling and forces Connection: close.
     // This pool shares sockets, never response/session data or request headers.
@@ -98,6 +102,21 @@ export function createClerkFrontendProxy(
     pathRewrite: (path: string) =>
       path.replace(new RegExp(`^${CLERK_PROXY_PATH}`), ''),
     on: {
+      error: (error, req, res) => {
+        report.get(req)?.('proxy-request', 502, error);
+        if (!('writeHead' in res)) {
+          res.destroy();
+          return;
+        }
+        if (res.headersSent) {
+          res.destroy();
+          return;
+        }
+        // The default proxy error response is chunked and echoes the request
+        // URL (which can contain session identifiers). Return no private data.
+        res.writeHead(502, { 'content-length': '0', 'cache-control': 'no-store' });
+        res.end();
+      },
       proxyReq: (proxyReq, req) => {
         // The browser/edge's hop-by-hop Connection header must not disable
         // reuse on this independent upstream connection.
@@ -133,6 +152,7 @@ export function createClerkFrontendProxy(
         delete headers['keep-alive'];
 
         const status = proxyRes.statusCode ?? 502;
+        if (status >= 500) report.get(req)?.('proxy-response', status);
         // Content-Length is forbidden on 1xx/204; HEAD/304 may keep theirs.
         if (status < 200 || status === 204) {
           delete headers['content-length'];
@@ -148,7 +168,10 @@ export function createClerkFrontendProxy(
           // Headers are already sent, so abort the response if the upstream
           // stream errors mid-pipe (e.g. ECONNRESET) rather than leaving an
           // unhandled 'error' or a hung client.
-          proxyRes.on('error', () => res.destroy());
+          proxyRes.on('error', error => {
+            report.get(req)?.('proxy-body', status, error);
+            res.destroy();
+          });
           proxyRes.pipe(res);
           return;
         }
@@ -161,7 +184,8 @@ export function createClerkFrontendProxy(
           res.writeHead(status, headers);
           res.end(body);
         });
-        proxyRes.on('error', () => {
+        proxyRes.on('error', error => {
+          report.get(req)?.('proxy-body', 502, error);
           if (!res.headersSent) {
             // Set a length so the empty 502 isn't sent chunked (which the
             // deployment edge would reject just like the original response).
@@ -172,4 +196,14 @@ export function createClerkFrontendProxy(
       },
     },
   }) as RequestHandler;
+  return (req, res, next) => {
+    // Pooled sockets can emit callbacks in an earlier caller's async context.
+    // Bind diagnostics when this incoming request is admitted, not on error.
+    report.set(req, AsyncResource.bind((stage: FailureStage, status: number, error?: unknown) => {
+      logEvent('auth.proxy_failed', {
+        method: req.method, route: `${CLERK_PROXY_PATH}/*`, stage, status, error,
+      }, 'warn');
+    }));
+    return proxy(req, res, next);
+  };
 }

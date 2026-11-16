@@ -11,7 +11,8 @@ import { assistedWriteStages } from "./services/assistedWriteDiagnostics";
 
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
-type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" | "database.pool_idle_error" |
+type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
+  "server.stopping" | "server.stopped" | "auth.proxy_failed" | "database.pool_idle_error" |
   "blog.action_failed" | "blog.view_count_failed" | "website.collection_failed" |
   "pricing.configuration_write_failed" | "quote.contact_failed" |
   "lead_report.failed" |
@@ -123,6 +124,8 @@ export function logEvent(event: Event, metadata: {
       "invitation-authorization", "invitation-roles", "invitation-history", "invitation-operation", "mover-create", "mover-owner-list",
       "mover-owner-check", "mover-profile-insert", "mover-company-insert", "mover-membership-insert", "mover-audit-insert",
       "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery", "assisted-access", "sales-results"].includes(metadata.stage)
+        || (event === "auth.proxy_failed" && ["proxy-request", "proxy-response", "proxy-body"].includes(metadata.stage))
+        || (event === "server.stopping" && ["sigterm", "sigint"].includes(metadata.stage))
         || (event === "lead_report.failed" && /^lead-report-(transaction|clock|attribution|finance|outcomes|offers|receipts|decisions|events|services|collections|completions|physical)$/.test(metadata.stage))
         || quoteReadStages.has(metadata.stage) || (event.startsWith("quote.budget") && budgetStages.has(metadata.stage))
        || (event === "clara.stage" && ["clara-config", "clara-context", "clara-primary", "clara-recovery"].includes(metadata.stage))
@@ -215,6 +218,7 @@ export function normalizedRoute(req: Request): string {
     // Exact authored account endpoints can fail in middleware before Express
     // has matched a route. Never emit arbitrary paths or query parameters.
     const path = req.originalUrl?.split("?")[0];
+    if (path === "/api/__clerk" || path?.startsWith("/api/__clerk/")) return "/api/__clerk/*";
     return ["/api/impersonate/current", "/api/auth/user", "/api/quotes/partial",
       "/api/quotes/calculate-estimate", "/api/quote-access/prepare", "/api/quote-access/claim"].includes(path) ? path : "/[unmatched]";
   }
