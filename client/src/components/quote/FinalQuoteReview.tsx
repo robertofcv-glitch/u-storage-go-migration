@@ -519,6 +519,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
     queryClient.invalidateQueries({ queryKey: manualSourcingKey(quoteId) }),
     queryClient.invalidateQueries({ queryKey: reviewKey }),
     queryClient.invalidateQueries({ queryKey: offersKey }),
+    queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/administrative-progression`] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/sourcing`] }),
     queryClient.invalidateQueries({ queryKey: ["/api/admin/quotes", quoteId, "sourcing"] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/sourcing/bidding`] }),
@@ -1345,7 +1346,6 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
         </section>
       </section>}
       {guidedStep === "delivery" && <section className="space-y-4">
-        <QuoteAdministrativeAdvance key={`advance-${quoteId}`} quoteId={quoteId} lang={lang} onChanged={refresh} />
         <QuotePaymentLinkRecords key={quoteId} quoteId={quoteId} lang={lang} onUseLink={url => {
           setPaymentProvider("existing"); setHostedUrl(url); setLinkVerification("");
           setPaymentInstructions(""); setPaymentAuthorization("");
@@ -1430,6 +1430,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && allValidated && localMatchesSavedDraft && !reviewSavePending && !contactEditsPending && !preparationBlocker && !sourcingBlocksOffer}
             delivery={data.delivery} refresh={refresh} onError={setActionError} />
         </>}
+        <QuoteAdministrativeAdvance key={`advance-${quoteId}`} quoteId={quoteId} lang={lang} onChanged={refresh} />
       </section>}
     </div>;
   }
@@ -1703,7 +1704,6 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           setPaymentProvider("existing"); setHostedUrl(url); setLinkVerification("");
           setPaymentInstructions(""); setPaymentAuthorization("");
         }} />
-        <QuoteAdministrativeAdvance key={`advance-${quoteId}`} quoteId={quoteId} lang={lang} onChanged={refresh} />
         <div><Label htmlFor="final-offer-payment-instructions">{tx(lang, "Instrucciones de pago", "Payment instructions")}</Label><Textarea id="final-offer-payment-instructions" value={paymentInstructions} onChange={event => setPaymentInstructions(event.target.value)} rows={2} /></div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className={`text-xs ${totalMatches ? "text-[#28513b]" : "text-amber-900"}`}>{tx(lang, "Subtotal ajustado + impuestos + cargos", "Adjusted subtotal + taxes + fees")}: {money(String(requiredTotal), currency)}{totalMatches ? "" : ` · ${tx(lang, "El total no coincide", "Total does not match")}`}</p>
@@ -1747,6 +1747,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
       </section>}
       {offers.length > 1 && <section className="space-y-2"><h3 className="text-sm font-semibold text-[#24152e]">{tx(lang, "Historial de ofertas", "Offer history")}</h3>{offers.map(offer => { const state = lifecycle(offer); return <div key={offer.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#eee8ef] p-3"><div><span className="font-semibold">v{offer.version} · {money(offer.amount, offer.currency)}</span><span className="ml-2 text-xs text-[#6d6075]">{offer.acceptedAt ? tx(lang, "Proveedor aceptó solicitud", "Provider accepted request") : tx(lang, "Preparada", "Prepared")}</span></div><div className="flex items-center gap-2"><Badge className={state.color}>{state.label}</Badge><Button variant="ghost" size="sm" onClick={() => previewPdf(offer)}><Download className="mr-1 h-4 w-4" />PDF</Button></div></div>; })}</section>}
       {currentOffer && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3"><p className="text-sm text-amber-950">{tx(lang, "Para reemitir, primero se requiere la reapertura controlada de inventario. Una liga de pago debe quedar reconciliada y desactivada manualmente. El servidor bloquea servicio, fondos y envíos inciertos.", "Reissuing requires a controlled inventory reopen first. Any hosted payment link must be reconciled and manually deactivated. The server blocks linked service, funds, and uncertain sends.")}</p><Button className="mt-2" variant="outline" size="sm" disabled={linkedService || unresolved || reopen.isPending || (!!currentOffer.paymentRequest?.hostedUrl && !linkDeactivated)} onClick={() => reopen.mutate()}>{reopen.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{tx(lang, "Solicitar reapertura controlada", "Request controlled reopen")}</Button></div>}
+      <QuoteAdministrativeAdvance key={`advance-${quoteId}`} quoteId={quoteId} lang={lang} onChanged={refresh} />
     </CardContent>
   </Card>;
 }

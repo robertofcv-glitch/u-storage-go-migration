@@ -34,7 +34,7 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
         paymentRequest: { method: "toku_pending" }, paymentReadiness: { state: "awaiting_request", ready: false, dispatchReady: true },
         deliveryState: "prepared", emailReady: true, amount: "8475.35", currency: "MXN",
         snapshot: { communicationVersion: 5, taxInclusiveTotal: true,
-          quote: { quoteNumber: "UG-FIXTURE", contactName: "María de la Cotización", contactEmail: "fixture@example.test", contactPhone: "+525512345678", fromAddress: "Calle de origen 12", toAddress: "Avenida de destino 24" },
+          quote: { quoteNumber: "UG-FIXTURE", contactName: "María de la Cotización", contactEmail: "fixture@example.test", contactPhone: "55 1234 5678", fromAddress: "Calle de origen 12", toAddress: "Avenida de destino 24" },
           terms: "Términos aprobados para esta revisión.", exclusions: "No incluye renta de bodega.",
           agreedServiceStart: "2020-03-06T15:00:00Z", serviceTimezone: "America/Mexico_City",
           historicalService: { version: 1, serviceDate: "2020-03-06T15:00:00Z", validityBasis: "48h_from_preparation" },
@@ -112,8 +112,8 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
         }
         if (url.pathname.endsWith("/share") || url.pathname.endsWith("/share-check")) {
           shares++;
-          assert.ok(offer.acceptedAt, "provisional offers cannot share");
-          const message = "Hola María, cotización UG-FIXTURE · https://example.test/quote-access?reference=UG-FIXTURE";
+          assert.ok(["prepared", "accepted"].includes(offer.deliveryState), "only a final prepared or accepted revision can share");
+          const message = offer.acceptedAt ? "Hola María, cotización UG-FIXTURE · https://example.test/quote-access?reference=UG-FIXTURE" : "Hola María, consulta el PDF de tu cotización UG-FIXTURE.";
           return route.fulfill({ json: { message, recipientName: offer.snapshot.quote.contactName,
             recipient: "525512345678", displayPhone: "+525512345678", payloadHash: "a".repeat(64),
             state: "manual_handoff", sentByApplication: false,
@@ -145,7 +145,8 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
           assert.equal(Object.hasOwn(body, "acceptance"), false);
           administrativelyAdvanced = body.action === "advance";
         }
-        return route.fulfill({ json: { canManage: true, available: true, advanced: administrativelyAdvanced } });
+        return route.fulfill({ json: { canManage: true, available: true, advanced: administrativelyAdvanced,
+          emailRecorded: !!offer.acceptedAt } });
       });
       await go();
       await page.getByTestId("historical-quotation-warning").waitFor();
@@ -270,8 +271,12 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       await go(); assert.equal(await send.isDisabled(), true);
       offer.emailReady = true; await go();
       await selectPlatformOption(page.getByRole("combobox"), "whatsapp");
-      assert.equal(await page.getByRole("button", { name: lang === "es" ? "Compartir WhatsApp" : "Share WhatsApp" }).isDisabled(), true);
+      assert.equal(await page.getByRole("button", { name: lang === "es" ? "Compartir WhatsApp" : "Share WhatsApp" }).isDisabled(), false);
       assert.equal(shares, 0); assert.equal(sends, 0); assert.equal(offer.deliveryState, "prepared");
+      await page.getByRole("button", { name: lang === "es" ? "Compartir WhatsApp" : "Share WhatsApp" }).click();
+      await page.getByRole("button", { name: lang === "es" ? "Abrir WhatsApp" : "Open WhatsApp", exact: true }).waitFor();
+      assert.equal(shares, 1); assert.equal(sends, 0);
+      assert.equal(await send.isVisible(), true, "email action remains available beside WhatsApp");
       await selectPlatformOption(page.getByRole("combobox"), "email"); await send.click();
        const confirmation = page.getByTestId("offer-send-confirmation");
        await confirmation.waitFor();
@@ -318,8 +323,19 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
        await page.getByRole("button", { name: lang === "es" ? "Compartir WhatsApp" : "Share WhatsApp" }).click();
        await page.getByRole("button", { name: lang === "es" ? "Abrir WhatsApp" : "Open WhatsApp", exact: true }).waitFor();
        await page.getByText(/María de la Cotización · \+525512345678/).last().waitFor();
-       assert.equal(shares, 1);
+       assert.equal(shares, 2);
        assert.equal(sends, 4, "preparing WhatsApp doesn't dispatch or advance a stage");
+       administrativelyAdvanced = false;
+       await go();
+       await page.getByTestId("quote-administrative-advance").getByRole("button", {
+         name: lang === "es" ? "Confirmar y avanzar" : "Confirm and advance", exact: true,
+       }).click();
+       await page.getByRole("dialog").getByRole("button", {
+         name: lang === "es" ? "Confirmar avance" : "Confirm progression", exact: true,
+       }).click();
+       await page.getByText(lang === "es" ? "Enviada · avance confirmado" : "Sent · progression confirmed", { exact: true }).waitFor();
+       assert.equal(administrativelyAdvanced, true);
+       assert.equal(sends, 4, "manual progression does not send another email");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
       await page.close();
     }

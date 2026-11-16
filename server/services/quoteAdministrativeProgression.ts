@@ -12,6 +12,7 @@ export async function administrativeProgression(quoteId: string) {
   const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
   if (!quote) fail("No se encontró la cotización.", 404);
   return { advanced: administrativelyAdvanced(quote),
+    emailRecorded: quote.commercialStage === "sent",
     available: administrativeProgressionAvailable(quote),
     evidence: quote.finalReview?.administrativeProgression || null };
 }
@@ -39,18 +40,20 @@ export async function advanceQuoteWithoutSending(quoteId: string, actorId: strin
     const now = new Date();
     const [actor] = await tx.select({ name: users.fullName, email: users.email }).from(users).where(eq(users.id, actorId));
     const evidence = input.action === "advance" ? {
-      kind: "advanced_without_sending", actorId, actorName: actor?.name || actor?.email || null,
+      kind: quote.commercialStage === "sent" ? "delivery_confirmed" : "advanced_without_sending", actorId, actorName: actor?.name || actor?.email || null,
       recordedAt: now.toISOString(), notes: input.notes || null,
-      emailSent: false, paymentVerified: false, acceptanceVerified: false,
+      emailSent: quote.commercialStage === "sent", paymentVerified: false, acceptanceVerified: false,
     } : null;
     await tx.update(quotes).set({ finalReview: { ...quote.finalReview, administrativeProgression: evidence }, updatedAt: now })
       .where(eq(quotes.id, quoteId));
     await tx.insert(quoteActivityLog).values({ quoteId, actorId, actorType: "admin",
       actorName: actor?.name || actor?.email || null, actionType: "quote.administrative_progression",
-      description: input.action === "advance" ? "Cotización avanzada sin enviar; sin verificación de pago ni aceptación" :
+      description: input.action === "advance" ? quote.commercialStage === "sent"
+        ? "Envío registrado revisado por el administrador; avance manual a Enviada, sin verificar pago ni aceptación"
+        : "Cotización avanzada sin enviar; sin verificación de pago ni aceptación" :
         "Avance administrativo retirado; sin envío ni cambios financieros",
       metadata: { action: input.action, ...evidence, notes: input.notes || null,
-        emailSent: false, paymentVerified: false, acceptanceVerified: false } });
+        emailSent: quote.commercialStage === "sent", paymentVerified: false, acceptanceVerified: false } });
     const result = { advanced: input.action === "advance", actorId, evidence };
     await tx.insert(quoteBusinessActions).values({ quoteId, key: input.key, fingerprint: hash, result });
     return result;

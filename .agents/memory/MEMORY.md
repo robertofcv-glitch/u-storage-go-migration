@@ -108,4 +108,5 @@
 - [User recorded activity](user-recorded-activity.md) — actor evidence only; no signup/login fallback, target-account inference or background-delivery timestamps.
 - [City truck quoting](city-truck-quoting-intent.md) — city choices govern quotation eligibility, not Mover inventory, reservations or automatic repricing.
 - [Route image retention](route-image-retention.md) — ordinary Google Routes access does not establish permission for immutable emailed PNGs; verify licensing first.
+- [Quote delivery intent](quote-delivery-intent.md) — Mexico phone defaults, linked payments in both channels and final manual progression separate from actual delivery evidence.
 - [Service-first staffing](service-first-staffing.md) — explicit function/vehicle rosters govern staffing; reusable credentials and the narrow approved-person swap exception stay separate.

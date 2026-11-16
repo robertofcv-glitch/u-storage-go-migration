@@ -175,13 +175,14 @@ export function registerFinalOfferRouter() {
       const q = await lockFinalQuote(tx, req.params.quoteId);
       const { offer, state } = await assertFinalOfferCurrent(tx, q, req.params.offerId);
       assertFinalOfferContact(q, offer);
-      if (!state.acceptedAt || state.deliveryState !== "accepted" || q.commercialStage !== "sent" || state.deactivationEvidence)
-        throw new FinalOfferError("Primero envía la oferta final por correo. WhatsApp solo comparte una oferta enviada, vigente y consultable.");
+      if (!["prepared", "accepted"].includes(state.deliveryState) || state.deactivationEvidence)
+        throw new FinalOfferError("Prepara una revisión final y resuelve cualquier envío incierto antes de compartir por WhatsApp.");
       if (!(await paymentReadiness(tx, offer, state)).dispatchReady)
         throw new FinalOfferError("Revisa el bloqueo del enlace de pago existente antes de compartir.");
-      const result = finalOfferShare(outgoingOffer(offer, state), new URL(finalOfferDashboardUrl(q.id)).origin, "es");
+      const result = finalOfferShare(outgoingOffer(offer, state), new URL(finalOfferDashboardUrl(q.id)).origin, "es",
+        { customerAccessAvailable: !!state.acceptedAt && state.deliveryState === "accepted" && q.commercialStage === "sent" });
       if (!result.recipient || !result.recipientName)
-        throw new FinalOfferError("Falta un nombre o teléfono internacional inequívoco. Corrige el contacto por el flujo autorizado; incluye el código de país con +.");
+        throw new FinalOfferError("Falta un nombre o teléfono válido. Usa 10 dígitos para México o indica otro país con + y su código.");
       const payloadHash = createHash("sha256").update(JSON.stringify([offer.id, offer.version, result])).digest("hex");
       if (expected && expected !== payloadHash)
         throw new FinalOfferError("El contacto o mensaje cambió. Cierra y vuelve a revisar la previsualización; no se sustituirá el destino.");

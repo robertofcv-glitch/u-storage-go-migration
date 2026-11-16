@@ -13,7 +13,7 @@ export function QuoteAdministrativeAdvance({ quoteId, lang, onChanged }: {
   const [action, setAction] = useState<"advance" | "reopen" | null>(null);
   const [notes, setNotes] = useState(""), [error, setError] = useState("");
   const [intent, setIntent] = useState("");
-  const status = useQuery<{ advanced: boolean; available: boolean; canManage: boolean;
+  const status = useQuery<{ advanced: boolean; available: boolean; canManage: boolean; emailRecorded?: boolean;
     evidence?: { actorName?: string; recordedAt?: string } | null }>({
     queryKey: [url], queryFn: async () => (await apiRequest("GET", url)).json(), retry: false,
   });
@@ -36,16 +36,19 @@ export function QuoteAdministrativeAdvance({ quoteId, lang, onChanged }: {
   if (!status.data?.available && !status.data?.advanced) return null;
   const open = (value: "advance" | "reopen") => { setAction(value); setIntent(crypto.randomUUID()); setNotes(""); setError(""); };
   return <section className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm" data-testid="quote-administrative-advance">
-    <h3 className="font-semibold">{status.data?.advanced ? es ? "Avanzada sin enviar" : "Advanced without sending" : es ? "Avance administrativo" : "Administrative progression"}</h3>
-    <p>{es ? "Este paso registra el envío o el avance administrativo de la cotización. Avanzar sin enviar no manda correo, no acredita entrega y no comprueba pago ni aceptación. Esas consideraciones pertenecen a la siguiente etapa."
-      : "This step records sending or administrative progression of the quotation. Advancing without sending does not email, establish delivery, or check payment or acceptance. Those considerations belong to the next stage."}</p>
+    <h3 className="font-semibold">{status.data?.advanced ? status.data.emailRecorded ? es ? "Enviada · avance confirmado" : "Sent · progression confirmed" : es ? "Avanzada sin enviar" : "Advanced without sending" : es ? "Pasar a Enviada" : "Move to Sent"}</h3>
+    <p>{status.data.emailRecorded
+      ? es ? "Hay un envío registrado. Revisa el resultado y confirma manualmente el paso a Enviada. No se verifica pago ni aceptación."
+        : "An email send is recorded. Review its outcome and manually confirm the move to Sent. Payment and acceptance are not checked."
+      : es ? "No hay un correo enviado registrado. Puedes continuar con una advertencia, incluso para servicios históricos. El avance será administrativo: no envía correo ni acredita entrega, pago o aceptación."
+        : "No email send is recorded. You can continue with a warning, including historical services. This administrative move does not send email or establish delivery, payment or acceptance."}</p>
     {status.data?.advanced && <p className="text-xs">{status.data.evidence?.actorName || "—"} · {status.data.evidence?.recordedAt ? new Date(status.data.evidence.recordedAt).toLocaleString() : "—"}</p>}
     {status.data?.canManage && <Button type="button" variant="outline" onClick={() => open(status.data!.advanced ? "reopen" : "advance")}>
-      {status.data.advanced ? es ? "Volver a revisión" : "Return to review" : es ? "Avanzar sin enviar" : "Advance without sending"}</Button>}
+      {status.data.advanced ? es ? "Volver a revisión" : "Return to review" : status.data.emailRecorded ? es ? "Confirmar y avanzar" : "Confirm and advance" : es ? "Avanzar sin enviar" : "Advance without sending"}</Button>}
     <Dialog open={!!action} onOpenChange={value => { if (!save.isPending && !value) setAction(null); }}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{action === "advance" ? es ? "Avanzar sin enviar" : "Advance without sending" : es ? "Volver a revisión" : "Return to review"}</DialogTitle>
+          <DialogTitle>{action === "advance" ? status.data.emailRecorded ? es ? "Confirmar envío revisado" : "Confirm reviewed send" : es ? "Avanzar sin enviar" : "Advance without sending" : es ? "Volver a revisión" : "Return to review"}</DialogTitle>
           <DialogDescription>{es ? "Se guardará quién realizó este cambio y cuándo. No se enviará ningún mensaje y no se registrará pago, aceptación ni confirmación del servicio."
             : "The actor and current time will be recorded. No message will be sent and no payment, acceptance or service confirmation will be recorded."}</DialogDescription>
         </DialogHeader>

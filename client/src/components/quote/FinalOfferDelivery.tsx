@@ -114,7 +114,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     const normalizedPhone = whatsappRecipient(frozenPhone);
     const internationalPhoneProvided = !!normalizedPhone;
    const sharingBusy = useRef(false);
-   const shareIsEligible = !!offer.acceptedAt && !locked;
+   const shareIsEligible = ["prepared", "accepted"].includes(offer.deliveryState) && !locked;
    const openWhatsApp = async () => {
      if (!shareIsEligible || sharingBusy.current) return;
      sharingBusy.current = true;
@@ -391,17 +391,20 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
         <option value="whatsapp">{es ? "WhatsApp manual (no acredita envío)" : "Manual WhatsApp (not send evidence)"}</option>
       </PlatformSelect>
     </label>
+    {!actionSlot && sendButton}
     {channel === "email" ? <>
       {!delivery?.email.ready && <p className="text-xs text-amber-900">{es ? "Correo no habilitado" : "Email not enabled"} · {delivery?.email.reason || "readiness_unknown"}</p>}
-      {!actionSlot && sendButton}
     </> : <>
        {!shareIsEligible && <p className="text-sm text-amber-900">{es
-         ? "WhatsApp estará disponible cuando esta oferta se haya enviado y siga vigente. Una oferta provisional no se puede compartir."
-         : "WhatsApp is available after this offer has been sent and while it remains valid. A provisional offer cannot be shared."}</p>}
+         ? "Prepara la revisión final o resuelve el envío incierto para compartir por WhatsApp."
+         : "Prepare the final revision or resolve the uncertain delivery before sharing on WhatsApp."}</p>}
+       <p className="text-xs">{es
+         ? "Se asume +52 (México) para teléfonos locales de 10 dígitos. Otros códigos internacionales se conservan. Descarga y adjunta el PDF al enviar por WhatsApp; abrirlo no envía automáticamente ni cambia la etapa."
+         : "Local 10-digit numbers default to +52 (Mexico). Other international codes stay unchanged. Download and attach the PDF when sending on WhatsApp; opening it does not automatically send or change the stage."}</p>
          <p className="break-words text-sm font-semibold [overflow-wrap:anywhere]">{`${es ? "Abrir WhatsApp para" : "Open WhatsApp for"}: ${frozenName.trim() ? frozenName : "—"} · ${handoff?.displayPhone || (normalizedPhone ? `+${normalizedPhone}` : frozenPhone) || "—"}`}</p>
        {!internationalPhoneProvided && <p className="text-xs text-amber-900">{es
-         ? "El teléfono debe incluir código internacional con + o 00. Corrige el contacto por el flujo existente; no se añadirá un prefijo."
-         : "The phone must include an international code with + or 00. Correct the contact through the existing flow; no prefix will be added."}</p>}
+         ? "Revisa el teléfono: usa 10 dígitos para México o + y el código de otro país."
+         : "Check the number: use 10 digits for Mexico, or + and another country's code."}</p>}
        <Button variant="outline" size="sm" disabled={!shareIsEligible || !internationalPhoneProvided} onClick={() => void openWhatsApp()}>{es ? "Compartir WhatsApp" : "Share WhatsApp"}</Button>
        {handoff && <div className="space-y-2">
          <p className="break-words text-sm font-semibold [overflow-wrap:anywhere]">{`${es ? "Abrir WhatsApp para" : "Open WhatsApp for"}: ${handoff.recipientName || (frozenName.trim() ? frozenName : "—")} · ${handoff.displayPhone || "—"}`}</p>

@@ -10,9 +10,16 @@ import { paymentPolicyText } from "@shared/quoteFinance";
 import { PLATFORM_PHONE } from "@shared/platformContact";
 import { formatAppointment } from "@shared/cityTime";
 import { requireSpanish } from "./services/communicationLanguage";
+import { finalOfferPdfV6 } from "./finalOfferPdfV6";
 
 /** No live quote/catalog reads: the customer gets exactly the approved revision. */
 export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<Buffer> {
+  if (offer.snapshot?.communicationVersion === 6) return finalOfferPdfV6(offer, language);
+  return finalOfferPdfLegacy(offer, language);
+}
+
+/** Immutable compatibility renderer for every revision prepared before v6. */
+async function finalOfferPdfLegacy(offer: any, language: "es" | "en"): Promise<Buffer> {
   const s = offer.snapshot;
   const es = language === "es";
   return new Promise((resolve, reject) => {

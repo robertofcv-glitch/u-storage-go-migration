@@ -1,5 +1,5 @@
 import { COMMERCIAL_STAGES, commercialGroup, type CommercialStage, type CommercialState } from "./quoteLifecycle";
-import { administrativelyAdvanced } from "./quoteAdministrativeProgression";
+import { administrativelyAdvanced, manualSendConfirmationPending } from "./quoteAdministrativeProgression";
 
 export type SalesStage = CommercialStage | "needs_review" | "draft";
 export const SALES_STAGES: SalesStage[] = ["draft", ...COMMERCIAL_STAGES, "needs_review"];
@@ -29,6 +29,7 @@ export function isSalesDraft(q: SalesQuoteLike): boolean {
 
 export function salesStage(q: SalesQuoteLike): SalesStage {
   if (isSalesDraft(q)) return "draft";
+  if (manualSendConfirmationPending(q)) return "under_review";
   // Same next-step work queue, explicitly labelled as not sent in its cards.
   // This never changes commercialState, delivery evidence or payment authority.
   if (administrativelyAdvanced(q)) return "sent";

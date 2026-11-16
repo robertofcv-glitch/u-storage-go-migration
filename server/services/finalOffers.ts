@@ -35,6 +35,7 @@ import { localRoutePreparation } from "./routeCityReview";
 import { legacyFinalOfferEmail } from "./legacyFinalOfferEmail";
 import { finalOfferPresentation, finalOfferRecipient, type RecipientBinding } from "@shared/finalOfferPresentation";
 import { visualFinalOfferEmail } from "./visualFinalOfferEmail";
+import { visualFinalOfferEmailV6 } from "./visualFinalOfferEmailV6";
 import { prepareRouteImage, routeImagesEnabled, type OfferRouteImage } from "./finalOfferRouteImage";
 
 export class FinalOfferError extends Error {
@@ -667,7 +668,7 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
         guidedSourcingVersion: q.sourcingVersion } : {}),
       ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
       editorial: await loadEditorial("reviewed_final_quote", tx),
-      communicationVersion: 5, contractMode: "common_policy", customerDashboardUrl: dashboardUrl, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
+      communicationVersion: 6, contractMode: "common_policy", customerDashboardUrl: dashboardUrl, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
       ...(historicalCatchup.enabled ? { dateCatchup: { version: 1, preparedAt: new Date().toISOString() } } : {}),
       agreedServiceStart: serviceStart.toISOString(), serviceTimezone: b.serviceTimezone,
       ...(historicalService ? { historicalService: { version: 1, preparedAt: new Date().toISOString(),
@@ -795,6 +796,7 @@ export function finalOfferMessage(o: any, language: "es" | "en") {
   return renderFinalOfferPreview(o, deliveryLanguage(language));
 }
 export function renderFinalOfferPreview(o: any, language: "es" | "en") {
+  if (o.snapshot?.communicationVersion === 6) return visualFinalOfferEmailV6(o);
   if (o.snapshot?.communicationVersion === 5) return visualFinalOfferEmail(o);
   if ((o.snapshot?.communicationVersion || 1) < 4) return legacyFinalOfferEmail(o, language);
   const es = language === "es";
@@ -905,7 +907,8 @@ async function recordAcceptance(tx: any, q: any, o: any, s: any, actorId: string
   await tx.insert(quoteCustomerDecisions).values({ quoteId: q.id, offerRevisionId: o.id, decision: "offer_sent", deliveryKey: hash(s.sendKey), actorId, note: "Provider accepted; delivery/read not established" });
   await audit(tx, q, actorId, "quote.offer_sent", { offerRevisionId: o.id, providerAccepted: true, delivered: false,
     acceptanceSource: reconciled ? "reconciliation" : "send" });
-  await tx.update(quotes).set({ commercialStage: "sent", workflowStatus: "sent", priceProposedAt: now, updatedAt: now }).where(eq(quotes.id, q.id));
+  await tx.update(quotes).set({ commercialStage: "sent", workflowStatus: "sent", priceProposedAt: now,
+    finalReview: { ...q.finalReview, manualSendConfirmationRequired: true }, updatedAt: now }).where(eq(quotes.id, q.id));
   return { state: "accepted" };
 }
 /** Local reconciliation only. A staff assertion never substitutes for provider evidence. */
@@ -956,7 +959,7 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
     const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
     if (s.deactivationEvidence) fail("Payment request was deactivated/reconciled; prepare a new offer");
     if (s.acceptedAt) { prepared = { accepted: true }; return; }
-    if (s.deliveryLanguage && ![2, 3, 4, 5].includes(o.snapshot?.communicationVersion))
+    if (s.deliveryLanguage && ![2, 3, 4, 5, 6].includes(o.snapshot?.communicationVersion))
       fail("Contenido histórico inmutable: prepara una nueva revisión autorizada en español.");
     if (s.deliveryLanguage) assertFrozenSpanish(s.deliveryLanguage);
     const {revalidateQuoteCoverage}=await import("./serviceCoverage");

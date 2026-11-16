@@ -41,7 +41,7 @@ export async function commercialQuoteReadProjection(quote: any, schemaReady?: bo
   const classification = classifyHistoricalQuote(quote, evidence);
   return {
     commercialState: classification.stage,
-    advancedWithoutSending: administrativelyAdvanced(quote),
+    advancedWithoutSending: administrativelyAdvanced(quote) && quote.commercialStage !== "sent",
     commercialEvidenceUnavailable: needsEvidence && !available,
     commercialClassificationFallback: needsEvidence && !!classification.fallback,
   };

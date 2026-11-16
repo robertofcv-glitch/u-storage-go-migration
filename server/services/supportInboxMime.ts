@@ -2,6 +2,8 @@ import MailComposer from "nodemailer/lib/mail-composer";
 import { simpleParser } from "mailparser";
 import sanitizeHtml from "sanitize-html";
 import { randomUUID, createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { emailAddress, SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, type InboxAttachment } from "@shared/emailInbox";
 import { InboxError } from "./supportGmailProvider";
 import { EMAIL_LOGO } from "./emailPresentation";
@@ -10,6 +12,22 @@ export const safeMailText = (html: string) => sanitizeHtml(html, {
   allowedTags: [], allowedAttributes: {}, nonTextTags: ["script", "style", "textarea", "iframe", "object"],
 }).slice(0, 100_000);
 export type StoredAttachment = InboxAttachment & { data?: string };
+const TRUCK_CID = "u-storage-go-truck@u-storage-go";
+const TRUCK_MAX_BYTES = 160_000;
+const TRUSTED_TRUCK_SHA256 = "10801f38e1eb56fb9ec266294ea9be5863a4f8e46bf6f55ed37e6e2d14729fb1";
+let verifiedTruckPng: Buffer | undefined;
+
+function trustedTruckPng(): Buffer {
+  if (verifiedTruckPng) return verifiedTruckPng;
+  const content = readFileSync(path.resolve("server/assets/qr-truck-cartoon.png"));
+  const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  if (!content.subarray(0, 8).equals(pngSignature) || content.length > TRUCK_MAX_BYTES ||
+      createHash("sha256").update(content).digest("hex") !== TRUSTED_TRUCK_SHA256)
+    throw new InboxError("INVALID_BRAND_IMAGE", "The approved U-Storage Go truck artwork is invalid", 500);
+  verifiedTruckPng = content;
+  return content;
+}
+
 export function validateAttachments(input: Array<{ filename: string; mimeType: string; data: string }>): StoredAttachment[] {
   let bytes = 0;
   return input.map(a => {
@@ -40,11 +58,25 @@ export async function buildMime(input: {
   if (/[\r\n]/.test(input.subject) || input.subject.length > 998)
     throw new InboxError("INVALID_HEADER", "Invalid email subject", 400);
   // MailComposer (unlike the higher-level Nodemailer transport) does not
-  // implement attachDataUrls. Explicitly embed our logo and at most one bounded,
-  // hash-bound frozen route PNG. Never fetch a URL from email HTML.
+  // implement attachDataUrls. Explicitly embed our logo, the one hash-pinned
+  // local truck illustration, and at most one bounded frozen route PNG. Never
+  // fetch a URL or trust an arbitrary image supplied in email HTML.
   const hasBrandLogo = input.html?.includes(EMAIL_LOGO);
   const logoCid = "official-logo@u-storage-go";
   let html = hasBrandLogo ? input.html!.split(EMAIL_LOGO).join(`cid:${logoCid}`) : input.html;
+  const truckMarkerCount = html?.match(/\bdata-final-offer-truck\s*=/g)?.length || 0;
+  const truckElements = html?.match(/<img\b[^>]*\bdata-final-offer-truck="usg-go-v6"[^>]*>/gi) || [];
+  if (truckMarkerCount > 1 || truckElements.length !== truckMarkerCount)
+    throw new InboxError("INVALID_BRAND_IMAGE", "Invalid U-Storage Go truck artwork marker", 400);
+  const truckAttachments: { filename: string; content: Buffer; cid: string; contentDisposition: "inline"; contentType: string }[] = [];
+  if (truckMarkerCount === 1) {
+    const content = trustedTruckPng();
+    const cid = TRUCK_CID;
+    const safeTruckElement = `<img src="cid:${cid}" width="112" alt="Camioneta ilustrada de U-Storage Go" style="display:block;width:112px;max-width:40%;height:auto;border:0;margin-left:auto">`;
+    html = html!.replace(truckElements[0]!, safeTruckElement);
+    truckAttachments.push({ filename: "U-Storage-Go-camion.png", content, cid,
+      contentDisposition: "inline", contentType: "image/png" });
+  }
   const routeAttachments: { filename: string; content: Buffer; cid: string; contentDisposition: "inline"; contentType: string }[] = [];
   html = html?.replace(/data-final-offer-route="([a-f0-9]{64})" src="data:image\/png;base64,([A-Za-z0-9+/=]+)"/g,
     (match, hash: string, base64: string) => {
@@ -71,6 +103,7 @@ export async function buildMime(input: {
       ? { "X-UStorage-Environment": input.environment } : undefined,
     attachments: [
       ...routeAttachments,
+      ...truckAttachments,
       ...input.attachments.map(a => ({ filename: a.filename, contentType: a.mimeType, content: Buffer.from(a.data!, "base64") })),
       ...(hasBrandLogo ? [{ filename: "U-Storage-Go.png", contentType: "image/png",
         content: Buffer.from(EMAIL_LOGO.split(",")[1], "base64"), cid: logoCid, contentDisposition: "inline" as const }] : []),

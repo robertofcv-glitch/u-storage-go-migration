@@ -241,7 +241,7 @@ test("contact edits during image preparation cannot freeze a silently replaced d
   assert.equal((await db.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, q.id))).length, 0);
 });
 
-test("manual WhatsApp revalidates sent current review, exact full destination and payload without delivery evidence", async () => {
+test("manual WhatsApp revalidates prepared or sent final revisions without fabricating delivery", async () => {
   const f = await fixture();
   const q = await ready(f);
   const o = await prepareFinalOffer(q.id, input(q, { paymentInstructions: "", paymentAuthorization: undefined }), f.actor);
@@ -260,8 +260,12 @@ test("manual WhatsApp revalidates sent current review, exact full destination an
   try {
     assert.equal((await call("share", undefined, f.customer)).status, 403);
     const provisional = await call("share");
-    assert.equal(provisional.status, 409);
-    assert.match((await provisional.json()).message, /Primero envía/);
+    assert.equal(provisional.status, 200);
+    const preparedShare = await provisional.json();
+    assert.equal(preparedShare.sentByApplication, false);
+    assert.match(preparedShare.message, /PDF/);
+    assert.doesNotMatch(preparedShare.message, /quote-access/);
+    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.commercialStage, "under_review");
     assert.equal((await call("send", { language: "es" })).status, 400, "send confirmation must bind its reviewed recipient");
     const wrong = await call("send", { language: "es",
       recipientBinding: { name: "Wrong recipient", email: q.contactEmail, phone: q.contactPhone } });
@@ -572,7 +576,18 @@ for (const historical of [false, true]) test(`send-to-self preserves the exact S
     if (!historical) {
       // Actual customer delivery remains separate from administrator tests.
       await sendFinalOffer(q.id, o.id, f.actor, "es", acceptedTransport);
-      assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.commercialStage, "sent");
+      const delivered = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+      assert.equal(delivered.commercialStage, "sent");
+      const { salesStage } = await import("@shared/quoteSalesWorkspace");
+      assert.equal(salesStage(delivered), "under_review", "team queue awaits manual confirmation");
+      const { advanceQuoteWithoutSending } = await import("./quoteAdministrativeProgression");
+      await advanceQuoteWithoutSending(q.id, f.actor, {
+        key: globalThis.crypto.randomUUID(), action: "advance", acknowledgeNoSend: true,
+      });
+      const confirmed = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+      assert.equal(salesStage(confirmed), "sent");
+      assert.equal(confirmed.commercialStage, "sent");
+      assert.equal(confirmed.finalReview?.administrativeProgression?.kind, "delivery_confirmed");
     } else {
       assert.deepEqual(await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }), originalQuote,
         "Historical administrator tests do not need or fabricate a customer send");
@@ -954,7 +969,7 @@ test("checked manual review prepares, previews the real email and exact PDF, and
   await f.save(contract);
   const o = await prepareFinalOffer(f.q.id, { ...f.payload(), ...contract, paymentAuthorization: undefined,
     manualAgreementId: f.q.finalReview!.guidedPriceEvidence.id }, f.actor);
-  assert.equal(o.snapshot.communicationVersion, 5);
+  assert.equal(o.snapshot.communicationVersion, 6);
   let sends = 0;
   const captured: any[] = [];
   const app = express();
@@ -2606,8 +2621,8 @@ test("managed request/binding races preserve one debt, immutable terms and origi
   const { finalOfferShare } = await import("@shared/finalOfferDelivery");
   const share = finalOfferShare(outgoingOffer(f.o, bound), "https://application.example.test", "es");
   assert.ok(share.message.includes(`/quote-access?reference=${encodeURIComponent(f.o.snapshot.quote.quoteNumber)}`));
-  assert.ok(!share.message.includes(bound.paymentBinding!.paymentRequest.hostedUrl),
-    "manual WhatsApp shares secure quote access, never a payment token");
+  assert.ok(share.message.includes(bound.paymentBinding!.paymentRequest.hostedUrl),
+    "manual WhatsApp includes the exact approved outgoing payment link");
   const { PDFParse } = await import("pdf-parse");
   const boundParser = new PDFParse({ data: Buffer.from(outgoingPdf(bound, "es"), "base64") });
   try {

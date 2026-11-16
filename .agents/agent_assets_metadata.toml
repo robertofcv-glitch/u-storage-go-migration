@@ -308,3 +308,31 @@ mtime_ms = 1794347105016
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/7a5b3f7b-1f10-41a4-ba5f-c94f54eab06d/92574dae-37f3-40f3-a9fa-d846b20ff82f"
 storage_version_token = "1794347111050014"
 content_type = "text/html"
+
+[[outputs]]
+id = "gtZREeIvmA636O5qUEuXe"
+uri = "file://generated-artifacts/quote-branding/final-offer-v6.synthetic.pdf"
+type = "pdf"
+title = "Sample branded quotation PDF"
+description = "Synthetic example showing the new layout and cartoon van. Not a customer quotation or usable payment request."
+logical_id = "1ba8cd86-3920-440a-b83b-4664e5265367"
+content_hash = "sha256:2c7df54c8246de96fdc1abddf87c9cc15a63b55c9eec3b645351b905229b595f"
+size = 163706
+mtime_ms = 1794802394267
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/1ba8cd86-3920-440a-b83b-4664e5265367/4a6fdaad-068e-48f1-a9ef-06bb09e20a0b"
+storage_version_token = "1794802712380191"
+content_type = "application/pdf"
+
+[[outputs]]
+id = "U93xnuSdx3cpiQyGruLDw"
+uri = "file://generated-artifacts/quote-branding/final-offer-v6.synthetic.html"
+type = "html"
+title = "Sample branded quotation email"
+description = "Self-contained synthetic email preview. Example payment links are deliberately nonfunctional."
+logical_id = "783fcb27-7b54-47bd-9d3d-876895b063c1"
+content_hash = "sha256:acb55905318015d68aed88717e53abe95cce26d573782bc2f9af931d580587e9"
+size = 196482
+mtime_ms = 1794802394219
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/783fcb27-7b54-47bd-9d3d-876895b063c1/a04588cf-becf-4621-bac8-03245dc2c447"
+storage_version_token = "1794802712855811"
+content_type = "text/html"
