@@ -1,5 +1,6 @@
 import { loadEditorial, editorialText } from "./communicationEditorial";
 import { separatePaymentLinkText } from "@shared/finalOfferDelivery";
+import { pastServiceDate, historicalCatchup, elapsedDateBlocks } from "@shared/historicalQuotation";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import { db, inQuoteCommercialTransaction } from "../db";
@@ -346,7 +347,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
         if (draft.serviceTimezone !== pickup.timezone) fail("La zona horaria debe corresponder a la ciudad de origen.");
         const start = resolveAppointmentInput({ local: draft.agreedServiceStart, timezone: pickup.timezone,
           disambiguation: draft.serviceDisambiguation || undefined });
-        if (start <= new Date()) fail("La fecha del servicio debe ser futura.");
+        if (elapsedDateBlocks(start)) fail("La fecha del servicio debe ser futura.");
         const problem = serviceDayProblem(q, start, pickup.timezone);
         if (problem && !(finalReview.sourcingRoute === "manual" &&
           draft.scheduleDifferenceAcknowledged === true && (draft.scheduleDifferenceReason?.trim().length || 0) >= 10))
@@ -526,7 +527,8 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
         agreementId: q.finalReview?.guidedPriceEvidence?.id || null } : b);
     const prior = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.quoteId, quoteId),
       eq(quoteOfferRevisions.version, q.priceProposalVersion)) });
-    if (prior?.snapshot?.contractMode === "common_policy" && prior.paymentRequest?.preparationHash === preparationHash) {
+    if (prior?.snapshot?.contractMode === "common_policy" && prior.paymentRequest?.preparationHash === preparationHash &&
+        prior.deadline && prior.deadline > new Date()) {
       await assertFinalOfferCurrent(tx, q, prior.id);
       return prior;
     }
@@ -616,20 +618,25 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       fail("Agreed customer service start must fall within the selected partner's proposed window");
     const dayProblem = serviceDayProblem(q, serviceStart, b.serviceTimezone!);
     if (dayProblem && !manual) fail(dayProblem);
-    if (serviceStart <= new Date()) fail("Agreed service start must be in the future");
-    const expires = Math.min(Date.now() + 48 * 3600_000, serviceStart.getTime() - 24 * 3600_000);
+    const historicalService = pastServiceDate(serviceStart);
+    if (historicalService && !historicalCatchup.enabled) fail("La fecha del servicio debe ser futura.");
+    // Past appointments may be documented now. Never backdate the actual
+    // dispatch or change the expiry of an already frozen customer revision.
+    const expires = historicalCatchup.enabled ? Date.now() + 48 * 3600_000 :
+      Math.min(Date.now() + 48 * 3600_000, serviceStart.getTime() - 24 * 3600_000);
     if (b.guided && !b.deadlineLocal && !b.deadlineOverrideReason && !b.deadlineOverrideEvidence) {
       if (expires <= Date.now()) throw new FinalOfferError("Servicio urgente: revisa la excepción de vigencia autorizada en Finanzas.", 409, ["deadlineOverrideReason"]);
       b.deadline = new Date(expires);
     }
-    if (b.deadline.getTime() <= Date.now() || b.deadline >= serviceStart) fail("Deadline must be after sending and before explicitly agreed service start");
-    if (b.deadline.getTime() > expires) {
+    if (elapsedDateBlocks(b.deadline) || !historicalCatchup.enabled && b.deadline >= serviceStart)
+      fail("La vigencia debe ser posterior al envío y, para servicios futuros, anterior al inicio acordado.");
+    if (!historicalCatchup.enabled && b.deadline.getTime() > expires) {
       if (!b.deadlineOverrideReason || !b.deadlineOverrideEvidence) fail("Urgent/extended validity requires explicit supervisor authority, reason and renewed disclosed terms");
       await (await import("./quoteFinance")).requireFinanceAuthority(actorId, "supervisor");
     }
     const [latest] = await tx.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, quoteId)).orderBy(desc(quoteOfferRevisions.version)).limit(1);
     const previousSend = latest ? await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, latest.id) }) : null;
-    if (previousSend?.acceptedAt && latest?.deadline && b.deadline > latest.deadline) {
+    if (!historicalCatchup.enabled && previousSend?.acceptedAt && latest?.deadline && b.deadline > latest.deadline) {
       await (await import("./quoteFinance")).requireFinanceAuthority(actorId, "supervisor");
       if (!b.deadlineOverrideReason || !b.deadlineOverrideEvidence) fail("Extension requires an authority/reason/evidence record and renewed reviewed terms");
     }
@@ -661,12 +668,15 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
       ...(b.pricingAgreement ? { pricingAgreement: b.pricingAgreement } : {}),
       editorial: await loadEditorial("reviewed_final_quote", tx),
       communicationVersion: 5, contractMode: "common_policy", customerDashboardUrl: dashboardUrl, policyVersion: b.policyVersion, paymentPolicy: COMMERCIAL_POLICY,
+      ...(historicalCatchup.enabled ? { dateCatchup: { version: 1, preparedAt: new Date().toISOString() } } : {}),
       agreedServiceStart: serviceStart.toISOString(), serviceTimezone: b.serviceTimezone,
+      ...(historicalService ? { historicalService: { version: 1, preparedAt: new Date().toISOString(),
+        serviceDate: serviceStart.toISOString(), validityBasis: "48h_from_preparation" } } : {}),
       appointmentContext: { version: 1, pickup: { ...pickup!, local: b.agreedServiceLocal || null,
         disambiguation: b.serviceDisambiguation || null }, destination: destination!,
         deliveryAppointment: null, financialTimezone: pickup!.timezone },
-      ...(b.deadline.getTime() > expires ? { deadlineOverride: { reason: b.deadlineOverrideReason, evidence: b.deadlineOverrideEvidence, actorId } } : {}),
-      ...(previousSend?.acceptedAt && latest?.deadline && b.deadline > latest.deadline
+      ...(!historicalCatchup.enabled && b.deadline.getTime() > expires ? { deadlineOverride: { reason: b.deadlineOverrideReason, evidence: b.deadlineOverrideEvidence, actorId } } : {}),
+      ...(!historicalCatchup.enabled && previousSend?.acceptedAt && latest?.deadline && b.deadline > latest.deadline
         ? { renewalAuthorization: { actorId, reason: b.deadlineOverrideReason, evidence: b.deadlineOverrideEvidence } } : {}),
       paymentRequirement: "full_payment", reviewVersion: q.quoteReviewVersion,
       contactDataOnly: q.finalReview?.contactDataOnly === true,
@@ -722,12 +732,19 @@ export async function assertFinalOfferCurrent(tx: any, q: any, offerId: string) 
     requireSavedCustomerPrice(q, { ...o?.snapshot, amount: o?.amount, currency: o?.currency },
       o?.snapshot?.contractMode !== "common_policy");
   }
-  if (s?.acceptedAt && (!window || window.expiresAt <= new Date() ||
-      !["application_only", "external_unverified"].includes(window.deactivationStatus) ||
+  const windowUsable = window && (["application_only", "external_unverified"].includes(window.deactivationStatus) ||
+    historicalCatchup.enabled && window.deactivationStatus === "expired_external_reconciliation_required" &&
+      !outgoingOffer(o, s).paymentRequest?.hostedUrl);
+  if (s?.acceptedAt && (!window || elapsedDateBlocks(window.expiresAt) || !windowUsable ||
       await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) })))
     fail("Payment window is expired, closed, missing or pending cancellation");
-  if (!o?.snapshot || !s || s.supersededAt || q.priceProposalVersion !== o.version || o.deadline! <= new Date() ||
-      !["under_review", "sent", "confirmed"].includes(q.commercialStage)) fail("Offer is stale, superseded, closed or expired");
+  if (!o?.snapshot || !s) fail("Falta la preparación de esta revisión. Prepara la cotización antes de enviar.");
+  if (s.supersededAt || q.priceProposalVersion !== o.version)
+    fail("Esta revisión fue reemplazada. Abre la revisión actual antes de enviar.");
+  if (elapsedDateBlocks(o.deadline!))
+    fail("La vigencia de esta revisión terminó. Prepara una nueva revisión para enviar; la fecha histórica del servicio puede conservarse.");
+  if (!["under_review", "sent", "confirmed"].includes(q.commercialStage))
+    fail("El estado comercial actual no permite enviar. Revisa el estado de la cotización antes de continuar.");
   // Once sent, catalog edits cannot change the financial/scope commitment.
   // Old snapshots never acquire a newly inferred ancillary charge or fingerprint.
   const c = await context(tx, q, s.acceptedAt || !o.snapshot.ancillaryReview ? o.snapshot : undefined);
@@ -872,9 +889,9 @@ async function recordAcceptance(tx: any, q: any, o: any, s: any, actorId: string
   // Freeze on first durable success. Preserve any earlier deadline already
   // disclosed in the immutable PDF; network latency must never extend terms.
   const start = new Date(o.snapshot.agreedServiceStart);
-  const deadline = o.snapshot.deadlineOverride ? new Date(o.deadline) :
+  const deadline = o.snapshot.deadlineOverride || o.snapshot.historicalService || o.snapshot.dateCatchup ? new Date(o.deadline) :
     new Date(Math.min(paymentDeadline(now, start).getTime(), new Date(o.deadline).getTime()));
-  if (deadline <= now) fail("Disclosed deadline elapsed before provider acceptance; reconcile and reissue");
+  if (elapsedDateBlocks(deadline, now)) fail("Disclosed deadline elapsed before provider acceptance; reconcile and reissue");
   await tx.insert(quoteOfferPaymentWindows).values({ quoteId: q.id, offerRevisionId: o.id,
     sentAt: now, expiresAt: deadline, serviceStart: start, timezone: o.snapshot.serviceTimezone, policy: o.snapshot.paymentPolicy,
     deactivationStatus: outgoingOffer(o, s).paymentRequest.hostedUrl ? "external_unverified" : "application_only" })

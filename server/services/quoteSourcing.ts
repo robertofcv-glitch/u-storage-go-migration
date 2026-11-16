@@ -1,4 +1,5 @@
 import { companyOperationalAccess } from "@shared/companyOperationalAccess";
+import { elapsedDateBlocks } from "@shared/historicalQuotation";
 import { assertCompanyCommand } from "../companyCommandAuthority";
 import { and, desc, eq, inArray, sql, getTableColumns } from "drizzle-orm";
 import { createHash } from "node:crypto";
@@ -128,11 +129,11 @@ export async function confirmInternalAllocation(quoteId: string, input: unknown,
     if (!profile?.isInternal || c.packet?.partner?.isInternal !== true || !company?.isActive ||
       !["partner", "both"].includes(company.classification))
       throw new SourcingError("Only a reviewed eligible internal company can be confirmed here; external Movers respond in their company workspace", 403);
-    if (await sourcingIssue(tx, q, c, false, false) || c.startsAt <= new Date())
+    if (await sourcingIssue(tx, q, c, false, false) || elapsedDateBlocks(c.startsAt))
       fail("Allocation expired or job changed. Review a new proposal.");
     await requireDirectCapacity(tx, q, c);
     const clock = await tx.execute(sql`select clock_timestamp() as now`);
-    if (c.validUntil <= new Date(String(clock.rows[0].now))) fail("Allocation expired while waiting; review new terms.");
+    if (elapsedDateBlocks(c.validUntil, new Date(String(clock.rows[0].now)))) fail("Allocation expired while waiting; review new terms.");
     const now = new Date();
     const confirmation = { authorityBasis: "platform-quote-administration:module-and-manage-or-wildcard", actorId, companyId: company.id,
       moverProfileId: c.moverProfileId, commitmentId: c.id, commitmentVersion: c.version,
@@ -252,7 +253,7 @@ export async function selectDirect(quoteId: string, input: unknown, actorId: str
     if (!fulfillment && q.finalReview?.sourcingRoute && q.finalReview.sourcingRoute !== "direct") fail("Choose the direct route before proposing direct terms");
     if (old?.status === "accepted") fail("Accepted partner terms require explicit Operations resolution; ordinary replacement is unavailable");
     if (old?.status === "pending") fail("Cancel the unresolved proposal with a reason before replacing it");
-    if (b.startsAt >= b.endsAt || b.startsAt <= new Date() || b.validUntil <= new Date())
+    if (b.startsAt >= b.endsAt || elapsedDateBlocks(b.startsAt) || elapsedDateBlocks(b.validUntil))
       fail("Supply an explicitly documented future validity and a valid proposed service window");
     try { new Intl.DateTimeFormat("en", { timeZone: b.timezone }); } catch { fail("A valid IANA timezone is required"); }
     if ((moneyMinor(b.compensation) ?? -1n) < 0n) fail("Document explicit partner compensation; do not infer customer price");
@@ -263,7 +264,7 @@ export async function selectDirect(quoteId: string, input: unknown, actorId: str
     await lockCompany(tx, b.moverProfileId);
     const capacity = await requireDirectCapacity(tx, q, b);
     const clock = await tx.execute(sql`select clock_timestamp() as now`);
-    if (b.validUntil <= new Date(String(clock.rows[0].now)) || b.startsAt <= new Date(String(clock.rows[0].now)))
+    if (elapsedDateBlocks(b.validUntil, new Date(String(clock.rows[0].now))) || elapsedDateBlocks(b.startsAt, new Date(String(clock.rows[0].now))))
       fail("Proposal expired while checking capacity; review the exact interval and validity");
     const job = await sourcingJob(tx, q);
     const partner = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, b.moverProfileId) });
@@ -312,7 +313,7 @@ export async function respondDirect(quoteId: string, input: unknown, actorId: st
     if (fulfillment) await protectedDirectFulfillment(tx, q, fulfillment);
     if ((!fulfillment && (q.workflowMode !== "dispatch" || q.isPartial || q.commercialStage !== "under_review" ||
       normalizeQuoteStage(q.workflowStatus) !== QUOTE_STAGE.UNDER_REVIEW ||
-      c.validUntil <= new Date())) || c.startsAt <= new Date() || c.validUntil <= new Date() ||
+      elapsedDateBlocks(c.validUntil))) || elapsedDateBlocks(c.startsAt) || elapsedDateBlocks(c.validUntil) ||
       c.jobHash !== hash(await sourcingJob(tx, q)))
       fail("Proposal expired or job changed. Ask Commercial for a new proposal.");
     if (!fulfillment) await protect(tx, q);
@@ -331,7 +332,7 @@ export async function respondDirect(quoteId: string, input: unknown, actorId: st
     }
     const clock = await tx.execute(sql`select clock_timestamp() as now`);
     const responseTime = new Date(String(clock.rows[0].now));
-    if (c.validUntil <= responseTime || c.startsAt <= responseTime) fail("Proposal expired while checking capacity; ask Commercial to resolve it");
+    if (elapsedDateBlocks(c.validUntil, responseTime) || elapsedDateBlocks(c.startsAt, responseTime)) fail("Proposal expired while checking capacity; ask Commercial to resolve it");
     const [result] = await tx.update(sourcingCommitments).set({ status: b.response, respondedBy: actorId,
       membershipId, responseNote: b.note || null, respondedAt: new Date() }).where(eq(sourcingCommitments.id, c.id)).returning();
     return record(tx, q, "respond", b, actorId, payloadHash, result, companyId, membershipId);
@@ -391,7 +392,7 @@ export async function requireDirectCapacity(tx: any, q: any, c: any) {
 }
 export async function sourcingIssue(tx: any, q: any, c: any, readOnly = false, capacityCheck = true) {
   if (!c) return "missing_selection";
-  if (new Date(c.validUntil) <= new Date() || new Date(c.startsAt) <= new Date()) return "expired";
+  if (elapsedDateBlocks(c.validUntil) || elapsedDateBlocks(c.startsAt)) return "expired";
   if (["declined", "cancelled"].includes(c.status)) return c.status;
   // Customer pricing/checklist saves advance reviewVersion, but cannot retire
   // unchanged partner obligations. The whitelisted job hash is the scope authority.

@@ -1,4 +1,5 @@
 import { assertCompanyCommand } from "../companyCommandAuthority";
+import { elapsedDateBlocks, historicalCatchup } from "@shared/historicalQuotation";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
@@ -145,8 +146,8 @@ export async function openRound(quoteId: string, input: unknown, actorId: string
     const now = await nowAtDatabase(tx);
     zone(b.timezone);
     zone(b.serviceTimezone);
-    if (b.deadline <= now) fail("An explicit future bidding deadline is required");
-    if (b.startsAt <= b.deadline || b.startsAt >= b.endsAt || +b.endsAt - +b.startsAt > 7 * 86400000 ||
+    if (b.deadline <= now) fail("Las nuevas propuestas requieren una convocatoria con fecha límite vigente; la fecha del servicio puede ser histórica.");
+    if ((!historicalCatchup.enabled && b.startsAt <= b.deadline) || b.startsAt >= b.endsAt || +b.endsAt - +b.startsAt > 7 * 86400000 ||
         b.bidValidUntil <= b.deadline)
       fail("Review an exact future service interval of at most seven days and explicit bid validity after the deadline; no default duration is approved");
     const c = await finalReviewContext(tx, q);
@@ -271,7 +272,7 @@ export async function respondBid(quoteId: string, input: unknown, actorId: strin
         !b.timezone || !b.validUntil || !b.validityEvidence || !b.requiredServicesAccepted)
         fail("Explicit amount basis, terms, service window, validity evidence and scope acknowledgment required");
       zone(b.timezone!);
-      if (b.startsAt! <= new Date() || b.startsAt! >= b.endsAt! || b.validUntil! <= r.deadline ||
+      if (elapsedDateBlocks(b.startsAt!) || b.startsAt! >= b.endsAt! || b.validUntil! <= r.deadline ||
         b.currency !== r.packet.preliminaryRange.currency) fail("Invalid bid currency, service window or validity");
       const { serviceDayProblem } = await import("@shared/reviewPreparation");
       const problem = serviceDayProblem(q, b.startsAt!, b.timezone!);
@@ -314,7 +315,7 @@ export async function selectedBidIssue(tx: any, q: any, c: any) {
   const bid = c.bidId && await tx.query.quoteBids.findFirst({ where: eq(quoteBids.id, c.bidId) });
   return !r?.packet?.proposedInterval || !r.packet?.biddingTerms || !r?.current || r.status !== "selected" || r.selectedBidId !== c.bidId || !bid ||
     bid.status !== "submitted" || bid.moverProfileId !== c.moverProfileId || bid.roundId !== r.id ||
-    !bid.validUntil || bid.validUntil <= new Date() || bid.bidTerms?.jobHash !== c.jobHash ||
+    !bid.validUntil || elapsedDateBlocks(bid.validUntil) || bid.bidTerms?.jobHash !== c.jobHash ||
     hash(c.packet.bid) !== hash({ id: bid.id, amount: bid.amount, currency: bid.currency, ...bid.bidTerms }) ||
     +c.startsAt !== +bid.availabilityStart || +c.endsAt !== +bid.availabilityEnd || c.validUntil > bid.validUntil ||
     +c.startsAt !== +new Date(r.packet.proposedInterval.startsAt) || +c.endsAt !== +new Date(r.packet.proposedInterval.endsAt) ||
@@ -332,10 +333,10 @@ export async function selectBid(quoteId: string, input: unknown, actorId: string
     if (r.status !== "closed" || r.selectedBidId) fail("Wait for deadline closure; a winner can be selected exactly once");
     await roundCurrent(tx, q, r);
     const bid = await tx.query.quoteBids.findFirst({ where: and(eq(quoteBids.id, b.bidId), eq(quoteBids.roundId, r.id)) });
-    if (!bid || bid.status !== "submitted" || !bid.validUntil || bid.validUntil <= new Date() ||
+    if (!bid || bid.status !== "submitted" || !bid.validUntil || elapsedDateBlocks(bid.validUntil) ||
       bid.bidTerms?.jobHash !== r.jobHash || bid.bidTerms?.version !== b.expectedBidVersion) fail("Bid is invalid, withdrawn, expired or stale");
     if (+b.startsAt !== +bid.availabilityStart! || +b.endsAt !== +bid.availabilityEnd! ||
-      b.timezone !== bid.bidTerms.timezone || b.validUntil > bid.validUntil || b.validUntil <= new Date() || b.startsAt <= new Date())
+      b.timezone !== bid.bidTerms.timezone || b.validUntil > bid.validUntil || elapsedDateBlocks(b.validUntil) || elapsedDateBlocks(b.startsAt))
       fail("Selection must preserve submitted window and documented unexpired bid validity");
     await lockPartnerParticipation(tx, bid.moverProfileId); await assertPartnerEligibility(bid.moverProfileId, "bidding", tx);
     if (b.currency !== bid.currency) fail("Selection currency must preserve the bid currency; no conversion policy is approved");
@@ -345,7 +346,7 @@ export async function selectBid(quoteId: string, input: unknown, actorId: string
     await lockCompany(tx, bid.moverProfileId);
     const capacity = await requireDirectCapacity(tx, q, { ...b, moverProfileId: bid.moverProfileId, method: "bidding" });
     const now = await nowAtDatabase(tx);
-    if (b.startsAt <= now || b.validUntil <= now || bid.validUntil <= now)
+    if (elapsedDateBlocks(b.startsAt, now) || elapsedDateBlocks(b.validUntil, now) || elapsedDateBlocks(bid.validUntil, now))
       fail("Bid expired while checking capacity; review new evidence");
     if (await currentSourcing(tx, q.id)) fail("Resolve conflicting sourcing selection first");
     const partner = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, bid.moverProfileId) });

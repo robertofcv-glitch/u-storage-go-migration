@@ -1,7 +1,8 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, pool } from "../db";
-import { users } from "@shared/schema";
+import { users, quoteOfferRevisions, quoteFinalOfferStates } from "@shared/schema";
+import { pastServiceDate } from "@shared/historicalQuotation";
 import { hasPlatformManagement, hasPlatformPermission } from "@shared/platformAdmin";
 import { getPlatformAdminAccess } from "../authMiddleware";
 import { FinalOfferError, assertFinalOfferCurrent, assertFinalOfferContact, lockFinalQuote, finalOfferMessage, finalOfferSubject, finalOfferText } from "./finalOffers";
@@ -53,15 +54,26 @@ async function reviewed(tx: any, quoteId: string, offerId: string, actor: TestAc
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote-test-actor:" + actor.id}, 0))`);
   const recipient = await recipientFor(tx, actor);
   const q = await lockFinalQuote(tx, quoteId);
-  const { offer, state } = await assertFinalOfferCurrent(tx, q, offerId);
+  const stored = await tx.query.quoteOfferRevisions.findFirst({ where: and(
+    eq(quoteOfferRevisions.id, offerId), eq(quoteOfferRevisions.quoteId, quoteId)) });
+  const historical = !!stored?.snapshot?.historicalService || pastServiceDate(stored?.snapshot?.agreedServiceStart);
+  // Historical preview/testing is not customer dispatch. Keep the exact frozen
+  // document, authenticated recipient and version protections, not date/payment
+  // readiness gates that would incorrectly require a new charge or customer send.
+  const current = historical ? { offer: stored, state: await tx.query.quoteFinalOfferStates.findFirst({
+    where: eq(quoteFinalOfferStates.offerRevisionId, offerId),
+  }) } : await assertFinalOfferCurrent(tx, q, offerId);
+  const { offer, state } = current;
+  if (!offer?.snapshot || !state || state.supersededAt || offer.version !== q.priceProposalVersion)
+    throw new FinalOfferError("Esta revisión fue reemplazada o no tiene preparación. Abre la revisión que quieres conservar.");
   assertFinalOfferContact(q, offer);
-  if (state.acceptedAt || state.deliveryState !== "prepared" && state.deliveryState !== "failed" ||
-      state.deactivationEvidence)
+  if (!historical && (state.acceptedAt || state.deliveryState !== "prepared" && state.deliveryState !== "failed" ||
+      state.deactivationEvidence))
     throw new FinalOfferError("Revisa el estado del envío al cliente; usa una revisión preparada y vigente para la prueba.");
-  if (!(await paymentReadiness(tx, offer, state)).dispatchReady)
+  if (!historical && !(await paymentReadiness(tx, offer, state)).dispatchReady)
     throw new FinalOfferError("Resuelve el bloqueo del enlace existente y vuelve a revisar el correo antes de probar.");
   const { revalidateQuoteCoverage } = await import("./serviceCoverage");
-  await revalidateQuoteCoverage(q, tx);
+  if (!historical) await revalidateQuoteCoverage(q, tx);
   const payload = quoteTestPayload(offer, state, recipient.email);
   if (!payload.attachment.data) throw new FinalOfferError("Falta el PDF de esta revisión. Prepara y revisa una nueva versión.");
   return { payload, recipientName: recipient.name, payloadHash: quoteTestPreviewHash(offer, state, actor.id, recipient.email) };

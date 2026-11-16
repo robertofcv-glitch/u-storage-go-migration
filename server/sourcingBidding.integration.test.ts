@@ -10,9 +10,25 @@ test("active administrative exception can discover an invitation and bid without
   await db.update(partnerParticipation).set({ bidding: false }).where(eq(partnerParticipation.moverProfileId, f.partners[0].id));
   await assert.rejects(f.bid(round, { expectedBidVersion: 1 }), /not reviewed/);
 });
+test("catch-up allows a historical service window but requires a current round for new partner bids", async () => {
+  const previous = historicalCatchup.enabled;
+  historicalCatchup.enabled = true;
+  try {
+    const f = await fixture();
+    const past = new Date(Date.now() - 7 * 86400_000), end = new Date(past.getTime() + 3 * 3600000);
+    await assert.rejects(f.open(30000, { deadline: past }), /fecha límite vigente/);
+    await directCapacityFixture(f.q.id, f.partners.map(partner => partner.id), f.admin.id, past, end);
+    const round = await f.open(30000, { startsAt: past, endsAt: end });
+    const bid = await f.bid(round, { startsAt: past, endsAt: end });
+    assert.equal(bid.status, "submitted");
+    assert.equal(new Date(round.packet.proposedInterval.startsAt).getTime(), past.getTime());
+    assert.ok(new Date(round.deadline).getTime() > Date.now());
+  } finally { historicalCatchup.enabled = previous; }
+});
 import assert from "node:assert/strict";
 import { directCapacityFixture } from "./testSupport/directCapacityFixture";
 import test, { before, after } from "node:test";
+import { historicalCatchup } from "@shared/historicalQuotation";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
@@ -46,6 +62,7 @@ import { operationalServices, quotePaymentReceipts, partnerVehicles, partnerCrew
   vehicleAvailabilityWindows, crewAvailabilityWindows, crewAssignmentReservations } from "@shared/schema";
 
 before(async () => {
+  historicalCatchup.enabled = false; // Keep strict expiry regressions active.
   await seedCityTimeFixture(pool);
   for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
     "0064_direct_sourcing.sql", "0065_sourcing_bidding.sql", "0029_sent_quote_followup.sql",
@@ -150,6 +167,7 @@ async function fixture(count = 2, unfinished = false) {
   })));
   const start = new Date(Date.now() + 10 * 86400_000); start.setUTCHours(16, 0, 0, 0);
   let [inserted] = await db.insert(quotes).values({
+    quoteNumber: `UG-${randomUUID().slice(0, 8)}`,
     userId: viewer.id, workflowMode: "dispatch", commercialStage: "under_review", workflowStatus: "under_review",
     fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "studio", serviceMode: "general_point_to_point",
     moveDate: start, contactName: "Customer", contactEmail: "secret-customer@example.test", contactPhone: "5551112222",
@@ -864,7 +882,7 @@ test("one dual-eligible company and membership respond to distinct direct and bi
   try {
   await activateUnfinishedFixture(f);
   // A second quote, not a second account or company, represents separate direct work.
-  const [inserted] = await db.insert(quotes).values({ userId: f.viewer.id, fromAddress: "Direct origin", toAddress: "Direct destination",
+  const [inserted] = await db.insert(quotes).values({ quoteNumber: `UG-${randomUUID().slice(0, 8)}`, userId: f.viewer.id, fromAddress: "Direct origin", toAddress: "Direct destination",
     homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch", estimatedCost: "900", estimatedCostHigh: "1400",
     estimatedCurrency: "MXN" }).returning();
   await directCapacityFixture(inserted.id, [], f.admin.id, f.start, f.end);

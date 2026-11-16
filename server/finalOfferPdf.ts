@@ -1,4 +1,5 @@
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
+import { historicalQuotationWarning, historicalCustomerNotice } from "@shared/historicalQuotation";
 import { separatePaymentLinkText } from "@shared/finalOfferDelivery";
 import { formatQuantity, formatAmount } from "@shared/numberPresentation";
 import PDFDocument from "pdfkit";
@@ -33,6 +34,13 @@ export async function finalOfferPdf(offer: any, language: "es" | "en"): Promise<
     doc.fontSize(10);
     line(es ? "Versión" : "Version", `${s.quote.quoteNumber || s.quote.id} / v${offer.version}`);
     line(es ? "Preparada" : "Prepared", new Date(offer.preparedAt).toISOString());
+    if (s.dateCatchup) line(es ? "Actualización histórica" : "Historical update", historicalCustomerNotice[language]);
+    if (s.historicalService) {
+      line(es ? "Fecha histórica" : "Historical date", historicalQuotationWarning[language]);
+      line(es ? "Vigencia del registro histórico" : "Historical record validity", es
+        ? "Contada desde la preparación actual, no desde la fecha pasada del servicio."
+        : "Counted from current preparation, not from the past service date.");
+    }
     line(es ? "Etapa al preparar" : "Stage when prepared", es ? "En revisión" : "In review");
     line(es ? "Estado actual" : "Current status", es
       ? "Consulta tu cotización en línea para conocer la etapa y el pago actuales. Este PDF conserva la oferta preparada y no acredita pago ni confirmación."

@@ -1,6 +1,7 @@
 import { formatAppointment } from "./cityTime";
 import { formatAmount } from "./numberPresentation";
 import { paymentPolicyText } from "./quoteFinance";
+import { historicalQuotationWarning, historicalCustomerNotice } from "./historicalQuotation";
 
 /** Public commercial projection only; never spread review/calculation evidence. */
 export function finalOfferPresentation(offer: any) {
@@ -27,6 +28,9 @@ export function finalOfferPresentation(offer: any) {
         s.details?.specialRequirements].filter(Boolean),
     ] as string[],
     conditions: [
+      ...(s.dateCatchup ? [historicalCustomerNotice.es] : []),
+      ...(s.historicalService ? [historicalQuotationWarning.es,
+        "Registro histórico: la vigencia de esta revisión se cuenta desde su preparación actual, no desde la fecha pasada del servicio."] : []),
       paymentPolicyText("es"),
       ...(s.contractMode !== "common_policy" ? [s.terms, s.exclusions].filter(Boolean) : []),
       ...(s.fulfillment?.mode === "deferred_mover"

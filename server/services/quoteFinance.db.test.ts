@@ -1,4 +1,7 @@
 import { companies } from "@shared/schema";
+import { before } from "node:test";
+import { historicalCatchup } from "@shared/historicalQuotation";
+before(() => { historicalCatchup.enabled = false; }); // Strict-policy regressions.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";

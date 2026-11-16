@@ -1,4 +1,5 @@
 import { and, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
+import { historicalCatchup } from "@shared/historicalQuotation";
 import { db, inQuoteCommercialTransaction } from "../db";
 import { storage } from "../storage";
 import {
@@ -773,6 +774,7 @@ export async function updateCollection(serviceId: string, input: { status: strin
 }
 
 export async function expireCollections(now = new Date(), actorId = "system") {
+  if (historicalCatchup.enabled) return 0;
   const rows = await db.select({ collection: serviceCollections }).from(serviceCollections).where(and(lt(serviceCollections.deadline, now), inArray(serviceCollections.status, [COLLECTION_STATUS.PENDING, COLLECTION_STATUS.AWAITING_VALIDATION]))).limit(100);
   let expired = 0;
   for (const row of rows) {

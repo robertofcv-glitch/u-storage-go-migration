@@ -4,9 +4,60 @@ import express from "express";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
-import { users, userRoles, quotes, quoteActivityLog, quoteFollowupAttempts, platformRoles, platformRoleModules } from "@shared/schema";
+import { users, userRoles, quotes, quoteActivityLog, quoteFollowupAttempts, platformRoles, platformRoleModules, tokuLinks, quotePaymentReceipts, quoteOfferRevisions } from "@shared/schema";
 import { quoteManualActivityRouter } from "./quoteManualActivityRouter";
 import { opportunityTimelineRouter } from "./opportunityTimelineRouter";
+
+test("historical payment-link references persist without sending, charging or changing quote authority", async () => {
+  const [staff, customer, viewer] = await db.insert(users).values([
+    { fullName: "Archive operator", userType: "admin" }, { userType: "client" }, { userType: "admin" },
+  ]).returning();
+  const [role] = await db.insert(platformRoles).values({ slug: `archive_reader_${randomUUID().slice(0, 8)}`, name: "Archive reader", active: true }).returning();
+  await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: "module:quotes" });
+  await db.insert(userRoles).values([{ userId: staff.id, role: "super_admin" },
+    { userId: customer.id, role: "client" }, { userId: viewer.id, role: role.slug }]);
+  const [quote] = await db.insert(quotes).values({ leadCustomerId: customer.id, createdByAdminId: staff.id,
+    fromAddress: "Historical A", toAddress: "Historical B", homeSize: "studio", serviceMode: "general_move",
+    moveDate: new Date("2020-03-05T16:00:00Z"), isPartial: false }).returning();
+  const app = express(); app.use(express.json());
+  app.use((req: any, _res, next) => { req.clerkLocalUserId = req.get("x-fixture-user"); next(); });
+  app.use("/api", quoteManualActivityRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const url = `http://127.0.0.1:${(server.address() as any).port}/api/admin/quotes/${quote.id}/payment-link-records`;
+  const call = (body?: object, uid: string | null = staff.id) => fetch(url, {
+    method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", ...(uid ? { "x-fixture-user": uid } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  try {
+    const body = { key: randomUUID(), provider: "toku", url: "https://pay.example.com/toku/original",
+      linkCreatedOn: "2020-02-01", linkExpiresOn: "2020-03-01", state: "expired", reference: "Original historical debt" };
+    assert.equal((await call(undefined, null)).status, 401);
+    assert.equal((await call(body, customer.id)).status, 403);
+    assert.equal((await call(body, viewer.id)).status, 403);
+    assert.equal((await (await call(undefined, viewer.id)).json()).canManage, false);
+    const before = await db.query.quotes.findFirst({ where: eq(quotes.id, quote.id) });
+    const responses = await Promise.all([call(body), call(body)]);
+    for (const response of responses) assert.equal(response.status, 201, await response.clone().text());
+    const [saved, retried] = await Promise.all(responses.map(response => response.json()));
+    assert.equal(saved.id, retried.id);
+    assert.equal(saved.recordOnly, true); assert.equal(saved.state, "expired");
+    assert.equal(saved.linkCreatedOn, "2020-02-01"); assert.equal(saved.linkExpiresOn, "2020-03-01");
+    assert.ok(+new Date(saved.recordedAt) > +new Date("2020-03-01"));
+    assert.equal(saved.actorName, "Archive operator");
+    assert.equal((await (await call({ ...body, key: randomUUID() })).json()).id, saved.id);
+    assert.equal((await call({ ...body, reference: "Changed on same key" })).status, 409);
+    for (const patch of [{ paymentVerified: true }, { url: "javascript:alert(1)" },
+      { url: "https://127.0.0.1/link" }, { url: "https://user:password@pay.example.com/" },
+      { linkCreatedOn: "2020-02-31" }, { linkExpiresOn: "2020-01-01" }])
+      assert.equal((await call({ ...body, key: randomUUID(), ...patch })).status, 400);
+    const listing = await (await call()).json();
+    assert.equal(listing.records.length, 1);
+    assert.deepEqual(await db.query.quotes.findFirst({ where: eq(quotes.id, quote.id) }), before);
+    for (const table of [tokuLinks, quotePaymentReceipts, quoteOfferRevisions])
+      assert.equal((await db.select().from(table).where(eq(table.quoteId, quote.id))).length, 0);
+  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+});
 
 test("manual activity preserves backdated evidence, retry identity, customer provenance, corrections and authority", async () => {
   const [staff, customer, viewer] = await db.insert(users).values([

@@ -1,4 +1,5 @@
 import test, { before, after } from "node:test";
+import { historicalCatchup } from "@shared/historicalQuotation";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -25,6 +26,7 @@ import { setWaiverPolicy, scopedDocumentWaiver } from "./services/moverOnboardin
 import { directCapacityFixture } from "./testSupport/directCapacityFixture";
 
 before(async () => {
+  historicalCatchup.enabled = false; // Exercise the strict policy restored after catch-up.
   for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0064_direct_sourcing.sql", "0065_sourcing_bidding.sql"])
     await pool.query(await readFile(`migrations/${file}`, "utf8"));
 });
@@ -80,6 +82,25 @@ async function fixture(internal = false) {
   });
   return { admin, owner, outsider, viewer, partner, other, q, members, body, select, response, capacityResources };
 }
+
+test("catch-up allows elapsed allocation validity without bypassing partner acceptance or scope checks", async () => {
+  const previous = historicalCatchup.enabled;
+  historicalCatchup.enabled = true;
+  try {
+    const f = await fixture();
+    const past = new Date(Date.now() - 86400_000);
+    const commitment = await f.select({ validUntil: past });
+    assert.equal(commitment.status, "pending");
+    assert.equal(new Date(commitment.validUntil).getTime(), past.getTime());
+    await assert.rejects(respondDirect(f.q.id, f.response(commitment),
+      f.viewer.id, f.partner.id, f.members[2].id), /authority|permission|dispatch|role/i);
+    await respondDirect(f.q.id, f.response(commitment), f.owner.id, f.partner.id, f.members[0].id);
+    const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+    assert.equal((await requireSourcingForOffer(db, q))!.id, commitment.id);
+    historicalCatchup.enabled = false;
+    await assert.rejects(requireSourcingForOffer(db, q), /expired|resolve|outdated/i);
+  } finally { historicalCatchup.enabled = previous; }
+});
 
 test("internal and external use exact authorized acceptance, with no bookings, holds or customer send", async () => {
   for (const internal of [true, false]) {

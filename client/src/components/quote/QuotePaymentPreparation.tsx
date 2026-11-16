@@ -3,6 +3,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PlatformSelect } from "@/components/ui/platform-select";
 import { paymentPolicyText } from "@shared/quoteFinance";
+import { Button } from "@/components/ui/button";
 
 export type QuotePaymentFields = {
   paymentInstructions: string; paymentAuthorization: string; paymentProvider: string;
@@ -24,12 +25,17 @@ export function QuotePaymentPreparation({ value, onChange, disabled, lang }: {
     <PlatformSelect id="guided-payment-provider" value={value.paymentProvider}
       onChange={e => onChange({ paymentProvider: e.target.value, paymentInstructions: "",
         paymentAuthorization: "", hostedUrl: "", linkVerification: "" })}>
-      <option value="existing">{es ? "Existente o por proporcionar" : "Existing or to be provided"}</option>
-      <option value="toku">{es ? "Gestionado por Toku" : "Managed by Toku"}</option>
+      <option value="existing">{es ? "Enlace existente o respaldo" : "Existing or backup link"}</option>
+      <option value="toku">{es ? "Crear enlace TOKU" : "Create TOKU link"}</option>
     </PlatformSelect>
+    {value.paymentProvider === "toku" && <div className="space-y-2">
+      <p className="text-xs">{es ? "¿Ya creaste el enlace? Usa el existente sin solicitar otro cobro. Los enlaces vencidos se conservan en el archivo, no como enlace cobrable." : "Already created the link? Use it without requesting another charge. Expired links belong in the archive, not as a payable link."}</p>
+      <Button type="button" variant="outline" onClick={() => onChange({ paymentProvider: "existing" })}>{es ? "Usar enlace existente" : "Use existing link"}</Button>
+    </div>}
     {value.paymentProvider !== "toku" && <>
       <Label htmlFor="guided-payment-url">{es ? "Enlace de pago existente" : "Existing payment link"}</Label>
       <Input id="guided-payment-url" value={value.hostedUrl} onChange={e => onChange({ hostedUrl: e.target.value })} />
+      <p className="text-xs">{es ? "Puede ser un enlace TOKU ya creado, incluso anterior a esta cotización. Verifica que siga activo y corresponda al cliente, total y moneda. Pegar un enlace no crea otro cobro ni acredita pago." : "This can be an already-created TOKU link, including one older than this quotation. Verify that it is still active and matches the customer, total and currency. Pasting a link creates no new charge and does not verify payment."}</p>
       <Label htmlFor="guided-payment-instructions">{es ? "Instrucciones autorizadas" : "Authorized instructions"}</Label>
       <Textarea id="guided-payment-instructions" value={value.paymentInstructions} onChange={e => onChange({ paymentInstructions: e.target.value })} />
       {value.hostedUrl.trim() ? <>

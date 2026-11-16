@@ -36,7 +36,8 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
         snapshot: { communicationVersion: 5, taxInclusiveTotal: true,
           quote: { quoteNumber: "UG-FIXTURE", contactName: "María de la Cotización", contactEmail: "fixture@example.test", contactPhone: "+525512345678", fromAddress: "Calle de origen 12", toAddress: "Avenida de destino 24" },
           terms: "Términos aprobados para esta revisión.", exclusions: "No incluye renta de bodega.",
-          agreedServiceStart: "2035-03-06T15:00:00Z", serviceTimezone: "America/Mexico_City",
+          agreedServiceStart: "2020-03-06T15:00:00Z", serviceTimezone: "America/Mexico_City",
+          historicalService: { version: 1, serviceDate: "2020-03-06T15:00:00Z", validityBasis: "48h_from_preparation" },
           customerDashboardUrl: "https://example.test/dashboard/quotes/fixture",
           fulfillment: { mode: "deferred_mover", resources: "not_reserved" }, inventory: [{ itemName: "Caja", quantity: 8 }] } };
       let requests = 0, binds = 0, sends = 0, shares = 0, previews = 0, pdfs = 0;
@@ -122,6 +123,8 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       });
       const go = () => page.goto(`http://127.0.0.1:${address.port}/__delivery?lang=${lang}`);
       await go();
+      await page.getByTestId("historical-quotation-warning").waitFor();
+      await page.getByTestId("historical-catchup-warning").waitFor();
       const testButtonName = lang === "es" ? "Enviarme prueba" : "Send me test";
       const testButton = page.getByRole("button", { name: testButtonName, exact: true }).first();
       await testButton.waitFor();

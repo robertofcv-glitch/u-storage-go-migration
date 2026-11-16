@@ -1,4 +1,5 @@
 import { differenceInCalendarDays, eachDayOfInterval, format, getISODay, parseISO, startOfMonth, startOfToday } from "date-fns";
+import { historicalCatchupWarning } from "@shared/historicalQuotation";
 import { es, enUS } from "date-fns/locale";
 import { CalendarDays, Star, Ban, Check } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -30,6 +31,7 @@ interface MoveDatePreferencesProps {
   primaryColor: string;
   error?: string;
   onTimezoneChange?: (timezone: string | null) => void;
+  allowPastDates?: boolean;
 }
 
 const toIsoDate = (date: Date) => format(date, "yyyy-MM-dd");
@@ -51,6 +53,7 @@ export function MoveDatePreferences({
   primaryColor,
   error,
   onTimezoneChange,
+  allowPastDates = false,
 }: MoveDatePreferencesProps) {
   const [cities, setCities] = useState<SchedulingCity[] | null>(null);
   const [placeDetails, setPlaceDetails] = useState<{ key: string; components: Record<string, string> } | null>(null);
@@ -274,6 +277,7 @@ export function MoveDatePreferences({
         {!timezone && <p role="status" data-testid="date-selection-provisional" className="text-xs text-amber-900">{isSpanish
           ? "Puedes elegir las fechas antes de las direcciones. Para continuar, completa origen, destino y fechas; validaremos los días con la zona horaria del origen sin cambiar tu selección."
           : "You can choose dates before the addresses. To continue, complete pickup, destination and dates; we will validate the days in the pickup time zone without changing your selection."}</p>}
+      {allowPastDates && <p role="status" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{historicalCatchupWarning[isSpanish ? "es" : "en"]}</p>}
         <div className="text-sm font-medium">
           {isSpanish ? "Fecha o rango disponible" : "Available date or range"}
         </div>
@@ -362,7 +366,7 @@ export function MoveDatePreferences({
                 selected={selectedRange}
                 onSelect={(_range, clickedDate) => handleCalendarDayClick(clickedDate)}
                 today={calendarToday}
-                disabled={cityToday ? { before: cityToday } : undefined}
+                disabled={!allowPastDates && cityToday ? { before: cityToday } : undefined}
                 locale={locale}
                 initialFocus
                 className="move-booking-calendar"

@@ -64,6 +64,7 @@
 - [Partner job experience](partner-job-experience.md) — confirmed assigned jobs mirror Servicios, with partner checks before and during the service.
 - [Partner team access](partner-team-access-intent.md) — private email-only third-party invitations; three presets, functions separate from access, and non-transferable history.
 - [Frozen review evidence](frozen-review-evidence.md) — expanding review evidence must not retroactively invalidate immutable sent commitments.
+- [Historical catch-up](historical-catchup-policy.md) — temporarily warn rather than block past dates across commercial and services; restore date safeguards after backfill.
 - [Vehicle scheduling intent](vehicle-scheduling-intent.md) — explicit partner opt-in; blocks do not promise service fit, and truck capacity never mandates a block count.
 - [Paid service handoff](paid-service-handoff-policy.md) — retain original fleet evidence separately from current assignment; later outbound activation cannot authorize historical confirmation.
 - [Prospect intake test isolation](prospect-intake-testing.md) — independent contacts for unrelated cases; durable lead profiles are not authenticated accounts.

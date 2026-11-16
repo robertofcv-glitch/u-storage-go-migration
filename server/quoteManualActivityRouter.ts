@@ -10,6 +10,7 @@ import { assertDraftOpen } from "./services/assistedDraftClosure";
 import { setAuditActor } from "./services/quoteLifecycle";
 import { fingerprint } from "./services/durableDelivery";
 import { hasPlatformManagement } from "@shared/platformAdmin";
+import { paymentLinkRecords, recordPaymentLink } from "./services/quotePaymentLinkRecords";
 
 const actionType = "quote.manual_activity";
 function fail(message: string, status = 409): never { throw Object.assign(new Error(message), { status }); }
@@ -71,6 +72,26 @@ export async function recordManualActivity(quoteId: string, actorId: string, raw
 }
 export function quoteManualActivityRouter() {
   const router = Router();
+  router.use("/admin/quotes/:quoteId/payment-link-records", requireAuth, requireAdmin, requireQuoteViewing);
+  router.get("/admin/quotes/:quoteId/payment-link-records", async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    try {
+      const access = await getPlatformAdminAccess(getCallerUserId(req)!, (req as any).session?.activePlatformRole);
+      res.json({ records: await paymentLinkRecords(req.params.quoteId),
+        canManage: hasPlatformManagement(access.effectivePermissions, "action:quotes:manage") });
+    } catch (error: any) {
+      res.status(error.status || 503).json({ message: "No se pudieron cargar las referencias de pago." });
+    }
+  });
+  router.post("/admin/quotes/:quoteId/payment-link-records", requireAdminPermission("canManageQuotes"), async (req, res) => {
+    try { res.status(201).json(await recordPaymentLink(req.params.quoteId, getCallerUserId(req)!, req.body)); }
+    catch (error: any) {
+      res.status(error.name === "ZodError" ? 400 : error.status || 503).json({
+        message: error.name === "ZodError" ? "Revisa el enlace HTTPS y las fechas. Tus datos se conservan." :
+          error.status ? error.message : "No se pudo guardar la referencia. Tus datos se conservan; reintenta.",
+      });
+    }
+  });
   router.use("/admin/quotes/:quoteId/manual-activities", requireAuth, requireAdmin, requireQuoteViewing);
   router.get("/admin/quotes/:quoteId/manual-activities", async (req, res) => {
     res.set("Cache-Control", "private, no-store");

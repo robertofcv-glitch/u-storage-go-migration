@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { historicalCatchup } from "@shared/historicalQuotation";
 import { createHash } from "node:crypto";
 import test, { before, after, mock } from "node:test";
 import { readFile } from "node:fs/promises";
 import { eq, and, sql } from "drizzle-orm";
 import { db, pool, closeQuoteDatabase } from "../db";
 import { users, userRoles, quotes, adminPermissions, inventoryItems, quoteFinalOfferStates,
-  quoteOfferRevisions, quoteCustomerDecisions, operationalServices, serviceCollections, tokuLinks, tokuOperations,
+  quoteOfferRevisions, quoteOfferPaymentWindows, quoteCustomerDecisions, operationalServices, serviceCollections, tokuLinks, tokuOperations,
   platformRoles, platformRoleModules, quoteActivityLog, quoteFollowupAttempts, activityLogs } from "@shared/schema";
 import { estimateInputs } from "@shared/estimateEvidence";
 import { storage } from "../storage";
@@ -53,6 +54,8 @@ import { selectDirect, sourcingSummary, confirmInternalAllocation, cancelDirect,
 import { proposeAssignment, respondToAssignment, releaseAssignment } from "./dispatchService";
 
 before(async () => {
+  // Keep strict-policy regressions active so disabling catch-up restores them.
+  historicalCatchup.enabled = false;
   await seedCityTimeFixture(pool);
   await seedReviewPricingFixture(pool);
   // Only injected transports below can send: module-level migration isolation
@@ -107,6 +110,71 @@ function input(q: any, extra: any = {}) {
 }
 const acceptedTransport = async () => ({ id: "synthetic-provider-accepted-message", state: "accepted" }) as any;
 const rejectDb = (pattern: RegExp) => (e: any) => pattern.test(`${e.message} ${e.cause?.message}`);
+async function duringCatchup(run: () => Promise<void>) {
+  const previous = historicalCatchup.enabled;
+  historicalCatchup.enabled = true;
+  try { await run(); } finally { historicalCatchup.enabled = previous; }
+}
+
+test("past service dates warn but allow current preparation and duplicate-safe customer sending", async () => duringCatchup(async () => {
+  const f = await fixture();
+  const past = new Date(Date.now() - 7 * 86400_000);
+  await db.update(quotes).set({ moveDate: past }).where(eq(quotes.id, f.q.id));
+  f.q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const q = await ready(f);
+  const body = input(q, { paymentInstructions: "", paymentAuthorization: undefined,
+    deadline: new Date(Date.now() - 86400_000) });
+  const before = Date.now();
+  const offer = await prepareFinalOffer(q.id, body, f.actor);
+  assert.equal(offer.snapshot.historicalService.serviceDate, past.toISOString());
+  assert.ok(new Date(offer.snapshot.historicalService.preparedAt).getTime() >= before);
+  assert.equal(offer.deadline!.getTime(), body.deadline.getTime());
+  assert.match(renderFinalOfferPreview(offer, "es"), /fecha del servicio ya pasó/);
+  let calls = 0;
+  const transport = async () => { calls++; return acceptedTransport(); };
+  await sendFinalOffer(q.id, offer.id, f.actor, "es", transport);
+  await sendFinalOffer(q.id, offer.id, f.actor, "es", transport);
+  assert.equal(calls, 1);
+  const window = await db.query.quoteOfferPaymentWindows.findFirst({
+    where: eq(quoteOfferPaymentWindows.offerRevisionId, offer.id),
+  });
+  assert.equal(window!.expiresAt.getTime(), offer.deadline!.getTime());
+  const sent = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.equal(sent.moveDate!.getTime(), past.getTime());
+  assert.ok(sent.priceProposedAt!.getTime() >= before);
+  assert.equal(sent.commercialStage, "sent");
+  assert.equal((await commercialEvidence(db, sent)).hasFundsOrUncertainty, false);
+  assert.equal(await (await import("./quoteFinance")).expireQuotePayments(), 0,
+    "Catch-up must not automatically expire or close the backfilled commercial record");
+  assert.equal(await (await import("./serviceOperations")).expireCollections(), 0,
+    "Catch-up must not automatically expire service collections");
+  await assert.rejects(financeCommand(q.id, { action: "confirm_booking", offerRevisionId: offer.id,
+    reason: "Cannot fabricate historical payment or customer consent" }, f.actor));
+}));
+
+test("expired historical revisions require an explicit fresh preparation without altering the old document", async () => {
+  const f = await fixture();
+  await db.update(quotes).set({ moveDate: new Date(Date.now() - 7 * 86400_000) }).where(eq(quotes.id, f.q.id));
+  f.q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const q = await ready(f), body = input(q, { paymentInstructions: "", paymentAuthorization: undefined,
+    deadline: new Date(Date.now() + 1500) });
+  let old!: Awaited<ReturnType<typeof prepareFinalOffer>>;
+  await duringCatchup(async () => { old = await prepareFinalOffer(q.id, body, f.actor); });
+  const oldRows = (await finalOfferRows(db, q.id))[0];
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, old.deadline!.getTime() - Date.now()) + 25));
+  const current = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  await assert.rejects(assertFinalOfferCurrent(db, current, old.id), /vigencia.*terminó/);
+  let replacement!: Awaited<ReturnType<typeof prepareFinalOffer>>;
+  await duringCatchup(async () => { replacement = await prepareFinalOffer(q.id,
+    { ...body, deadline: new Date(Date.now() + 86400_000) }, f.actor); });
+  assert.notEqual(replacement.id, old.id);
+  assert.ok(replacement.version > old.version);
+  const retained = (await finalOfferRows(db, q.id)).find(row => row.id === old.id)!;
+  assert.equal(retained.pdfEs, oldRows.pdfEs);
+  assert.equal(retained.pdfEn, oldRows.pdfEn);
+  assert.ok(retained.supersededAt);
+  await assert.rejects(sendFinalOffer(q.id, old.id, f.actor, "es", acceptedTransport), /reemplazada/);
+});
 
 test("route image preparation runs before freezing, replays without another lookup and preserves exact stored evidence", async () => {
   const f = await fixture(), q = await ready(f);
@@ -389,9 +457,19 @@ test("old unsent custom offers require explicit reprepare without rewriting thei
   assert.equal(state.pdfEs, pdfEs.toString("base64")); assert.equal(state.pdfEn, pdfEn.toString("base64"));
 });
 
-test("send-to-self preserves the exact Spanish preview/PDF and every customer lifecycle field", async () => {
-  const f = await fixture(), q = await ready(f);
-  const o = await prepareFinalOffer(q.id, input(q, { paymentInstructions: "", paymentAuthorization: undefined }), f.actor);
+for (const historical of [false, true]) test(`send-to-self preserves the exact Spanish preview/PDF and every customer lifecycle field (${historical ? "historical expired" : "current"})`, async () => {
+  const f = await fixture();
+  if (historical) {
+    await db.update(quotes).set({ moveDate: new Date(Date.now() - 7 * 86400_000) }).where(eq(quotes.id, f.q.id));
+    f.q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  }
+  const q = await ready(f);
+  let o!: Awaited<ReturnType<typeof prepareFinalOffer>>;
+  const prepare = async () => {
+    o = await prepareFinalOffer(q.id, input(q, { paymentInstructions: "", paymentAuthorization: undefined,
+      ...(historical ? { deadline: new Date(Date.now() - 86400_000) } : {}) }), f.actor);
+  };
+  if (historical) await duringCatchup(prepare); else await prepare();
   const account = (await db.query.users.findFirst({ where: eq(users.id, f.actor) }))!;
   const actor = { id: f.actor, verifiedEmail: account.email! };
   const originalState = await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) });
@@ -413,6 +491,7 @@ test("send-to-self preserves the exact Spanish preview/PDF and every customer li
   const oldMode = process.env.SUPPORT_INBOX_STORE_MODE;
   process.env.SUPPORT_INBOX_STORE_MODE = "replit-production";
   await pool.query(`INSERT INTO support_store_identity(id) VALUES('ustorage-go-support') ON CONFLICT DO NOTHING`);
+  await pool.query("DELETE FROM support_mailboxes WHERE id='email:development'");
   await pool.query(`INSERT INTO support_mailboxes(id,address,sender_name,connection_id,environment,cutoff,
     read_enabled,send_enabled,verified_at,transactional_policy,activation_recipient,approved_by,approval_digest)
     VALUES('email:development',$1,$2,'quote-test-fixture','development',now()-interval '1 hour',true,true,now(),'allow',$3,'fixture','fixture')`,
@@ -2338,7 +2417,7 @@ test("changed inventory cannot be sent; replacement supersedes stale PDFs and ch
   const next = await prepareFinalOffer(q.id, input(q), f.actor);
   assert.ok(next.version > o.version);
   assert.equal(next.snapshot!.inventory[0].quantity, 8);
-  await assert.rejects(assertFinalOfferCurrent(db, q, o.id), /stale/);
+  await assert.rejects(assertFinalOfferCurrent(db, q, o.id), /reemplazada/);
   assert.ok((await finalOfferRows(db, q.id)).find(x => x.id === o.id).supersededAt);
 });
 test("hosted links require verification and deactivation/manual reconciliation before customer-requested revision", async () => {
@@ -2356,7 +2435,7 @@ test("hosted links require verification and deactivation/manual reconciliation b
   assert.equal(changed.commercialStage, "under_review");
   assert.equal(changed.priceProposalAmount, null);
   assert.ok((await finalOfferRows(db, q.id))[0].supersededAt);
-  await assert.rejects(assertFinalOfferCurrent(db, changed, o.id), /stale/);
+  await assert.rejects(assertFinalOfferCurrent(db, changed, o.id), /reemplazada/);
 });
 test("accepted quote and funds cannot be silently moved to a reissued offer; partial/waived/deferred never confirm", async () => {
   const f = await fixture(); const q = await ready(f); const o = await prepareFinalOffer(q.id, input(q), f.actor);
@@ -2790,7 +2869,7 @@ test("supersession before dispatch and elapsed offer expiry cannot resurrect an 
   let calls = 0;
   await deliverOperation(f.op.id, { call: async () => { calls++; } } as any);
   assert.equal(calls, 0);
-  await assert.rejects(offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "bind"), /stale|superseded/);
+  await assert.rejects(offerPayment(f.q.id, f.o.id, f.actor, f.o.version, "bind"), /reemplazada/);
   assert.equal((await publicLink(f.link.token)).result.canPay, false);
   const f2 = await fixture(); const q = await ready(f2);
   const o = await prepareFinalOffer(q.id, input(q, { paymentProvider: "toku", deadline: new Date(Date.now() + 1200) }), f2.actor);
@@ -2800,7 +2879,7 @@ test("supersession before dispatch and elapsed offer expiry cannot resurrect an 
   await approveOperation(op.id, f2.actor, op.payloadHash, "Synthetic approved operation");
   await new Promise(resolve => setTimeout(resolve, 1300));
   await deliverOperation(op.id, { call: async () => { calls++; } } as any);
-  await assert.rejects(offerPayment(q.id, o.id, f2.actor, o.version, "bind"), /expired/);
+  await assert.rejects(offerPayment(q.id, o.id, f2.actor, o.version, "bind"), /expired|vigencia.*terminó/);
   assert.equal(calls, 0);
 }));
 

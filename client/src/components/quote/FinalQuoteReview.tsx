@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { historicalCatchup, historicalCatchupWarning } from "@shared/historicalQuotation";
 import { formatAmount, formatQuantity } from "@shared/numberPresentation";
 import { useEffect, useRef, useState } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,6 +14,7 @@ import { canonical } from "@shared/finalOffer";
 import { ancillaryBreakdown } from "@shared/ancillaryServices";
 import { reconcileInclusiveTotal, priceDateDraft } from "@shared/reviewPreparation";
 import { QuotePaymentPreparation } from "./QuotePaymentPreparation";
+import { QuotePaymentLinkRecords } from "./QuotePaymentLinkRecords";
 import { FinalOfferDelivery, type DeliveryReadiness, type PaymentReadiness } from "./FinalOfferDelivery";
 import { resolveLocalTime, localTimeCandidates, formatAppointment, type Disambiguation } from "@shared/cityTime";
 import { AppointmentSummary } from "./AppointmentSummary";
@@ -935,7 +937,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
     const allocationMinuteExact = allocationWindowValid && allocationStart!.getUTCSeconds() === 0 &&
       allocationStart!.getUTCMilliseconds() === 0;
     const allocationSelectable = sourcing.isSuccess && !sourcing.data?.issue &&
-      allocation?.status === "accepted" && allocationMinuteExact && +allocationStart! > Date.now() &&
+      allocation?.status === "accepted" && allocationMinuteExact && (historicalCatchup.enabled || +allocationStart! > Date.now()) &&
       serviceTimezoneValid;
     const checkButton = (step: "contact" | "route" | "inventory", label: string, checked: boolean) => {
       const dirty = (step === "inventory" && details.specialRequirements !== savedDetails.current.specialRequirements) ||
@@ -1195,7 +1197,9 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
               <Input id="guided-service-start" aria-invalid={!agreedServiceStart || serviceTimezoneValid && !guidedScheduleValid} aria-describedby="guided-service-start-error" type="datetime-local" value={agreedServiceStart} disabled={agreementEditLocked} onChange={event => { setAgreedServiceStart(event.target.value); setServiceDisambiguation(""); }} /><CommercialFieldError id="guided-service-start-error" message={!agreedServiceStart ? tx(lang, "Selecciona la fecha y hora acordadas.", "Select the agreed date and time.") : undefined} /></div>
             <p className="text-xs text-[#6d6075]">{tx(lang, "Seleccionar no confirma la cita. Confirma fecha, hora y precio juntos con Confirmar acuerdo.", "Selecting does not confirm the appointment. Confirm date, time and price together with Confirm agreement.")}</p>
             {manual.data?.route === "manual" && <div className="space-y-2 rounded-lg border border-amber-300 p-3 text-sm">
-              <p>{tx(lang, "Puedes acordar cualquier fecha y hora local futura. La solicitud original se conserva; las diferencias requieren reconocimiento y motivo.", "You may agree any future local date and time. The original request is retained; differences require acknowledgment and a reason.")}</p>
+              <p>{historicalCatchup.enabled ? historicalCatchupWarning[lang] : tx(lang,
+                "Puedes acordar cualquier fecha y hora local futura. La solicitud original se conserva; las diferencias requieren reconocimiento y motivo.",
+                "You may agree any future local date and time. The original request is retained; differences require acknowledgment and a reason.")}</p>
               <label className="flex gap-2"><input type="checkbox" checked={scheduleDifferenceAcknowledged} onChange={e => setScheduleDifferenceAcknowledged(e.target.checked)} />
                 {tx(lang, "Reconozco las diferencias con la disponibilidad original, incluidas fechas bloqueadas.", "I acknowledge differences from original availability, including blocked dates.")}</label>
               <Textarea aria-label={tx(lang, "Motivo del cambio de horario", "Schedule difference reason")} value={scheduleDifferenceReason} maxLength={2000} onChange={e => setScheduleDifferenceReason(e.target.value)} />
@@ -1340,6 +1344,10 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
         </section>
       </section>}
       {guidedStep === "delivery" && <section className="space-y-4">
+        <QuotePaymentLinkRecords key={quoteId} quoteId={quoteId} lang={lang} onUseLink={url => {
+          setPaymentProvider("existing"); setHostedUrl(url); setLinkVerification("");
+          setPaymentInstructions(""); setPaymentAuthorization("");
+        }} />
         {(!offerSendable || currentOffer?.supersededAt) && <QuotePaymentPreparation
           lang={lang} disabled={!canPrepare || data.readOnly === true || createOffer.isPending || versionConflict}
           value={{ paymentInstructions, paymentAuthorization, paymentProvider, hostedUrl, linkVerification }}
@@ -1689,6 +1697,10 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           {hasDeadlineOverride && !deadlineOverrideComplete && <p role="alert" className="mt-2 text-xs text-[#8e352c]">{tx(lang, "Completa motivo y evidencia para solicitar esta excepción.", "Provide both a reason and evidence to request this exception.")}</p>}
         </div>
         {!serviceTimezoneValid && serviceTimezone && <p role="alert" className="text-xs text-[#8e352c]">{tx(lang, "Ingresa una zona horaria IANA válida.", "Enter a valid IANA timezone.")}</p>}
+        <QuotePaymentLinkRecords key={quoteId} quoteId={quoteId} lang={lang} onUseLink={url => {
+          setPaymentProvider("existing"); setHostedUrl(url); setLinkVerification("");
+          setPaymentInstructions(""); setPaymentAuthorization("");
+        }} />
         <div><Label htmlFor="final-offer-payment-instructions">{tx(lang, "Instrucciones de pago", "Payment instructions")}</Label><Textarea id="final-offer-payment-instructions" value={paymentInstructions} onChange={event => setPaymentInstructions(event.target.value)} rows={2} /></div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className={`text-xs ${totalMatches ? "text-[#28513b]" : "text-amber-900"}`}>{tx(lang, "Subtotal ajustado + impuestos + cargos", "Adjusted subtotal + taxes + fees")}: {money(String(requiredTotal), currency)}{totalMatches ? "" : ` · ${tx(lang, "El total no coincide", "Total does not match")}`}</p>

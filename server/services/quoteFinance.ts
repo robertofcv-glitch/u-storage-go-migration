@@ -1,4 +1,5 @@
 import { and, eq, lte, sql } from "drizzle-orm";
+import { historicalCatchup } from "@shared/historicalQuotation";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db";
@@ -96,7 +97,7 @@ export type ConfirmationOrigin = "manual_command" | "provider_evidence" | "ledge
 const providerReceipt = (r: any) => r.source === "toku_provider" && /^toku:/.test(r.key || "");
 /** Why the shared booking transition cannot run now, or null when every existing
  * guard holds. Pure read: reminders, refreshes and provider initiation never call the writer. */
-export async function confirmationBlocker(tx: any, q: any): Promise<string | null> {
+export async function confirmationBlocker(tx: any, q: any, allowHistoricalDates = historicalCatchup.enabled): Promise<string | null> {
   if (!["sent", "confirmed"].includes(q.commercialStage)) return "Only a sent offer can be confirmed";
   const e = await commercialEvidence(tx, q);
   if (!e.currentSend) return "Current-version delivery evidence is required";
@@ -104,14 +105,16 @@ export async function confirmationBlocker(tx: any, q: any): Promise<string | nul
   const window = await paymentWindow(tx, q.id, e.offer!.id);
   const cancellation = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) });
   if (!window || cancellation) return "Payment window or cancellation state blocks confirmation";
-  if (q.commercialStage === "sent" && new Date() >= window.expiresAt) return "The offer expired; late payment requires finance reconciliation";
+  if (!allowHistoricalDates && q.commercialStage === "sent" && new Date() >= window.expiresAt) return "The offer expired; late payment requires finance reconciliation";
   return null;
 }
 /** The single, idempotent booking transition. Manual verification never calls it;
  * only the explicit command, authenticated provider ingestion or acknowledgment
  * recovery over provider-verified funds do, all through this contract. */
 export async function confirmQuoteFromLedger(tx: any, q: any, actorId: string, origin: ConfirmationOrigin = "provider_evidence") {
-  if (await confirmationBlocker(tx, q)) return;
+  // Catch-up is an explicit staff workflow, not permission for an automatic
+  // provider callback to book late money against an expired payment window.
+  if (await confirmationBlocker(tx, q, origin === "manual_command" && historicalCatchup.enabled)) return;
   const e = await commercialEvidence(tx, q);
   if (origin === "ledger_recovery") {
     const t = await receiptTotals(tx, q, e.offer);
@@ -153,7 +156,7 @@ async function eligibleReceipt(tx: any, q: any, r: any, now: Date) {
   if (await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) })) return "cancellation_pending";
   if (!w || !state?.acceptedAt) return "missing_send_or_timing";
   if (r.currency !== o.currency) return "wrong_currency";
-  if (r.effectiveAt < w.sentAt || r.effectiveAt >= w.expiresAt || now >= w.expiresAt) return "late_payment";
+   if (r.effectiveAt < w.sentAt || r.effectiveAt >= w.expiresAt || now >= w.expiresAt) return "late_payment";
   if (r.effectiveAt > now) return "future_effective_time";
   const totals = await receiptTotals(tx, q, o);
   const other = totals.receipts.filter((x: any) => x.id !== r.id && x.currency === o.currency && x.offerRevisionId === o.id && x.status === "verified");
@@ -536,6 +539,7 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
 }
 /** Database scan is restart safe. Quote locks recheck payment and closure at execution. */
 export async function expireQuotePayments(now = new Date()) {
+  if (historicalCatchup.enabled) return 0;
   const windows = await db.select().from(quoteOfferPaymentWindows).where(lte(quoteOfferPaymentWindows.expiresAt, now));
   let expired = 0;
   for (const w of windows) await db.transaction(async tx => {

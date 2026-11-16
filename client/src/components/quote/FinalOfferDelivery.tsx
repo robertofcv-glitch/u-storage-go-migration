@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { historicalQuotationWarning, historicalCatchup, historicalCatchupWarning, pastServiceDate } from "@shared/historicalQuotation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation } from "@tanstack/react-query";
@@ -77,7 +78,9 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     return () => { if (testGeneration.current === generation) testGeneration.current++; };
   }, [revisionKey]);
   const expired = new Date(offer.deadline) <= new Date();
-  const locked = !!offer.supersededAt || !!offer.deactivationEvidence || expired;
+  const locked = !!offer.supersededAt || !!offer.deactivationEvidence || expired && !historicalCatchup.enabled;
+  const testHistorical = pastServiceDate(offer.snapshot?.agreedServiceStart);
+  const testUnavailable = !!offer.supersededAt || !testHistorical && (!canPrepare || locked);
   const safeActionError = (value: unknown) => {
     const error = value as Error & { code?: string; supportReference?: string; status?: number };
     const generic = error?.code === "SERVICE_OPERATION_FAILED" || error?.message === "Service operation failed";
@@ -238,7 +241,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     }
   };
   const sendTest = async () => {
-    if (!canPrepare || locked || previewTestChanged || testLock.current || testBusy || !testReadiness?.ready || !testReadiness.intent || !testReadiness.payloadHash || testUncertain) return;
+    if (testUnavailable || previewTestChanged || testLock.current || testBusy || !testReadiness?.ready || !testReadiness.intent || !testReadiness.payloadHash || testUncertain) return;
     if (testReadiness.outcome && !repeatPrepared) return;
     const generation = testGeneration.current;
     const intent = testReadiness.intent, payloadHash = testReadiness.payloadHash;
@@ -296,7 +299,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
         {testBusy ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}{es ? "Actualizar estado de prueba" : "Refresh test status"}
       </Button> : resolvedTest && !repeatPrepared ? <Button size="sm" variant="outline" disabled={testBusy} onClick={() => void prepareTestRepeat()}>
         {es ? "Preparar otra prueba" : "Prepare another test"}
-      </Button> : <Button size="sm" variant="outline" disabled={!canPrepare || locked || previewTestChanged || testBusy || !testReadiness?.ready || !testReadiness?.intent || !testReadiness?.payloadHash || (!repeatPrepared && !!testReadiness?.outcome)}
+      </Button> : <Button size="sm" variant="outline" disabled={testUnavailable || previewTestChanged || testBusy || !testReadiness?.ready || !testReadiness?.intent || !testReadiness?.payloadHash || (!repeatPrepared && !!testReadiness?.outcome)}
         onClick={() => void sendTest()}>
         {testBusy ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <FlaskConical className="mr-2 h-4 w-4" />}
          {testBusy ? (es ? "Enviando prueba…" : "Sending test…") : es ? "Enviarme prueba" : "Send me test"}
@@ -329,6 +332,16 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
   return <div className="space-y-3 border-t pt-3">
     {actionSlot && createPortal(sendButton, actionSlot)}
     <h4 className="font-semibold">{es ? "Enviar cotización" : "Send quote"}</h4>
+    {historicalCatchup.enabled && <p role="status" data-testid="historical-catchup-warning" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      {historicalCatchupWarning[lang]}
+    </p>}
+    {pastServiceDate(offer.snapshot?.agreedServiceStart) &&
+      <p role="status" data-testid="historical-quotation-warning" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+        {historicalQuotationWarning[lang]}
+      </p>}
+    {expired && <p role="status" className="text-sm text-amber-950">{historicalCatchup.enabled
+      ? (es ? "La vigencia original terminó. Puedes continuar durante la actualización histórica; esto no renueva ni reactiva un enlace de pago." : "The original validity ended. You can continue during historical catch-up; this does not renew or reactivate a payment link.")
+      : (es ? "La vigencia de esta revisión terminó. Prepara una nueva revisión para enviar; puedes conservar la fecha histórica del servicio." : "This revision's validity has ended. Prepare a new revision to send; you can retain the historical service date.")}</p>}
     {unresolved && !accepted && <div role="status" className="space-y-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm">
       <p>{es ? "El resultado del envío requiere verificación. Consultar conserva la misma revisión y no envía otro correo." :
         "The send outcome needs verification. Checking preserves the same revision and does not send another email."}</p>

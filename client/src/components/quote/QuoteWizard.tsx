@@ -39,6 +39,7 @@ import { useReportedStorageSizes } from "@/hooks/useReportedStorageSizes";
 import { quoteRecoveryKind, quoteRecoveryMessage } from "@shared/quoteLimitRecovery";
 import { quoteRequest } from "@/lib/quoteRequest";
 import { quoteValidationMessages, quoteValidationStep, quoteDateIssueMessage, availabilityIsPast } from "@/lib/quoteValidation";
+import { historicalCatchup } from "@shared/historicalQuotation";
 import { AncillaryServicePicker, type AncillaryService } from "@/components/admin/AncillaryServices";
 import { fallbackAncillaryServices, legacyAncillaryServices, restoreAncillaryIds } from "@shared/ancillaryServices";
 import { applyClaraAncillaryChanges } from "@shared/claraAncillary";
@@ -1242,7 +1243,7 @@ export function QuoteWizard({
         setCoverageEvidence(null);
         setVerifiedOriginCity(coverage.from ? { name: coverage.from.cityName, timezone: coverage.from.timezone } : null);
         const pickupTimezone = coverage.from?.timezone || calendarTimezone;
-        if (availabilityIsPast(form.getValues("availabilityStart"), pickupTimezone)) {
+        if (!(assistedMode && historicalCatchup.enabled) && availabilityIsPast(form.getValues("availabilityStart"), pickupTimezone)) {
           const message = isSpanish
             ? "La fecha inicial ya pasó en la zona horaria del origen. Selecciona una fecha disponible desde hoy; tus direcciones se conservan."
             : "The start date is in the past in the pickup time zone. Choose an available date from today; your addresses are preserved.";
@@ -2108,6 +2109,7 @@ export function QuoteWizard({
                       originBranchId={selectedBranches.from?.id}
                       verifiedOriginCity={verifiedOriginCity}
                       availabilityStart={form.watch("availabilityStart")}
+                      allowPastDates={assistedMode && historicalCatchup.enabled}
                       availabilityEnd={form.watch("availabilityEnd")}
                       preferredDates={form.watch("preferredDates")}
                       blockedDates={form.watch("blockedDates") ?? []}

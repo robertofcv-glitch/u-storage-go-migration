@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { before } from "node:test";
+import { historicalCatchup } from "@shared/historicalQuotation";
+before(() => { historicalCatchup.enabled = false; }); // Strict-policy regressions.
 import { seedChangedEstimateEvidence } from "../testSupport/estimateEvidenceFixture";
 import test from "node:test";
 import { and, eq, inArray, sql } from "drizzle-orm";

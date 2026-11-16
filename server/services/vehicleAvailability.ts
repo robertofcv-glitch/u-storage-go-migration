@@ -1,4 +1,5 @@
 import { and, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { historicalCatchup } from "@shared/historicalQuotation";
 import { db } from "../db";
 import { assignmentReservations, moverProfiles, partnerVehicles, partnerCalendarExceptions, vehicleAvailabilityWindows, vehicleScheduleEvents, truckTypes } from "@shared/schema";
 import { boundedRange, coversInterval, dailyBlocks, localBoundary, nextDate, resolveVehicleIntervals, schedulePatternSchema, validDate, type VehiclePattern } from "@shared/vehicleAvailability";
@@ -105,7 +106,7 @@ export async function schedulePreview(vehicleId: string, companyId: string, patt
   });
 }
 function assertEffectiveDate(pattern: VehiclePattern, timezone: string) {
-  if (pattern.effectiveFrom < formatDateOnly(new Date(), { timezone }))
+  if (!historicalCatchup.enabled && pattern.effectiveFrom < formatDateOnly(new Date(), { timezone }))
     throw new AvailabilityError("Recurring changes must start today or later in the company timezone / La vigencia debe comenzar hoy o después en la zona horaria de la empresa");
 }
 export async function saveSchedule(vehicleId: string, companyId: string, pattern: VehiclePattern, revision: number) {
