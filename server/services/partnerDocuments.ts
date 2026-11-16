@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { documentTypes, documentTypeEvents, moverProfiles, partnerDocuments, partnerDocumentEvents, partnerVehicles, partnerCrews, users } from "@shared/schema";
@@ -67,6 +67,7 @@ export async function documentCatalogue(partner = false) {
 }
 export async function saveDocumentType(id: string | null, input: unknown, actorId?: string) {
   return db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('personnel-credential-catalogue',0))`);
     if (!id) {
       const parsed = catalogueInput.parse(input);
       const handlingMode = parsed.isRequired ? "review" : "private";
@@ -108,6 +109,7 @@ export async function saveDocumentType(id: string | null, input: unknown, actorI
 }
 export async function archiveDocumentType(id: string, actorId?: string) {
   return db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('personnel-credential-catalogue',0))`);
     const [row] = await tx.update(documentTypes).set({ archivedAt: new Date(), isActive: false, updatedAt: new Date() })
       .where(eq(documentTypes.id, id)).returning();
     if (!row) return fail(404, "Document type not found");
@@ -162,10 +164,12 @@ export async function uploadLibraryDocument(companyId: string, actorId: string, 
       body.crewId != null && (typeof body.crewId !== "string" || body.crewId.length > 100))
     return fail(400, "Invalid document target");
   return db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended('personnel-credential-catalogue',0))`);
     // All uploads take the type lock before the company lock. Catalogue edits
     // take the same type lock, reviews the same company lock.
     const [type] = await tx.select().from(documentTypes).where(eq(documentTypes.id, body.documentTypeId || "")).for("update");
     if (!type || !type.isActive || type.archivedAt) return fail(409, "Document type is inactive or archived / Tipo inactivo o archivado");
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"availability-company:" + companyId},0))`);
     await tx.select({ id: moverProfiles.id }).from(moverProfiles).where(eq(moverProfiles.id, companyId)).for("update");
     let uploadBody = body;
     if (sourceId) {
@@ -206,13 +210,24 @@ export async function uploadLibraryDocument(companyId: string, actorId: string, 
     return document;
   });
 }
-export async function reviewLibraryDocument(id: string, actorId: string, input: unknown) {
+export async function reviewLibraryDocument(id: string, actorId: string, input: unknown,
+  operationalScope?: { companyId: string; crewId: string; activeRole?: string }) {
   const { status, reviewNote } = z.object({ status: z.enum(["approved", "rejected", "changes_requested"]), reviewNote: z.string().trim().max(2000).optional() }).strict().parse(input);
   if (status !== "approved" && !reviewNote) return fail(400, "Review reason required / Motivo de revisión requerido");
   return db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended('personnel-credential-catalogue',0))`);
+    if (operationalScope) await (await import("./personnelCredentials")).operationsAuthority(tx,
+      { userId: actorId, activeRole: operationalScope.activeRole });
     const [initial] = await tx.select({ companyId: partnerDocuments.moverProfileId }).from(partnerDocuments)
       .where(and(eq(partnerDocuments.id, id), eq(partnerDocuments.handlingMode, "review")));
     if (!initial) return fail(404, "Document not found");
+    if (operationalScope) {
+      const [document] = await tx.select({ companyId: partnerDocuments.moverProfileId, crewId: partnerDocuments.crewId,
+        scope: partnerDocuments.scope }).from(partnerDocuments).where(eq(partnerDocuments.id, id));
+      if (document?.companyId !== operationalScope.companyId || document?.crewId !== operationalScope.crewId ||
+        document?.scope !== "personnel") return fail(404, "Document not found");
+    }
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"availability-company:" + initial.companyId},0))`);
     await tx.select({ id: moverProfiles.id }).from(moverProfiles).where(eq(moverProfiles.id, initial.companyId)).for("update");
     const [updated] = await tx.update(partnerDocuments).set({
       status, reviewNote: reviewNote || null, reviewedAt: new Date(), reviewerId: actorId, updatedAt: new Date(),

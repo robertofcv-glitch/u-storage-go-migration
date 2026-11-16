@@ -9,6 +9,7 @@ import { partnerCrews } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { logEvent, safeErrorMetadata } from "./privateLogging";
+import { sendPartnerDocumentFile } from "./partnerDocumentFile";
 import {
   DocumentError, documentCatalogue, saveDocumentType, archiveDocumentType, installDocumentTemplates,
   documentVehicles, listLibrary, uploadLibraryDocument, getLibraryDocument, reviewLibraryDocument,
@@ -90,21 +91,7 @@ partnerDocumentRouter.get("/api/admin/documents/:id/history", ...admin, route(as
 
 async function file(req: Request, res: Response, adminAccess: boolean) {
   const document = adminAccess ? await getLibraryDocument(req.params.id, undefined, true) : await checkPersonnelDocument(req);
-  if (!document.fileData) throw new DocumentError(404, "Document file not found");
-  const bytes = Buffer.from(document.fileData, "base64");
-  // Old files remain downloadable, but unknown historical MIME is never rendered inline.
-  const known = ["application/pdf", "image/jpeg", "image/png"].includes(document.fileType || "");
-  const name = safeDocumentName(document.fileName);
-  res.set({
-    "Content-Type": known ? document.fileType! : "application/octet-stream",
-    "Content-Length": String(bytes.length),
-    "Content-Disposition": `${req.query.download === "1" || !known ? "attachment" : "inline"}; filename="${name.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`,
-    "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "sandbox; default-src 'none'; frame-ancestors 'self'",
-    "Cache-Control": "private, no-store",
-    "Referrer-Policy": "no-referrer",
-  });
-  res.send(bytes);
+  sendPartnerDocumentFile(res, document, req.query.download === "1");
 }
 partnerDocumentRouter.get("/api/mover/documents/:id/file", read, route((req, res) => file(req, res, false)));
 partnerDocumentRouter.get("/api/admin/documents/:id/file", ...admin, route((req, res) => file(req, res, true)));

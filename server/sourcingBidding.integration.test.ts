@@ -44,7 +44,21 @@ import { estimateInputs } from "@shared/estimateEvidence";
 import { finalReviewContext, prepareFinalOffer, sendFinalOffer, assertFinalOfferCurrent, saveFinalReview } from "./services/finalOffers";
 import { cityAppointmentFixture, seedCityTimeFixture } from "./testSupport/cityTimeFixture";
 import { localInput } from "@shared/cityTime";
-import { sourcingSummary, respondDirect, selectDirect, cancelDirect, requireSourcingForOffer, confirmInternalAllocation, chooseSourcingRoute } from "./services/quoteSourcing";
+import { sourcingSummary, respondDirect, selectDirect as selectDirectCommand, cancelDirect, requireSourcingForOffer, confirmInternalAllocation, chooseSourcingRoute } from "./services/quoteSourcing";
+import { selectQuoteVehicles } from "./services/quoteVehicleSelection";
+import { confirmSyntheticDriver, installSyntheticAllocationGuards } from "./testSupport/serviceAllocationFixture";
+const selectedUnits = new Map<string, string[]>();
+const companyUnits = new Map<string, string[]>();
+async function selectDirect(quoteId: string, input: any, actorId: string) {
+  if (!selectedUnits.has(quoteId) && companyUnits.has(input.moverProfileId)) {
+    const vehicleIds = companyUnits.get(input.moverProfileId)!;
+    await selectQuoteVehicles(quoteId, { moverProfileId: input.moverProfileId, vehicleIds,
+      startsAt: input.startsAt, endsAt: input.endsAt, reason: "Explicit synthetic Operations selection for independent service",
+      key: randomUUID(), expectedVersion: 0 }, { userId: actorId, activeRole: "super_admin" });
+    selectedUnits.set(quoteId, vehicleIds);
+  }
+  return selectDirectCommand(quoteId, { ...input, vehicleIds: input.vehicleIds || selectedUnits.get(quoteId) || [] }, actorId);
+}
 import { openRound, closeRound, selectBid, respondBid, fallbackToDirect, biddingPreview, biddingSummary,
    partnerBidInvitations, sendBidInvitation, biddingLaunchEnabled, parkBidInvitation, invitationMessage } from "./services/sourcingBidding";
 import { DefinitiveRejection } from "./services/durableDelivery";
@@ -71,6 +85,7 @@ before(async () => {
     "0076_current_platform_role_authority.sql", "0077_current_platform_role_guards.sql",
     "0069_mover_lifecycle.sql"])
     await pool.query(await readFile(`migrations/${file}`, "utf8"));
+  await installSyntheticAllocationGuards();
 });
 after(() => pool.end());
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -204,6 +219,11 @@ async function fixture(count = 2, unfinished = false) {
     id: method, directEnabled: true, biddingEnabled: true, reviewedBy: admin.id, evidenceReference: "Synthetic only",
   }).onConflictDoUpdate({ target: sourcingLaunch.id, set: { directEnabled: true, biddingEnabled: true, reviewedBy: admin.id, evidenceReference: "Synthetic only" } });
   const end = new Date(+start + 3 * 3600_000), valid = new Date(+start + 86400_000);
+  partners.forEach((partner, index) => companyUnits.set(partner.id, [capacityResources[index].vehicle.id]));
+  selectedUnits.set(q.id, [capacityResources[0].vehicle.id]);
+  await selectQuoteVehicles(q.id, { moverProfileId: partners[0].id, vehicleIds: selectedUnits.get(q.id),
+    startsAt: start, endsAt: end, reason: "Explicit synthetic Operations unit selection",
+    key: randomUUID(), expectedVersion: 0 }, { userId: admin.id, activeRole: "super_admin" });
   const versions = async () => {
     const row = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
     return { key: randomUUID(), expectedVersion: row.sourcingVersion, expectedReviewVersion: row.quoteReviewVersion,
@@ -827,11 +847,12 @@ test("cross-portal direct, winning-bid and zero-bid fallback paid fulfillment re
     assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, q.id))).length, 1);
 
     const { vehicle, driver: person } = f.capacityResources[0];
-    const allocation = { quoteId: q.id, moverProfileId: partner.id, vehicleIds: [vehicle.id], crewIds: [person.id],
+    const allocation = { quoteId: q.id, moverProfileId: partner.id, vehicleIds: [vehicle.id],
       startsAt: f.start, endsAt: f.end, actorId: f.admin.id };
     const assignments = await Promise.allSettled([proposeAssignment(allocation), proposeAssignment(allocation)]);
     assert.equal(assignments.filter(x => x.status === "fulfilled").length, 1);
     const assignment = (assignments.find(x => x.status === "fulfilled") as PromiseFulfilledResult<any>).value;
+    await confirmSyntheticDriver(assignment, person.id, vehicle.id, f.admin.id);
     assert.equal(assignment.sourcingCommitmentId, c.id);
     assert.equal(c.method, method === "bidding" ? "bidding" : "direct");
     await respondToAssignment({ assignmentId: assignment.id, moverProfileId: partner.id, actorId: f.owner.id,

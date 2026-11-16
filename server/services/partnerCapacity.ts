@@ -18,13 +18,16 @@ import { configuredAppointmentCity } from "./cityAppointments";
 import { bufferedInterval, resourceBuffers } from "@shared/resourceScheduling";
 
 export type PartnerCapacityInput = { companyId: string; from: Date; to: Date; quoteId?: string; method?: "directAllocation" | "bidding";
-  vehicleIds?: string[]; crewIds?: string[]; excludeAssignmentId?: string };
+  vehicleIds?: string[]; crewIds?: string[]; excludeAssignmentId?: string; vehicleOnly?: boolean };
 const ready = () => dim("ready");
 /** Read-only, uncached evidence, never a hold, assignment or persisted winner.
  * All schedule resolution remains in the existing vehicle/personnel resolvers.
  * A bounded selected group supplements single vehicles; no exponential planner.
  */
 export async function assessPartnerCapacity(input: PartnerCapacityInput, executor?: any): Promise<CapacityAssessment> {
+  // Sourcing precedes explicit staffing in every method. Habitual/planning
+  // records remain suggestions; final allocation checks actual functions.
+  input = { ...input, vehicleOnly: input.vehicleOnly ?? true };
   checkedRange(input.from, input.to);
   if (+input.to - +input.from > 7 * 86400000) throw new AvailabilityError("Maximum assessment window is seven days");
   if (executor) return assessSnapshot(executor, input);
@@ -186,11 +189,11 @@ async function assessSnapshot(tx: any, input: PartnerCapacityInput): Promise<Cap
     // occupation. Match dispatch's roster semantics; availability below still
     // has to cover the complete buffer-expanded occupied interval.
     try { roster = resolveRoster(allocations, vehicleIds, input.from, input.to, input.crewIds); }
-    catch (e) { checks.push(dim("blocked", "staff_allocation_conflict", (e as Error).message)); }
-    if (!roster.length)
+    catch (e) { if (!input.vehicleOnly) checks.push(dim("blocked", "staff_allocation_conflict", (e as Error).message)); }
+    if (!roster.length && !input.vehicleOnly)
       checks.push(dim("blocked", "insufficient_staff"));
     let drivers = 0;
-    for (const entry of roster) {
+    for (const entry of input.vehicleOnly ? [] : roster) {
       const person = people.find((p: any) => p.id === entry.crewId);
       const effective = personnel.find((p: any) => p.crew.id === entry.crewId);
       if (!person || !person.isActive || person.identityKind !== "individual") {
@@ -206,14 +209,14 @@ async function assessSnapshot(tx: any, input: PartnerCapacityInput): Promise<Cap
         else drivers++;
       }
     }
-    if (drivers < vehicleIds.length) checks.push(dim("blocked", "drivers_required"));
-    checks.push(docs("personnel", roster.map(r => r.crewId)));
+    if (!input.vehicleOnly && drivers < vehicleIds.length) checks.push(dim("blocked", "drivers_required"));
+    if (!input.vehicleOnly) checks.push(docs("personnel", roster.map(r => r.crewId)));
     // Existing document catalog calls personnel scope "crew".
-    checks.push(docs("crew", roster.map(r => r.crewId)));
+    if (!input.vehicleOnly) checks.push(docs("crew", roster.map(r => r.crewId)));
     genericCombinations.push(combineCapacity(checks));
     if (quote) {
       checks.push(...quoteChecks);
-      if (roster.length < Number(quote.requiredCrewCount || 0)) checks.push(dim("blocked", "insufficient_staff"));
+      if (!input.vehicleOnly && roster.length < Number(quote.requiredCrewCount || 0)) checks.push(dim("blocked", "insufficient_staff"));
       if (selected.some(v => v?.capacityKg == null || v?.capacityM3 == null))
         checks.push(dim("unknown", "canonical_capacity_required"));
       else if (Number(quote.requiredVehicleWeightKg || 0) > selected.reduce((n, v) => n + (v?.capacityKg || 0), 0) ||

@@ -27,6 +27,9 @@ import { partnerResourceCalendar } from "./services/partnerResourceCalendar";
 import { logEvent, safeErrorMetadata } from "./privateLogging";
 import type { ErrorRequestHandler } from "express";
 import { FleetSchemaUnavailable, fleetUnavailableResponse, requireFleetReadSchema, requirePersonnelCommandSchema } from "./fleetReadiness";
+import { registerServiceAllocationRoutes } from "./serviceAllocationRouter";
+import { DocumentError } from "./services/partnerDocuments";
+import { PLATFORM_CAPABILITIES } from "@shared/platformAdmin";
 
 const id = z.string().min(1);
 const windowFields = { startsAt: z.coerce.date(), endsAt: z.coerce.date() };
@@ -35,13 +38,18 @@ const vehicleSchema = z.object({ moverProfileId: id, name: z.string().trim().min
 const crewSchema = z.object({ name: z.string().trim().min(1), role: z.string().trim().max(100).optional(), memberUserId: id.optional().nullable(), isActive: z.boolean().optional() });
 
 export function dispatchErrors(res: any, e: any) {
+  if (e instanceof DocumentError) return res.status(e.status).json({ message: e.message });
   if (e instanceof CompanyCommandError) return res.status(e.status).json({ message: e.message });
   if (e instanceof FleetSchemaUnavailable) return fleetUnavailableResponse(res, e);
   if (e instanceof PersonnelError) return res.status(e.status).json({ message: e.message, commitments: e.commitments });
   if (e instanceof PartnerParticipationError) return res.status(e.status).json({ message: e.message });
   if (e instanceof AvailabilityError) return res.status(e.status).json({ message: e.message, commitments: e.commitments });
-  if (e instanceof z.ZodError || e instanceof DispatchError || e instanceof ServiceOperationError || e instanceof QuoteLifecycleError || e instanceof FinalOfferError)
-    return res.status(e instanceof z.ZodError ? 400 : e.status).json({ message: e.message });
+  if (e instanceof z.ZodError) return res.status(400).json({
+    message: "Revisa los campos indicados / Check the indicated fields",
+    fields: e.issues.map(i => ({ field: i.path.join("."), message: i.message })),
+  });
+  if (e instanceof DispatchError || e instanceof ServiceOperationError || e instanceof QuoteLifecycleError || e instanceof FinalOfferError)
+    return res.status(e.status).json({ message: e.message });
   const code = safeErrorMetadata(e).code;
   if (code === "25006") {
     logEvent("dispatch.operation_failed", { error: e, status: 423 }, "error");
@@ -97,9 +105,11 @@ export function toCustomerOfferRevision(
 export function registerDispatchRouter() {
   const r = Router();
   const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")];
+  const operationsRead = [requireAdmin, requirePlatformPermission(PLATFORM_CAPABILITIES.SERVICE_READ)];
   registerPersonnelRoutes(r, admin, errors);
+  registerServiceAllocationRoutes(r, admin, errors);
 
-  r.get("/admin/dispatch/fleet", ...admin, requireFleetReadSchema("fleet"), async (_req, res) => res.json(await db.select({ vehicle: partnerVehicles, partner: moverProfiles }).from(partnerVehicles).leftJoin(moverProfiles, eq(partnerVehicles.moverProfileId, moverProfiles.id))));
+  r.get("/admin/dispatch/fleet", ...operationsRead, requireFleetReadSchema("fleet"), async (_req, res) => res.json(await db.select({ vehicle: partnerVehicles, partner: moverProfiles }).from(partnerVehicles).leftJoin(moverProfiles, eq(partnerVehicles.moverProfileId, moverProfiles.id))));
   r.post("/admin/dispatch/fleet", ...admin, async (req, res) => {
     try { const data = vehicleSchema.extend({ truckTypeId: id }).parse(req.body); const type = await db.query.truckTypes.findFirst({ where: and(eq(truckTypes.id, data.truckTypeId), eq(truckTypes.isActive, true)) }); if (!type) return res.status(400).json({ message: "An active canonical truck type is required" }); const [row] = await db.insert(partnerVehicles).values({ ...data, legacyCapacityNeedsReview: false }).returning(); res.status(201).json(row); } catch (e) { errors(res, e); }
   });
@@ -120,7 +130,7 @@ export function registerDispatchRouter() {
     try { const data = z.object({ startsAt: z.coerce.date().optional(), endsAt: z.coerce.date().optional(), label: z.string().max(200).optional().nullable(), isAvailable: z.boolean().optional() }).parse(req.body); res.json(await changeWindow({ id: req.params.id, data })); } catch (e) { errors(res, e); }
   });
   r.delete("/admin/dispatch/availability/:id", ...admin, async (req, res) => { try { res.json(await changeWindow({ id: req.params.id, remove: true })); } catch (e) { errors(res, e); } });
-  r.get("/admin/dispatch/availability/search", ...admin, async (req, res) => {
+  r.get("/admin/dispatch/availability/search", ...operationsRead, async (req, res) => {
     try {
       const q = windowSchema.parse(req.query);
       const data = await effectiveAvailability(q.startsAt, q.endsAt);
@@ -131,12 +141,14 @@ export function registerDispatchRouter() {
     } catch (e) { errors(res, e); }
   });
 
-  r.post("/admin/dispatch/quotes/:quoteId/assignments", ...admin, async (req, res) => {
+  r.post("/admin/dispatch/quotes/:quoteId/assignments", requireAdmin,
+    requirePlatformPermission(PLATFORM_CAPABILITIES.SERVICE_OPERATIONS_PREPARE), async (req, res) => {
     try { const body = z.object({ moverProfileId: id, vehicleIds: z.array(id).min(1), crewIds: z.array(id).optional(),
       expectedRoster: z.array(z.object({ crewId: id, vehicleId: id.nullable(), source: z.enum(["manual", "regular", "temporary"]) })).optional(),
-      ...windowFields }).parse(req.body); res.status(201).json(await proposeAssignment({ ...body, quoteId: req.params.quoteId, actorId: getActiveUserId(req)! })); } catch (e) { errors(res, e); }
+      ...windowFields }).parse(req.body); res.status(201).json(await proposeAssignment({ ...body, quoteId: req.params.quoteId, actorId: getActiveUserId(req)!,
+        activeRole: (req as any).session?.activePlatformRole })); } catch (e) { errors(res, e); }
   });
-  r.get("/admin/dispatch/quotes/:quoteId/detail", ...admin, async (req, res) => {
+  r.get("/admin/dispatch/quotes/:quoteId/detail", requireAdmin, requirePlatformPermission("module:quotes"), async (req, res) => {
     const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
     if (!quote) return res.status(404).json({ message: "Quote not found" });
     const latestOffer = await db.query.quoteOfferRevisions.findFirst({

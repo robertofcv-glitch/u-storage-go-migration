@@ -18,6 +18,7 @@ import { SourcingRouteChoice, type RouteChoiceSummary } from "./SourcingRouteCho
 import type RequestedSchedule from "@shared/requestedSchedule";
 import { formatAppointment } from "@shared/cityTime";
 import { ManualSourcingPanel } from "./ManualSourcingPanel";
+import { OperationsVehicleSelection } from "@/components/dispatch/OperationsVehicleSelection";
 
 type Lang = "es" | "en";
 type Commitment = {
@@ -42,6 +43,7 @@ type Summary = RouteChoiceSummary & {
   fulfillment?: { serviceId: string; offerRevisionId: string; startsAt?: string; timezone?: string } | null;
 };
 type Partner = { id: string; companyName: string; isInternal: boolean; operatingTimezone?: string | null; eligibleDirectAllocation?: boolean };
+type VehicleSelection = { version: number; selection: { vehicleIds: string[]; moverProfileId: string; startsAt: string; endsAt: string; jobKey: string; actorId: string; at: string } | null; canSelect: boolean };
 const text = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
 const localStamp = (value?: string, timezone?: string, locale = "en-US") => {
   if (!value) return "—";
@@ -118,6 +120,7 @@ function MoverSourcingPanel({ quoteId, lang, editable = true, historyOnly = fals
   const [confirmKey, setConfirmKey] = useState("");
   const [pendingConfirmation, setPendingConfirmation] = useState<Record<string, unknown> | null>(null);
   const [assessmentGate, setAssessmentGate] = useState<{ state: string; windowKey: string }>({ state: "missing", windowKey: "" });
+  const [vehicleIds, setVehicleIds] = useState<string[]>([]);
   const seededFulfillment = useRef("");
   useEffect(() => {
     if (historyOnly) return;
@@ -140,16 +143,27 @@ function MoverSourcingPanel({ quoteId, lang, editable = true, historyOnly = fals
   });
   const partners = useQuery({
     queryKey: ["/api/admin/quotes", quoteId, "sourcing", "partners"],
-    enabled: !!quoteId && editable && summary.isSuccess && summary.data.availability !== "setup_required" &&
+     enabled: !!quoteId && summary.isSuccess && summary.data.availability !== "setup_required" &&
       (summary.data.route === "direct" || summary.data.route === undefined || !!summary.data.fulfillment),
     queryFn: async ({ signal }) => {
       const response = await fetch(`/api/admin/quotes/${quoteId}/sourcing/partners`, { credentials: "include", signal });
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Could not load partners");
       const data = await response.json();
-      return { partners: data.partners.filter((p: Partner) => p.eligibleDirectAllocation === true) } as { partners: Partner[] };
+       const allPartners = data.partners as Partner[];
+       return { partners: allPartners.filter(partner => partner.eligibleDirectAllocation === true), allPartners };
     },
   });
   const selectedPartner = partners.data?.partners.find(partner => partner.id === partnerId);
+  const vehicleSelectionQuery = useQuery<VehicleSelection>({
+    queryKey: ["/api/admin/dispatch/quotes", quoteId, "vehicle-selection", partnerId],
+    enabled: !!partnerId,
+    refetchOnMount: "always",
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`/api/admin/dispatch/quotes/${encodeURIComponent(quoteId)}/vehicle-selection?companyId=${encodeURIComponent(partnerId)}`, { credentials: "include", signal });
+      if (!response.ok) throw Object.assign(new Error((await response.json().catch(() => null))?.message || tr("No se pudo cargar la selección de unidades.", "Could not load the vehicle selection.")), { status: response.status });
+      return response.json();
+    },
+  });
   useEffect(() => {
     if (partners.isSuccess && partnerId && !selectedPartner && !pendingSelection) {
       setPartnerId(""); setSelectKey("");
@@ -157,6 +171,7 @@ function MoverSourcingPanel({ quoteId, lang, editable = true, historyOnly = fals
     // An uncertain command retains its exact payload/key even if eligibility
     // changes. Only a definitive response may retire that retry evidence.
   }, [partners.isSuccess, partnerId, selectedPartner, pendingSelection]);
+  useEffect(() => { setVehicleIds([]); }, [partnerId]);
   const assessmentPartnerId = selectedPartner?.id || summary.data?.current?.moverProfileId;
   const assessmentPartnerName = selectedPartner?.companyName || summary.data?.current?.packet?.partner?.companyName;
   const assessmentTimezone = timezone || selectedPartner?.operatingTimezone || summary.data?.current?.timezone || "";
@@ -233,7 +248,26 @@ function MoverSourcingPanel({ quoteId, lang, editable = true, historyOnly = fals
   });
   const canSelect = !summary.isError && editable && summary.data?.editable && summary.data.enabled && summary.data.holdsEnabled === false &&
     !summary.data.activeRoundId && summary.data.current?.status !== "accepted" && summary.data.current?.status !== "pending";
-  const formReady = !!pendingSelection || (!!selectedPartner && !!reason.trim() && !!terms.trim() && !!compensation && !!currency.trim() &&
+  const selectedWindow = (() => {
+    try {
+      if (!startsAt || !endsAt || !timezone) return null;
+      return { startsAt: wallClockToUTC(startsAt, timezone).toISOString(), endsAt: wallClockToUTC(endsAt, timezone).toISOString() };
+    } catch { return null; }
+  })();
+  const savedVehicleSelection = vehicleSelectionQuery.data?.selection;
+  const idsMatch = savedVehicleSelection && [...savedVehicleSelection.vehicleIds].sort().join("|") === [...vehicleIds].sort().join("|");
+  const selectionMatches = !!selectedPartner && !!vehicleSelectionQuery.data && !!savedVehicleSelection && !!selectedWindow &&
+    vehicleSelectionQuery.data.canSelect !== undefined && savedVehicleSelection.moverProfileId === selectedPartner.id && !!idsMatch &&
+    savedVehicleSelection.startsAt === selectedWindow.startsAt && savedVehicleSelection.endsAt === selectedWindow.endsAt;
+  const loadSavedVehicleSelection = () => {
+    if (!selectedPartner || !savedVehicleSelection) return;
+    const partnerTimezone = selectedPartner.operatingTimezone || timezone;
+    setVehicleIds([...savedVehicleSelection.vehicleIds]);
+    setTimezone(partnerTimezone);
+    setStartsAt(utcToWallClockInput(savedVehicleSelection.startsAt, partnerTimezone));
+    setEndsAt(utcToWallClockInput(savedVehicleSelection.endsAt, partnerTimezone));
+  };
+  const formReady = !!pendingSelection || (!!selectedPartner && selectionMatches && vehicleIds.length > 0 && !!reason.trim() && !!terms.trim() && !!compensation && !!currency.trim() &&
     !!startsAt && !!endsAt && !!timezone.trim() && !!validUntil && !!validityEvidence.trim());
   const panelTitle = summary.data?.current?.method === "bidding"
     ? tr("Aceptación del socio seleccionado", "Selected partner acceptance")
@@ -276,7 +310,7 @@ function MoverSourcingPanel({ quoteId, lang, editable = true, historyOnly = fals
       expectedReviewVersion: summary.data.reviewVersion, expectedCommercialVersion: summary.data.commercialVersion,
       moverProfileId: partnerId, reason: reason.trim(), terms: terms.trim(), compensation: compensation.trim(),
       currency: currency.trim().toUpperCase(), startsAt: start, endsAt: end, timezone,
-      validUntil: valid, validityEvidence: validityEvidence.trim(),
+      validUntil: valid, validityEvidence: validityEvidence.trim(), vehicleIds: [...vehicleIds],
       ...(hasFulfillment ? { fulfillment: {
         serviceId: summary.data.fulfillment!.serviceId,
         offerRevisionId: summary.data.fulfillment!.offerRevisionId,
@@ -316,6 +350,7 @@ function MoverSourcingPanel({ quoteId, lang, editable = true, historyOnly = fals
       </div>
       <Badge variant="outline" className="border-[#d9d0df]">{tr("Sin retenciones", "No holds")}</Badge>
     </header>
+    {route === "direct" && !historyOnly && partners.data && <OperationsVehicleSelection quoteId={quoteId} partners={partners.data.allPartners} lang={lang} />}
     {assessmentPartnerId && (route !== "manual" || hasFulfillment) && <PartnerCapacityAssessment
       companyId={assessmentPartnerId}
       companyName={assessmentPartnerName}
@@ -324,8 +359,18 @@ function MoverSourcingPanel({ quoteId, lang, editable = true, historyOnly = fals
       quoteId={quoteId}
       initialWindow={{ startsAt: assessmentStart, endsAt: assessmentEnd, timezone: assessmentTimezone }}
       lockedWindow
-      onAssessment={receiveAssessment}
+       onAssessment={receiveAssessment}
     />}
+    {selectedPartner && <section className="space-y-3 rounded-xl border border-[#d9d0df] bg-[#fffdfa] p-4" aria-label={tr("Unidades exactas del servicio", "Exact service vehicles")}>
+      <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-semibold text-[#24152e]">{tr("Unidades exactas del servicio", "Exact service vehicles")}</h3><p className="mt-1 text-xs text-[#6d6075]">{tr("Solo se usarán las unidades validadas por Operaciones. Cargar esta selección no crea una reserva.", "Only Operations-validated units can be used. Loading this selection does not create a reservation.")}</p></div>
+        {vehicleSelectionQuery.isFetching && <Badge variant="outline">{tr("Actualizando…", "Refreshing…")}</Badge>}
+      </div>
+      {vehicleSelectionQuery.isError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900"><span>{(vehicleSelectionQuery.error as Error).message}</span><Button size="sm" variant="outline" onClick={() => void vehicleSelectionQuery.refetch()}>{tr("Reintentar", "Retry")}</Button></div>}
+      {vehicleSelectionQuery.data?.selection && <div className="rounded-md border border-[#e7d9c7] bg-[#fffaf4] p-3 text-sm"><p className="font-semibold">{tr("Selección guardada", "Saved selection")} · v{vehicleSelectionQuery.data.version}</p><p className="mt-1 font-mono text-xs">{vehicleSelectionQuery.data.selection.vehicleIds.join(" · ")}</p><p className="mt-1 text-xs text-[#6d6075]">{localStamp(vehicleSelectionQuery.data.selection.startsAt, assessmentTimezone, locale)} – {localStamp(vehicleSelectionQuery.data.selection.endsAt, assessmentTimezone, locale)}</p></div>}
+      {vehicleSelectionQuery.data?.selection && !selectionMatches && <p role="status" className="text-sm text-amber-900">{tr("La selección visible no coincide con las unidades o el intervalo seleccionados. Operaciones debe volver a validar.", "The saved selection does not match the selected units or service interval. Operations must validate again.")}</p>}
+      {!vehicleSelectionQuery.data?.selection && vehicleSelectionQuery.data && <p role="status" className="text-sm text-amber-900">{tr("Aún no hay unidades validadas por Operaciones.", "Operations has not validated units yet.")}</p>}
+      {vehicleSelectionQuery.data?.selection && <Button size="sm" variant="outline" onClick={loadSavedVehicleSelection}>{tr("Cargar selección de Operaciones", "Load Operations selection")}</Button>}
+    </section>}
     {summary.isLoading && <div className="space-y-3 rounded-xl border border-[#d9d0df] bg-white p-5" aria-label={tr("Cargando asignación", "Loading sourcing")}><div className="h-4 w-40 animate-pulse rounded bg-[#eee7ef]" /><div className="h-3 w-full animate-pulse rounded bg-[#f3eef3]" /><div className="h-20 animate-pulse rounded-lg bg-[#f7f1f8]" /></div>}
     {summary.isError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e6b4ac] bg-[#fff8f6] p-4 text-sm text-[#8e352c]"><span>{(summary.error as Error).message}</span><Button variant="outline" size="sm" onClick={() => summary.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{tr("Reintentar", "Retry")}</Button></div>}
     {summary.data && !summary.isError && <>

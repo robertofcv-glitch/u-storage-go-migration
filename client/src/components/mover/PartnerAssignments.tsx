@@ -19,6 +19,7 @@ import type { StorageMoveQuoteLike } from "@shared/storageMoveContext";
 import { intervalLabel } from "@shared/quoteDateDisplay";
 import type { AppointmentDisplay } from "@shared/quoteDateDisplay";
 import { AppointmentSummary } from "@/components/quote/AppointmentSummary";
+import { ServiceAllocation } from "@/components/dispatch/ServiceAllocation";
 
 type Assignment = {
   id: string; status: string; startsAt: string; endsAt: string; serviceTimezone?: string | null;
@@ -85,6 +86,7 @@ export function PartnerAssignments({ pendingOnly = false, includeSourcing = true
         {a.appointment && <AppointmentSummary snapshot={a.appointment} lang={es ? "es" : "en"} />}
         {scope.length > 0 && <div className="mt-3 rounded-lg border p-3 text-sm"><p className="font-semibold">{t("Servicios adicionales solicitados", "Requested ancillary services")}</p>{scope.map(item => <p key={item.id}>{es ? item.nameEs || item.name || item.identity : item.name || item.identity}</p>)}</div>}
         <div className="mt-4 grid gap-3 border-t pt-3 text-sm sm:grid-cols-2"><div><p className="text-xs text-muted-foreground">{t("Horario de la propuesta (hora local del origen)", "Proposed schedule (origin-local time)")}</p><p>{intervalLabel(a.startsAt, a.endsAt, a.serviceTimezone, es ? "es" : "en")}</p></div><div><p className="text-xs text-muted-foreground">{t("Vehículos", "Vehicles")}</p><p>{a.vehicles?.map(v => v.vehicle.name).join(", ") || "—"}</p></div></div>
+         <ServiceAllocation assignmentId={a.id} companyId={active?.company.id} lang={es ? "es" : "en"} />
       </CardContent></Card>;
     }) : <Card><CardContent className="py-10 text-center text-muted-foreground"><Truck className="mx-auto mb-2 h-8 w-8" /><p>{t("No hay solicitudes pendientes.", "No pending requests.")}</p></CardContent></Card>}
     <Dialog open={!!declineId} onOpenChange={open => !open && setDeclineId(null)}><DialogContent><DialogHeader><DialogTitle>{t("Rechazar solicitud", "Decline request")}</DialogTitle></DialogHeader>

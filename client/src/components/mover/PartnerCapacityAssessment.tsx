@@ -307,7 +307,7 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
     {timeError && <p role="alert" className="text-xs text-destructive">{timeError}</p>}
     {!lockedWindow && <ClockOccurrenceChoice value={occurrence} onChange={value => { setOccurrence(value); clearResourceSelection(); }} es={es}/>}
     {operationsMode && !!currentQuote && <p className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-950">{label(es, "La solicitud usa el endpoint de cotización y sus permisos. No se usa la evaluación genérica como alternativa.", "This request uses the quote endpoint and its permissions. Generic assessment is not used as a fallback.")}</p>}
-    {!!currentQuote && assessment && !lockedWindow && <div className="rounded-md border border-[#e7d9c7] bg-[#fffaf4] p-2.5">
+     {!!currentQuote && assessment && !lockedWindow && <div className="rounded-md border border-[#e7d9c7] bg-[#fffaf4] p-2.5">
       <div className="flex items-center gap-2 text-xs font-semibold text-[#74451f]"><Truck className="h-3.5 w-3.5"/>{label(es, "Evaluar vehículos y grupo", "Evaluate vehicles and group")} <span className="font-normal text-muted-foreground">({selectedVehicles.length}/6)</span></div>
       <div className="mt-2 grid gap-1 sm:grid-cols-2">{vehicleOptions.map(vehicle => <label key={vehicle.id} className="flex min-w-0 cursor-pointer items-center gap-2 rounded border border-[#eee1d4] bg-white px-2 py-1.5 text-xs">
         <input type="checkbox" className="accent-[#ef7521]" checked={selectedVehicles.includes(vehicle.id)} disabled={!selectedVehicles.includes(vehicle.id) && selectedVehicles.length >= 6} onChange={() => toggle(selectedVehicles, vehicle.id, 6, setSelectedVehicles)}/>

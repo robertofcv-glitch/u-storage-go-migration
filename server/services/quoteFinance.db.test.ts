@@ -25,6 +25,8 @@ import { finalReviewContext } from "./finalOffers";
 import { recordCustomerDecision, transitionService, updateCollection, listOperationalServices } from "./serviceOperations";
 import { proposeAssignment, respondToAssignment } from "./dispatchService";
 import { serviceCommand } from "./serviceExecution";
+import { confirmSyntheticDriver, installSyntheticAllocationGuards } from "../testSupport/serviceAllocationFixture";
+import { directCapacityFixture } from "../testSupport/directCapacityFixture";
 import { PREPARATION_ITEMS } from "@shared/servicePreparation";
 import { getQuoteFunnel } from "./quoteFunnel";
 import { queueSentReminder, dispatchSentReminder, getSentQuoteFollowup, sentFollowupCommand } from "./sentQuoteFollowup";
@@ -35,6 +37,7 @@ import { handoffAcceptedQuote, ensureAcceptedServiceTx, setChecklist } from "./s
 test.before(async () => {
   for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0023_quote_additional_charges.sql", "0029_sent_quote_followup.sql", "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql", "0075_assisted_initial_owner.sql", "0077_current_platform_role_guards.sql", "0080_quote_price_adjustments.sql"])
     await db.execute(sql.raw(await readFile(`migrations/${f}`, "utf8")));
+  await installSyntheticAllocationGuards();
 });
 test.after(async () => { await pool.end(); });
 
@@ -157,13 +160,11 @@ async function startService(f: Awaited<ReturnType<typeof paidOutcomeFixture>>) {
   await db.insert(companies).values({ id: partner.id, moverProfileId: partner.id, name: partner.companyName,
     classification: "partner", ownerUserId: mover.id });
   await db.insert(partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: f.admin.id });
-  const [vehicle] = await db.insert(partnerVehicles).values({ moverProfileId: partner.id, name: "Synthetic van" }).returning();
-  const [crew] = await db.insert(partnerCrews).values({ moverProfileId: partner.id, name: "Synthetic driver", role: "driver", identityKind: "individual" }).returning();
   const end = new Date(+f.start + 4 * 3600_000);
-  await db.insert(vehicleAvailabilityWindows).values({ vehicleId: vehicle.id, startsAt: f.start, endsAt: end });
-  await db.insert(crewAvailabilityWindows).values({ crewId: crew.id, startsAt: f.start, endsAt: end });
+  const [{ vehicle, driver: crew }] = await directCapacityFixture(f.q.id, [partner.id], f.admin.id, f.start, end);
   const assignment = await proposeAssignment({ quoteId: f.q.id, moverProfileId: partner.id,
-    vehicleIds: [vehicle.id], crewIds: [crew.id], startsAt: f.start, endsAt: end, actorId: f.admin.id });
+    vehicleIds: [vehicle.id], startsAt: f.start, endsAt: end, actorId: f.admin.id });
+  await confirmSyntheticDriver(assignment, crew.id, vehicle.id, f.admin.id);
   await respondToAssignment({ assignmentId: assignment.id, moverProfileId: partner.id, response: "accepted", actorId: mover.id });
   let key = 0;
   const command = async (command: string, extra: any = {}) => {
@@ -776,18 +777,18 @@ async function heldFleet(f: Awaited<ReturnType<typeof fixture>>, mode: string) {
   return { assignment, vehicle, crew };
 }
 for (const mode of ["valid", "released", "conflict", "capacity", "proposed", "expired", "missing_hold", "missing_crew"]) {
-  test(`paid handoff records ${mode} fleet outcome without losing payment or inventing reservations`, async () => {
+  test(`paid handoff retains ${mode} legacy fleet without inventing function approval or losing payment`, async () => {
     const f = await fixture({ weight: mode === "capacity" ? 1000 : undefined });
     const fleet = await heldFleet(f, mode);
     await f.verify(await f.receive());
     const handoff = await getPaidHandoff(f.q.id);
     assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "confirmed");
-    assert.equal((handoff.confirmation?.reservation as any).status, mode === "valid" ? "confirmed" : "pending_operations");
+    assert.equal((handoff.confirmation?.reservation as any).status, "pending_operations");
     const holds = await db.select().from(assignmentReservations).where(eq(assignmentReservations.assignmentId, fleet.assignment.id));
     const crews = await db.select().from(crewAssignmentReservations).where(eq(crewAssignmentReservations.assignmentId, fleet.assignment.id));
     assert.equal(holds.length, mode === "missing_hold" ? 0 : 1);
-    if (holds[0]) assert.equal(holds[0].status, mode === "valid" ? "confirmed" : mode === "released" ? "released" : "tentative");
-    if (crews[0]) assert.equal(crews[0].status, mode === "valid" ? "confirmed" : "tentative", "promotion is all-or-none");
+    if (holds[0]) assert.equal(holds[0].status, mode === "released" ? "released" : "tentative");
+    if (crews[0]) assert.equal(crews[0].status, "tentative", "legacy identities are never approved or promoted implicitly");
     assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).verified, "10000.00");
   });
 }

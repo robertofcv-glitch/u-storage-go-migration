@@ -7,6 +7,7 @@ import { EDITORIAL_PREFIX } from "./services/communicationEditorial";
 import { emailConfig as emailConfiguration } from "@shared/schema";
 import { updateCityPricing, saveCityGeneralPricing, saveCityTruckPricing, saveCityTruckActivation } from "./cityPricingHandlers";
 import { ensureCityTruckQuoting } from "./services/cityTruckQuotingInstall";
+import { ensureServiceAllocation } from "./services/serviceAllocationInstall";
 import { requestedDayLabel, appointmentDisplay } from "@shared/quoteDateDisplay";
 import type { Express, Request, Response, NextFunction } from "express";
 import { platformPolicyStream } from "./platformPolicyStream";
@@ -340,6 +341,7 @@ export async function registerRoutes(
   // Setup Replit Auth (handles session, passport, login/logout routes)
   await setupAuth(app);
   if (process.env.NODE_ENV !== "test") await ensureCityTruckQuoting();
+  if (process.env.NODE_ENV !== "test") await ensureServiceAllocation();
   await inspectQuoteBudgetReadiness();
   await initializeQuotePersistence();
   await initializePreQuoteNotifications();

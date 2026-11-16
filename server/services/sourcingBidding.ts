@@ -58,7 +58,7 @@ export const bidResponseInput = z.object({
   vehicleInformation: z.string().trim().max(4000).optional(),
   exceptions: z.string().trim().max(4000).optional(),
 }).strict();
-export const bidSelectionInput = directSelectionInput.omit({ moverProfileId: true, fulfillment: true }).extend({
+export const bidSelectionInput = directSelectionInput.omit({ moverProfileId: true, fulfillment: true, vehicleIds: true }).extend({
   roundId: z.string().min(1), bidId: z.string().min(1), expectedBidVersion: z.number().int().positive(),
 }).strict();
 
@@ -85,7 +85,7 @@ async function nowAtDatabase(tx: any): Promise<Date> {
 }
 export async function closeDueRound(tx: any, r: any) {
   const now = await nowAtDatabase(tx);
-  if (r?.status === "open" && r.deadline <= now) {
+  if (r?.status === "open" && elapsedDateBlocks(r.deadline, now)) {
     await requireBiddingCommand(tx);
     const [closed] = await tx.update(sourcingRounds).set({ status: "closed", closedAt: now })
       .where(and(eq(sourcingRounds.id, r.id), eq(sourcingRounds.status, "open"))).returning();
@@ -170,7 +170,7 @@ export async function openRound(quoteId: string, input: unknown, actorId: string
       await lockCompany(tx, id);
       capacities.set(id, await requireDirectCapacity(tx, q, { moverProfileId: id, startsAt: b.startsAt, endsAt: b.endsAt, method: "bidding" }));
     }
-    if (b.deadline <= await nowAtDatabase(tx)) fail("Deadline passed while checking invitees; review a new deadline");
+    if (elapsedDateBlocks(b.deadline, await nowAtDatabase(tx))) fail("Deadline passed while checking invitees; review a new deadline");
     const [r] = await tx.insert(sourcingRounds).values({
       quoteId, reviewVersion: q.quoteReviewVersion, jobHash: hash(job), packet,
       deadline: b.deadline, timezone: b.timezone, openedBy: actorId,
@@ -257,12 +257,12 @@ export async function respondBid(quoteId: string, input: unknown, actorId: strin
     await assertPartnerEligibility(companyId, "bidding", tx);
     const prior = await replay(tx, q, b.key, payloadHash); if (prior) return prior;
     const r = await matchingRound(tx, q, b.roundId);
-    if (r.status !== "open" || r.deadline <= await nowAtDatabase(tx) || invitation.status === "withdrawn")
+    if (r.status !== "open" || elapsedDateBlocks(r.deadline, await nowAtDatabase(tx)) || invitation.status === "withdrawn")
       fail("Round closed or invitation withdrawn; no bid writes permitted");
     reviewStage(q); await protect(tx, q); await roundCurrent(tx, q, r);
     if (b.expectedJobHash !== r.jobHash) fail("Invitation job revision changed");
     await lockPartnerParticipation(tx, companyId); await assertPartnerEligibility(companyId, "bidding", tx);
-    if (r.deadline <= await nowAtDatabase(tx)) fail("Deadline passed while waiting; bidding is closed");
+    if (elapsedDateBlocks(r.deadline, await nowAtDatabase(tx))) fail("Deadline passed while waiting; bidding is closed");
     const old = await tx.query.quoteBids.findFirst({ where: and(eq(quoteBids.roundId, r.id), eq(quoteBids.moverProfileId, companyId)) });
     await setAuditActor(tx, actorId, "sourcing.bid_response");
     if ((old?.bidTerms?.version || 0) !== b.expectedBidVersion) fail("Bid changed; reload before editing");
@@ -305,7 +305,7 @@ export async function respondBid(quoteId: string, input: unknown, actorId: strin
     await tx.update(quoteInvitations).set({ status: b.action === "submit" ? "bid_submitted" : b.action === "decline" ? "declined" : "viewed",
       respondedAt: new Date() }).where(eq(quoteInvitations.id, invitation.id));
     // clock_timestamp after eligibility/locks prevents writes that waited past the deadline.
-    if (r.deadline <= await nowAtDatabase(tx)) fail("Deadline passed; bid was not accepted");
+    if (elapsedDateBlocks(r.deadline, await nowAtDatabase(tx))) fail("Deadline passed; bid was not accepted");
     return record(tx, q, "bid_response", b, actorId, payloadHash, result, companyId, membershipId);
   });
 }
@@ -401,7 +401,7 @@ export async function biddingSummary(quoteId: string) {
     for (const original of rounds) {
       // A GET projects an elapsed deadline; only commands persist closure.
       // Retained reads must work with a read-only connection and launch paused.
-      const r = original.current && original.status === "open" && original.deadline <= new Date()
+      const r = original.current && original.status === "open" && elapsedDateBlocks(original.deadline)
         ? { ...original, status: "closed" } : original;
       const invitations = await tx.select({ invitation: quoteInvitations, companyName: moverProfiles.companyName })
         .from(quoteInvitations).innerJoin(moverProfiles, eq(moverProfiles.id, quoteInvitations.moverProfileId)).where(eq(quoteInvitations.roundId, r.id));
@@ -444,7 +444,7 @@ export async function partnerBidInvitations(companyId: string) {
       issue: currentIssue || (capacity && capacity.quoteSuitability.state !== "ready" ? `capacity_${capacity.quoteSuitability.state}` : null),
       capacity, packet: r.packet, jobHash: r.jobHash,
       deadline: r.deadline, timezone: r.timezone,
-      roundStatus: !r.current ? "switched_direct" : r.status === "open" && r.deadline <= new Date() ? "closed" : r.status,
+      roundStatus: !r.current ? "switched_direct" : r.status === "open" && elapsedDateBlocks(r.deadline) ? "closed" : r.status,
       bid: bid ? { id: bid.id, amount: bid.amount, currency: bid.currency, status: bid.status,
         startsAt: bid.availabilityStart, endsAt: bid.availabilityEnd, validUntil: bid.validUntil,
         terms: bid.bidTerms?.terms, amountBasis: bid.bidTerms?.amountBasis, timezone: bid.bidTerms?.timezone,
@@ -466,7 +466,7 @@ export async function sendBidInvitation(quoteId: string, invitationId: string, t
     if (!i?.roundId) fail("New round invitation not found");
     const r = await matchingRound(tx, q, i!.roundId!);
     await requireSourcingStaffAuthority(tx, actorId || r.openedBy);
-    if (r.status !== "open" || r.deadline <= new Date()) fail("Round no longer open");
+    if (r.status !== "open" || elapsedDateBlocks(r.deadline)) fail("Round no longer open");
     reviewStage(q); await protect(tx, q);
     await roundCurrent(tx, q, r);
     await lockPartnerParticipation(tx, i!.moverProfileId); await assertPartnerEligibility(i!.moverProfileId, "bidding", tx);
@@ -490,14 +490,14 @@ export async function sendBidInvitation(quoteId: string, invitationId: string, t
       if (delivery?.emailStatus !== "sending") fail("Interrupted dispatch was retired; do not send");
       const r = await matchingRound(tx, q, claim.roundId);
       await requireSourcingStaffAuthority(tx, actorId || r.openedBy);
-      if (r.status !== "open" || r.deadline <= new Date()) fail("Round closed before dispatch");
+      if (r.status !== "open" || elapsedDateBlocks(r.deadline)) fail("Round closed before dispatch");
       reviewStage(q); await protect(tx, q);
       await roundCurrent(tx, q, r);
       await lockPartnerParticipation(tx, claim.moverProfileId); await assertPartnerEligibility(claim.moverProfileId, "bidding", tx);
       await lockCompany(tx, claim.moverProfileId);
       await requireDirectCapacity(tx, q, { moverProfileId: claim.moverProfileId, method: "bidding",
         startsAt: r.packet.proposedInterval.startsAt, endsAt: r.packet.proposedInterval.endsAt });
-      if (r.deadline <= await nowAtDatabase(tx)) fail("Deadline passed before invitation transport");
+      if (elapsedDateBlocks(r.deadline, await nowAtDatabase(tx))) fail("Deadline passed before invitation transport");
       const e = claim.deliveryEvidence;
       attempted = true;
       const result = await transport(e.recipient, e.subject, e.body, undefined, `bid-invitation:${claim.id}`,

@@ -83,6 +83,13 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
       ({ id: r.id, kg: r.capacityKg, m3: r.capacityM3 })) : [];
     resources.personnelEligibility = crewIds.length ? byId(await rows(partnerCrews, inArray(partnerCrews.id, crewIds))).map((r: any) =>
       ({ id: r.id, active: r.isActive, identity: r.identityKind, partner: r.moverProfileId, role: r.role })) : [];
+    const { serviceAllocations } = await import("@shared/schema");
+    const { allocationSchemaReady } = await import("./personnelCredentials");
+    if (await allocationSchemaReady(tx)) {
+      const allocation = await tx.query.serviceAllocations.findFirst({ where: eq(serviceAllocations.assignmentId, assignment.id) });
+      resources.roster = allocation?.confirmedAt ? allocation.confirmed : null;
+      resources.vehicleValidation = allocation?.vehicleValidation || null;
+    }
   }
   if (!terminal(service)) {
     const resourceCheck = await promotePaidReservations(tx, quote, service,
@@ -113,10 +120,14 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
       blockers.push("customer_contact_and_addresses_required");
     const fingerprint = hash({ shared, items, ...(team === "operations" ? { resources } :
       { contact: snapshot.contact, currentContact: [quote.contactName, quote.contactEmail, quote.contactPhone] }) });
+    // Compare all non-personnel evidence around the narrow transactional swap.
+    // Never use this as a readiness approval or as an invalidation exemption.
+    const { people: _people, personnelReservations: _reservations, personnelEligibility: _eligibility, roster: _roster, ...nonPersonnel } = resources;
+    const nonPersonnelFingerprint = hash({ shared, items, resources: nonPersonnel });
     const approval = approvals[team] || null;
     const invalidationReason = approval && (approval.fingerprint !== fingerprint ? "Relevant preparation, schedule, scope, access or resource evidence changed" :
       blockers.length ? "Current prerequisites are no longer satisfied" : null);
-    teams[team] = { items, blockers: [...new Set(blockers)], fingerprint, approval, valid: !!approval && !approval.invalidatedAt && !invalidationReason,
+    teams[team] = { items, blockers: [...new Set(blockers)], fingerprint, nonPersonnelFingerprint, approval, valid: !!approval && !approval.invalidatedAt && !invalidationReason,
       invalidationReason: approval?.invalidationReason || invalidationReason };
   }
   const ready = teams.operations.valid && teams.cx.valid;
@@ -142,6 +153,7 @@ async function recordPhysicalCompletionTx(tx: any, service: any, actorId: string
 export async function serviceCommand(serviceId: string, raw: unknown, actorId: string, activeRole?: string | null) {
   const input = serviceExecutionCommand.parse(raw);
   return db.transaction(async tx => {
+    await (await import("./personnelCredentials")).lockAllocationEvidence(tx);
     const initial = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
     if (!initial) fail("Service not found", 404);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + initial!.quoteId}, 0))`);

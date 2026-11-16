@@ -41,6 +41,7 @@ export const commandFields = {
 };
 export const directSelectionInput = z.object({
   ...commandFields, moverProfileId: z.string().min(1), reason: z.string().trim().min(1).max(2000),
+  vehicleIds: z.array(z.string().min(1)).min(1).max(30),
   terms: z.string().trim().min(1).max(6000), compensation: z.string().regex(/^\d+(\.\d{1,2})?$/),
   currency: z.string().regex(/^[A-Z]{3}$/),
   startsAt: z.coerce.date(), endsAt: z.coerce.date(), timezone: z.string().min(1),
@@ -236,6 +237,7 @@ export async function selectDirect(quoteId: string, input: unknown, actorId: str
     "Select an ordered proposed service interval of at most seven days").parse(input);
   const payloadHash = hash({ b, actorId, kind: "select" });
   return db.transaction(async tx => {
+    await (await import("./personnelCredentials")).lockAllocationEvidence(tx);
     await requireSourcingStaffAuthority(tx, actorId);
     await requireSourcingCommandSchema(tx);
     const q = await lockedQuote(tx, quoteId);
@@ -262,13 +264,25 @@ export async function selectDirect(quoteId: string, input: unknown, actorId: str
     await lockPartnerParticipation(tx, b.moverProfileId);
     await assertPartnerEligibility(b.moverProfileId, "directAllocation", tx);
     await lockCompany(tx, b.moverProfileId);
+    const { requireAllocationSchema } = await import("./personnelCredentials");
+    await requireAllocationSchema(tx);
+    const { quoteVehicleSelections } = await import("@shared/schema");
+    const { selectedVehicleKey, vehicleJobKey, validateServiceVehicles, vehicleEvidenceKey } = await import("./serviceAllocation");
+    const selected = await tx.query.quoteVehicleSelections.findFirst({ where: eq(quoteVehicleSelections.quoteId, quoteId) });
+    const vehicleValidation = selected?.selection;
+    if (!vehicleValidation || vehicleValidation.moverProfileId !== b.moverProfileId ||
+      selectedVehicleKey(vehicleValidation.vehicleIds) !== selectedVehicleKey(b.vehicleIds) ||
+      vehicleValidation.resourceKey !== await vehicleEvidenceKey(tx, b.vehicleIds) ||
+      vehicleValidation.jobKey !== vehicleJobKey(q, b))
+      fail("Operations must deliberately validate the exact company vehicles and service window before proposing terms");
+    await validateServiceVehicles(tx, b, q, b.vehicleIds);
     const capacity = await requireDirectCapacity(tx, q, b);
     const clock = await tx.execute(sql`select clock_timestamp() as now`);
     if (elapsedDateBlocks(b.validUntil, new Date(String(clock.rows[0].now))) || elapsedDateBlocks(b.startsAt, new Date(String(clock.rows[0].now))))
       fail("Proposal expired while checking capacity; review the exact interval and validity");
     const job = await sourcingJob(tx, q);
     const partner = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, b.moverProfileId) });
-    const packet = { ...job, capacity, ...(fulfillment ? { fulfillment } : {}),
+    const packet = { ...job, capacity, vehicleValidation, ...(fulfillment ? { fulfillment } : {}),
       partner: { id: partner!.id, companyName: partner!.companyName, isInternal: partner!.isInternal } };
     if (old) await tx.update(sourcingCommitments).set({ current: false }).where(eq(sourcingCommitments.id, old.id));
     const [result] = await tx.insert(sourcingCommitments).values({
@@ -384,7 +398,9 @@ export async function retireUnacceptedSourcingForLoss(tx: any, q: any, actorId: 
  * direct-allocation callers; bidding always checks its own participation method. */
 export async function requireDirectCapacity(tx: any, q: any, c: any) {
   const capacity = await assessPartnerCapacity({ companyId: c.moverProfileId, quoteId: q.id,
-     from: new Date(c.startsAt), to: new Date(c.endsAt), method: c.method === "bidding" ? "bidding" : "directAllocation", vehicleIds: c.vehicleIds, crewIds: c.crewIds,
+     from: new Date(c.startsAt), to: new Date(c.endsAt), method: c.method === "bidding" ? "bidding" : "directAllocation",
+     vehicleIds: c.vehicleIds || c.packet?.vehicleValidation?.vehicleIds, crewIds: c.crewIds,
+     vehicleOnly: true,
     excludeAssignmentId: c.excludeAssignmentId }, tx);
   if (capacity.quoteSuitability.state !== "ready")
     fail(`Review preliminary capacity (${capacity.quoteSuitability.state}): ${[...new Set(capacity.quoteSuitability.reasons.map(r => r.code))].join(", ")}. Review quote requirements or ask Operations to resolve resources, schedules and buffers.`);
@@ -415,7 +431,8 @@ export async function sourcingIssue(tx: any, q: any, c: any, readOnly = false, c
       inArray(dispatchAssignments.status, ["proposed", "accepted"])) });
     if (!assignment) {
       const capacity = await assessPartnerCapacity({ companyId: c.moverProfileId, quoteId: q.id,
-        from: new Date(c.startsAt), to: new Date(c.endsAt), method: c.method === "bidding" ? "bidding" : "directAllocation" }, tx);
+        from: new Date(c.startsAt), to: new Date(c.endsAt), method: c.method === "bidding" ? "bidding" : "directAllocation",
+        vehicleIds: c.packet?.vehicleValidation?.vehicleIds, vehicleOnly: true }, tx);
       if (capacity.quoteSuitability.state !== "ready") return `capacity_${capacity.quoteSuitability.state}`;
     }
   }

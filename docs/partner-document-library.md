@@ -1,5 +1,11 @@
 # Partner document library: verification and rollout
 
+Personnel files also support [service-first credential review](service-first-allocation.md).
+Approving a shared file is not permission to perform Conductor/Auxiliar de carga:
+Operations makes a separate retained individual/company/function decision. Empty
+requirements and waived files do not supply implicit approval. Private-safekeeping
+files remain excluded from Operations review, credential projections and downloads.
+
 The [unified supply validation packet](mover-supply-verification.md) connects
 document review/waivers to lifecycle, resources, sourcing and retained work.
 Its target checklist preserves document preparation as a separate approval.

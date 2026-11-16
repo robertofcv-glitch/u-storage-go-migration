@@ -30,6 +30,13 @@ export async function currentPaidReservation(tx: any, service: any): Promise<Res
   const crews = await tx.select().from(crewAssignmentReservations).where(and(eq(crewAssignmentReservations.assignmentId, assignment.id), inArray(crewAssignmentReservations.status, ["tentative", "confirmed"])));
   const vehicleLinks = await tx.select().from(assignmentVehicles).where(eq(assignmentVehicles.assignmentId, assignment.id));
   const crewLinks = await tx.select().from(assignmentCrews).where(eq(assignmentCrews.assignmentId, assignment.id));
+  try {
+    const { allocationStaffingIssues } = await import("./serviceAllocation");
+    issues.push(...await allocationStaffingIssues(tx, assignment, quote));
+  } catch (error) {
+    if ((error as any).status !== 503) throw error;
+    issues.push("service_allocation_setup_required");
+  }
   const exactInterval = (r: any) => +r.startsAt === +assignment.startsAt && +r.endsAt === +assignment.endsAt;
   if (vehicleLinks.length !== vehicles.length || vehicleLinks.some((l: any) => !vehicles.some((r: any) => r.vehicleId === l.vehicleId && exactInterval(r))))
     issues.push("vehicle_reservation_links_require_review");
@@ -74,6 +81,13 @@ export async function promotePaidReservations(tx: any, quote: any, service: any,
   const crewLinks = await tx.select().from(assignmentCrews).where(eq(assignmentCrews.assignmentId, assignment.id));
   const vehicleIds = vehicleLinks.map((r: any) => r.vehicleId) as string[];
   const crewIds = crewLinks.map((r: any) => r.crewId) as string[];
+  try {
+    const { allocationStaffingIssues } = await import("./serviceAllocation");
+    issues.push(...await allocationStaffingIssues(tx, assignment, quote));
+  } catch (error) {
+    if ((error as any).status !== 503) throw error;
+    issues.push("service_allocation_setup_required");
+  }
   // Same order as dispatch: company, sorted crews, sorted vehicles.
   for (const resourceId of [...crewIds].sort().concat([...vehicleIds].sort()))
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${resourceId}, 0))`);

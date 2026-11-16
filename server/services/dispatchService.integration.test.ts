@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { and, eq, inArray } from "drizzle-orm";
-import { db } from "../db";
+import { db, pool } from "../db";
+import { userRoles } from "@shared/schema";
+import { confirmSyntheticDriver, installSyntheticAllocationGuards } from "../testSupport/serviceAllocationFixture";
 import { partnerParticipation } from "@shared/schema";
 import { companies } from "@shared/schema";
 import {
@@ -19,7 +21,39 @@ import {
   assignmentCrews,
   crewAssignmentReservations,
 } from "@shared/schema";
-import { proposeAssignment, respondToAssignment } from "./dispatchService";
+import { proposeAssignment as proposeVehicleAssignment, respondToAssignment } from "./dispatchService";
+test.before(installSyntheticAllocationGuards);
+test.after(() => pool.end());
+const preparedCompanies = new Set<string>();
+
+/** Keep these legacy dispatch scenarios, but exercise the explicit two-phase
+ * vehicle selection and individual/function confirmation contract. */
+async function proposeAssignment(input: Parameters<typeof proposeVehicleAssignment>[0]) {
+  await db.insert(userRoles).values([{ userId: input.actorId, role: "admin" }, { userId: input.actorId, role: "super_admin" }]).onConflictDoNothing();
+  const company = (await db.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, input.moverProfileId) }))!;
+  if (!preparedCompanies.has(company.id)) {
+    await db.update(moverProfiles).set({ travelBufferMinutes: 0, turnaroundBufferMinutes: 0, operatingTimezone: "America/Mexico_City" }).where(eq(moverProfiles.id, company.id));
+    preparedCompanies.add(company.id);
+  }
+  for (const id of input.vehicleIds) {
+    const vehicle = (await db.query.partnerVehicles.findFirst({ where: eq(partnerVehicles.id, id) }))!;
+    let typeId = vehicle.truckTypeId;
+    if (!typeId) {
+      const [type] = await db.insert(truckTypes).values({ name: `Synthetic dispatch ${id}`, nameEs: "Unidad de prueba",
+        capacityTons: "25", capacityKg: 25000, capacityM3: "100", baseRate: "1", hourlyRate: "1", perKmRate: "1" }).returning();
+      typeId = type.id;
+    }
+    await db.update(partnerVehicles).set({ truckTypeId: typeId, legacyCapacityNeedsReview: false }).where(eq(partnerVehicles.id, id));
+  }
+  const quote = (await db.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) }))!;
+  if (quote.requiredVehicleWeightKg == null || quote.requiredVehicleVolumeM3 == null)
+    await db.update(quotes).set({ requiredVehicleWeightKg: quote.requiredVehicleWeightKg ?? 500,
+      requiredVehicleVolumeM3: quote.requiredVehicleVolumeM3 ?? "5" }).where(eq(quotes.id, quote.id));
+  const { crewIds, ...vehicles } = input;
+  const assignment = await proposeVehicleAssignment(vehicles);
+  if (crewIds?.length) await confirmSyntheticDriver(assignment, crewIds[0], input.vehicleIds[0], input.actorId);
+  return assignment;
+}
 import { toPartnerSafeQuote } from "./dispatchDtos";
 
 test("partner quote projection excludes client and internal fields", () => {
@@ -121,7 +155,7 @@ test("dispatch lifecycle reserves, rejects overlap, releases, and confirms multi
         endsAt,
         actorId: admin.id,
       }),
-      /already reserved/,
+      /already reserved|unavailable/,
     );
 
     await assert.rejects(
@@ -174,10 +208,11 @@ test("dispatch lifecycle reserves, rejects overlap, releases, and confirms multi
 
     // Configured turnaround time now constrains all effective readers, including
     // dispatch. Half-open adjacency is valid only with explicit zero buffers.
+    await db.update(moverProfiles).set({ turnaroundBufferMinutes: 30 }).where(eq(moverProfiles.id, partner.id));
     await assert.rejects(proposeAssignment({
       quoteId: createdQuotes[2].id, moverProfileId: partner.id, vehicleIds: [vehicles[0].id],
       startsAt: endsAt, endsAt: new Date("2035-02-01T18:00:00.000Z"), actorId: admin.id,
-    }), /complete window/);
+    }), /complete window|unavailable/);
     await db.update(moverProfiles).set({ travelBufferMinutes: 0, turnaroundBufferMinutes: 0 }).where(eq(moverProfiles.id, partner.id));
     const adjacent = await proposeAssignment({
       quoteId: createdQuotes[2].id,
@@ -208,19 +243,7 @@ test("dispatch lifecycle reserves, rejects overlap, releases, and confirms multi
       .where(eq(dispatchAssignments.id, adjacent.id));
     assert.equal(stillProposed.status, "proposed");
   } finally {
-    if (quoteIds.length) {
-      await db.delete(quoteActivityLog).where(inArray(quoteActivityLog.quoteId, quoteIds));
-      await db.delete(quotes).where(inArray(quotes.id, quoteIds));
-    }
-    if (userIds.length) {
-      const ownedPartners = await db.select({ id: moverProfiles.id })
-        .from(moverProfiles)
-        .where(inArray(moverProfiles.userId, userIds));
-      if (ownedPartners.length) {
-        await db.delete(moverProfiles).where(inArray(moverProfiles.id, ownedPartners.map(row => row.id)));
-      }
-      await db.delete(users).where(inArray(users.id, userIds));
-    }
+    // Retain guarded allocation history; the isolated database is discarded.
   }
 });
 
@@ -259,10 +282,7 @@ test("dispatch rejects insufficient canonical capacity and snapshots the selecte
     assert.equal((assignment.vehicleTypeSnapshot as any[])[0].truckTypeId, type.id);
     assert.equal((assignment.vehicleTypeSnapshot as any[])[0].capacityKg, type.capacityKg);
   } finally {
-    if (quoteIds.length) await db.delete(quoteActivityLog).where(inArray(quoteActivityLog.quoteId, quoteIds));
-    if (quoteIds.length) await db.delete(quotes).where(inArray(quotes.id, quoteIds));
-    if (partnerId) await db.delete(moverProfiles).where(eq(moverProfiles.id, partnerId));
-    if (userIds.length) await db.delete(users).where(inArray(users.id, userIds));
+    // Retain guarded history until the isolated database is discarded.
   }
 });
 
@@ -307,14 +327,11 @@ test("dispatch keeps crew resources separate and prevents cross-company or overl
     assert.equal((await db.select().from(assignmentCrews).where(eq(assignmentCrews.assignmentId, first.id))).length, 1);
     await assert.rejects(() => proposeAssignment({ quoteId: createdQuotes[1].id, moverProfileId: partners[0].id, vehicleIds: [vehicle.id], crewIds: [crews[1].id], startsAt, endsAt, actorId: admin.id }), /belong to the selected company|already reserved|unavailable/);
   } finally {
-    if (quoteIds.length) await db.delete(quoteActivityLog).where(inArray(quoteActivityLog.quoteId, quoteIds));
-    if (quoteIds.length) await db.delete(quotes).where(inArray(quotes.id, quoteIds));
-    if (partnerIds.length) await db.delete(moverProfiles).where(inArray(moverProfiles.id, partnerIds));
-    if (userIds.length) await db.delete(users).where(inArray(users.id, userIds));
+    // Retain guarded history until the isolated database is discarded.
   }
 });
 
-test("concurrent proposals for one crew serialize even across different vehicles", async () => {
+test("concurrent explicit staffing confirmations serialize even across different vehicles", async () => {
   const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const userIds: string[] = [];
   const quoteIds: string[] = [];
@@ -360,9 +377,6 @@ test("concurrent proposals for one crew serialize even across different vehicles
     const reservations = await db.select().from(crewAssignmentReservations).where(eq(crewAssignmentReservations.crewId, crew.id));
     assert.equal(reservations.length, 1);
   } finally {
-    if (quoteIds.length) await db.delete(quoteActivityLog).where(inArray(quoteActivityLog.quoteId, quoteIds));
-    if (quoteIds.length) await db.delete(quotes).where(inArray(quotes.id, quoteIds));
-    if (partnerId) await db.delete(moverProfiles).where(eq(moverProfiles.id, partnerId));
-    if (userIds.length) await db.delete(users).where(inArray(users.id, userIds));
+    // Retain guarded history until the isolated database is discarded.
   }
 });

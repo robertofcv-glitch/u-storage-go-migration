@@ -14,10 +14,19 @@ import { serviceCommand, readinessReport } from "./serviceExecution";
 import { setMoverOperatingAccess } from "./moverOperatingAccess";
 import { getServiceDetail, transitionService, setChecklist, listOperationalServices } from "./serviceOperations";
 import { migrationFilesInOrder } from "../../scripts/migration-order";
+import { serviceAllocationCommand, allocationView } from "./serviceAllocation";
+import { credentialProjection, decideCredential, savePersonnelPreferences } from "./personnelCredentials";
+import { selectQuoteVehicles } from "./quoteVehicleSelection";
+import express from "express";
+import { createServer } from "node:http";
+import { registerServiceAllocationRoutes } from "../serviceAllocationRouter";
+import { dispatchErrors } from "../dispatchRouter";
+import { saveDocumentType, uploadLibraryDocument, reviewLibraryDocument } from "./partnerDocuments";
 
 test.before(async () => {
   const selected = new Set(["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
-    "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0069_mover_lifecycle.sql"]);
+    "0027_partner_document_library.sql", "0059_paid_service_handoff.sql", "0060_operational_personnel.sql",
+    "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0069_mover_lifecycle.sql", "0084_service_first_allocation.sql"]);
   // Exercise the same filename-order manifest consumed by npm run db:migrate.
   for (const file of (await migrationFilesInOrder("migrations")).filter(file => selected.has(file)))
     await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
@@ -33,7 +42,7 @@ async function fixture() {
   await db.insert(s.userRoles).values([{ userId: admin.id, role: "admin" }, { userId: admin.id, role: "super_admin" }]);
   await db.insert(s.adminPermissions).values({ userId: admin.id, isSuperAdmin: true });
   const policies = {
-    ops: [C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_OPERATIONS_EXECUTE], cx: [C.SERVICE_CX_PREPARE],
+    ops: ["module:quotes", C.SERVICE_READ, C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_OPERATIONS_EXECUTE], cx: [C.SERVICE_CX_PREPARE],
     both: [C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_OPERATIONS_EXECUTE, C.SERVICE_CX_PREPARE], finance: ["module:quotes", "module:payments"],
   };
   const roles: Record<string, string> = {};
@@ -75,13 +84,32 @@ async function fixture() {
   await db.insert(s.companies).values({ id: partner.id, moverProfileId: partner.id, name: partner.companyName,
     ownerUserId: mover.id, classification: "partner" });
   await db.insert(s.partnerParticipation).values({ moverProfileId: partner.id, enabled: true, directAllocation: true, reviewedBy: admin.id });
-  const [vehicle] = await db.insert(s.partnerVehicles).values({ moverProfileId: partner.id, name: "Synthetic van" }).returning();
-  const [person] = await db.insert(s.partnerCrews).values({ moverProfileId: partner.id, name: "Synthetic driver", role: "driver", identityKind: "individual" }).returning();
-  await db.insert(s.vehicleAvailabilityWindows).values({ vehicleId: vehicle.id, startsAt: start, endsAt: end });
-  await db.insert(s.crewAvailabilityWindows).values({ crewId: person.id, startsAt: start, endsAt: end });
-  const assignment = await proposeAssignment({ quoteId: q.id, moverProfileId: partner.id, vehicleIds: [vehicle.id], crewIds: [person.id],
+  const type = (await db.select().from(s.truckTypes))[0];
+  const [vehicle] = await db.insert(s.partnerVehicles).values({ moverProfileId: partner.id, name: "Synthetic van",
+    truckTypeId: type.id, legacyCapacityNeedsReview: false }).returning();
+  const [person] = await db.insert(s.partnerCrews).values({ moverProfileId: partner.id, name: "Synthetic driver", role: "other",
+    identityKind: "individual", licenseClass: "Synthetic", licenseExpiresOn: "2099-01-01" }).returning();
+  const occupied = { startsAt: new Date(+start - 3600000), endsAt: new Date(+end + 3600000) };
+  await db.insert(s.vehicleAvailabilityWindows).values({ vehicleId: vehicle.id, ...occupied });
+  await db.insert(s.crewAvailabilityWindows).values({ crewId: person.id, ...occupied });
+  await db.insert(s.personnelOperationalProfiles).values({ companyId: partner.id, crewId: person.id, capabilities: ["driver", "helper"] });
+  const approvePerson = async (id: string, fn: "driver" | "helper" = "driver", status = "approved") => {
+    const p = await credentialProjection(db, partner.id, id);
+    return decideCredential(id, { companyId: partner.id, function: fn, status,
+      reason: "Synthetic explicit function review", evidenceReference: "synthetic-reviewed-evidence",
+      expectedVersion: p.profile.version, key: crypto.randomUUID() }, { userId: admin.id })
+      .catch((e: any) => { throw new Error(e.cause?.message || e.message, { cause: e }); });
+  };
+  await approvePerson(person.id);
+  const assignment = await proposeAssignment({ quoteId: q.id, moverProfileId: partner.id, vehicleIds: [vehicle.id],
     startsAt: start, endsAt: end, actorId: admin.id });
   await respondToAssignment({ assignmentId: assignment.id, moverProfileId: partner.id, response: "accepted", actorId: mover.id });
+  const allocate = async (command: string, body: any = {}, actor: any = { userId: admin.id }, staff = true) => {
+    const state = await db.query.serviceAllocations.findFirst({ where: eq(s.serviceAllocations.assignmentId, assignment.id) });
+    return serviceAllocationCommand(assignment.id, { command, key: crypto.randomUUID(), expectedVersion: state?.version || 0,
+      reason: "Synthetic service allocation", ...body }, actor, staff);
+  };
+  await allocate("confirm", { roster: [{ crewId: person.id, vehicleId: vehicle.id, function: "driver" }] });
   let k = 0;
   const command = async (command: string, extra: any = {}, actor = ops, role?: string) => {
     const state = await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, service.id) });
@@ -94,8 +122,266 @@ async function fixture() {
       [key, { status: "confirmed", reference: `synthetic:${key}` }])) }, team === "cx" ? cx : ops);
   };
   const approve = async () => { await command("approve_operations"); await command("approve_cx", {}, cx); };
-  return { q, service, admin, client, ops, cx, both, finance, roles, assignment, vehicle, person, partner, command, report, evidence, approve };
+  return { q, service, admin, client, mover, ops, cx, both, finance, roles, assignment, vehicle, person, partner, command, report, evidence, approve, approvePerson, allocate };
 }
+
+async function newPerson(f: Awaited<ReturnType<typeof fixture>>, approved = true) {
+  const [person] = await db.insert(s.partnerCrews).values({ moverProfileId: f.partner.id, name: "Synthetic substitute",
+    role: "helper", identityKind: "individual", licenseClass: "Synthetic", licenseExpiresOn: "2099-01-01" }).returning();
+  await db.insert(s.personnelOperationalProfiles).values({ companyId: f.partner.id, crewId: person.id, capabilities: ["driver", "helper"] });
+  await db.insert(s.crewAvailabilityWindows).values({ crewId: person.id, startsAt: new Date(+f.assignment.startsAt - 7200000),
+    endsAt: new Date(+f.assignment.endsAt + 7200000) });
+  if (approved) await f.approvePerson(person.id);
+  return person;
+}
+
+test("approved predeparture swap preserves only a valid original approval through real SQL invalidations", async () => {
+  const f = await fixture(), next = await newPerson(f);
+  await f.evidence(); await f.approve();
+  const prior = await f.report();
+  const paid = await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id));
+  const frozen = await db.select().from(s.quoteOfferRevisions).where(eq(s.quoteOfferRevisions.quoteId, f.q.id));
+  await f.allocate("confirm", { roster: [{ crewId: next.id, vehicleId: f.vehicle.id, function: "driver" }] });
+  const after = await f.report();
+  assert.equal(after.ready, true, JSON.stringify(after.teams.operations.blockers));
+  assert.equal(after.teams.operations.approval.actorId, prior.teams.operations.approval.actorId);
+  assert.equal(after.teams.operations.approval.at, prior.teams.operations.approval.at);
+  assert.equal(after.teams.operations.approval.revalidations[0].actorType, "system");
+  assert.deepEqual(after.teams.cx.approval, prior.teams.cx.approval);
+  const history = await db.select().from(s.serviceTimelineEvents).where(eq(s.serviceTimelineEvents.serviceId, f.service.id));
+  assert.ok(history.some(e => e.type === "service.approval_invalidated"));
+  assert.ok(history.some(e => e.type === "service.roster_revalidated" && !e.actorId));
+  assert.deepEqual(await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id)), paid);
+  assert.deepEqual(await db.select().from(s.quoteOfferRevisions).where(eq(s.quoteOfferRevisions.quoteId, f.q.id)), frozen);
+  await f.command("depart");
+  await assert.rejects(f.allocate("confirm", { roster: [{ crewId: f.person.id, vehicleId: f.vehicle.id, function: "driver" }] }), /Protected Operations/);
+});
+
+test("pending drafts never reserve or auto-confirm; reusable approvals do not manufacture readiness", async () => {
+  const f = await fixture(), next = await newPerson(f, false);
+  const oldHolds = await db.select().from(s.crewAssignmentReservations).where(eq(s.crewAssignmentReservations.assignmentId, f.assignment.id));
+  await f.allocate("draft", { roster: [{ crewId: next.id, vehicleId: f.vehicle.id, function: "driver" }] });
+  assert.deepEqual(await db.select().from(s.crewAssignmentReservations).where(eq(s.crewAssignmentReservations.assignmentId, f.assignment.id)), oldHolds);
+  await assert.rejects(f.allocate("confirm", { roster: [{ crewId: next.id, vehicleId: f.vehicle.id, function: "driver" }] }), /credential_approval_required/);
+  await f.approvePerson(next.id);
+  const state = await db.query.serviceAllocations.findFirst({ where: eq(s.serviceAllocations.assignmentId, f.assignment.id) });
+  assert.equal(state!.confirmed[0].crewId, f.person.id, "credential approval cannot silently confirm another roster");
+  await f.allocate("confirm", { roster: [{ crewId: next.id, vehicleId: f.vehicle.id, function: "driver" }] });
+  assert.equal((await f.report()).teams.operations.approval, null);
+  const projection = await credentialProjection(db, f.partner.id, next.id, f.assignment.endsAt);
+  assert.equal(projection.approvals.driver.valid, true);
+});
+
+test("unrelated invalidations, suspension and expired credentials cannot be revived by swapping", async () => {
+  const f = await fixture(), next = await newPerson(f);
+  await f.evidence(); await f.approve();
+  await db.update(s.partnerVehicles).set({ isActive: false }).where(eq(s.partnerVehicles.id, f.vehicle.id));
+  await db.update(s.partnerVehicles).set({ isActive: true }).where(eq(s.partnerVehicles.id, f.vehicle.id));
+  await f.allocate("confirm", { roster: [{ crewId: next.id, vehicleId: f.vehicle.id, function: "driver" }] });
+  assert.equal((await f.report()).teams.operations.valid, false);
+  await f.command("approve_operations");
+  await f.approvePerson(next.id, "driver", "suspended");
+  assert.equal((await f.report()).ready, false);
+  await assert.rejects(f.command("depart"), /Both current/);
+  await assert.rejects(f.allocate("confirm", { roster: [{ crewId: next.id, vehicleId: f.vehicle.id, function: "driver" }] }), /credential_approval_required/);
+  await db.update(s.partnerCrews).set({ licenseExpiresOn: "2000-01-01" }).where(eq(s.partnerCrews.id, f.person.id));
+  await assert.rejects(f.allocate("confirm", { roster: [{ crewId: f.person.id, vehicleId: f.vehicle.id, function: "driver" }] }), /credential_approval_required/);
+});
+
+test("roster concurrency and exact retries retain old resources on stale or invalid replacements", async () => {
+  const f = await fixture(), next = await newPerson(f);
+  const version = (await db.query.serviceAllocations.findFirst({ where: eq(s.serviceAllocations.assignmentId, f.assignment.id) }))!.version;
+  const body = { command: "confirm", key: crypto.randomUUID(), expectedVersion: version, reason: "Synthetic exact retry",
+    roster: [{ crewId: next.id, vehicleId: f.vehicle.id, function: "driver" }] };
+  const both = await Promise.all([0, 1].map(() => serviceAllocationCommand(f.assignment.id, body, { userId: f.admin.id }, true)));
+  assert.deepEqual(both[0], both[1]);
+  await assert.rejects(serviceAllocationCommand(f.assignment.id, { ...body, reason: "Changed payload" }, { userId: f.admin.id }, true), /key reused/);
+  const holds = await db.select().from(s.crewAssignmentReservations).where(eq(s.crewAssignmentReservations.assignmentId, f.assignment.id));
+  await assert.rejects(f.allocate("confirm", { roster: [{ crewId: next.id, vehicleId: f.vehicle.id, function: "helper" }] }), /driver_required/);
+  await assert.rejects(f.allocate("confirm", { expectedVersion: version, roster: body.roster }), /Allocation changed/);
+  await assert.rejects(f.allocate("confirm", { roster: [...body.roster, ...body.roster] }), /Each person/);
+  assert.deepEqual(await db.select().from(s.crewAssignmentReservations).where(eq(s.crewAssignmentReservations.assignmentId, f.assignment.id)), holds);
+});
+
+test("Mover managers request but cannot replace vehicles or self-approve, and preferences never book resources", async () => {
+  const f = await fixture();
+  const [membership] = await db.insert(s.partnerCompanyMemberships).values({ companyId: f.partner.id, userId: f.mover.id, role: "owner", status: "active" }).returning();
+  await db.insert(s.userRoles).values({ userId: f.mover.id, role: "mover" });
+  const actor = { userId: f.mover.id, companyId: f.partner.id, membershipId: membership.id };
+  const profile = await credentialProjection(db, f.partner.id, f.person.id);
+  await savePersonnelPreferences(f.person.id, { expectedCompanyId: f.partner.id, expectedVersion: profile.profile.version,
+    capabilities: ["driver", "helper"], habitualVehicleId: f.vehicle.id }, actor);
+  assert.equal((await credentialProjection(db, f.partner.id, f.person.id)).approvals.driver.valid, true);
+  const holds = await db.select().from(s.assignmentReservations).where(eq(s.assignmentReservations.assignmentId, f.assignment.id));
+  await f.allocate("request_vehicle", { vehicleIds: [f.vehicle.id] }, actor, false);
+  assert.deepEqual(await db.select().from(s.assignmentReservations).where(eq(s.assignmentReservations.assignmentId, f.assignment.id)), holds);
+  await assert.rejects(f.allocate("validate_vehicles", { vehicleIds: [f.vehicle.id] }, actor, false), /Operations only/);
+  const request = (await db.select().from(s.serviceVehicleRequests).where(eq(s.serviceVehicleRequests.assignmentId, f.assignment.id)))[0];
+  await f.allocate("deny_vehicle", { requestId: request.id });
+  assert.equal((await db.query.serviceVehicleRequests.findFirst({ where: eq(s.serviceVehicleRequests.id, request.id) }))!.status, "denied");
+  await assert.rejects(decideCredential(f.person.id, { companyId: f.partner.id, function: "driver", status: "approved",
+    reason: "Forged", evidenceReference: "Forged", expectedVersion: profile.profile.version + 1, key: crypto.randomUUID() }, actor), /Active service role/);
+  await assert.rejects(allocationView(db, f.assignment.id, { ...actor, companyId: "foreign" }, false), /not found/);
+  await db.update(s.partnerCompanyMemberships).set({ status: "suspended" }).where(eq(s.partnerCompanyMemberships.id, membership.id));
+  await assert.rejects(f.allocate("draft", { roster: [] }, actor, false), /authority required/);
+});
+
+test("multi-vehicle functions, replacement rollback, and buffered individual conflicts use actual service rows", async () => {
+  const f = await fixture(), next = await newPerson(f);
+  await f.approvePerson(f.person.id, "helper");
+  const [vehicle] = await db.insert(s.partnerVehicles).values({ moverProfileId: f.partner.id, name: "Synthetic second van",
+    truckTypeId: f.vehicle.truckTypeId, legacyCapacityNeedsReview: false }).returning();
+  await db.insert(s.vehicleAvailabilityWindows).values({ vehicleId: vehicle.id,
+    startsAt: new Date(+f.assignment.startsAt - 7200000), endsAt: new Date(+f.assignment.endsAt + 7200000) });
+  await f.evidence(); await f.approve();
+  await f.allocate("validate_vehicles", { vehicleIds: [f.vehicle.id, vehicle.id] });
+  assert.equal((await f.report()).teams.operations.valid, false, "vehicle changes always require fresh readiness");
+  const roster = [{ crewId: f.person.id, vehicleId: vehicle.id, function: "driver" },
+    { crewId: next.id, vehicleId: f.vehicle.id, function: "driver" }];
+  await f.allocate("confirm", { roster });
+  const links = await db.select().from(s.assignmentCrews).where(eq(s.assignmentCrews.assignmentId, f.assignment.id));
+  assert.deepEqual(links.map(r => [r.crewId, r.vehicleId]).sort(), roster.map(r => [r.crewId, r.vehicleId]).sort());
+  await assert.rejects(f.allocate("confirm", { roster: [{ ...roster[0], function: "helper" }, roster[1]] }), /driver_required/);
+  const holds = await db.select().from(s.assignmentReservations).where(eq(s.assignmentReservations.assignmentId, f.assignment.id));
+  await assert.rejects(f.allocate("validate_vehicles", { vehicleIds: ["foreign"] }), /ownership and capacity/);
+  assert.deepEqual(await db.select().from(s.assignmentReservations).where(eq(s.assignmentReservations.assignmentId, f.assignment.id)), holds);
+  const [conflictQuote] = await db.insert(s.quotes).values({ userId: f.q.userId, fromAddress: "Synthetic", toAddress: "Synthetic",
+    homeSize: "studio", serviceMode: "general_point_to_point", moveDate: f.assignment.startsAt }).returning()
+    .catch(e => { throw e.cause || e; });
+  const [conflict] = await db.insert(s.dispatchAssignments).values({ quoteId: conflictQuote.id, moverProfileId: f.partner.id,
+    startsAt: new Date(+f.assignment.endsAt + 10 * 60000), endsAt: new Date(+f.assignment.endsAt + 20 * 60000) }).returning();
+  await db.insert(s.crewAssignmentReservations).values({ assignmentId: conflict.id, crewId: next.id,
+    startsAt: conflict.startsAt, endsAt: conflict.endsAt, status: "confirmed" });
+  await assert.rejects(f.allocate("confirm", { roster }), /personnel_buffered_availability/);
+  assert.deepEqual(await db.select().from(s.assignmentCrews).where(eq(s.assignmentCrews.assignmentId, f.assignment.id)), links);
+});
+
+test("inline credential decisions bind shared versions, reject incomplete evidence and retain private boundaries", async () => {
+  const f = await fixture(), next = await newPerson(f, false);
+  const type: any = await saveDocumentType(null, { key: crypto.randomUUID(), nameEs: "Credencial sintética", nameEn: "Synthetic credential",
+    scope: "personnel", isRequired: true, requiresExpiry: true }, f.admin.id);
+  await assert.rejects(f.approvePerson(next.id), /Review required documents/);
+  const pdf = Buffer.from("%PDF-1.4\nSynthetic only\n%%EOF").toString("base64");
+  const privateType: any = await saveDocumentType(null, { key: crypto.randomUUID(), nameEs: "Privado", nameEn: "Private",
+    scope: "personnel", isRequired: false }, f.admin.id);
+  await uploadLibraryDocument(f.partner.id, f.mover.id, { documentTypeId: privateType.id, crewId: next.id,
+    fileName: "private.pdf", fileType: "application/pdf", fileData: pdf });
+  let projection = await credentialProjection(db, f.partner.id, next.id);
+  assert.equal(JSON.stringify(projection).includes("private.pdf"), false);
+  const doc: any = await uploadLibraryDocument(f.partner.id, f.mover.id, { documentTypeId: type.id, crewId: next.id,
+    fileName: "shared.pdf", fileType: "application/pdf", fileData: pdf, expiresOn: "2099-01-01" });
+  await reviewLibraryDocument(doc.id, f.admin.id, { status: "changes_requested", reviewNote: "Synthetic clearer copy" });
+  await assert.rejects(f.approvePerson(next.id), /Review required documents/);
+  const renewal: any = await uploadLibraryDocument(f.partner.id, f.mover.id, { documentTypeId: type.id, crewId: next.id,
+    fileName: "shared.pdf", fileType: "application/pdf", fileData: pdf, expiresOn: "2099-01-01" });
+  await reviewLibraryDocument(renewal.id, f.admin.id, { status: "approved" });
+  await f.approvePerson(next.id);
+  projection = await credentialProjection(db, f.partner.id, next.id, f.assignment.endsAt);
+  assert.equal(projection.approvals.driver.valid, true);
+  const upcoming = await f.allocate("draft", { roster: [{ crewId: next.id, vehicleId: f.vehicle.id, function: "driver" }] });
+  assert.equal(upcoming.confirmed[0].crewId, f.person.id);
+  const replacement: any = await uploadLibraryDocument(f.partner.id, f.mover.id, { documentTypeId: type.id, crewId: next.id,
+    fileName: "new.pdf", fileType: "application/pdf", fileData: pdf, expiresOn: "2099-01-01" });
+  assert.equal((await credentialProjection(db, f.partner.id, next.id)).approvals.driver.valid, false, "renewals never inherit the old approval");
+  await reviewLibraryDocument(replacement.id, f.admin.id, { status: "rejected", reviewNote: "Synthetic rejection" });
+  await assert.rejects(f.approvePerson(next.id), /Review required documents/);
+  await assert.rejects(db.update(s.personnelCredentialDecisions).set({ status: "approved" })
+    .where(eq(s.personnelCredentialDecisions.crewId, next.id)), /Failed query/);
+  await db.update(s.documentTypes).set({ isActive: false }).where(eq(s.documentTypes.id, type.id));
+  await db.update(s.documentTypes).set({ isActive: false }).where(eq(s.documentTypes.id, privateType.id));
+});
+
+test("Operations has an independent no-hold vehicle decision and real HTTP allocation authority", async () => {
+  const f = await fixture();
+  const [quote] = await db.insert(s.quotes).values({ userId: f.q.userId, fromAddress: "Synthetic", toAddress: "Synthetic",
+    homeSize: "studio", serviceMode: "general_point_to_point", moveDate: f.assignment.startsAt }).returning()
+    .catch(e => { throw e.cause || e; });
+  const vehicleHolds = await db.select().from(s.assignmentReservations);
+  // Select the actual owned unit at a different available time: no reservation.
+  const start = new Date(+f.assignment.startsAt + 2 * 86400000), end = new Date(+start + 3600000);
+  await db.insert(s.vehicleAvailabilityWindows).values({ vehicleId: f.vehicle.id,
+    startsAt: new Date(+start - 3600000), endsAt: new Date(+end + 3600000) });
+  const selected = await selectQuoteVehicles(quote.id, { moverProfileId: f.partner.id, vehicleIds: [f.vehicle.id],
+    startsAt: start, endsAt: end, expectedVersion: 0, key: crypto.randomUUID(), reason: "Synthetic Operations validation" },
+    { userId: f.ops.id, activeRole: f.roles.ops });
+  assert.deepEqual(selected.selection.vehicleIds, [f.vehicle.id]);
+  assert.equal(selected.selection.actorId, f.ops.id);
+  assert.deepEqual(await db.select().from(s.assignmentReservations), vehicleHolds);
+  const app = express();
+  app.use(express.json());
+  app.use((req: any, _res, next) => {
+    req.clerkLocalUserId = req.header("x-fixture-actor");
+    req.session = { activePlatformRole: req.header("x-fixture-role") };
+    next();
+  });
+  registerServiceAllocationRoutes(app as any, [], dispatchErrors);
+  const server = createServer(app);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const request = (path: string, method = "GET", body?: any, actor = f.ops.id, role = f.roles.ops) =>
+    fetch(`http://127.0.0.1:${address.port}${path}`, { method, headers: { "Content-Type": "application/json",
+      "x-fixture-actor": actor, "x-fixture-role": role }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  try {
+    const path = `/admin/dispatch/assignments/${f.assignment.id}/allocation`;
+    let result = await request(path); assert.equal(result.status, 200, await result.clone().text());
+    const current = await result.json(); assert.equal(current.canReview, true);
+    result = await request(`/admin/dispatch/personnel/${f.person.id}/credentials?companyId=${f.partner.id}`);
+    assert.equal(result.status, 200);
+    const data = await result.json();
+    const sharedType: any = await saveDocumentType(null, { key: crypto.randomUUID(), nameEs: "Evidencia compartida", nameEn: "Shared evidence",
+      scope: "personnel", handlingMode: "review", isRequired: true }, f.admin.id);
+    const privateType: any = await saveDocumentType(null, { key: crypto.randomUUID(), nameEs: "Privado", nameEn: "Private",
+      scope: "personnel", handlingMode: "private" }, f.admin.id);
+    const upload = (typeId: string) => uploadLibraryDocument(f.partner.id, f.mover.id, { documentTypeId: typeId, crewId: f.person.id,
+      fileName: "synthetic.pdf", fileType: "application/pdf", fileData: Buffer.from("%PDF-1.4\nSynthetic only\n%%EOF").toString("base64") });
+    const shared = await upload(sharedType.id), privateFile = await upload(privateType.id);
+    const filePath = (documentId: string) => `/admin/dispatch/personnel/${f.person.id}/credential-documents/${documentId}`;
+    result = await request(filePath(shared.id) + `/file?companyId=${f.partner.id}`);
+    assert.equal(result.status, 200); assert.equal(result.headers.get("cache-control"), "private, no-store");
+    result = await request(filePath(shared.id) + "/review", "PUT", { companyId: f.partner.id, status: "approved" });
+    assert.equal(result.status, 200, await result.clone().text());
+    result = await request(filePath(privateFile.id) + `/file?companyId=${f.partner.id}`); assert.equal(result.status, 404);
+    result = await request(filePath(shared.id) + "/file?companyId=foreign"); assert.equal(result.status, 404);
+    result = await request(filePath(privateFile.id) + "/review", "PUT", { companyId: f.partner.id, status: "approved" });
+    assert.equal(result.status, 404);
+    result = await request(`/admin/dispatch/personnel/${f.person.id}/credentials`, "POST", {
+      companyId: f.partner.id, function: "helper", status: "approved", reason: "Synthetic inline Operations decision",
+      evidenceReference: "Synthetic inspection", expectedVersion: data.profile.version, key: crypto.randomUUID() });
+    assert.equal(result.status, 200, await result.clone().text());
+    result = await request(`/admin/dispatch/personnel/${f.person.id}/credentials`, "POST", {}, f.finance.id, f.roles.finance);
+    assert.equal(result.status, 403);
+    result = await request(`/admin/dispatch/personnel/${f.person.id}/credentials?companyId=foreign`);
+    assert.equal(result.status, 404);
+    result = await request(path, "POST", { command: "confirm", expectedVersion: current.version,
+      key: crypto.randomUUID(), reason: "Synthetic rejected change", roster: [{ crewId: f.person.id, vehicleId: f.vehicle.id, function: "pilot" }] });
+    assert.equal(result.status, 400);
+    const error = await result.json(); assert.equal(typeof error.message, "string"); assert.ok(error.fields);
+    for (const id of [sharedType.id, privateType.id]) await db.update(s.documentTypes).set({ isActive: false }).where(eq(s.documentTypes.id, id));
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test("missing optional allocation prerequisites fail clearly without breaking ordinary personnel reads", async () => {
+  const f = await fixture();
+  await pool.query("ALTER TABLE service_allocations RENAME TO allocation_temporarily_missing");
+  try {
+    await assert.rejects(allocationView(db, f.assignment.id, { userId: f.admin.id }, true), (e: any) =>
+      e.status === 503 && /Allocation setup required/.test(e.message));
+    assert.equal((await db.query.partnerCrews.findFirst({ where: eq(s.partnerCrews.id, f.person.id) }))?.name, f.person.name);
+  } finally { await pool.query("ALTER TABLE allocation_temporarily_missing RENAME TO service_allocations"); }
+});
+
+test("startup installation is idempotent and refuses changed guard bodies atomically", async () => {
+  const { ensureServiceAllocation } = await import("./serviceAllocationInstall");
+  assert.equal(await ensureServiceAllocation(), true);
+  assert.equal(await ensureServiceAllocation(), true);
+  const original = (await pool.query("SELECT prosrc FROM pg_proc WHERE oid=to_regprocedure('retain_service_allocation_evidence()')")).rows[0].prosrc;
+  try {
+    await pool.query("CREATE OR REPLACE FUNCTION retain_service_allocation_evidence() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$");
+    assert.equal(await ensureServiceAllocation(), false, "guard drift cannot be overwritten at republish");
+  } finally {
+    await pool.query(`CREATE OR REPLACE FUNCTION retain_service_allocation_evidence() RETURNS trigger LANGUAGE plpgsql AS $$${original}$$`);
+  }
+});
 
 test("dual explicit team approvals gate execution; immutable performance and commercial closure are exactly once", async () => {
   const f = await fixture();

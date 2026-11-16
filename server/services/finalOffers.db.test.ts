@@ -52,6 +52,8 @@ import { directCapacityFixture } from "../testSupport/directCapacityFixture";
 import { moverProfiles, companies, partnerParticipation, sourcingLaunch } from "@shared/schema";
 import { selectDirect, sourcingSummary, confirmInternalAllocation, cancelDirect, chooseSourcingRoute } from "./quoteSourcing";
 import { proposeAssignment, respondToAssignment, releaseAssignment } from "./dispatchService";
+import { confirmSyntheticDriver, installSyntheticAllocationGuards } from "../testSupport/serviceAllocationFixture";
+import { selectQuoteVehicles } from "./quoteVehicleSelection";
 
 before(async () => {
   // Keep strict-policy regressions active so disabling catch-up restores them.
@@ -66,6 +68,7 @@ before(async () => {
   await pool.query(await readFile("migrations/0020_quote_finance.sql", "utf8"));
   await pool.query(await readFile("migrations/0021_toku_payments.sql", "utf8"));
   await pool.query(await readFile("migrations/0028_final_offer_payment_binding.sql", "utf8"));
+  await installSyntheticAllocationGuards();
 });
 after(() => pool.end());
 const details = { originAccess: "Floor 1, elevator yes, parking reserved, entry unrestricted",
@@ -1148,9 +1151,12 @@ async function verifyDeferredPaidFulfillment() {
     .onConflictDoUpdate({ target: sourcingLaunch.id, set: { directEnabled: true, reviewedBy: f.actor, evidenceReference: "Synthetic only" } });
   const summary = await sourcingSummary(f.q.id, f.actor);
   assert.equal(summary.fulfillment?.serviceId, services[0].id);
+  await selectQuoteVehicles(f.q.id, { moverProfileId: partner.id, vehicleIds: [resources.vehicle.id],
+    startsAt: start, endsAt: end, reason: "Explicit synthetic Operations selection for deferred fulfillment",
+    key: crypto.randomUUID(), expectedVersion: 0 }, { userId: f.actor, activeRole: "super_admin" });
   const command = { ...f.fields(), ...{ expectedVersion: summary.version, expectedReviewVersion: summary.reviewVersion,
     expectedCommercialVersion: summary.commercialVersion }, moverProfileId: partner.id, reason: "Resolve confirmed deferred service",
-    terms: "Explicit independently reviewed partner terms", compensation: "700", currency: "MXN",
+    terms: "Explicit independently reviewed partner terms", compensation: "700", currency: "MXN", vehicleIds: [resources.vehicle.id],
     startsAt: start, endsAt: end, timezone: "America/Mexico_City",
     validUntil: new Date(+start + 86400000), validityEvidence: "Explicit synthetic approved deadline" };
   await assert.rejects(selectDirect(f.q.id, command, f.actor), /Review first/);
@@ -1176,7 +1182,7 @@ async function verifyDeferredPaidFulfillment() {
   assert.equal(original.service.fulfillment.route, "manual");
   assert.equal(original.service.fulfillment.currentReservation.status, "pending_operations");
   const allocation = { quoteId: f.q.id, moverProfileId: partner.id, vehicleIds: [resources.vehicle.id],
-    crewIds: [resources.driver.id], startsAt: start, endsAt: end, actorId: f.actor };
+    startsAt: start, endsAt: end, actorId: f.actor };
   await assert.rejects(proposeAssignment({ ...allocation, endsAt: new Date(+end + 60000) }), /exact service window/);
   const proposals = await Promise.allSettled([proposeAssignment(allocation), proposeAssignment(allocation)]);
   assert.equal(proposals.filter(r => r.status === "fulfilled").length, 1);
@@ -1184,6 +1190,7 @@ async function verifyDeferredPaidFulfillment() {
   await releaseAssignment(first.id);
   assert.equal((await getServiceDetail(services[0].id))!.service.fulfillment.currentReservation.status, "pending_operations");
   const assignment = await proposeAssignment(allocation);
+  await confirmSyntheticDriver(assignment, resources.driver.id, resources.vehicle.id, f.actor);
   assert.equal(assignment.sourcingCommitmentId, pending.id);
   await respondToAssignment({ assignmentId: assignment.id, moverProfileId: partner.id, response: "accepted", actorId: f.actor });
   await assert.rejects(respondToAssignment({ assignmentId: assignment.id, moverProfileId: partner.id, response: "accepted", actorId: f.actor }), /no longer awaiting/);
@@ -1195,11 +1202,11 @@ async function verifyDeferredPaidFulfillment() {
   const { replacePersonnel } = await import("./personnel");
   const currentAssignment = (await db.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, assignment.id) }))!;
   await assert.rejects(replacePersonnel({ assignmentId: assignment.id, actorId: f.actor, crewIds: [resources.driver.id],
-    expectedUpdatedAt: currentAssignment.updatedAt, startsAt: new Date(+start + 60000), reason: "Cannot rewrite paid appointment" }), /protected.*amendment/);
+    expectedUpdatedAt: currentAssignment.updatedAt, startsAt: new Date(+start + 60000), reason: "Cannot rewrite paid appointment" }), /vehicle and function/);
   const repair = { assignmentId: assignment.id, actorId: f.actor, crewIds: [resources.driver.id],
     expectedUpdatedAt: currentAssignment.updatedAt, reason: "Explicit same-interval staffing review" };
-  const repaired = await replacePersonnel(repair);
-  assert.equal((await replacePersonnel(repair)).id, repaired.id, "the same protected replacement is replay-safe");
+  await assert.rejects(replacePersonnel(repair), /vehicle and function/,
+    "legacy crew-only replacement cannot bypass the explicit function contract");
   assert.equal((await getServiceDetail(services[0].id))!.service.fulfillment.currentReservation.status, "confirmed");
   const retained = (await db.select().from(operationalServices).where(eq(operationalServices.quoteId, f.q.id)));
   assert.equal(retained.length, 1);

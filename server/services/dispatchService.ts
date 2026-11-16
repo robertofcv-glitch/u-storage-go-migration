@@ -27,13 +27,18 @@ const ensureWindow = (start: Date, end: Date) => {
 /** Creates an assignment and tentative reservations atomically. */
 export async function proposeAssignment(input: {
   quoteId: string; moverProfileId: string; vehicleIds: string[]; crewIds?: string[];
-  startsAt: Date; endsAt: Date; actorId: string; expectedRoster?: RosterEntry[];
+  startsAt: Date; endsAt: Date; actorId: string; activeRole?: string; expectedRoster?: RosterEntry[];
 }) {
   ensureWindow(input.startsAt, input.endsAt);
   if (!input.vehicleIds.length || new Set(input.vehicleIds).size !== input.vehicleIds.length) {
     throw new DispatchError("At least one distinct vehicle is required");
   }
   return db.transaction(async (tx) => {
+    const { requireAllocationSchema, operationsAuthority, lockAllocationEvidence } = await import("./personnelCredentials");
+    await lockAllocationEvidence(tx);
+    await requireAllocationSchema(tx);
+    await operationsAuthority(tx, { userId: input.actorId, activeRole: input.activeRole });
+    if (input.crewIds?.length) throw new DispatchError("Confirm explicit personnel by vehicle/function after selecting units", 409);
     // Match sourcing/finance lock order: quote, participation, company, resources.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     await lockPartnerParticipation(tx, input.moverProfileId);
@@ -63,7 +68,7 @@ export async function proposeAssignment(input: {
     // reading active/capacity evidence so a waiter cannot assign a stale vehicle.
     await lockCompany(tx, input.moverProfileId);
     if (sourcing) await requireDirectCapacity(tx, quote, { ...sourcing,
-      vehicleIds: input.vehicleIds, crewIds: input.crewIds });
+      vehicleIds: input.vehicleIds, crewIds: input.crewIds, operational: true });
     const vehicles = await tx.select({ vehicle: partnerVehicles, truckType: truckTypes }).from(partnerVehicles)
       .leftJoin(truckTypes, eq(partnerVehicles.truckTypeId, truckTypes.id))
       .where(inArray(partnerVehicles.id, input.vehicleIds));
@@ -83,7 +88,9 @@ export async function proposeAssignment(input: {
     if (requiredWeight > availableWeight || requiredVolume > availableVolume) {
       throw new DispatchError("Selected vehicles do not satisfy the quote capacity requirements", 409);
     }
-     const staffing = await validateRoster(tx, { ...input, requiredCount: quote.requiredCrewCount || 0 });
+     // Unit occupation and Mover acceptance precede explicit staffing.
+     // Habitual allocations never supply authoritative assignment links.
+     const staffing = { roster: [] as RosterEntry[], conflicts: [] as string[] };
      if (input.expectedRoster && rosterKey(input.expectedRoster) !== rosterKey(staffing.roster))
        throw new PersonnelError("Vehicle personnel changed; preview again / Cambió el personal de las unidades; vuelve a previsualizar");
      if (staffing.conflicts.length) throw new PersonnelError(staffing.conflicts.join("; "));
@@ -130,6 +137,18 @@ export async function proposeAssignment(input: {
       vehicleTypeSnapshot: vehicles.map(row => ({ vehicleId: row.vehicle.id, name: row.vehicle.name, truckTypeId: row.truckType?.id || null, nameEs: row.truckType?.nameEs || null, capacityKg: row.truckType?.capacityKg || null, capacityM3: row.truckType?.capacityM3 || null })),
       crewSnapshot: crewIds.length ? crewIds : null,
     }).returning();
+    const { validateServiceVehicles, selectedVehicleKey, vehicleJobKey, vehicleEvidenceKey } = await import("./serviceAllocation");
+    const { serviceAllocations } = await import("@shared/schema");
+    const selected = sourcing?.packet?.vehicleValidation as any;
+    let vehicleValidation: any;
+    if (selected && selectedVehicleKey(selected.vehicleIds) === selectedVehicleKey(input.vehicleIds) &&
+        selected.resourceKey === await vehicleEvidenceKey(tx, input.vehicleIds) &&
+        selected.jobKey === vehicleJobKey(quote, assignment)) vehicleValidation = selected;
+    else {
+      if (sourcing?.method === "direct") throw new DispatchError("Use the exact Operations-selected direct-allocation vehicles", 409);
+      vehicleValidation = { ...await validateServiceVehicles(tx, assignment, quote, input.vehicleIds), actorId: input.actorId, at: new Date().toISOString() };
+    }
+    await tx.insert(serviceAllocations).values({ assignmentId: assignment.id, companyId: input.moverProfileId, vehicleValidation });
     await tx.insert(assignmentVehicles).values(input.vehicleIds.map(vehicleId => ({ assignmentId: assignment.id, vehicleId })));
     if (crewIds.length) {
        await tx.insert(assignmentCrews).values(staffing.roster.map(person => ({ assignmentId: assignment.id, ...person })));

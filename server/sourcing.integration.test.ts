@@ -24,10 +24,17 @@ import { registerPartnerJobsRouter } from "./partnerJobsRouter";
 import { documentTypes } from "@shared/schema";
 import { setWaiverPolicy, scopedDocumentWaiver } from "./services/moverOnboarding";
 import { directCapacityFixture } from "./testSupport/directCapacityFixture";
+import { selectQuoteVehicles } from "./services/quoteVehicleSelection";
+import { serviceAllocationCommand } from "./services/serviceAllocation";
+import { decideCredential } from "./services/personnelCredentials";
+import { personnelOperationalProfiles, serviceAllocations } from "@shared/schema";
+import { assessPartnerCapacity } from "./services/partnerCapacity";
 
 before(async () => {
   historicalCatchup.enabled = false; // Exercise the strict policy restored after catch-up.
   for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0064_direct_sourcing.sql", "0065_sourcing_bidding.sql"])
+    await pool.query(await readFile(`migrations/${file}`, "utf8"));
+  for (const file of ["0027_partner_document_library.sql", "0060_operational_personnel.sql", "0062_service_execution.sql", "0084_service_first_allocation.sql"])
     await pool.query(await readFile(`migrations/${file}`, "utf8"));
 });
 after(() => pool.end());
@@ -68,10 +75,12 @@ async function fixture(internal = false) {
   const capacityResources = await directCapacityFixture(q.id, [partner.id, other.id], admin.id, startsAt, new Date(+startsAt + 3 * 3600000));
   q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   const body = { key: randomUUID(), expectedVersion: 0, expectedReviewVersion: q.quoteReviewVersion, expectedCommercialVersion: q.commercialVersion,
-    moverProfileId: partner.id, reason: "Manual Commercial selection", terms: "Reviewed partner terms, not customer price",
+    moverProfileId: partner.id, vehicleIds: [capacityResources[0].vehicle.id], reason: "Manual Commercial selection", terms: "Reviewed partner terms, not customer price",
     compensation: "800.00", currency: "MXN", startsAt,
     endsAt: new Date(startsAt.getTime() + 3 * 3600_000), timezone: "America/Mexico_City",
     validUntil: new Date(Date.now() + 11 * 86400_000), validityEvidence: "Explicit synthetic agreed validity; no default" };
+  await selectQuoteVehicles(q.id, { moverProfileId: partner.id, vehicleIds: body.vehicleIds, startsAt: body.startsAt, endsAt: body.endsAt,
+    expectedVersion: 0, key: randomUUID(), reason: "Explicit synthetic Operations vehicle validation" }, { userId: admin.id });
   const select = async (changes: any = {}) => {
     const live = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
     return selectDirect(q.id, { ...body, expectedCommercialVersion: live.commercialVersion, ...changes }, admin.id);
@@ -177,7 +186,7 @@ async function liveFields(quoteId: string) {
 test("direct capacity is refreshed at proposal, external/internal acceptance and offer authorization without holds", async () => {
   const f = await fixture();
   await db.update(moverProfiles).set({ travelBufferMinutes: null }).where(eq(moverProfiles.id, f.partner.id));
-  await assert.rejects(f.select(), /capacity.*unknown.*buffers_not_configured/);
+  await assert.rejects(f.select(), /Configure scheduling buffers/);
   assert.equal((await sourcingSummary(f.q.id)).current, null);
   await db.update(moverProfiles).set({ travelBufferMinutes: 0 }).where(eq(moverProfiles.id, f.partner.id));
   const c = await f.select();
@@ -187,10 +196,13 @@ test("direct capacity is refreshed at proposal, external/internal acceptance and
   assert.equal(c.packet.capacity.supplySummary.resolvedPersonnel, 1);
   assert.deepEqual(c.packet.capacity.vehicles, [], "commercial evidence contains no private resource directory");
   await db.update(partnerCrews).set({ licenseExpiresOn: "2000-01-01" }).where(eq(partnerCrews.id, f.capacityResources[0].driver.id));
-  await assert.rejects(() => respondDirect(f.q.id, f.response(c), f.owner.id, f.partner.id, f.members[0].id), /driver_license_expired/);
-  assert.equal((await sourcingSummary(f.q.id)).issue, "capacity_blocked");
-  await db.update(partnerCrews).set({ licenseExpiresOn: "2099-12-31" }).where(eq(partnerCrews.id, f.capacityResources[0].driver.id));
+  const preliminary = await assessPartnerCapacity({ companyId: f.partner.id, quoteId: f.q.id,
+    from: f.body.startsAt, to: f.body.endsAt, method: "directAllocation" });
+  assert.equal(preliminary.quoteSuitability.state, "ready", "direct capture never silently turns a habitual person into staffing authority");
   const response = f.response(c);
+  await respondDirect(f.q.id, response, f.owner.id, f.partner.id, f.members[0].id);
+  assert.equal((await sourcingSummary(f.q.id)).issue, null, "partner-level terms do not confirm or approve any personnel");
+  await db.update(partnerCrews).set({ licenseExpiresOn: "2099-12-31" }).where(eq(partnerCrews.id, f.capacityResources[0].driver.id));
   await respondDirect(f.q.id, response, f.owner.id, f.partner.id, f.members[0].id);
   await db.update(partnerVehicles).set({ isActive: false }).where(eq(partnerVehicles.id, f.capacityResources[0].vehicle.id));
   const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
@@ -571,7 +583,7 @@ test("final-offer gate requires selected accepted source; sent finance identity 
   await assert.rejects(() => proposeAssignment({ quoteId: q.id, moverProfileId: f.partner.id,
     vehicleIds: ["not-invented"], startsAt: f.body.startsAt, endsAt: f.body.endsAt, actorId: f.admin.id }));
   await db.update(partnerParticipation).set({ enabled: true }).where(eq(partnerParticipation.moverProfileId, f.partner.id));
-  const { vehicle } = f.capacityResources[0];
+  const { vehicle, driver } = f.capacityResources[0];
   const allocation = { quoteId: q.id, moverProfileId: f.partner.id, vehicleIds: [vehicle.id],
     startsAt: f.body.startsAt, endsAt: f.body.endsAt, actorId: f.admin.id };
   const assignment = await proposeAssignment(allocation);
@@ -580,6 +592,13 @@ test("final-offer gate requires selected accepted source; sent finance identity 
   const accepted = await respondToAssignment({ assignmentId: assignment.id, moverProfileId: f.partner.id,
     response: "accepted", actorId: f.owner.id, companyId: f.partner.id, membershipId: f.members[0].id });
   assert.equal(accepted.status, "accepted");
+  await db.insert(personnelOperationalProfiles).values({ crewId: driver.id, companyId: f.partner.id, capabilities: ["driver"] });
+  await decideCredential(driver.id, { companyId: f.partner.id, function: "driver", status: "approved", reason: "Synthetic explicit review",
+    evidenceReference: "Synthetic reviewed license", expectedVersion: 0, key: randomUUID() }, { userId: f.admin.id });
+  const allocationState = (await db.query.serviceAllocations.findFirst({ where: eq(serviceAllocations.assignmentId, assignment.id) }))!;
+  await serviceAllocationCommand(assignment.id, { command: "confirm", key: randomUUID(), expectedVersion: allocationState.version,
+    reason: "Synthetic explicit roster", roster: [{ crewId: driver.id, vehicleId: vehicle.id, function: "driver" }] },
+    { userId: f.admin.id }, true);
   assert.equal((await db.select().from(assignmentVehicles).where(eq(assignmentVehicles.assignmentId, assignment.id))).length, 1);
   const linked = (await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }))!;
   assert.equal(linked.id, service[0].id); assert.equal(linked.assignmentId, assignment.id);
@@ -627,7 +646,7 @@ test("final-offer gate requires selected accepted source; sent finance identity 
       }
     }
   });
-  for (const [stage, group] of [["in_progress", "in_progress"], ["closed", "history"], ["cancelled", "history"]] as const) {
+  for (const [stage, group] of [["in_progress", "in_progress"], ["closed", "history"]] as const) {
     await db.update(operationalServices).set({ stage }).where(eq(operationalServices.id, linked.id));
     const work = await moverWork(f.partner.id);
     assert.equal(work.items.length, 1);
@@ -635,6 +654,8 @@ test("final-offer gate requires selected accepted source; sent finance identity 
     assert.equal(work.counts[group], 1);
     assert.equal(work.items[0].serviceId, linked.id);
   }
+  await assert.rejects(db.update(operationalServices).set({ stage: "cancelled" }).where(eq(operationalServices.id, linked.id)),
+    "a paid booking cannot be silently financially cancelled by a display-stage edit");
 });
 
 test("API scopes reads/responses to company, rejects viewer/outsider and revoked membership", async () => {

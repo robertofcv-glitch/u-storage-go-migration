@@ -21,14 +21,17 @@ import { manualSourcingSchemaReady, currentManualSourcing, confirmManualSourcing
   currentManualAssignment, confirmManualAssignment, currentManualAssignmentCheck,
   checkManualAssignment } from "./services/manualSourcing";
 import { inspectManualSourcingInstallation } from "./services/manualSourcing";
+import { PersonnelError } from "./services/personnel";
 
 export function registerSourcingRouter() {
   const r = Router();
   const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")];
+  const readAdmin = [requireAdmin, requirePlatformPermission("module:quotes")];
   r.use(["/admin/quotes/:quoteId/sourcing", "/partner/sourcing"], privateHeaders, tokuCsrf);
   r.use("/admin/quotes/:quoteId/manual-sourcing", privateHeaders, tokuCsrf);
   const errors = (res: any, e: any) => {
     if (e instanceof CompanyCommandError) return res.status(e.status).json({ message: e.message });
+    if (e instanceof PersonnelError) return dispatchErrors(res, e);
     if (e instanceof z.ZodError) return res.status(400).json({ message: e.message });
     if (e instanceof SourcingError || e instanceof PartnerParticipationError) return res.status(e.status).json({
       message: e.message, ...(e instanceof PartnerParticipationError ? { code: e.code } : {}),
@@ -90,7 +93,7 @@ export function registerSourcingRouter() {
         from: input.startsAt, to: input.endsAt, method: input.method })));
     } catch (error) { return dispatchErrors(res, error); }
   });
-  r.get("/admin/quotes/:quoteId/sourcing", ...admin, async (req, res) => {
+  r.get("/admin/quotes/:quoteId/sourcing", ...readAdmin, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
        const setup = await sourcingWorkspaceSetup(req.params.quoteId, getActiveUserId(req)!);
@@ -100,7 +103,7 @@ export function registerSourcingRouter() {
       return quoteFeatureReadFailure(res, e, "quote-sourcing");
     }
   });
-  r.get("/admin/quotes/:quoteId/sourcing/partners", ...admin, async (_req, res) => {
+  r.get("/admin/quotes/:quoteId/sourcing/partners", ...readAdmin, async (_req, res) => {
     try {
       await requireParticipationSchema();
       res.json({ partners: (await listOperationsPartners()).filter(p => p.eligibleDirectAllocation || p.eligibleBidding)

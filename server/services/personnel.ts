@@ -49,7 +49,7 @@ export async function validateRoster(tx: any, input: { moverProfileId: string; v
     throw new PersonnelError("Select distinct vehicles from this company / Selecciona unidades de esta empresa", 400);
   const allocations = await tx.select().from(personnelAllocations).where(eq(personnelAllocations.companyId, input.moverProfileId));
   let roster: RosterEntry[];
-  try { roster = resolveRoster(allocations, input.vehicleIds, input.startsAt, input.endsAt, input.crewIds); }
+  try { roster = resolveRoster(allocations, input.vehicleIds, input.startsAt, input.endsAt, input.crewIds || []); }
   catch (e) { throw new PersonnelError((e as Error).message); }
   const available = await effectivePersonnel(tx, input.moverProfileId, input.startsAt, input.endsAt, excludeAssignment);
   const conflicts: string[] = [];
@@ -174,81 +174,7 @@ export async function allocationChange(companyId: string, actorId: string, input
 
 /** Quote -> company -> crew -> vehicle lock order matches proposal and payment. */
 export async function replacePersonnel(input: { assignmentId: string; actorId: string; crewIds: string[]; startsAt?: Date; endsAt?: Date; reason: string; expectedUpdatedAt: Date }) {
-  return db.transaction(async tx => {
-    const initial = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, input.assignmentId) });
-    if (!initial) throw new PersonnelError("Assignment not found", 404);
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + initial.quoteId}, 0))`);
-    await (await import("./partnerParticipation")).lockPartnerParticipation(tx, initial.moverProfileId);
-    await lockCompany(tx, initial.moverProfileId);
-    const assignment = (await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, initial.id) }))!;
-    if (!["proposed", "accepted"].includes(assignment.status)) throw new PersonnelError("Assignment is no longer active");
-    if (+assignment.updatedAt !== +input.expectedUpdatedAt) {
-      const last = await tx.query.personnelEvents.findFirst({ where: and(eq(personnelEvents.assignmentId, assignment.id),
-        eq(personnelEvents.action, "service.roster_replaced")), orderBy: [desc(personnelEvents.createdAt)] });
-      const evidence = last?.evidence as any;
-      if (last?.actorId === input.actorId && last.reason === input.reason && evidence?.expectedUpdatedAt === input.expectedUpdatedAt.toISOString() &&
-        evidence?.updatedAt === assignment.updatedAt.toISOString() && JSON.stringify(evidence?.after?.map((p: RosterEntry) => p.crewId)) === JSON.stringify(input.crewIds) &&
-        (!input.startsAt || evidence.startsAt === input.startsAt.toISOString()) && (!input.endsAt || evidence.endsAt === input.endsAt.toISOString()))
-        return assignment;
-      throw new PersonnelError("Assignment changed; reload before replacing / Recarga la asignación");
-    }
-    const vehicles = await tx.select().from(assignmentVehicles).where(eq(assignmentVehicles.assignmentId, assignment.id));
-    const before = await tx.select().from(assignmentCrews).where(eq(assignmentCrews.assignmentId, assignment.id));
-    for (const id of [...new Set([...input.crewIds, ...before.map(p => p.crewId)])].sort().concat(vehicles.map(v => v.vehicleId).sort()))
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${id}, 0))`);
-    const startsAt = input.startsAt || assignment.startsAt, endsAt = input.endsAt || assignment.endsAt;
-    // Roster replacement is not authority to amend accepted partner/customer
-    // appointments. Retain the exact interval until protected terms are resolved.
-    if (+startsAt !== +assignment.startsAt || +endsAt !== +assignment.endsAt) {
-      const { quotes, operationalServices } = await import("@shared/schema");
-      const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, assignment.quoteId) });
-      const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, assignment.quoteId) });
-      if (assignment.sourcingCommitmentId || quote?.commercialSentAt || quote?.commercialConfirmedAt || service)
-        throw new PersonnelError("Accepted or paid intervals require protected Commercial / Operations amendment; roster replacement cannot reschedule them");
-    }
-    const { currentSourcing, requireDirectCapacity, sourcingIssue } = await import("./quoteSourcing");
-    const { quotes } = await import("@shared/schema");
-    const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, assignment.quoteId) });
-    if (quote?.sourcingRequired) {
-      const source = await currentSourcing(tx, quote.id);
-      if (!source || source.id !== assignment.sourcingCommitmentId || source.status !== "accepted" ||
-        source.moverProfileId !== assignment.moverProfileId || +source.startsAt !== +startsAt || +source.endsAt !== +endsAt ||
-        await sourcingIssue(tx, quote, source, false, false))
-        throw new PersonnelError("Resolve the current accepted sourcing commitment before replacing resources");
-      await requireDirectCapacity(tx, quote, { ...source, vehicleIds: vehicles.map(v => v.vehicleId),
-        crewIds: input.crewIds, excludeAssignmentId: assignment.id });
-    }
-    const roster = await validateRoster(tx, { moverProfileId: assignment.moverProfileId, vehicleIds: vehicles.map(v => v.vehicleId),
-      startsAt, endsAt, crewIds: input.crewIds, requiredCount: assignment.crewCountRequired || 0 }, assignment.id);
-    if (roster.conflicts.length) throw new PersonnelError(roster.conflicts.join("; "));
-    const availability = await effectiveAvailability(startsAt, endsAt, assignment.moverProfileId, tx, vehicles.map(v => v.vehicleId), assignment.id);
-    if (availability.vehicles.length !== vehicles.length || availability.vehicles.some(v => !coversInterval(v.intervals, startsAt, endsAt)))
-      throw new PersonnelError("Vehicles unavailable for new interval");
-    const oldHolds = await tx.select().from(assignmentReservations).where(and(eq(assignmentReservations.assignmentId, assignment.id), inArray(assignmentReservations.status, activeStatuses)));
-    if (oldHolds.length !== vehicles.length) throw new PersonnelError("Released assignment cannot be restored");
-    const confirmed = oldHolds.length && oldHolds.every(h => h.status === "confirmed");
-    await tx.update(crewAssignmentReservations).set({ status: "released", releasedAt: new Date() }).where(and(eq(crewAssignmentReservations.assignmentId, assignment.id), inArray(crewAssignmentReservations.status, activeStatuses)));
-    await tx.delete(assignmentCrews).where(eq(assignmentCrews.assignmentId, assignment.id));
-    if (roster.roster.length) {
-      await tx.insert(assignmentCrews).values(roster.roster.map(p => ({ ...p, assignmentId: assignment.id })));
-      await tx.insert(crewAssignmentReservations).values(roster.roster.map(p => ({ crewId: p.crewId, assignmentId: assignment.id, startsAt, endsAt, status: confirmed ? "confirmed" : "tentative" })));
-    }
-    await tx.update(assignmentReservations).set({ status: "released", releasedAt: new Date() }).where(and(eq(assignmentReservations.assignmentId, assignment.id), inArray(assignmentReservations.status, activeStatuses)));
-    await tx.insert(assignmentReservations).values(vehicles.map(v => ({ assignmentId: assignment.id, vehicleId: v.vehicleId, startsAt, endsAt, status: confirmed ? "confirmed" : "tentative" })));
-    const [updated] = await tx.update(dispatchAssignments).set({ startsAt, endsAt, crewSnapshot: input.crewIds,
-      updatedAt: new Date(Math.max(Date.now(), +assignment.updatedAt + 1)) }).where(eq(dispatchAssignments.id, assignment.id)).returning();
-    await tx.insert(personnelEvents).values({ companyId: assignment.moverProfileId, assignmentId: assignment.id, actorId: input.actorId,
-      action: "service.roster_replaced", reason: input.reason, evidence: { before, after: roster.roster,
-        expectedUpdatedAt: input.expectedUpdatedAt, updatedAt: updated.updatedAt,
-        oldInterval: { startsAt: assignment.startsAt, endsAt: assignment.endsAt }, startsAt, endsAt } });
-    // An explicit staffing repair may finish a paid handoff which previously
-    // had no individual personnel. Reuse promotion; never manufacture holds.
-    const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, assignment.quoteId) });
-    if (quote && service?.assignmentId === updated.id && updated.status === "accepted") {
-      const evidence = await (await import("./quoteLifecycle")).commercialEvidence(tx, quote);
-      if (evidence.fullyPaid)
-        await (await import("./paidServiceReservations")).promotePaidReservations(tx, quote, service, evidence.offer);
-    }
-    return updated;
-  });
+  // Compatibility endpoint cannot erase vehicle/function/credential authority.
+  // Retained histories remain readable; all new replacements use explicit rows.
+  throw new PersonnelError("Confirma personal por unidad y función en la asignación / Confirm personnel by vehicle and function in allocation", 409);
 }

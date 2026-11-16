@@ -1,5 +1,9 @@
 # Operational personnel
 
+The current staffing authority is [Service-first allocation](service-first-allocation.md).
+Historical categorical roles and regular/temporary planning remain retained evidence,
+not approved capabilities or automatic service staffing.
+
 ## Contracts
 
 `/mover/dashboard/drivers` keeps the existing resource identity and URL. Query
@@ -32,44 +36,44 @@ can name another person with a same-role, same-unit regular allocation covering
 the entire temporary interval. Two concurrent covers cannot replace the same
 person. Allocation alone never occupies a person or overrides leave.
 
-Service-specific explicit personnel choices take precedence over temporary
-allocation, then regular allocation. Automatic resolution must cover the entire
-occupied service interval. A change partway through a job is a conflict requiring
-explicit service-level resolution, not a full-window staffing guarantee. An
-unallocated individual remains selectable manually. Reusing a person across two
-selected units is a conflict, not extra headcount.
+Habitual vehicles are optional suggestions; several people may share one. Existing
+regular/temporary allocations remain planning/history only. Neither supplies a
+missing explicit service roster. Confirm rows by stable individual, selected vehicle
+and approved function. Unallocated people remain selectable. One individual counts
+once, including when approved for both Conductor and Auxiliar de carga.
 
 ### Reservation lifecycle
 
-The dispatch assignment's authoritative `startsAt`/`endsAt` are the occupied
-interval for both vehicles and people. Existing scheduling buffers already
-included in that interval are not added again. Short jobs reserve their actual
-hours; overnight/multi-day intervals are clipped into every affected local day.
+Stored reservations retain the agreed service `startsAt`/`endsAt`. Availability
+checks expand both candidates and existing reservations by the company's explicit
+travel/turnaround buffers. Unknown buffers/hours do not promise availability.
+Overnight/multi-day intervals are evaluated in the company's operational timezone.
 
-Proposal validates and reserves the resolved roster and units in one transaction.
-Required headcount is authoritative server-side; explicit empty personnel is
-allowed only when the established workflow's required count allows it, and is
-always displayed as pending staffing. No automatic unrelated substitutes are
-selected. Existing response, rejection, cancellation and release paths operate
-on the same tentative/confirmed/released reservation tables.
+Operations vehicle selection for direct sourcing creates no holds. Dispatch proposal
+reserves exact validated vehicles and starts with staffing pending. Saving a draft
+creates no personnel reservations. Explicit confirmation validates actual functions,
+distinct headcount, driver coverage, shared credentials and buffered availability
+before committing links/reservations atomically. Existing acceptance, rejection,
+cancellation and release paths retain their authority and reservation tables.
 
 Schedule/deactivation writes serialize on the same company lock as proposal
 validation and reject edits that invalidate existing live work, returning the
 affected commitments. Allocation writes return affected future person/unit
 commitments but never change a booked roster.
 
-Deliberate roster replacement/rescheduling locks quote, company, sorted people,
-then sorted vehicles. It validates the complete new window and roster before
-releasing old holds and inserting replacements. Failures roll back everything.
-Released reservations and replacement events retain actor/time/reason evidence.
-An exact retry with the original expected timestamp and payload returns the
-same result; a different stale replacement conflicts. Later replacements ignore
-historical released holds rather than treating history as current occupation.
+Roster confirmation/replacement locks credential catalogue, quote, participation,
+company, sorted people and sorted vehicles. It validates before releasing old holds.
+Failures roll back everything. Allocation versions and retained exact-command receipts
+guard concurrent/stale changes. The old person-ID-only replacement route fails clearly;
+it cannot drop vehicle/function evidence or infer it from a profile.
 
 Paid commercial confirmation and immutable original handoff evidence remain
 unchanged when current staffing is pending or dispatch fails. Payment promotion
-revalidates the frozen roster against effective personnel availability. Document
-or license expiry is informational and never an automatic dispatch block.
+revalidates current explicit staffing and shared credential validity. Missing/rejected,
+suspended, changed or expired applicable evidence blocks readiness/departure without
+undoing payment. Original Operations approval may survive only an otherwise-safe,
+pre-departure approved-person swap; the system appends recheck evidence without
+impersonating an approver. Vehicle substitutions still require Operations.
 
 ## Documents and migration
 

@@ -27,6 +27,7 @@ import { ServicePreparationControls } from "@/components/admin/ServicePreparatio
 import { AdminDispatchConsole } from "@/components/dispatch/AdminDispatchConsole";
 import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
 import { intervalLabel } from "@shared/quoteDateDisplay";
+import { ServiceAllocation } from "@/components/dispatch/ServiceAllocation";
 
 type Checklist = { key: string; label?: string; labelEs?: string; completed: boolean; notes?: string | null; required?: boolean };
 type Service = { id: string; serviceNumber?: string | null; quote?: any; snapshot?: any; collection?: any; collections?: any[]; checklist?: Checklist[]; assignment?: any; resources?: any; stage?: string; readinessStatus?: string; timeline?: any[]; feedback?: any; paymentDeadline?: string | null; alerts?: string[]; [key: string]: any };
@@ -229,6 +230,7 @@ export default function AdminServiceDetails() {
         <p>{lang === "es" ? "No cambia con la asignación actual." : "Does not change with current assignment."}</p>
       </details>
     </CardContent></Card>
+     {(service.assignmentId || service.assignment?.id) && <ServiceAllocation assignmentId={String(service.assignmentId || service.assignment.id)} companyId={service.mover?.id || service.assignment?.moverProfileId} admin lang={lang} />}
     {canFulfill && service.quoteId && !service.startedAt && !service.completedAt && !service.cancelledAt &&
       ["confirmed", "preparing"].includes(service.stage || "") && <section className="space-y-4" aria-label={lang === "es" ? "Resolver asignación" : "Resolve fulfillment"}>
         {service.fulfillment?.route === "manual" && !service.assignmentId &&
