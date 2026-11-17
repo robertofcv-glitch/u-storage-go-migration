@@ -170,6 +170,15 @@ export async function seedProductionConfig(config: ExportedConfig): Promise<void
           avgWeightKg: item.avgWeightKg,
           minWeightKg: item.minWeightKg,
           maxWeightKg: item.maxWeightKg,
+          // Dimensions only fill a row that was never prepared; values an
+          // administrator already entered (or cleared) are never overwritten.
+          ...(!existing[0].dimensionsSource && item.dimensionsSource ? {
+            estLengthM: item.estLengthM ?? null,
+            estWidthM: item.estWidthM ?? null,
+            estHeightM: item.estHeightM ?? null,
+            mustStayUpright: item.mustStayUpright ?? null,
+            dimensionsSource: item.dimensionsSource,
+          } : {}),
         }).where(eq(inventoryCategories.key, item.key));
       } else {
         await db.insert(inventoryCategories).values(item);
@@ -249,6 +258,14 @@ export async function seedProductionConfig(config: ExportedConfig): Promise<void
           extraMoverRate: item.extraMoverRate,
           isActive: item.isActive,
           sortOrder: item.sortOrder,
+          ...(!existing[0].dimensionsSource && item.dimensionsSource ? {
+            cargoLengthM: item.cargoLengthM ?? null,
+            cargoWidthM: item.cargoWidthM ?? null,
+            cargoHeightM: item.cargoHeightM ?? null,
+            doorWidthM: item.doorWidthM ?? null,
+            doorHeightM: item.doorHeightM ?? null,
+            dimensionsSource: item.dimensionsSource,
+          } : {}),
         }).where(eq(truckTypes.name, item.name));
       } else {
         await db.insert(truckTypes).values(item);

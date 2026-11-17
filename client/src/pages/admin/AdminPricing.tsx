@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { saveCityPricing } from "@/lib/saveCityPricing";
 import { formatQuantity } from "@shared/numberPresentation";
+import { DIMENSION_LIMITS, formatDimensionTriple, normalizeTruckDimensionPatch, TRUCK_DIMENSION_FIELDS } from "@shared/catalogDimensions";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
@@ -85,6 +86,12 @@ interface TruckType {
   extraMoverRate: string | null;
   sortOrder: number | null;
   isActive: boolean | null;
+  cargoLengthM?: string | null;
+  cargoWidthM?: string | null;
+  cargoHeightM?: string | null;
+  doorWidthM?: string | null;
+  doorHeightM?: string | null;
+  dimensionsSource?: string | null;
 }
 
 
@@ -823,6 +830,21 @@ function TruckTypesTab() {
   const { i18n } = useTranslation();
   const isSpanish = i18n.language === "es";
   const [editTruck, setEditTruck] = useState<TruckType | null>(null);
+  const truckDimensionLabels: Record<typeof TRUCK_DIMENSION_FIELDS[number], string> = {
+    cargoLengthM: isSpanish ? "Largo" : "Length",
+    cargoWidthM: isSpanish ? "Ancho" : "Width",
+    cargoHeightM: isSpanish ? "Alto" : "Height",
+    doorWidthM: isSpanish ? "Ancho de puerta" : "Door width",
+    doorHeightM: isSpanish ? "Alto de puerta" : "Door height",
+  };
+  const truckDimensionMax: Record<typeof TRUCK_DIMENSION_FIELDS[number], number> = {
+    cargoLengthM: DIMENSION_LIMITS.cargo.lengthM, cargoWidthM: DIMENSION_LIMITS.cargo.widthM, cargoHeightM: DIMENSION_LIMITS.cargo.heightM,
+    doorWidthM: DIMENSION_LIMITS.door.widthM, doorHeightM: DIMENSION_LIMITS.door.heightM,
+  };
+  const truckDimensionCheck = editTruck
+    ? normalizeTruckDimensionPatch(Object.fromEntries(TRUCK_DIMENSION_FIELDS.map(field => [field, editTruck[field] ?? null])))
+    : null;
+  const truckDimensionIssues = truckDimensionCheck && !truckDimensionCheck.ok ? truckDimensionCheck.issues : [];
 
   const { data: trucks = [], isLoading } = useQuery<TruckType[]>({
     queryKey: ['truck-types'],
@@ -841,8 +863,11 @@ function TruckTypesTab() {
         credentials: 'include',
         body: JSON.stringify(data),
       });
-      if (!res.ok) throw new Error('Failed to update truck type');
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.message || 'Failed to update truck type');
       return res.json();
+    },
+    onError: (error: Error) => {
+      toast({ title: isSpanish ? "No se guardó el camión" : "Truck was not saved", description: error.message, variant: "destructive" });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['truck-types'] });
@@ -885,6 +910,18 @@ function TruckTypesTab() {
                       <span>{isSpanish ? "Volumen máx" : "Max volume"}: {parseFloat(truck.capacityM3).toFixed(1)} m³</span>
                     )}
                     <span className="ml-2 text-xs italic">({isSpanish ? "Precios/cargadores/horas se configuran por ciudad" : "Pricing/movers/hours configured per city"})</span>
+                  </div>
+                  <div className="text-sm mt-1 flex flex-wrap items-center gap-2" data-testid={`truck-dimensions-${truck.id}`}>
+                    {(() => {
+                      const locale = isSpanish ? "es" : "en";
+                      const cargo = formatDimensionTriple([truck.cargoLengthM, truck.cargoWidthM, truck.cargoHeightM], locale);
+                      const door = formatDimensionTriple([truck.doorWidthM, truck.doorHeightM], locale);
+                      return (<>
+                        <span>{cargo ? `${isSpanish ? "Carga" : "Cargo"} ${cargo}` : <span className="text-muted-foreground">{isSpanish ? "Carga sin medidas (sin límite de tamaño)" : "No cargo size (no size limit)"}</span>}</span>
+                        {door && <span className="text-muted-foreground">· {isSpanish ? "Puerta" : "Door"} {door}</span>}
+                        {truck.dimensionsSource === "suggested" && <Badge variant="secondary" className="text-[10px]">{isSpanish ? "Estimación sugerida" : "Suggested estimate"}</Badge>}
+                      </>);
+                    })()}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -989,11 +1026,53 @@ function TruckTypesTab() {
                   </p>
                 </div>
 
+                <div className="border-t pt-4">
+                  <Label className="text-sm font-semibold mb-1 block">{isSpanish ? "Medidas de carga (m)" : "Cargo dimensions (m)"}</Label>
+                  <p className="text-xs text-muted-foreground mb-3">
+                    {isSpanish
+                      ? "Se usan para saber qué artículos grandes caben. Vacío significa sin límite. La puerta es opcional; sin ella se usa la sección de carga."
+                      : "Used to check which large items fit. Blank means no limit. The door is optional; without it the cargo cross-section is used."}
+                  </p>
+                  {editTruck.dimensionsSource === "suggested" && (
+                    <p className="text-xs text-amber-700 bg-amber-50 p-2 rounded mb-3">
+                      {isSpanish ? "Valores sugeridos como estimación; puedes cambiarlos." : "Suggested estimate values; you can change them."}
+                    </p>
+                  )}
+                  <div className="grid grid-cols-3 gap-3">
+                    {(["cargoLengthM", "cargoWidthM", "cargoHeightM"] as const).map(field => (
+                      <div key={field}>
+                        <Label className="text-xs text-muted-foreground" htmlFor={`truck-${field}`}>{truckDimensionLabels[field]}</Label>
+                        <Input id={`truck-${field}`} type="number" step="0.01" min="0.01" max={truckDimensionMax[field]}
+                          value={editTruck[field] || ''} placeholder="—"
+                          aria-invalid={truckDimensionIssues.some(issue => issue.field === field)}
+                          onChange={e => setEditTruck({ ...editTruck, [field]: e.target.value || null })} />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 mt-3">
+                    {(["doorWidthM", "doorHeightM"] as const).map(field => (
+                      <div key={field}>
+                        <Label className="text-xs text-muted-foreground" htmlFor={`truck-${field}`}>{truckDimensionLabels[field]} ({isSpanish ? "opcional" : "optional"})</Label>
+                        <Input id={`truck-${field}`} type="number" step="0.01" min="0.01" max={truckDimensionMax[field]}
+                          value={editTruck[field] || ''} placeholder="—"
+                          aria-invalid={truckDimensionIssues.some(issue => issue.field === field)}
+                          onChange={e => setEditTruck({ ...editTruck, [field]: e.target.value || null })} />
+                      </div>
+                    ))}
+                  </div>
+                  {truckDimensionIssues.map(issue => (
+                    <p key={issue.field + issue.message} className="text-xs text-red-600 mt-2" role="alert">
+                      {truckDimensionLabels[issue.field as typeof TRUCK_DIMENSION_FIELDS[number]] ? `${truckDimensionLabels[issue.field as typeof TRUCK_DIMENSION_FIELDS[number]]}: ` : ""}
+                      {isSpanish ? issue.messageEs : issue.message}
+                    </p>
+                  ))}
+                </div>
+
             <DialogFooter>
                   <Button variant="outline" onClick={() => setEditTruck(null)}>
                     {isSpanish ? "Cancelar" : "Cancel"}
                   </Button>
-                  <Button platformAction="action:inventory:manage" onClick={() => updateMutation.mutate({
+                  <Button platformAction="action:inventory:manage" disabled={truckDimensionIssues.length > 0 || updateMutation.isPending} onClick={() => updateMutation.mutate({
                     id: editTruck.id, 
                     data: {
                       name: editTruck.name,
@@ -1003,6 +1082,11 @@ function TruckTypesTab() {
                       capacityM3: editTruck.capacityM3,
                       capacityM3Low: editTruck.capacityM3Low,
                       capacityM3High: editTruck.capacityM3High,
+                      cargoLengthM: editTruck.cargoLengthM ?? null,
+                      cargoWidthM: editTruck.cargoWidthM ?? null,
+                      cargoHeightM: editTruck.cargoHeightM ?? null,
+                      doorWidthM: editTruck.doorWidthM ?? null,
+                      doorHeightM: editTruck.doorHeightM ?? null,
                     }
                   })}>
                     <Save className="h-4 w-4 mr-2" />

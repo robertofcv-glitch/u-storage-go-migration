@@ -8,6 +8,10 @@ import { emailConfig as emailConfiguration } from "@shared/schema";
 import { updateCityPricing, saveCityGeneralPricing, saveCityTruckPricing, saveCityTruckActivation } from "./cityPricingHandlers";
 import { ensureCityTruckQuoting } from "./services/cityTruckQuotingInstall";
 import { ensureServiceAllocation } from "./services/serviceAllocationInstall";
+import { ensureItemTruckDimensions } from "./services/itemTruckDimensionsInstall";
+import { normalizeMeasuredItemPatch, hasMeasuredItemFields, describeDimensionIssues, MEASURED_ITEM_FIELDS } from "@shared/catalogDimensions";
+import { createInventoryCategoryHandler, updateInventoryCategoryHandler, createTruckTypeHandler, updateTruckTypeHandler,
+  stripKeys as stripDimensionKeys } from "./catalogDimensionHandlers";
 import { requestedDayLabel, appointmentDisplay } from "@shared/quoteDateDisplay";
 import type { Express, Request, Response, NextFunction } from "express";
 import { platformPolicyStream } from "./platformPolicyStream";
@@ -341,6 +345,9 @@ export async function registerRoutes(
   // Setup Replit Auth (handles session, passport, login/logout routes)
   await setupAuth(app);
   if (process.env.NODE_ENV !== "test") await ensureCityTruckQuoting();
+  // Reviewed additive dimensions install (columns + suggested values only where
+  // never prepared). Failure stops startup clearly, like the city-truck install.
+  if (process.env.NODE_ENV !== "test") await ensureItemTruckDimensions();
   if (process.env.NODE_ENV !== "test") await ensureServiceAllocation();
   await inspectQuoteBudgetReadiness();
   await initializeQuotePersistence();
@@ -6142,7 +6149,10 @@ export async function registerRoutes(
   app.post("/api/inventory", isAuthenticated, async (req: Request, res: Response) => {
     try {
       const userId = getUserId(req);
-      const result = insertInventoryItemSchema.safeParse(req.body);
+      // Real measurements are validated separately and are staff-only.
+      const measured = normalizeMeasuredItemPatch(req.body ?? {});
+      if (!measured.ok) return res.status(400).json({ message: describeDimensionIssues(measured.issues), issues: measured.issues });
+      const result = insertInventoryItemSchema.safeParse(stripDimensionKeys(req.body, MEASURED_ITEM_FIELDS));
       if (!result.success) {
         return res.status(400).json({
           message: fromZodError(result.error).message,
@@ -6163,8 +6173,12 @@ export async function registerRoutes(
       if (isQuoteLocked(quote.workflowStatus)) {
         return res.status(403).json({ message: "Quote is locked for editing - bidding has started" });
       }
+      // Customers never record real measurements, even on their own quote.
+      if (measured.touched && !await canEditQuoteInventory(userId, { ...quote, userId: null })) {
+        return res.status(403).json({ message: "Only staff can record item measurements" });
+      }
 
-      const item = await storage.addInventoryItem(result.data);
+      const item = await storage.addInventoryItem({ ...result.data, ...measured.patch });
       res.json({ item });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -6208,6 +6222,8 @@ export async function registerRoutes(
       const userId = getUserId(req);
       const { id } = req.params;
       const { quantity, itemName, category, room } = req.body;
+      const measured = normalizeMeasuredItemPatch(req.body ?? {});
+      if (!measured.ok) return res.status(400).json({ message: describeDimensionIssues(measured.issues), issues: measured.issues });
 
       // Get the item to find the quote
       const existingItem = await storage.getInventoryItem(id);
@@ -6230,7 +6246,11 @@ export async function registerRoutes(
         return res.status(403).json({ message: "Quote is locked for editing - bidding has started" });
       }
 
-      const item = await storage.updateInventoryItem(id, { quantity, itemName, category, room });
+      if (hasMeasuredItemFields(req.body) && !await canEditQuoteInventory(userId, { ...quote, userId: null })) {
+        return res.status(403).json({ message: "Only staff can record item measurements" });
+      }
+
+      const item = await storage.updateInventoryItem(id, { quantity, itemName, category, room, ...measured.patch });
       res.json({ item });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -6857,24 +6877,10 @@ ${sourceText}`
   });
 
   // Create inventory category
-  app.post("/api/admin/inventory-categories", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const category = await storage.createInventoryCategory(req.body);
-      res.json(category);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
+  app.post("/api/admin/inventory-categories", requireAdmin, createInventoryCategoryHandler);
 
   // Update inventory category
-  app.put("/api/admin/inventory-categories/:id", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const category = await storage.updateInventoryCategory(req.params.id, req.body);
-      res.json(category);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
+  app.put("/api/admin/inventory-categories/:id", requireAdmin, updateInventoryCategoryHandler);
 
   // Delete inventory category
   app.delete("/api/admin/inventory-categories/:id", requireAdmin, async (req: Request, res: Response) => {
@@ -7336,24 +7342,10 @@ ONLY return valid JSON, no explanations.`;
   });
 
   // Create truck type
-  app.post("/api/admin/truck-types", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const truck = await storage.createTruckType(req.body);
-      res.json(truck);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
+  app.post("/api/admin/truck-types", requireAdmin, createTruckTypeHandler);
 
   // Update truck type
-  app.put("/api/admin/truck-types/:id", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const truck = await storage.updateTruckType(req.params.id, req.body);
-      res.json(truck);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
+  app.put("/api/admin/truck-types/:id", requireAdmin, updateTruckTypeHandler);
 
   // Delete truck type
   app.delete("/api/admin/truck-types/:id", requireAdmin, async (req: Request, res: Response) => {

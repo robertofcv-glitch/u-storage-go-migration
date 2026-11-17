@@ -81,6 +81,9 @@ try {
   await verification.query(await readFile("migrations/0081_operational_service_numbers.sql", "utf8"));
   await verification.query(await readFile("migrations/0082_manual_deferred_sourcing.sql", "utf8"));
   await verification.query(await readFile("migrations/0083_city_truck_quoting.sql", "utf8"));
+  // Reviewed additive item/truck dimensions: nullable columns plus suggested
+  // values only where a catalog row was never prepared. Repeat-safe on restart.
+  await verification.query(await readFile("migrations/0085_item_truck_dimensions.sql", "utf8"));
   await verification.query("COMMIT");
   await verification.query(await readFile("migrations/0084_service_first_allocation.sql", "utf8"));
   await verification.end();

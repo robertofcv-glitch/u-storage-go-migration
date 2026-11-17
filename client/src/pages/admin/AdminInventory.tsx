@@ -1,5 +1,6 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
 import { formatQuantity, presentationNumberFormatter } from "@shared/numberPresentation";
+import { DIMENSION_LIMITS, formatDimensionTriple, parseDimensionInput } from "@shared/catalogDimensions";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -65,6 +66,11 @@ interface InventoryCategory {
   minVolumeM3: string | null;
   maxVolumeM3: string | null;
   estDensityKgPerM3: string | null;
+  estLengthM?: string | null;
+  estWidthM?: string | null;
+  estHeightM?: string | null;
+  mustStayUpright?: boolean | null;
+  dimensionsSource?: string | null;
 }
 
 interface InventoryRoom {
@@ -105,6 +111,18 @@ function InventoryCategoriesManager() {
   const [weightForm, setWeightForm] = useState({ 
     avgWeightKg: '', minWeightKg: '', maxWeightKg: '',
     avgVolumeM3: '', minVolumeM3: '', maxVolumeM3: '', estDensityKgPerM3: ''
+  });
+  const [dimensionForm, setDimensionForm] = useState({ estLengthM: '', estWidthM: '', estHeightM: '', mustStayUpright: false });
+  const dimensionLabels = {
+    estLengthM: isSpanish ? "Largo" : "Length",
+    estWidthM: isSpanish ? "Ancho" : "Width",
+    estHeightM: isSpanish ? "Alto" : "Height",
+  } as const;
+  const dimensionErrors = (["estLengthM", "estWidthM", "estHeightM"] as const).flatMap(field => {
+    const parsed = parseDimensionInput(field, dimensionForm[field], DIMENSION_LIMITS.item.lengthM);
+    return parsed.ok ? [] : [{ field, message: isSpanish
+      ? `${dimensionLabels[field]}: usa un número positivo de hasta ${DIMENSION_LIMITS.item.lengthM} m`
+      : `${dimensionLabels[field]}: use a positive number up to ${DIMENSION_LIMITS.item.lengthM} m` }];
   });
 
   const { data: categories = [] } = useQuery<InventoryCategory[]>({
@@ -157,8 +175,11 @@ function InventoryCategoriesManager() {
         credentials: 'include',
         body: JSON.stringify(data),
       });
-      if (!res.ok) throw new Error('Failed to update category');
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.message || 'Failed to update category');
       return res.json();
+    },
+    onError: (error: Error) => {
+      toast({ title: isSpanish ? "No se guardaron las especificaciones" : "Specifications were not saved", description: error.message, variant: "destructive" });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['inventory-categories'] });
@@ -195,6 +216,12 @@ function InventoryCategoriesManager() {
       maxVolumeM3: cat.maxVolumeM3 || '',
       estDensityKgPerM3: cat.estDensityKgPerM3 || ''
     });
+    setDimensionForm({
+      estLengthM: cat.estLengthM || '',
+      estWidthM: cat.estWidthM || '',
+      estHeightM: cat.estHeightM || '',
+      mustStayUpright: cat.mustStayUpright === true,
+    });
     setEditDialogOpen(true);
   };
 
@@ -216,7 +243,11 @@ function InventoryCategoriesManager() {
         avgVolumeM3: parseVal(weightForm.avgVolumeM3),
         minVolumeM3: parseVal(weightForm.minVolumeM3),
         maxVolumeM3: parseVal(weightForm.maxVolumeM3),
-        estDensityKgPerM3: parseVal(weightForm.estDensityKgPerM3)
+        estDensityKgPerM3: parseVal(weightForm.estDensityKgPerM3),
+        estLengthM: dimensionForm.estLengthM.trim() || null,
+        estWidthM: dimensionForm.estWidthM.trim() || null,
+        estHeightM: dimensionForm.estHeightM.trim() || null,
+        mustStayUpright: dimensionForm.mustStayUpright,
       }
     });
   };
@@ -283,6 +314,7 @@ function InventoryCategoriesManager() {
                 <th className="p-2 text-center">{isSpanish ? "Peso (kg)" : "Weight (kg)"}</th>
                 <th className="p-2 text-center">{isSpanish ? "Volumen (m³)" : "Volume (m³)"}</th>
                 <th className="p-2 text-center">{isSpanish ? "Densidad" : "Density"}</th>
+                <th className="p-2 text-center">{isSpanish ? "Medidas (L × A × H)" : "Size (L × W × H)"}</th>
                 <th className="p-2 w-24">{isSpanish ? "Acciones" : "Actions"}</th>
               </tr>
             </thead>
@@ -317,6 +349,15 @@ function InventoryCategoriesManager() {
                   </td>
                   <td className="p-2 text-center text-slate-500">
                     {presentationNumberFormatter(isSpanish ? "es" : "en", { maximumFractionDigits: 1 }).format(cat.estDensityKgPerM3)}
+                  </td>
+                  <td className="p-2 text-center" data-testid={`category-dimensions-${cat.key}`}>
+                    {formatDimensionTriple([cat.estLengthM, cat.estWidthM, cat.estHeightM], isSpanish ? "es" : "en") ?? (
+                      <span className="text-xs text-slate-400">{isSpanish ? "Sin límite de tamaño" : "No size limit"}</span>
+                    )}
+                    <div className="flex flex-wrap justify-center gap-1 mt-1">
+                      {cat.mustStayUpright && <Badge variant="outline" className="text-[10px]">{isSpanish ? "De pie" : "Upright"}</Badge>}
+                      {cat.dimensionsSource === "suggested" && <Badge variant="secondary" className="text-[10px]">{isSpanish ? "Estimación sugerida" : "Suggested estimate"}</Badge>}
+                    </div>
                   </td>
                   <td className="p-2">
                     <div className="flex gap-1">
@@ -437,13 +478,61 @@ function InventoryCategoriesManager() {
                   className="w-32"
                 />
               </div>
+
+              <div className="space-y-2 border-t pt-4">
+                <Label className="text-sm font-medium">{isSpanish ? "Medidas estimadas (m)" : "Estimated size (m)"}</Label>
+                <p className="text-xs text-slate-500">
+                  {isSpanish
+                    ? "Se usan para saber si el artículo cabe en cada camión. Déjalas vacías para no limitar el tamaño."
+                    : "Used to check whether the item fits each truck. Leave blank for no size limit."}
+                </p>
+                {editingCategory?.dimensionsSource === "suggested" && (
+                  <p className="text-xs text-amber-700 bg-amber-50 p-2 rounded">
+                    {isSpanish ? "Valores sugeridos como estimación; puedes cambiarlos." : "Suggested estimate values; you can change them."}
+                  </p>
+                )}
+                <div className="grid grid-cols-3 gap-2">
+                  {(["estLengthM", "estWidthM", "estHeightM"] as const).map(field => (
+                    <div key={field}>
+                      <Label className="text-xs text-slate-500" htmlFor={`category-${field}`}>{dimensionLabels[field]}</Label>
+                      <Input
+                        id={`category-${field}`}
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        max={DIMENSION_LIMITS.item.lengthM}
+                        value={dimensionForm[field]}
+                        aria-invalid={dimensionErrors.some(error => error.field === field)}
+                        onChange={(e) => setDimensionForm(p => ({ ...p, [field]: e.target.value }))}
+                        placeholder="—"
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <div>
+                    <Label htmlFor="category-must-stay-upright" className="text-sm">{isSpanish ? "Debe ir de pie" : "Must stay upright"}</Label>
+                    <p className="text-xs text-slate-500">
+                      {isSpanish ? "No se puede acostar; su altura debe caber bajo el techo y la puerta." : "Cannot be laid down; its height must fit under the roof and door."}
+                    </p>
+                  </div>
+                  <Switch
+                    id="category-must-stay-upright"
+                    checked={dimensionForm.mustStayUpright}
+                    onCheckedChange={(v) => setDimensionForm(p => ({ ...p, mustStayUpright: v }))}
+                  />
+                </div>
+                {dimensionErrors.map(error => (
+                  <p key={error.field} className="text-xs text-red-600" role="alert">{error.message}</p>
+                ))}
+              </div>
             </div>
 
             <DialogFooter>
               <Button variant="outline" onClick={() => setEditDialogOpen(false)}>
                 {isSpanish ? "Cancelar" : "Cancel"}
               </Button>
-              <Button platformAction="action:inventory:manage" onClick={saveSpecs} disabled={updateMutation.isPending}>
+              <Button platformAction="action:inventory:manage" onClick={saveSpecs} disabled={updateMutation.isPending || dimensionErrors.length > 0}>
                 {updateMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                 <Save className="h-4 w-4 mr-2" />
                 {isSpanish ? "Guardar" : "Save"}

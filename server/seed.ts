@@ -7,6 +7,22 @@ import { moverProfiles } from "@shared/schema";
 import { seedBranchesIfEmpty } from "./services/ustorageBranchService";
 import { recordMoverApplication } from "./services/moverLifecycle";
 import { applyUStorageGoEmailBrand } from "./emailService";
+import { SUGGESTED_CATEGORY_DIMENSIONS, SUGGESTED_TRUCK_DIMENSIONS } from "@shared/catalogDimensions";
+
+/** Suggested category dimensions, only for rows never prepared (never overwrites admin values). */
+function suggestedCategoryDimensions(key: string, existing?: { dimensionsSource?: string | null }) {
+  const suggestion = SUGGESTED_CATEGORY_DIMENSIONS[key];
+  if (!suggestion || existing?.dimensionsSource) return {};
+  return { estLengthM: suggestion.lengthM, estWidthM: suggestion.widthM, estHeightM: suggestion.heightM,
+    mustStayUpright: suggestion.mustStayUpright, dimensionsSource: "suggested" };
+}
+
+/** Suggested truck cargo dimensions, only for rows never prepared. */
+function suggestedTruckDimensions(name: string, existing?: { dimensionsSource?: string | null }) {
+  const suggestion = SUGGESTED_TRUCK_DIMENSIONS[name];
+  if (!suggestion || existing?.dimensionsSource) return {};
+  return { ...suggestion, dimensionsSource: "suggested" };
+}
 
 function refuseStartupSeeding(): void {
   throw new Error("Startup seeding retired. Import the reviewed setup-only dataset; never create convenience accounts.");
@@ -795,6 +811,7 @@ async function seedInventoryCategories() {
         minVolumeM3: (cat as any).minVolumeM3,
         maxVolumeM3: (cat as any).maxVolumeM3,
         estDensityKgPerM3: (cat as any).estDensityKgPerM3,
+        ...suggestedCategoryDimensions(cat.key),
         sortOrder: cat.sortOrder,
         isActive: true,
       });
@@ -812,6 +829,7 @@ async function seedInventoryCategories() {
         minVolumeM3: (cat as any).minVolumeM3,
         maxVolumeM3: (cat as any).maxVolumeM3,
         estDensityKgPerM3: (cat as any).estDensityKgPerM3,
+        ...suggestedCategoryDimensions(cat.key, existing),
         sortOrder: cat.sortOrder,
       });
     }
@@ -1314,6 +1332,7 @@ async function seedTruckTypes() {
         hourlyRate: truck.hourlyRate,
         perKmRate: truck.perKmRate,
         extraMoverRate: truck.extraMoverRate,
+        ...suggestedTruckDimensions(truck.name),
         sortOrder: truck.sortOrder,
         isActive: true,
       });
@@ -1332,6 +1351,7 @@ async function seedTruckTypes() {
         hourlyRate: truck.hourlyRate,
         perKmRate: truck.perKmRate,
         extraMoverRate: truck.extraMoverRate,
+        ...suggestedTruckDimensions(truck.name, existing),
         sortOrder: truck.sortOrder,
       });
     }
@@ -2144,6 +2164,7 @@ This helps users verify the AI correctly identified their belongings.`,
         hourlyRate: truck.hourlyRate,
         perKmRate: truck.perKmRate,
         extraMoverRate: truck.extraMoverRate,
+        ...suggestedTruckDimensions(truck.name),
         sortOrder: truck.sortOrder,
         isActive: true,
       });

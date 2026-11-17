@@ -1158,6 +1158,11 @@ export const inventoryItems = pgTable("inventory_items", {
   category: text("category"),
   quantity: integer("quantity").default(1),
   notes: text("notes"),
+  // Optional staff-entered real measurements (metres). Kept separate from the
+  // category estimate; NULL means "not measured" (the estimate applies).
+  measuredLengthM: decimal("measured_length_m", { precision: 5, scale: 2 }),
+  measuredWidthM: decimal("measured_width_m", { precision: 5, scale: 2 }),
+  measuredHeightM: decimal("measured_height_m", { precision: 5, scale: 2 }),
 });
 
 // Services table - configurable moving services
@@ -1230,6 +1235,15 @@ export const inventoryCategories = pgTable("inventory_categories", {
   minVolumeM3: decimal("min_volume_m3", { precision: 8, scale: 3 }), // Minimum typical volume
   maxVolumeM3: decimal("max_volume_m3", { precision: 8, scale: 3 }), // Maximum typical volume
   estDensityKgPerM3: decimal("est_density_kg_per_m3", { precision: 8, scale: 2 }), // Estimated density (kg/m³)
+  // Estimated item size in metres. NULL means "no size limit" for this category.
+  estLengthM: decimal("est_length_m", { precision: 5, scale: 2 }),
+  estWidthM: decimal("est_width_m", { precision: 5, scale: 2 }),
+  estHeightM: decimal("est_height_m", { precision: 5, scale: 2 }),
+  // NULL is treated as false; no database default so suggested values can be
+  // filled only where an administrator has not decided yet.
+  mustStayUpright: boolean("must_stay_upright"),
+  // 'suggested' (prefilled estimate) | 'admin' (edited). NULL = never prepared.
+  dimensionsSource: text("dimensions_source"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -1251,6 +1265,14 @@ export const truckTypes = pgTable("truck_types", {
   hourlyRate: decimal("hourly_rate", { precision: 10, scale: 2 }).notNull(), // Additional hourly rate
   perKmRate: decimal("per_km_rate", { precision: 10, scale: 2 }).notNull(), // Rate per km for distance
   extraMoverRate: decimal("extra_mover_rate", { precision: 10, scale: 2 }).default('200.00'), // Cost per additional mover
+  // Cargo area and optional door opening in metres. NULL means "no limit".
+  cargoLengthM: decimal("cargo_length_m", { precision: 5, scale: 2 }),
+  cargoWidthM: decimal("cargo_width_m", { precision: 5, scale: 2 }),
+  cargoHeightM: decimal("cargo_height_m", { precision: 5, scale: 2 }),
+  doorWidthM: decimal("door_width_m", { precision: 5, scale: 2 }),
+  doorHeightM: decimal("door_height_m", { precision: 5, scale: 2 }),
+  // 'suggested' (prefilled estimate) | 'admin' (edited). NULL = never prepared.
+  dimensionsSource: text("dimensions_source"),
   sortOrder: integer("sort_order").default(0),
   isActive: boolean("is_active").default(true),
   createdAt: timestamp("created_at").defaultNow().notNull(),
