@@ -33,6 +33,20 @@ Keep reviewed configured-city authority for intercity contractual appointments
 and unresolved historical mappings. Calendar inference alone is not approval to
 rewrite commitments.
 
+In En revisión → Ruta y bodega only, an otherwise missing city defaults visibly
+to the unique active configured Ciudad de México record with a valid timezone.
+Saved valid selections and reliable endpoint evidence take precedence. The
+normal route save/confirmation persists the suggestion; no separate city save
+is required. Two defaulted selectors are not address-derived same-city proof.
+
+**Why:** The owner explicitly superseded the earlier missing-city default
+prohibition for this review workflow to avoid the empty-origin recalculation
+blocker. This does not authorize public-intake defaults or historical backfills.
+
+**How to apply:** Preserve invalid retained identities, positive address
+conflicts and configuration ambiguity as recoverable errors. Never default over
+them or change frozen commitments; reads do not persist suggestions.
+
 **Why:** Requested availability days are not agreed appointments, and historical
 addresses alone do not authorize a new configured-city identity.
 

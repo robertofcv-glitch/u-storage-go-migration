@@ -46,6 +46,10 @@ export function FinalQuoteReviewBrowserFixture() {
   return <QueryClientProvider client={client}><CommercialActionSlotProvider>
     <CommercialActionSlotMount />
     <main className="mx-auto max-w-5xl p-4">
+      {params.has("refreshReview") && <button onClick={() => {
+        void client.invalidateQueries({ queryKey: ["/api/admin/quotes/review-draft-fixture/final-review"] });
+        void client.invalidateQueries({ queryKey: ["/api/scheduling/cities"] });
+      }}>Refresh review settings</button>}
       {guidedStep && <ReviewCallSummary quoteId="review-draft-fixture" lang={lang} editable={!params.has("readOnly")} />}
       {params.has("inventorySummary") ? <InventorySummaryReview lang={lang} /> : <FinalQuoteReview quoteId="review-draft-fixture" lang={lang} canPrepare={!params.has("readOnly")}
         {...(guidedStep ? {

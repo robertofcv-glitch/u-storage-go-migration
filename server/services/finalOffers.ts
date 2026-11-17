@@ -31,7 +31,7 @@ import { deliveryLanguage, assertFrozenSpanish, requireSpanish } from "./communi
 import { safeMailText } from "./supportInboxMime";
 import { reviewEstimateEvidence } from "./reviewEstimateEvidence";
 import { estimateApprovalBinding, estimateInputs, estimateIsConfirmed } from "@shared/estimateEvidence";
-import { localRoutePreparation } from "./routeCityReview";
+import { localRoutePreparation, routeCityReview } from "./routeCityReview";
 import { legacyFinalOfferEmail } from "./legacyFinalOfferEmail";
 import { finalOfferPresentation, finalOfferRecipient, type RecipientBinding } from "@shared/finalOfferPresentation";
 import { visualFinalOfferEmail } from "./visualFinalOfferEmail";
@@ -252,7 +252,7 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
     const storedDraft = localDraft || {};
     const priceFields = priceDateDraft(storedDraft);
     const retainedMetadata = Object.fromEntries(Object.entries(storedDraft).filter(([key]) => !(key in priceFields)));
-    const effectiveDraft = body.preparationDraft
+    let effectiveDraft = body.preparationDraft
       ? { ...(body.guidedStep === "price" ? retainedMetadata : {}),
         ...(body.guidedStep === "price" ? priceDateDraft(body.preparationDraft) :
           Object.fromEntries(Object.entries(body.preparationDraft).filter(([key]) =>
@@ -269,6 +269,19 @@ export async function saveFinalReview(quoteId: string, input: unknown, actorId: 
           catch { fail(`${key}: select an active configured city with a valid timezone before saving.`); }
         }
       }
+    }
+    if (body.guidedStep === "route" && body.preparationDraft &&
+        (!effectiveDraft?.originCityId || !effectiveDraft?.destinationCityId))
+      fail("Selecciona ambas ciudades de Ruta y bodega antes de confirmar.");
+    const submittedCityChange = body.preparationDraft &&
+      (["originCityId", "destinationCityId"] as const).some(key =>
+        body.preparationDraft![key] !== undefined && body.preparationDraft![key] !== q.finalReview?.preparationDraft?.[key]);
+    if ((body.guidedStep === "route" && effectiveDraft?.originCityId && effectiveDraft?.destinationCityId) || submittedCityChange) {
+      const route = await routeCityReview(tx, { ...q, finalReview: { ...q.finalReview, preparationDraft: effectiveDraft } });
+      if (route.pickup.issue || route.destination.issue)
+        fail("Revisa las ciudades de Ruta y bodega: deben estar activas, con zona horaria válida y sin conflicto con las direcciones.");
+      effectiveDraft = { ...effectiveDraft, originCityId: route.pickup.cityId,
+        destinationCityId: route.destination.cityId, serviceTimezone: route.pickup.timezone };
     }
     const materialDetails = Object.keys(body.details).filter(key =>
       body.details[key as keyof typeof body.details] !== (q.finalReview?.details?.[key] ?? ""));

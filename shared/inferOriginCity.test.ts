@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inferOriginCity, type SchedulingCity } from "./inferOriginCity";
+import { inferOriginCity, reviewDefaultCity, type SchedulingCity } from "./inferOriginCity";
 
 const cities: SchedulingCity[] = [
   { id: "mx", name: "Ciudad de México", stateCode: "CDMX", countryCode: "MX", timezone: "America/Mexico_City" },
@@ -26,4 +26,16 @@ test("unrecognized, conflicting and unconfigured origins never receive a guessed
   assert.equal(inferOriginCity(cities, "Calle, Tijuana", { locality: "Tijuana", country_short: "MX", administrative_area_level_1: "Sonora" }), undefined);
   assert.equal(inferOriginCity([{ id: "none", name: "Cancún", timezone: null }], "Calle, Cancún")?.timezone, null);
   assert.equal(inferOriginCity(cities, "Sucursal, Tijuana, Cancún"), undefined);
+});
+
+test("staff review default requires a unique active Mexico City with a valid timezone", () => {
+  assert.equal(reviewDefaultCity(cities)?.id, "mx");
+  assert.equal(inferOriginCity(cities, "Unknown address"), undefined, "public/calendar inference is unchanged");
+  assert.equal(reviewDefaultCity(cities.slice(1)), undefined);
+  assert.equal(reviewDefaultCity([{ ...cities[0], isActive: false }]), undefined);
+  assert.equal(reviewDefaultCity([{ ...cities[0], timezone: "Invalid/Zone" }]), undefined);
+  assert.equal(reviewDefaultCity([{ ...cities[0], countryCode: "US" }]), undefined);
+  assert.equal(reviewDefaultCity([...cities, { ...cities[0], id: "duplicate", isActive: false }]), undefined);
+  assert.equal(reviewDefaultCity([{ ...cities[0], name: "Mexico City" }])?.id, "mx");
+  assert.equal(reviewDefaultCity([{ ...cities[0], name: "CDMX" }])?.id, "mx");
 });

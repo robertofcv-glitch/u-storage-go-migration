@@ -1,3 +1,5 @@
+import { isValidTimezone } from "./timezone";
+
 export interface SchedulingCity {
   id: string;
   name: string;
@@ -6,6 +8,17 @@ export interface SchedulingCity {
   stateCode?: string | null;
   countryCode?: string | null;
   timezone: string | null;
+  isActive?: boolean;
+}
+
+/** Staff review suggestion only, never address evidence or a calendar default.
+ * Include malformed/inactive duplicates when checking identity ambiguity. */
+export function reviewDefaultCity<T extends SchedulingCity>(cities: T[]) {
+  const matches = cities.filter(city =>
+    (!city.countryCode || city.countryCode.toUpperCase() === "MX") &&
+    [city.name, city.nameEs].some(name => name && cityName(name) === "ciudad de mexico"));
+  return matches.length === 1 && matches[0].isActive !== false &&
+    isValidTimezone(matches[0].timezone || "") ? matches[0] : undefined;
 }
 
 const normalize = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")

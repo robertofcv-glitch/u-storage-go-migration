@@ -889,7 +889,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     assert.equal(preparations.at(-1).deadlineLocal, "2030-01-02T12:00");
     assert.equal(preparations.at(-1).deadline, "2030-01-02T20:00:00.000Z");
     // A legacy address check may already exist while its resolved cities have
-    // never been persisted. Provide an explicit save, not a disabled checkbox
+    // never been persisted. Reuse the normal route save, not a city-only action
     // or forced address re-entry, before exposing recalculation.
     cityTimezone = "America/Mexico_City";
     state.appointmentSetup.pickup.timezone = cityTimezone;
@@ -899,12 +899,13 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     state.calculated = false;
     state.estimateApplicability = { state: "changed", range: null, changes: ["origin"], evidenceId: null };
     await open("estimate");
-    await page.getByText("The origin city is displayed but not yet saved.", { exact: false }).waitFor();
+    await page.getByText("The origin city is not yet saved.", { exact: false }).waitFor();
     assert.ok(await page.getByRole("button", { name: "Recalculate range", exact: true }).isDisabled());
     await open("route");
     assert.ok(await page.getByRole("checkbox", { name: "Addresses confirmed", exact: true }).isChecked());
-    await page.getByRole("button", { name: "Save cities", exact: true }).click();
-    await page.getByRole("button", { name: "Save cities", exact: true }).waitFor({ state: "hidden" });
+    assert.equal(await page.getByRole("button", { name: "Save cities", exact: true }).count(), 0);
+    await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    await page.getByRole("button", { name: "Save changes", exact: true }).waitFor({ state: "hidden" });
     assert.equal(state.preparationDraft.originCityId, "origin");
     assert.equal(state.preparationDraft.destinationCityId, "destination");
     assert.equal(patches.at(-1).guidedStep, undefined, "saving cities must not manufacture an address confirmation");

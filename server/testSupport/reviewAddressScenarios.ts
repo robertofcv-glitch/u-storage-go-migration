@@ -47,7 +47,10 @@ export async function reviewAddressScenarios(page: Page, context: BrowserContext
         storageBranchId: to?.id || from?.id || null,
         storageBranchName: to?.name || from?.name || null,
         storageBranchSnapshot: from && to ? { ...to, transfer: { origin: from, destination: to } } : from || to,
-        finalReview: { ...q.finalReview, details: notes, preparationDraft: cityAppointmentFixture,
+        // Both synthetic branches are in Synthetic origin. Retained city
+        // authority must agree with the positive branch-address evidence.
+        finalReview: { ...q.finalReview, details: notes, preparationDraft: { ...cityAppointmentFixture,
+          destinationCityId: to ? cityAppointmentFixture.originCityId : cityAppointmentFixture.destinationCityId },
           endpointIdentities: { fromBranchId: from?.id || null, toBranchId: to?.id || null,
             fromPlaceId: from?.googlePlaceId || null, toPlaceId: to?.googlePlaceId || null } },
         quoteReviewVersion: q.quoteReviewVersion + 1,

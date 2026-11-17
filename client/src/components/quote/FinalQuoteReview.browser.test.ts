@@ -405,6 +405,62 @@ test("final review saves and rehydrates the server preparation draft without loc
       assert.equal(await editDate.isDisabled(), true, "both permission and environment read-only states block edits");
     }
     assert.equal(patchBodies.length, savedPatches, "rendering scheduling actions never writes an agreement");
+    // Configuration may arrive after the review. A deliberate override must
+    // remain editable and survive subsequent review/configuration refreshes.
+    let releaseCities!: () => void;
+    const heldCities = new Promise<void>(resolve => { releaseCities = resolve; });
+    let holdCities = true;
+    const choices = [
+      { id: "mx", name: "Ciudad de México", timezone: "America/Mexico_City", isActive: true },
+      { id: "tj", name: "Tijuana", timezone: "America/Tijuana", isActive: true },
+      { id: "cn", name: "Cancún", timezone: "America/Cancun", isActive: true },
+    ];
+    let routeDraft: any = {}, routeVersion = 0;
+    const routePatches: any[] = [];
+    await page.route("**/api/scheduling/cities", async route => {
+      if (holdCities) await heldCities;
+      return route.fulfill({ json: choices });
+    });
+    await page.route("**/api/admin/quotes/review-draft-fixture/final-review", route => {
+      if (route.request().method() === "PATCH") {
+        const body = route.request().postDataJSON(); routePatches.push(body);
+        routeDraft = body.preparationDraft; routeVersion++;
+        return route.fulfill({ json: { quoteReviewVersion: routeVersion } });
+      }
+      return route.fulfill({ json: { quoteReviewVersion: routeVersion, details: {
+        originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "",
+      }, checklist: { route: routeVersion > 0 }, missing: [], offers: [], preparationDraft: routeDraft,
+      routeCities: { classification: "unresolved",
+        pickup: { cityId: "mx", city: "Ciudad de México", timezone: "America/Mexico_City", source: "default" },
+        destination: { cityId: "mx", city: "Ciudad de México", timezone: "America/Mexico_City", source: "default" } } } });
+    });
+    await page.goto(`${base}?guidedStep=route&refreshReview=1&lang=en`);
+    const origin = page.getByRole("combobox", { name: "Origin city", exact: true });
+    const destination = page.getByRole("combobox", { name: "Destination city", exact: true });
+    await origin.waitFor();
+    holdCities = false; releaseCities();
+    await origin.filter({ hasText: "Ciudad de México" }).waitFor();
+    assert.equal(routePatches.length, 0, "late defaults never auto-save");
+    await selectPlatformOption(origin, "tj");
+    await selectPlatformOption(destination, "cn");
+    await Promise.all([
+      page.waitForResponse(response => response.url().endsWith("/scheduling/cities")),
+      page.waitForResponse(response => response.url().endsWith("/final-review")),
+      page.getByRole("button", { name: "Refresh review settings", exact: true }).click(),
+    ]);
+    await origin.filter({ hasText: "Tijuana" }).waitFor();
+    await destination.filter({ hasText: "Cancún" }).waitFor();
+    await page.getByLabel("Addresses confirmed", { exact: true }).click();
+    await page.waitForFunction(() => (document.querySelector('[aria-label="Addresses confirmed"]') as HTMLInputElement)?.checked);
+    assert.equal(routePatches.length, 1, "one normal confirmation persists manual overrides");
+    assert.equal(routePatches[0].guidedStep, "route");
+    assert.equal(routePatches[0].preparationDraft.originCityId, "tj");
+    assert.equal(routePatches[0].preparationDraft.destinationCityId, "cn");
+    assert.equal(routePatches[0].preparationDraft.serviceTimezone, "America/Tijuana");
+    await page.reload();
+    await page.getByLabel("Addresses confirmed", { exact: true }).waitFor();
+    assert.equal(await page.getByLabel("Addresses confirmed", { exact: true }).isChecked(), true);
+    assert.deepEqual(runtimeErrors, []);
   } finally {
     await context.close();
     await browser.close();

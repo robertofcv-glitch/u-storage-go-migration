@@ -68,6 +68,51 @@ export async function renderedRouteReview(app: any, server: any, actorId: string
     await page.waitForFunction(name => (document.querySelector(`input[aria-label="${name}"]`) as HTMLInputElement)?.checked, label);
   };
   try {
+    // An older quote with no configured-city IDs completes route → estimate
+    // through real commands, without a separate city save or any automatic write.
+    await db.execute((await import("drizzle-orm")).sql.raw(`INSERT INTO countries(id,code,name,name_es,currency)
+      VALUES ('route-default-mx','MX','Mexico','México','MXN');
+      INSERT INTO cities(id,country_id,name,timezone) VALUES
+      ('route-default-cdmx','route-default-mx','Ciudad de México','America/Mexico_City');
+      INSERT INTO city_truck_pricing(city_id,truck_type_id,base_rate,hourly_rate,per_km_rate,base_service_hours,quoting_enabled)
+      SELECT 'route-default-cdmx',truck_type_id,base_rate,hourly_rate,per_km_rate,base_service_hours,quoting_enabled
+      FROM city_truck_pricing WHERE city_id='city-time-origin'`));
+    try {
+      const [historical] = await db.insert(quotes).values({
+        fromAddress: "Historical pickup without a city", toAddress: "Historical delivery without a city",
+        homeSize: "studio", workflowMode: "dispatch", serviceMode: "general_point_to_point",
+        contactName: "Historical customer", contactEmail: "historical@example.test", contactPhone: "5550000000",
+        followUpOwnerId: actorId, createdByAdminId: actorId,
+      }).returning();
+      await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review" }).where(eq(quotes.id, historical.id));
+      await db.insert(inventoryItems).values({ quoteId: historical.id, itemName: "Silla", quantity: 2, category: "chairs" });
+      await page.goto(`${base}/route-test?quoteId=${historical.id}`);
+      await page.getByTestId("guided-step-route").click();
+      await page.getByRole("combobox", { name: "Origin city", exact: true }).waitFor();
+      await page.getByRole("combobox", { name: "Origin city", exact: true }).filter({ hasText: "Ciudad de México" }).waitFor();
+      await page.getByRole("combobox", { name: "Destination city", exact: true }).filter({ hasText: "Ciudad de México" }).waitFor();
+      await mkdir("generated-artifacts", { recursive: true });
+      await page.screenshot({ path: "generated-artifacts/review-city-default.png", fullPage: true });
+      assert.equal(await page.getByRole("button", { name: "Save cities", exact: true }).count(), 0);
+      assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, historical.id) }))!.finalReview?.preparationDraft, undefined);
+      await confirm("Addresses confirmed");
+      let saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, historical.id) }))!;
+      assert.equal(saved.finalReview!.preparationDraft.originCityId, "route-default-cdmx");
+      assert.equal(saved.finalReview!.preparationDraft.destinationCityId, "route-default-cdmx");
+      assert.equal(saved.finalReview!.preparationDraft.serviceTimezone, "America/Mexico_City");
+      await page.getByTestId("guided-step-estimate").click();
+      await page.getByRole("button", { name: "Recalculate range", exact: true }).click();
+      await page.getByTestId("guided-review-content-estimate").getByText("Recalculated range matches saved addresses and inventory.", { exact: true }).waitFor();
+      await page.reload();
+      await page.getByTestId("guided-step-estimate").click();
+      await page.getByTestId("guided-review-content-estimate").getByText("Recalculated range matches saved addresses and inventory.", { exact: true }).waitFor();
+      saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, historical.id) }))!;
+      assert.equal(saved.finalReview!.calculation.pricingProvenance.originCity.cityId, "route-default-cdmx");
+      assert.equal(saved.finalReview!.checks.pricing, undefined);
+    } finally {
+      await db.execute((await import("drizzle-orm")).sql.raw(`DELETE FROM city_truck_pricing WHERE city_id='route-default-cdmx';
+        DELETE FROM cities WHERE id='route-default-cdmx'; DELETE FROM countries WHERE id='route-default-mx'`));
+    }
     const [local] = await db.insert(quotes).values({
       fromAddress: "Uno 100, Synthetic origin, México", toAddress: "Dos 200, Synthetic origin, México",
       homeSize: "studio", workflowMode: "dispatch", serviceMode: "general_point_to_point",

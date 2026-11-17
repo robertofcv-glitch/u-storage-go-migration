@@ -33,7 +33,7 @@ import { configuredAppointmentCity } from "./cityAppointments";
 import { migrationModeEnabled } from "../migrationSafety";
 import { estimateInputs } from "@shared/estimateEvidence";
 import { reviewEstimateEvidence } from "./reviewEstimateEvidence";
-import { localRoutePreparation } from "./routeCityReview";
+import { routeCityReview } from "./routeCityReview";
 
 export class ServiceOperationError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -335,9 +335,15 @@ export async function recalculateReviewedQuoteEstimate(input: {
       throw new ServiceOperationError("Inventory changed before recalculation started", 409);
     }
     try {
-      quote = { ...quote, finalReview: { ...quote.finalReview,
-        preparationDraft: await localRoutePreparation(tx, quote) } };
-    } catch {
+      const route = await routeCityReview(tx, quote);
+      if (["conflicting", "invalid"].includes(route.pickup.issue || "") ||
+          ["conflicting", "invalid"].includes(route.destination.issue || ""))
+        throw new ServiceOperationError("Revisa las ciudades guardadas en Ruta y bodega: la configuración o las direcciones presentan un conflicto.", 409);
+      if (route.classification === "local") quote = { ...quote, finalReview: { ...quote.finalReview,
+        preparationDraft: { ...quote.finalReview?.preparationDraft, originCityId: route.pickup.cityId,
+          destinationCityId: route.destination.cityId, serviceTimezone: route.pickup.timezone } } };
+    } catch (error) {
+      if (error instanceof ServiceOperationError) throw error;
       throw new ServiceOperationError("City configuration could not be verified. Retry or review Settings → Cities.", 503);
     }
     const savedEvidence = await reviewEstimateEvidence(tx, quote, items);
