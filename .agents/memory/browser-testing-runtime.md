@@ -370,3 +370,15 @@ summary simultaneously, failing before the intended availability assertion runs.
 
 **How to apply:** Scope to the visible summary/control or wait for its selected
 resource value; keep native-selector accessibility checks independent.
+
+Represent deliberately stale review authority explicitly in synthetic fixtures;
+do not make it stale accidentally through noncanonical timestamps.
+
+**Why:** Exact evidence binding compares canonical serialized instants.
+Malformed synthetic values can accidentally exclude the branch a test claims
+to exercise.
+
+**How to apply:** Derive synthetic agreement instants from the saved local time
+and zone using the same canonical serialization as the API. Retire agreement
+authority explicitly when testing stale drafts, and keep valid handoff scenarios
+separate from those intentionally stale states.

@@ -54,6 +54,9 @@ import { selectDirect, sourcingSummary, confirmInternalAllocation, cancelDirect,
 import { proposeAssignment, respondToAssignment, releaseAssignment } from "./dispatchService";
 import { confirmSyntheticDriver, installSyntheticAllocationGuards } from "../testSupport/serviceAllocationFixture";
 import { selectQuoteVehicles } from "./quoteVehicleSelection";
+import { salesStage } from "@shared/quoteSalesWorkspace";
+import { administrativeProgression, advanceQuoteWithoutSending } from "./quoteAdministrativeProgression";
+import { getSentQuoteFollowup } from "./sentQuoteFollowup";
 
 before(async () => {
   // Keep strict-policy regressions active so disabling catch-up restores them.
@@ -335,9 +338,9 @@ test("blank optional access, scope and call notes allow preparation and one expl
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.commercialStage, "sent");
 });
 
-async function manualFixture() {
+async function manualFixture(reviewDetails = details, contactOutcome?: string) {
   const f = await fixture();
-  let q = await ready(f);
+  let q = await ready(f, reviewDetails, contactOutcome);
   const reload = async () => q = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
   const fields = () => ({ key: crypto.randomUUID(), expectedVersion: q.sourcingVersion,
     expectedReviewVersion: q.quoteReviewVersion, expectedCommercialVersion: q.commercialVersion });
@@ -963,8 +966,8 @@ test("manual preparation ignores archived contracts but still rejects stale agre
 });
 
 test("checked manual review prepares, previews the real email and exact PDF, and sends only through explicit synthetic transport", async () => {
-  const f = await manualFixture();
-  const contract = { terms: "Condiciones revisadas expresamente para esta mudanza.", exclusions: "Sin exclusiones adicionales.",
+  const f = await manualFixture({ ...details, originAccess: "", destinationAccess: "", specialRequirements: "" }, "");
+  const contract = { terms: "", exclusions: "",
     paymentInstructions: "", paymentAuthorization: "" };
   await f.save(contract);
   const o = await prepareFinalOffer(f.q.id, { ...f.payload(), ...contract, paymentAuthorization: undefined,
@@ -978,6 +981,7 @@ test("checked manual review prepares, previews the real email and exact PDF, and
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>(resolve => server.once("listening", resolve));
   const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  const oldMode = process.env.SUPPORT_INBOX_STORE_MODE;
   try {
     const preview = await fetch(`${base}/api/admin/quotes/${f.q.id}/final-offers/${o.id}/email-preview`,
       { headers: { "x-fixture-user": f.actor } });
@@ -992,6 +996,42 @@ test("checked manual review prepares, previews the real email and exact PDF, and
     const bytes = Buffer.from(await pdf.arrayBuffer());
     assert.equal(createHash("sha256").update(bytes).digest("hex"), email.attachment.sha256);
     assert.equal(sends, 0);
+    const frozen = await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) });
+    const originalQuote = await f.reload();
+    const account = (await db.query.users.findFirst({ where: eq(users.id, f.actor) }))!;
+    const actor = { id: f.actor, verifiedEmail: account.email! };
+    // Synthetic mailbox control in the disposable DB only. The injected
+    // transport cannot contact Gmail or enable outbound in the preview.
+    process.env.SUPPORT_INBOX_STORE_MODE = "replit-production";
+    await pool.query("INSERT INTO support_store_identity(id) VALUES('ustorage-go-support') ON CONFLICT DO NOTHING");
+    await pool.query(`INSERT INTO support_mailboxes(id,address,sender_name,connection_id,environment,cutoff,
+      read_enabled,send_enabled,verified_at,transactional_policy,activation_recipient,approved_by,approval_digest)
+      VALUES('email:development',$1,$2,'quote-test-fixture','development',$4,true,true,now(),'allow',$3,'fixture','fixture')
+      ON CONFLICT(id) DO UPDATE SET activation_recipient=EXCLUDED.activation_recipient,
+        send_enabled=true,read_enabled=true,verified_at=EXCLUDED.verified_at,transactional_policy='allow'`,
+      [SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, actor.verifiedEmail, selfTestMailboxCutoff]);
+    const { mailboxTransaction, ensureSharedMailbox } = await import("./supportInboxRepository");
+    await mailboxTransaction(async (c, m) => ensureSharedMailbox(c, m!));
+    const readiness = await finalOfferTestReadiness(f.q.id, o.id, actor);
+    assert.equal(readiness.ready, true);
+    let tests = 0;
+    const testTransport: typeof sendAutomatedSupportEmail = async (to, subject, html, attachment) => {
+      tests++;
+      assert.equal(to, account.email);
+      assert.equal(subject, `[PRUEBA] ${email.subject}`);
+      assert.equal(html, email.html);
+      assert.equal(attachment!.data, bytes.toString("base64"));
+      return { state: "accepted", id: "synthetic-self-test" } as any;
+    };
+    const testCommand = { intent: readiness.intent, payloadHash: readiness.payloadHash };
+    await sendFinalOfferTest(f.q.id, o.id, actor, testCommand, testTransport);
+    await sendFinalOfferTest(f.q.id, o.id, actor, testCommand, testTransport);
+    assert.equal(tests, 1);
+    assert.deepEqual(await f.reload(), originalQuote);
+    assert.deepEqual(await db.query.quoteFinalOfferStates.findFirst({
+      where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }), frozen);
+    // Customer policy is evaluated independently of test-to-self eligibility.
+    await pool.query("UPDATE support_mailboxes SET activation_recipient=$1", [f.q.contactEmail]);
     const transport = (async (...args: any[]) => { sends++; captured.push(args); return acceptedTransport(); }) as any;
     await sendFinalOffer(f.q.id, o.id, f.actor, "en", transport);
     assert.equal(sends, 1);
@@ -1004,10 +1044,31 @@ test("checked manual review prepares, previews the real email and exact PDF, and
     assert.equal(sends, 1);
     const q = await f.reload();
     assert.equal(q.commercialStage, "sent");
+    assert.equal(salesStage(q), "under_review");
+    assert.equal((await administrativeProgression(q.id)).advanced, false);
+    const sentState = await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) });
+    const progression = { key: crypto.randomUUID(), action: "advance", acknowledgeNoSend: true };
+    const advanced = await advanceQuoteWithoutSending(q.id, f.actor, progression);
+    assert.equal(advanced.evidence?.kind, "delivery_confirmed");
+    assert.equal(advanced.evidence?.paymentVerified, false);
+    assert.deepEqual(await advanceQuoteWithoutSending(q.id, f.actor, progression), JSON.parse(JSON.stringify(advanced)));
+    assert.equal(salesStage(await f.reload()), "sent");
+    assert.deepEqual(await db.query.quoteFinalOfferStates.findFirst({
+      where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }), sentState);
+    const followup = await getSentQuoteFollowup(q.id, f.actor);
+    assert.equal(followup.finance.offer?.id, o.id);
+    assert.equal(followup.finance.verified, "0.00");
+    assert.equal(followup.acknowledgment, null);
+    assert.equal(followup.sendEvidence?.currentSend, true);
+    assert.equal(followup.artifactPath, `/api/admin/quotes/${q.id}/final-offers/${o.id}/pdf`);
+    assert.equal(sends, 1); assert.equal(tests, 1);
     assert.equal(q.commercialConfirmedAt, null);
     for (const table of [dispatchAssignments, operationalServices])
       assert.equal((await db.select().from(table).where(eq(table.quoteId, q.id))).length, 0);
-  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+  } finally {
+    if (oldMode === undefined) delete process.env.SUPPORT_INBOX_STORE_MODE; else process.env.SUPPORT_INBOX_STORE_MODE = oldMode;
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 });
 
 test("manual schedule acknowledges blocked/outside-window differences without rewriting preferences; edits retire authority and binding", async () => {

@@ -7,8 +7,10 @@ import { execFileSync } from "node:child_process";
 import express from "express";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
+import { salesStage } from "@shared/quoteSalesWorkspace";
+import { resolveLocalTime } from "@shared/cityTime";
 
-test("real review parent isolates dirty and failed contact edits from saved-evidence actions", { timeout: 180000 }, async () => {
+test("real review parent isolates edits and completes explicit final delivery and manual queue handoff", { timeout: 240000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "independent-review-parent-"));
   const app = express(), server = createServer(app);
   const vite = await (await import("vite")).createServer({
@@ -36,8 +38,8 @@ test("real review parent isolates dirty and failed contact edits from saved-evid
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  const quote = {
+  page.on("pageerror", error => errors.push(error.stack || error.message));
+  const quote: any = {
     id: "review-one", commercialStage: "under_review", workflowStatus: "under_review", workflowMode: "dispatch",
     quoteReviewVersion: 0, updatedAt: "2030-01-01T00:00:00Z",
     fromAddress: "Uno 100, Ciudad de México, México", toAddress: "Dos 200, Ciudad de México, México",
@@ -57,6 +59,7 @@ test("real review parent isolates dirty and failed contact edits from saved-evid
   };
   const commands: Array<{ path: string; body: any }> = [];
   let failPreview = false, conflictApproval = false, pauseContactSave = false;
+  let handoffJourney = false, customerSends = 0, testSends = 0, preparations = 0, progressions = 0;
   let releaseContactSave: (() => void) | undefined;
   const advance = () => { quote.quoteReviewVersion++; quote.updatedAt = new Date(Date.now() + quote.quoteReviewVersion).toISOString(); };
   await context.route("**/api/**", async route => {
@@ -67,10 +70,87 @@ test("real review parent isolates dirty and failed contact edits from saved-evid
       { id: "cdmx", name: "Ciudad de México", timezone: "America/Mexico_City", isActive: true },
     ] });
     if (p === "/api/admin/quotes/review-one") return route.fulfill({ json: quote });
-    if (p.endsWith("/commercial")) return route.fulfill({ json: { stage: "under_review" } });
+    if (p.endsWith("/commercial")) return route.fulfill({ json: {
+      stage: salesStage(quote), version: quote.quoteReviewVersion, ambiguous: false,
+      creatorId: null, ownerId: null, ownerAtSendId: null, ownerAtConfirmationId: null,
+      transitions: [], audit: [], safeguards: { currentSend: customerSends > 0,
+        fullyPaid: false, hasFundsOrUncertainty: false },
+    } });
+    if (p === "/api/admin/quotes/eligible-owners") return route.fulfill({ json: { teamMembers: [] } });
+    if (handoffJourney && p.endsWith("/administrative-progression")) {
+      if (body) {
+        assert.equal(body.acknowledgeNoSend, true);
+        assert.equal(customerSends, 1);
+        progressions++;
+        quote.finalReview.administrativeProgression = { kind: "delivery_confirmed" };
+      }
+      return route.fulfill({ json: { canManage: true, available: true,
+        advanced: progressions > 0, emailRecorded: customerSends > 0 } });
+    }
+    if (handoffJourney && p.endsWith("/sent-followup")) return route.fulfill({ json: {
+      quoteNumber: "UG-HANDOFF", paymentState: "unpaid",
+      artifactPath: "/api/admin/quotes/review-one/final-offers/handoff-offer/pdf",
+      revisions: [{ id: "handoff-offer", version: 1, amount: "1500.00", currency: "MXN", status: "current" }],
+      finance: { offer: state.offers[0], timezone: "America/Mexico_City",
+        received: "0", verified: "0", balance: "1500.00", payable: false,
+        confirmation: { confirmed: false, eligible: false, blocker: "full_payment_required" },
+        receipts: [], exceptions: [], followups: [] },
+      acknowledgment: null, sendEvidence: { currentSend: true, acceptedAt: state.offers[0].acceptedAt,
+        providerEvidence: { offerRevisionId: "handoff-offer", messageId: "synthetic-message" } },
+      lastProviderEvidence: null, reminders: [], toku: { links: [], events: [], blocked: true },
+      canOperate: true, canRecover: false, emailReady: false,
+    } });
+    if (handoffJourney && p.endsWith("/final-offers")) {
+      if (body) {
+        preparations++;
+        assert.equal(body.guided, true);
+        assert.equal(body.amount, "1500.00");
+        assert.equal(body.hostedUrl || "", "");
+        state.offers = [{ id: "handoff-offer", version: 1, amount: body.amount, currency: body.currency,
+          deadline: "2035-07-15T15:00:00Z", guidedCurrent: true, deliveryState: "prepared",
+          paymentRequest: { method: "no_link" },
+          paymentReadiness: { state: "no_link", ready: false, dispatchReady: true },
+          snapshot: { taxInclusiveTotal: true, contractMode: "common_policy", quote: { ...quote },
+            agreedServiceStart: "2035-07-16T15:00:00Z", serviceTimezone: "America/Mexico_City" } }];
+      }
+      return route.fulfill({ json: body ? state.offers[0] : state.offers });
+    }
+    if (handoffJourney && p.includes("/final-offers/handoff-offer/")) {
+      if (p.endsWith("/test-readiness")) return route.fulfill({ json: {
+        ready: true, recipient: "reviewer@example.test", recipientName: "Reviewer",
+        intent: "synthetic-test-intent", payloadHash: "synthetic-payload",
+        outcome: testSends ? { state: "accepted" } : null,
+      } });
+      if (p.endsWith("/email-preview")) return route.fulfill({ json: {
+        html: "<p>Isolated quotation preview · 1500.00 MXN</p>", subject: "Cotización UG-HANDOFF · v1",
+        recipient: quote.contactEmail, recipientName: quote.contactName, version: 1, language: "es",
+        paymentLinkPending: true, testPayloadHash: "synthetic-payload",
+        attachment: { filename: "Cotizacion_final_v1.pdf", url: `${p.replace("email-preview", "pdf")}`, sha256: "synthetic" },
+      } });
+      if (p.endsWith("/test-send")) {
+        testSends++;
+        assert.equal(customerSends, 0);
+        assert.equal(quote.commercialStage, "under_review");
+        return route.fulfill({ json: { state: "accepted" } });
+      }
+      if (p.endsWith("/send")) {
+        customerSends++;
+        assert.deepEqual(body.recipientBinding, {
+          name: quote.contactName, email: quote.contactEmail, phone: quote.contactPhone,
+        });
+        state.offers[0].acceptedAt = "2030-01-01T12:00:00Z";
+        state.offers[0].deliveryState = "accepted";
+        quote.commercialStage = "sent";
+        quote.finalReview = { manualSendConfirmationRequired: true };
+        return route.fulfill({ json: { state: "accepted" } });
+      }
+      throw new Error(`Unexpected handoff request: ${p}`);
+    }
     if (p.startsWith("/api/admin/services")) return route.fulfill({ json: [] });
     if (p.endsWith("/review-workspace")) return route.fulfill({ json: { editable: true } });
-    if (p.endsWith("/sourcing")) return route.fulfill({ json: { required: false, readiness: [] } });
+    if (p.endsWith("/sourcing")) return route.fulfill({ json: handoffJourney
+      ? { required: true, route: "direct", current: { id: "accepted-assignment", status: "accepted" }, readiness: [] }
+      : { required: false, readiness: [] } });
     if (p.endsWith("/manual-sourcing")) return route.fulfill({ json: { ready: true, route: null, editable: true } });
     if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { addOns: [], retainedSelections: [] } });
     if (p.endsWith("/attachments")) return route.fulfill({ json: { attachments: [] } });
@@ -112,7 +192,8 @@ test("real review parent isolates dirty and failed contact edits from saved-evid
           if (body.preparationDraft) state.preparationDraft = body.preparationDraft;
           if (body.guidedStep === "price") state.guidedPriceEvidence = {
             id: "agreement", reviewVersion: quote.quoteReviewVersion, amount: body.preparationDraft.amount,
-            currency: body.preparationDraft.currency, appointmentInstant: "2035-07-16T15:00:00Z",
+            currency: body.preparationDraft.currency, appointmentInstant: resolveLocalTime(
+              body.preparationDraft.agreedServiceStart, body.preparationDraft.serviceTimezone).toISOString(),
           };
         }
         return route.fulfill({ json: { quoteReviewVersion: quote.quoteReviewVersion } });
@@ -267,6 +348,9 @@ test("real review parent isolates dirty and failed contact edits from saved-evid
     // Customer is not initially visited when its saved approval already exists.
     // The legacy card and guided editor are mutually exclusive in dispatch.
     state.checklist = { contact: true };
+    // Explicitly retire agreement authority for this stale-draft case. Do not
+    // depend on a malformed appointment timestamp to make the evidence stale.
+    state.guidedPriceEvidence = null;
     await page.goto(`${base}?warmReview=1`);
     await page.waitForFunction(() => document.querySelector('[data-testid="guided-step-route"]')?.getAttribute("aria-expanded") === "true");
     assert.equal(await page.getByTestId("review-contact-propagation").count(), 0,
@@ -289,6 +373,65 @@ test("real review parent isolates dirty and failed contact edits from saved-evid
     await page.getByRole("button", { name: "Show finance", exact: true }).click();
     assert.equal(await page.getByRole("button", { name: "Send email", exact: true }).isDisabled(), true);
     assert.equal(await page.getByRole("checkbox", { name: "Contact confirmed", exact: true }).isDisabled(), true);
+    // Positive coverage uses the real parent/components with simulated HTTP
+    // contracts. Exact frozen bytes and authoritative writes are tested in the
+    // finalOffers database suite; this browser is not provider/mailbox evidence.
+    handoffJourney = true;
+    state.offers = []; state.checklist = {}; state.guidedPriceEvidence = null;
+    state.preparationDraft = {}; state.callSummary = null;
+    state.details = { originAccess: "", destinationAccess: "", agreedHours: "", specialRequirements: "" };
+    state.delivery = { email: { ready: true, reason: "synthetic" }, whatsapp: { ready: true } };
+    await page.goto(base);
+    await contactInput.waitFor();
+    await page.getByLabel("Contact confirmed", { exact: true }).click(); await checked("Contact confirmed");
+    await open("route");
+    await page.getByLabel("Addresses confirmed", { exact: true }).click(); await checked("Addresses confirmed");
+    await open("inventory");
+    await page.getByLabel("Inventory confirmed", { exact: true }).click(); await checked("Inventory confirmed");
+    await open("estimate");
+    await page.getByLabel("Estimate confirmed", { exact: true }).click(); await checked("Estimate confirmed");
+    await open("price");
+    await page.locator("#guided-service-amount").fill("1500.00");
+    await page.locator("#guided-service-start").fill("2035-07-16T09:00");
+    await page.getByRole("button", { name: "Confirm agreement", exact: true }).click();
+    // A valid agreement completes this step and the real parent automatically
+    // opens Delivery. The persisted confirmation remains mounted but collapsed.
+    await page.getByTestId("guided-agreement-confirmed").waitFor({ state: "attached" });
+    assert.equal(state.guidedPriceEvidence.appointmentInstant, "2035-07-16T15:00:00.000Z");
+    await page.reload();
+    // Hydration automatically opens the first pending section. Do not race
+    // that effect with a toggle click that would close the same section.
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid="guided-review-progress"]')?.textContent === "6 of 7" &&
+      document.querySelector('[data-testid="guided-step-delivery"]')?.getAttribute("aria-expanded") === "true");
+    await page.getByTestId("guided-prepare-offer").click();
+    await page.getByRole("button", { name: "Review email", exact: true }).waitFor();
+    assert.equal(preparations, 1); assert.equal(customerSends, 0);
+    await page.getByRole("button", { name: "Review email", exact: true }).click();
+    await page.getByRole("dialog").getByText("saved@example.test", { exact: false }).first().waitFor();
+    assert.match(await page.getByRole("dialog").getByRole("link", { name: /PDF/ }).getAttribute("href") || "",
+      /final-offers\/handoff-offer\/pdf/);
+    await page.getByRole("dialog").getByRole("button", { name: "Send me test", exact: true }).click();
+    await page.getByText("Test accepted by provider. Receipt and reading are not confirmed.", { exact: true }).first().waitFor();
+    assert.equal(testSends, 1); assert.equal(customerSends, 0); assert.equal(salesStage(quote), "under_review");
+    await page.getByRole("button", { name: "Close preview", exact: true }).click();
+    await page.getByRole("button", { name: "Send email", exact: true }).click();
+    assert.equal(customerSends, 0, "confirmation alone does not send");
+    await page.getByTestId("confirm-offer-send").click();
+    await page.waitForFunction(() => !document.querySelector('[data-testid="offer-send-confirmation"]'));
+    assert.equal(customerSends, 1);
+    assert.equal(salesStage(quote), "under_review", "provider acceptance does not move the work queue");
+    await page.reload();
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid="guided-step-delivery"]')?.getAttribute("aria-expanded") === "true");
+    assert.equal(await page.getByRole("button", { name: "Send email", exact: true }).isDisabled(), true);
+    await page.getByRole("button", { name: "Confirm and advance", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm progression", exact: true }).click();
+    await page.locator("#sent-quote-followup").waitFor();
+    assert.equal(progressions, 1); assert.equal(customerSends, 1); assert.equal(salesStage(quote), "sent");
+    await page.reload();
+    await page.locator("#sent-quote-followup").waitFor();
+    assert.equal(customerSends, 1, "reload and queue progression never dispatch another email");
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error("Independent parent state:", (await page.locator("body").innerText()).slice(-7000), errors);

@@ -1,5 +1,124 @@
 # Quote email verification
 
+## Final quotation handoff verification — 2026-11-17
+
+**Evidence boundary:** the checks below use disposable data, synthetic identities
+and simulated outbound. They do not establish published mailbox readiness,
+provider acceptance of a real message, inbox receipt or customer receipt.
+The published target was identified read-only as https://u-storage-go.com.mx;
+no authenticated published session, approved quote/recipient or live-send
+approval was supplied. No production records or provider settings were changed.
+Read-only published requests returned **200** for the landing page and **401**
+for `/api/admin/email-inbox/status` without a session. That confirms the public
+target responds and mailbox status is protected, not that sending is ready.
+The development landing page also rendered. Its startup reported a role-guard
+installation warning; no role/guard repair was attempted in this verification
+task, and the signed-in preview workspace was not verified through that session.
+
+The focused verification covers:
+
+- The real parent review screen: saved Customer, Addresses, Inventory/scope and
+  Estimate confirmations, accepted sourcing, city-local price/date agreement,
+  reload, preparation, email preview, test-to-self, explicit customer confirmation,
+  reload and deliberate progression into the existing Sent payment-follow-up
+  screen. Browser HTTP responses are simulated, not live-service evidence.
+- Authoritative services and disposable PostgreSQL: approved manual assignment,
+  blank optional access/scope/call notes, no custom contract approval and no
+  payment link; exact email HTML and PDF bytes; one test-to-self with duplicate
+  replay and unchanged customer state; separate customer send and manual queue
+  progression preserving the offer, send identity and unpaid follow-up evidence.
+- Existing regressions: historical unsent revisions require explicit reprepare
+  without rewriting their documents; valid links remain in the exact outgoing
+  artifacts; held links cannot silently become no-link sends; stale data,
+  missing material evidence, permission/provider blocks and uncertain delivery
+  remain distinct; concurrent clicks and lost acknowledgments reconcile the
+  original send rather than creating a second customer email.
+
+No production implementation change is warranted unless these checks reveal a
+reproducible application blocker. This verification adds coverage, not a new
+commercial path or an outbound bypass.
+
+**Result:** PASS for isolated verification: **98 tests across 8 focused files**,
+plus `npm run check` (TypeScript and dropdown audit). The parent-screen fixture
+was corrected to use canonical API-shaped appointment instants, explicit stale
+agreement authority, settled accordion hydration and the complete commercial
+status projection needed by the Sent screen. No application blocker was
+reproduced and no production behavior was changed. Each affected file's final
+run passed; unchanged passing files were not rerun after fixture-only corrections.
+Published sending, actual inbox/PDF receipt and real customer delivery remain
+**UNVERIFIED**, not failed or inferred from the simulated results.
+
+The completion check additionally launched the full configured platform suite,
+outside the owner-approved bounded scope. That run was stopped rather than
+expanding this verification into unrelated repairs. It reported failures in
+`ancillary-services` (city/truck-pricing fixture readiness),
+`lead-generator-metrics` (Sales page edge alignment) and
+`communications-branding` (an editorial-content assertion). Those suites are
+**not certified as passing** by this report. The focused final-offer service file
+also passed within that broader run. Completion review identified automatically
+changed preview port metadata; the original port mappings were restored,
+including external port 80 to the application on local port 5000.
+
+Task-scoped repeatable checks (not the full platform suite):
+
+```sh
+npm run check
+flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs \
+  server/services/finalOffers.db.test.ts \
+  server/independentReviewParent.browser.test.ts \
+  server/finalOfferDelivery.browser.test.ts \
+  client/src/components/quote/FinalQuoteReview.browser.test.ts \
+  shared/reviewCompletion.test.ts shared/quoteSalesWorkspace.test.ts \
+  shared/reviewPreparation.test.ts shared/finalOfferDelivery.test.ts
+```
+
+### Query-free published-site walkthrough
+
+These are **unexecuted owner steps**, not completed live-delivery evidence.
+Do not use the development preview for this acceptance check.
+
+1. On the published target, sign in with the approved quote-management account.
+   Open the specifically approved quotation in **En revisión**. If you cannot
+   access it, stop: do not substitute another account, quote or customer.
+2. Inspect the saved section confirmations, assignment, total/currency and
+   pickup-city-local appointment. Blank optional notes, no custom contract and
+   no payment link are legitimate. Missing contact, inventory/scope, assignment,
+   price/date, current revision or permissions must be resolved normally.
+   Respect any existing-link hold; do not remove a link to evade it.
+3. Prepare only if a current prepared revision is absent. Open **Revisar correo**
+   and its PDF; compare folio/version, complete customer name/email, route,
+   appointment, total/currency and payment-link/no-link presentation.
+   An old unsent custom-contract revision needs deliberate new preparation;
+   its original document must stay unchanged.
+4. Verify **Enviar prueba a** shows your own approved administrator account.
+   Check the existing communication-settings status for this published target
+   and the quotation's readiness messages. If blocked, stop and report the
+   displayed reason; do not activate/reconnect providers or change policy.
+   With explicit approval for this test action and recipient, choose
+   **Enviarme prueba** once. This must not send to the customer or move the queue.
+5. Inspect your actual inbox (including spam) and open the received PDF. Compare
+   it with the reviewed revision. Record the folio/version and actual receipt
+   separately from “accepted by provider.” If uncertain, refresh status and
+   inspect the inbox; do not prepare another revision or resend blindly.
+6. **Separate approval required:** confirm the exact customer name/email,
+   quotation revision and authorization to contact that customer. Only then
+   choose **Enviar correo**, review the confirmation and explicitly confirm.
+   Provider acceptance is not inbox receipt, reading, customer acceptance,
+   payment or service confirmation. The work queue must still await manual
+   progression.
+7. Review the retained send result, then use **Confirmar y avanzar** and
+   **Confirmar avance**. Confirm the quotation appears in **Enviada**, reload,
+   and check the same sent revision/PDF and payment follow-up remain available.
+   No second email, paid status, customer acceptance or booking should appear.
+8. If separately checking WhatsApp, inspect **Compartir WhatsApp**, the resolved
+   phone and message, then stop in the composer without sending. Opening it is
+   only a manual handoff, not application email/delivery evidence or queue advance.
+
+Keep five separate observations: **test provider acceptance**, **actual test
+inbox/PDF receipt**, **customer provider acceptance/actual customer receipt**,
+**WhatsApp composer handoff**, and **manual queue progression**. None substitutes
+for another. No SQL or owner-run queries are needed.
+
 ## Visual quotation and manual WhatsApp changes
 
 **Owner-approved initial mode:** the quotation is usable without a map while
@@ -45,9 +164,10 @@ not shortened on mobile. The server compares frozen contact fields and the
 confirmation's recipient binding before customer delivery. A contact change
 requires the existing authorized contact/review flow, never a silent replacement.
 
-Manual WhatsApp requires an accepted, current, unexpired final offer in Enviada.
-The server normalizes only explicit valid international numbers, without guessing
-a country or correcting obsolete prefixes. The preview binds the exact message,
+Manual WhatsApp permits a prepared or provider-accepted current final offer,
+subject to revision/validity and existing payment-link safeguards. Local ten-digit
+numbers default to Mexico (+52); explicit international numbers retain their
+country. The preview binds the exact message,
 recipient and URL to a hash; opening/copying checks it again. These reads never
 create send, delivery, reading, acceptance, payment or booking evidence.
 Messages contain a greeting, public folio and secure `/quote-access?reference=…`
@@ -75,10 +195,10 @@ not an instruction for automated tests to publish or send live messages.
    a narrow 320–430 px display, enlarged text and blocked images. Check the plain
    text alternative and exact attached PDF. Browser layout/MIME tests do **not**
    certify real email-client compatibility.
-6. WhatsApp remains disabled until the dedicated final offer has genuinely been
-   sent and is still current. Only the owner may authorize that separate customer
-   send to their own test contact; do not send to a real customer for validation.
-7. On that sent test offer, choose **Compartir WhatsApp**. Compare the complete
+6. A prepared current final offer may be shared manually before email sending;
+   it does not establish customer access or email delivery. Any actual message
+   needs separate explicit approval for the exact recipient.
+7. On that prepared or sent test offer, choose **Compartir WhatsApp**. Compare the complete
    name/international phone and preview message, then choose **Abrir WhatsApp**.
    Stop in the composer **without sending**. Try **Copiar mensaje** if the app
    does not open. Opening/copying must not alter the commercial stage.
@@ -132,7 +252,8 @@ proof of inbox receipt or reading.**
 No quote state, prepared revision, customer decision, payment window, payment-link
 operation or booking is written by test sending. The customer's separate send
 remains available and is still the only operation that establishes customer
-send evidence and advances to Enviada.
+email-send evidence. The work queue moves to Enviada only after separate manual
+progression; an administrative move without sending never fabricates email evidence.
 
 Focused isolated verification:
 
@@ -161,7 +282,7 @@ changes or historical replay were performed.
 | Customer recipient | Validated saved `quote.contactEmail`, normalized by the existing contact schema; not an operator, account-email fallback, or submit-body override. A missing/invalid address is skipped. | `offer.snapshot.quote.contactEmail` frozen at preparation; no later profile lookup or staff recipient substitution. |
 | From / Reply-To | U-Storage Go `<hola-go@u-storagelogistics.com>` for both, through the dedicated support mailbox. | Same dedicated mailbox and transport. |
 | Trigger | Successful new eligible public guest or authenticated draft finalization through `/submit` or authenticated `/link-user`; one transaction with submission. | Explicit authorized send of a prepared/current reviewed offer revision; preparing or submitting intake is not sending. |
-| Content | Folio; saved customer contact; route; requested availability/preferred dates marked unconfirmed; item names × quantities; requested services and catalog quantities; customer notes when present; team follow-up, reply/folio guidance and no-price/move/reservation/payment disclaimer. ES and EN. | Frozen folio/version, approved total/currency, pickup and expiry in origin-local time, approved terms/exclusions, full-payment policy, authorized instructions and usable bound payment link when applicable. Exact stored outgoing revision PDF in chosen ES/EN language. |
+| Content | Folio; saved customer contact; route; requested availability/preferred dates marked unconfirmed; item names × quantities; requested services and catalog quantities; customer notes when present; team follow-up, reply/folio guidance and no-price/move/reservation/payment disclaimer. ES and EN. | Frozen folio/version, approved total/currency, pickup and expiry in origin-local time, common policy, authorized instructions and usable bound payment link when applicable, otherwise explicit separate-link notice. Exact stored outgoing Spanish PDF; English rendering remains historical/preview-only. |
 | Not included | Internal/review/inventory notes, staff pricing/estimates, catalog pricing/descriptions, private storage data, payment instructions or unapproved final price. | Partner compensation and internal review evidence are not customer pricing. Existing final-offer/PDF projection remains unchanged. |
 | Retry identity | `pre-quote:<quoteId>:email`, conflict-ignore and submission row lock. Retries never add acknowledgments. | One revision send key; first dispatch language is pinned. Already accepted sends are idempotent. |
 | Does not establish | Price approval, confirmed appointment, storage reservation, booking, payment or commercial Sent. | Delivery/read, operational dispatch or paid confirmation. Verified full funds in the quoted currency remain separately required. |
@@ -171,7 +292,12 @@ construction, not from the legacy editable sender list. Both routes use
 `sendAutomatedSupportEmail`, quote-linked shared inbox records and durable Gmail
 intent handling. Source configuration is **not delivery evidence**.
 
-## Readiness and evidence limits
+## Historical readiness observations and evidence limits
+
+The startup, pause and counts in this section describe the earlier verification,
+not current production configuration. Production outbound is live under its
+existing service-specific controls; the global pause remains preview/test-only.
+This task did not inspect or alter authenticated published mailbox settings.
 
 - **Preview startup observed:** application workflow restarted successfully on
   port 5000. `quote.notification_schema` reported `ready` in the loopback rehearsal
@@ -190,8 +316,10 @@ intent handling. Source configuration is **not delivery evidence**.
   there is no catch-up scan.
 - **Required before real final offers:** shared mailbox/send/transactional gates,
   quote-management authority, complete/current customer review and calculation,
-  current revision/PDF, future validity, approved payment instructions or ready
-  exact bound payment link. The pre-quote general-release gate is stricter;
+  current revision/PDF and valid quotation expiry (subject to the existing
+  historical catch-up policy). Payment instructions and a link are optional;
+  supplied instructions require authorization and held existing links remain
+  blocked. The pre-quote general-release gate is stricter;
   final offers still pass through the transport's controlled-recipient and
   activation restrictions. No gate was relaxed.
 - **Unknown in production:** installed guard/schema versions, mailbox binding,

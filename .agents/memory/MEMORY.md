@@ -13,6 +13,7 @@
 - [City review authority](city-review-authority.md) — infer availability city from pickup; review contractual city authority, preserve frozen agreements, and never treat ETA as an appointment.
 - [Service-area approval boundary](service-area-intent.md) — same-city polygons supplement branch rules; coverage, intercity and production activation require separate approval.
 - [Browser testing runtime](browser-testing-runtime.md) — if the specialized tester is unavailable, check system Chromium rather than assuming Playwright's downloaded browsers exist.
+- [Preview port metadata](preview-port-metadata.md) — align the existing webview workflow before restoring mappings; stale metadata can overwrite correct TOML.
 - [PostgreSQL fixture encoding](postgres-fixture-encoding.md) — no-locale fixtures may default to SQL_ASCII; Unicode identity tests need UTF-8.
 - [Traffic estimation policy](traffic-estimation-policy.md) — use 8 am on a weekday as the default time to calculate traffic.
 - [Media runtime compatibility](media-runtime-compatibility.md) — keep PDF loading lazy, preserve XML security pins, and use explicit full-range JPEG video-frame output.
