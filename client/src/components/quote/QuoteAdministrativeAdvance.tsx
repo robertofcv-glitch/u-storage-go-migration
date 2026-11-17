@@ -44,13 +44,16 @@ export function QuoteAdministrativeAdvance({ quoteId, lang, onChanged }: {
         : "No email send is recorded. You can continue with a warning, including historical services. This administrative move does not send email or establish delivery, payment or acceptance."}</p>
     {status.data?.advanced && <p className="text-xs">{status.data.evidence?.actorName || "—"} · {status.data.evidence?.recordedAt ? new Date(status.data.evidence.recordedAt).toLocaleString() : "—"}</p>}
     {status.data?.canManage && <Button type="button" variant="outline" onClick={() => open(status.data!.advanced ? "reopen" : "advance")}>
-      {status.data.advanced ? es ? "Volver a revisión" : "Return to review" : status.data.emailRecorded ? es ? "Confirmar y avanzar" : "Confirm and advance" : es ? "Avanzar sin enviar" : "Advance without sending"}</Button>}
+      {status.data.advanced ? es ? "Volver a revisión" : "Return to review" : status.data.emailRecorded === true ? es ? "Avanzar" : "Advance" : es ? "Avanzar sin enviar" : "Advance without sending"}</Button>}
     <Dialog open={!!action} onOpenChange={value => { if (!save.isPending && !value) setAction(null); }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{action === "advance" ? status.data.emailRecorded ? es ? "Confirmar envío revisado" : "Confirm reviewed send" : es ? "Avanzar sin enviar" : "Advance without sending" : es ? "Volver a revisión" : "Return to review"}</DialogTitle>
           <DialogDescription>{es ? "Se guardará quién realizó este cambio y cuándo. No se enviará ningún mensaje y no se registrará pago, aceptación ni confirmación del servicio."
             : "The actor and current time will be recorded. No message will be sent and no payment, acceptance or service confirmation will be recorded."}</DialogDescription>
+          {action === "advance" && status.data.emailRecorded !== true && <p role="alert" className="text-sm text-amber-950">{es
+            ? "No hay envío al cliente confirmado. Este avance permite registrar una venta histórica sin enviar la cotización; no acredita entrega."
+            : "No customer send is confirmed. This progression allows recording a historical sale without sending the quotation; it is not delivery evidence."}</p>}
         </DialogHeader>
         <Label htmlFor={`progression-notes-${quoteId}`}>{es ? "Nota (opcional)" : "Note (optional)"}</Label>
         <Textarea id={`progression-notes-${quoteId}`} value={notes} disabled={save.isPending} onChange={e => {

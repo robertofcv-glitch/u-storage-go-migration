@@ -328,7 +328,7 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
        administrativelyAdvanced = false;
        await go();
        await page.getByTestId("quote-administrative-advance").getByRole("button", {
-         name: lang === "es" ? "Confirmar y avanzar" : "Confirm and advance", exact: true,
+          name: lang === "es" ? "Avanzar" : "Advance", exact: true,
        }).click();
        await page.getByRole("dialog").getByRole("button", {
          name: lang === "es" ? "Confirmar avance" : "Confirm progression", exact: true,

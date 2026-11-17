@@ -8,6 +8,7 @@ import express from "express";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { resolveLocalTime } from "@shared/cityTime";
+import { selectPlatformOption } from "../../../../server/testSupport/platformSelect";
 
 test("guided confirmations, recalculation, inclusive add-ons and saved preview use real actions", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "guided-review-flow-"));
@@ -80,8 +81,44 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
   let pauseWithdrawal = false, releaseWithdrawal: (() => void) | undefined;
   let withdrawalReachedServer: (() => void) | undefined;
   let conflictNextEstimateConfirmation = false;
+  let customerSends = 0, selfTests = 0, advanced = false, uncertainSend = false;
+  const progressions: any[] = [];
+  const reconciliations: any[] = [];
   await context.route("**/api/**", async route => {
     const request = route.request(), pathname = new URL(request.url()).pathname;
+    if (pathname.endsWith("/administrative-progression")) {
+      if (request.method() === "POST") { progressions.push(request.postDataJSON()); advanced = request.postDataJSON().action === "advance"; }
+      return route.fulfill({ json: { available: true, canManage: true, advanced,
+        emailRecorded: !!state.offers[0]?.acceptedAt } });
+    }
+    if (pathname.endsWith("/test-readiness")) return route.fulfill({ json: {
+      ready: true, recipient: "reviewer@example.test", intent: "self-test", payloadHash: "frozen-hash", outcome: null,
+    } });
+    if (pathname.endsWith("/test-send")) { selfTests++; return route.fulfill({ json: { state: "accepted" } }); }
+    if (pathname.endsWith("/email-preview")) return route.fulfill({ json: {
+      html: "<p>Synthetic exact preview</p>", recipient: "frozen@example.test", recipientName: "Frozen customer",
+      version: 1, language: "es", subject: "Synthetic quote", paymentLinkPending: !state.offers[0]?.paymentRequest?.hostedUrl,
+    } });
+    if (pathname.endsWith("/send")) {
+      customerSends++;
+      if (uncertainSend) { state.offers[0].deliveryState = "review"; return route.fulfill({ json: { state: "review" } }); }
+      state.offers[0].acceptedAt = "2030-01-01T12:00:00Z";
+      state.offers[0].deliveryState = "accepted";
+      return route.fulfill({ json: { state: "accepted" } });
+    }
+    if (pathname.endsWith("/payment/bind")) {
+      state.offers[0].paymentRequest.method = "toku_bound";
+      state.offers[0].paymentReadiness = { state: "bound", ready: true, dispatchReady: true };
+      return route.fulfill({ json: { state: "bound" } });
+    }
+    if (pathname.endsWith("/deactivate")) {
+      const body = request.postDataJSON();
+      assert.ok(body.evidence.trim().length >= 20);
+      reconciliations.push(body);
+      state.offers[0].deactivationEvidence = body.evidence;
+      state.offers[0].paymentReadiness = { state: "unavailable", ready: false, dispatchReady: false };
+      return route.fulfill({ json: { recorded: true, providerEnforced: false } });
+    }
     if (pathname === "/api/scheduling/cities") return route.fulfill({ json: [
       { id: "origin", name: "Origen", timezone: cityTimezone, isActive: true },
       { id: "destination", name: "Destino", timezone: "America/Mexico_City", isActive: true },
@@ -213,11 +250,15 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
       return route.fulfill({ json: { quote: { quoteReviewVersion: ++state.quoteReviewVersion } } });
     }
     if (pathname.endsWith("/final-offers") && request.method() === "POST") {
+      if (state.offers[0]?.paymentRequest?.hostedUrl && !state.offers[0].deactivationEvidence)
+        return route.fulfill({ status: 409, json: { message: "Record external link deactivation or reconciliation before replacement" } });
       preparations.push(request.postDataJSON());
       state.offers = [{ id: "synthetic-offer", version: 1, amount: state.preparationDraft.amount,
         currency: state.preparationDraft.currency, deadline: "2030-01-03T12:00:00Z", guidedCurrent: true,
-        snapshot: { quote: { contactEmail: "frozen@example.test" }, terms: draft.terms, exclusions: draft.exclusions },
-        paymentRequest: { instructions: draft.paymentInstructions }, paymentReadiness: { state: "existing", ready: true },
+        snapshot: { quote: { contactName: "Frozen customer", contactEmail: "frozen@example.test" }, terms: draft.terms, exclusions: draft.exclusions },
+        paymentRequest: { method: request.postDataJSON().hostedUrl ? "hosted_link" : "no_link",
+          instructions: request.postDataJSON().paymentInstructions, hostedUrl: request.postDataJSON().hostedUrl },
+        paymentReadiness: { state: "existing", ready: true, dispatchReady: true },
         deliveryState: "prepared" }];
       return route.fulfill({ json: state.offers[0] });
     }
@@ -995,6 +1036,7 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     manualStatus.reviewConfirmation = { id: "method-check" };
     await page.reload();
     await page.waitForFunction(() => (document.querySelector('[data-testid="guided-prepare-offer"]') as HTMLButtonElement)?.disabled === false);
+    await ordered();
     await page.getByTestId("guided-prepare-offer").focus();
     await page.keyboard.press("Enter");
     await page.getByRole("button", { name: "Review email", exact: true }).waitFor();
@@ -1002,6 +1044,110 @@ test("guided confirmations, recalculation, inclusive add-ons and saved preview u
     assert.equal(preparations.at(-1).terms, "");
     assert.equal(preparations.at(-1).exclusions, "");
     assert.equal(preparations.at(-1).paymentInstructions, "");
+    async function ordered() {
+      const ids = ["guided-delivery-agreement-summary", "guided-delivery-payment", "guided-delivery-email", "quote-administrative-advance"];
+      for (const id of ids) await page.getByTestId(id).waitFor();
+      assert.equal(await page.evaluate(ids => ids.every((id, index) => index === 0 ||
+        !!(document.querySelector(`[data-testid="${ids[index - 1]}"]`)!.compareDocumentPosition(
+          document.querySelector(`[data-testid="${id}"]`)!) & Node.DOCUMENT_POSITION_FOLLOWING)), ids), true);
+      const boxes = await Promise.all(ids.map(id => page.getByTestId(id).boundingBox()));
+      assert.ok(boxes.every((box, index) => box && (index === 0 || box.y >= boxes[index - 1]!.y + boxes[index - 1]!.height)));
+      assert.equal(await page.getByTestId("commercial-forward-action-slot").getByRole("button").count(), 0,
+        "guided sending stays inline, not in the workspace action portal");
+    }
+    await ordered();
+    await page.getByRole("button", { name: "Send me test", exact: true }).click();
+    assert.equal(selfTests, 1); assert.equal(customerSends, 0);
+    const progression = page.getByTestId("quote-administrative-advance");
+    await progression.getByRole("button", { name: "Advance without sending", exact: true }).click();
+    await page.getByRole("dialog").getByRole("alert").filter({ hasText: "historical sale" }).waitFor();
+    await page.getByRole("dialog").getByRole("button", { name: "Confirm progression", exact: true }).click();
+    await progression.getByRole("heading", { name: "Advanced without sending", exact: true }).waitFor();
+    assert.equal(customerSends, 0); assert.equal(progressions.at(-1).acknowledgeNoSend, true);
+    await progression.getByRole("button", { name: "Return to review", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Confirm progression", exact: true }).click();
+    await page.getByRole("button", { name: "Change link", exact: true }).click();
+    const payment = page.getByTestId("quote-payment-preparation");
+    assert.equal(await payment.locator("textarea").count(), 0);
+    await selectPlatformOption(page.locator("#guided-payment-provider"), "toku");
+    await payment.getByText("TOKU is not connected", { exact: false }).waitFor();
+    assert.equal(await payment.locator("input").count(), 0);
+    await payment.getByRole("button", { name: "Use existing link", exact: true }).click();
+    await payment.getByLabel("Existing payment link", { exact: true }).fill("http://unsafe.example.com/pay");
+    assert.equal(await page.getByTestId("guided-prepare-offer").isDisabled(), true);
+    await payment.getByLabel("Existing payment link", { exact: true }).fill("https://pay.example.com/saved");
+    assert.equal(await payment.locator("input").count(), 1);
+    await page.getByTestId("guided-prepare-offer").click();
+    await page.getByTestId("saved-payment-link").getByRole("link").waitFor();
+    assert.equal(preparations.at(-1).hostedUrl, "https://pay.example.com/saved");
+    assert.equal("linkVerification" in preparations.at(-1), false);
+    assert.equal("paymentAuthorization" in preparations.at(-1), false);
+    assert.equal(await page.locator("#guided-payment-url").count(), 0, "saved link is compact until explicitly changed");
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await ordered();
+      await page.getByTestId("guided-review-content-delivery").screenshot({ path: `screenshots/final-review-order-${width}.png` });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await page.getByRole("button", { name: "Review agreement", exact: true }).focus();
+      const sections: string[] = [];
+      for (let tab = 0; tab < 20; tab++) {
+        await page.keyboard.press("Tab");
+        const id = await page.evaluate(() => document.activeElement?.closest('[data-testid="guided-delivery-payment"],[data-testid="guided-delivery-email"],[data-testid="quote-administrative-advance"]')?.getAttribute("data-testid"));
+        if (id && sections.at(-1) !== id) sections.push(id);
+        if (id === "quote-administrative-advance") break;
+      }
+      assert.deepEqual(sections, ["guided-delivery-payment", "guided-delivery-email", "quote-administrative-advance"]);
+    }
+    const beforeReplacement = preparations.length;
+    await page.getByRole("button", { name: "Change link", exact: true }).click();
+    await payment.getByLabel("Existing payment link", { exact: true }).fill("https://pay.example.com/replacement");
+    await ordered();
+    assert.equal(await page.getByTestId("guided-prepare-offer").isDisabled(), true,
+      "a previously attached external link cannot be replaced before reconciliation");
+    assert.equal(preparations.length, beforeReplacement);
+    const reconciliation = page.getByTestId("external-link-reconciliation");
+    await reconciliation.getByText("The platform does not deactivate it automatically.", { exact: false }).waitFor();
+    await reconciliation.getByLabel("Reconciliation evidence", { exact: true }).fill("too short");
+    assert.equal(await reconciliation.getByRole("button", { name: "Record reconciliation", exact: true }).isDisabled(), true);
+    await reconciliation.getByLabel("Reconciliation evidence", { exact: true }).fill(
+      "Provider confirmed the previous external link was deactivated; reconciliation found no funds.");
+    await reconciliation.getByRole("button", { name: "Record reconciliation", exact: true }).click();
+    await page.getByText("Previous reconciliation recorded.", { exact: false }).waitFor();
+    await page.getByTestId("guided-prepare-offer").click();
+    await page.getByTestId("saved-payment-link").getByRole("link", { name: "https://pay.example.com/replacement", exact: true }).waitFor();
+    assert.equal(preparations.length, beforeReplacement + 1);
+    assert.equal(reconciliations.length, 1);
+    assert.equal(preparations.at(-1).hostedUrl, "https://pay.example.com/replacement");
+    assert.equal(customerSends, 0); assert.equal(selfTests, 1);
+    await ordered();
+    state.offers[0].paymentRequest.method = "toku_pending";
+    state.offers[0].paymentReadiness = { state: "ready_to_bind", ready: false, dispatchReady: true };
+    await open("delivery");
+    await ordered();
+    assert.equal(await page.getByRole("button", { name: "Request link", exact: true }).count(), 0);
+    await page.getByTestId("guided-delivery-payment").getByRole("button", { name: "Bind link", exact: true }).click();
+    await page.getByTestId("payment-generation-operations").waitFor({ state: "hidden" });
+    await ordered();
+    uncertainSend = true;
+    await page.getByRole("button", { name: "Send email", exact: true }).click();
+    await page.getByTestId("confirm-offer-send").click();
+    await page.getByTestId("offer-send-confirmation").getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Check send status", exact: true }).waitFor();
+    assert.equal(await progression.getByRole("button", { name: "Advance without sending", exact: true }).count(), 1);
+    uncertainSend = false; state.offers[0].deliveryState = "prepared";
+    await open("delivery");
+    await page.getByRole("button", { name: "Send email", exact: true }).click();
+    await page.getByTestId("confirm-offer-send").click();
+    await progression.getByRole("button", { name: "Advance", exact: true }).waitFor();
+    await ordered();
+    await progression.getByRole("button", { name: "Advance", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Confirm progression", exact: true }).click();
+    await progression.getByRole("heading", { name: "Sent · progression confirmed", exact: true }).waitFor();
+    assert.equal(customerSends, 2); assert.equal(selfTests, 1);
+    state.offers[0].guidedCurrent = false;
+    await open("delivery");
+    await page.getByTestId("guided-stale-offer").waitFor();
+    await ordered();
     assert.deepEqual(errors, []);
   } catch (error) {
     console.log("Synthetic guided review state", await page.locator("body").innerText());

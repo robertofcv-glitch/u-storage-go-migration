@@ -9,6 +9,7 @@ import { useCommercialActionSlot } from "@/components/quote/CommercialActionSlot
 import { Eye, RefreshCw, FlaskConical } from "lucide-react";
 import { formatAmount } from "@shared/numberPresentation";
 import { whatsappRecipient } from "@shared/finalOfferDelivery";
+import { FinalOfferPaymentOperations } from "./FinalOfferPaymentOperations";
 
 export type PaymentReadiness = { state: string; ready: boolean; dispatchReady?: boolean; operationId?: string; safeError?: string };
 export type DeliveryReadiness = { email: { ready: boolean; reason: string }; whatsapp: { ready: boolean; reason: string } };
@@ -24,11 +25,12 @@ const stateLabels: Record<string, [string, string]> = {
   ready_to_bind: ["Proveedor listo · pendiente de vincular", "Provider ready · binding required"],
   bound: ["Enlace vinculado a esta versión · listo", "Link bound to this revision · ready"],
   unavailable: ["Enlace no disponible · revisar con Finanzas", "Link unavailable · review with Finance"],
-  existing: ["Instrucciones de pago autorizadas", "Authorized payment instructions"],
+  existing: ["Enlace adjunto · no verifica pago", "Attached link · not payment verification"],
 };
-export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery, refresh, onError }: {
+export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery, refresh, onError, guided = false }: {
   quoteId: string; offer: any; lang: "es" | "en"; canPrepare: boolean; delivery?: DeliveryReadiness;
   refresh: () => Promise<unknown>; onError: (message: string) => void;
+  guided?: boolean;
 }) {
   const es = lang === "es";
   const [channel, setChannel] = useState("email");
@@ -49,7 +51,8 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
   const revisionKey = `${quoteId}:${offer.id}:${offer.version}:${offer.snapshot?.communicationVersion ?? ""}:${offer.paymentRequest?.hostedUrl ?? ""}`;
   const sendLock = useRef(false);
   const sendTriggerRef = useRef<HTMLButtonElement>(null);
-  const actionSlot = useCommercialActionSlot();
+  const workspaceActionSlot = useCommercialActionSlot();
+  const actionSlot = guided ? null : workspaceActionSlot;
   const ready = offer.paymentReadiness as PaymentReadiness | undefined;
   const dispatchReady = ready?.dispatchReady ?? ready?.ready;
   useEffect(() => {
@@ -351,7 +354,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     </div>}
     <p className="text-xs">{es ? "Prepara y revisa el PDF; después elige el canal y envía expresamente. El enlace es opcional: si no está vinculado y aprobado, se proporcionará por separado. Solicitar o vincular un enlace es una acción independiente." :
       "Prepare and review the PDF, then choose the channel and explicitly send. A payment link is optional and will otherwise be provided separately. Requesting or binding a link is a separate action."}</p>
-    <section className="space-y-2 rounded border p-3" data-testid="quote-payment-record">
+    {!guided && <section className="space-y-2 rounded border p-3" data-testid="quote-payment-record">
     <h5 className="text-sm font-semibold">{es ? "Pago del cliente" : "Customer payment"} · {formatAmount(offer.amount, lang)} {offer.currency}</h5>
     <p role="status" className="text-sm">{stateLabels[ready?.state || "existing"]?.[es ? 0 : 1] || ready?.state}
       {ready?.safeError ? ` · ${ready.safeError}` : ""}</p>
@@ -359,24 +362,15 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       ? "El enlace de pago se proporcionará por separado. Enviar esta cotización no acredita pago ni confirma el servicio."
        : "The payment link will be provided separately. Sending this quotation is not proof of payment or service confirmation."}</p>}
     {offer.paymentRequest?.instructions && <p className="whitespace-pre-wrap text-sm">{offer.paymentRequest.instructions}</p>}
-    </section>
+    </section>}
     <Button size="sm" variant="outline" disabled={previewEmail.isPending} onClick={() => previewEmail.mutate()}>
       {previewEmail.isPending ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />}
       {es ? "Revisar correo" : "Review email"}
     </Button>
     {testControls()}
     {previewEmail.error && <p role="alert" className="text-sm text-[#8e352c]">{safeActionError(previewEmail.error)}</p>}
-    {offer.paymentRequest?.method === "toku_pending" && !ready?.ready && !offer.acceptedAt && !offer.deliveryState?.match(/sending|review/) && <div className="flex flex-wrap gap-2">
-      <Button variant="outline" size="sm" disabled={!canPrepare || locked || action.isPending || ready?.state !== "awaiting_request"}
-        onClick={() => action.mutate("request")}>{es ? "Solicitar enlace" : "Request link"}</Button>
-      <Button size="sm" disabled={!canPrepare || locked || action.isPending || ready?.state !== "ready_to_bind"}
-        onClick={() => action.mutate("bind")}>{es ? "Vincular enlace" : "Bind link"}</Button>
-      <Button variant="ghost" size="sm" disabled={action.isPending} onClick={() => void refresh()}>{es ? "Actualizar estado" : "Refresh state"}</Button>
-      {["review", "sending"].includes(ready?.state || "") && <Button variant="outline" size="sm"
-        disabled={!canPrepare || locked || action.isPending} onClick={() => action.mutate("recover")}>
-        {es ? "Recuperar evidencia" : "Recover evidence"}</Button>}
-      <p className="w-full text-xs">{es ? "El enlace se solicita para esta revisión. Vincularlo genera el PDF de envío; actualizar consulta el estado y recuperar solo conserva evidencia local, sin recrear operaciones ni crear deuda." : "The link is requested for this revision. Binding generates the outgoing PDF; refreshing reads the state and recovery only retains local evidence, without recreating operations or creating debt."}</p>
-    </div>}
+    {!guided && <FinalOfferPaymentOperations quoteId={quoteId} offer={offer} lang={lang}
+      canPrepare={canPrepare} refresh={refresh} onError={onError} />}
     {ready?.operationId && <p className="text-xs">{es ? "Operación para Finanzas" : "Finance operation"}: {ready.operationId}</p>}
      <div className="rounded-md border border-[#ead9cf] bg-[#fffaf6] p-3">
        <p className="text-sm font-semibold">{es ? "Contacto de esta revisión" : "Contact on this revision"}</p>
@@ -460,8 +454,8 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
         <DialogFooter className="flex-col items-stretch sm:flex-row sm:items-center">
           <div className="w-full sm:mr-auto sm:max-w-md">{testControls(true)}</div>
           <Button variant="outline" onClick={() => setEmailPreview(null)}>{es ? "Cerrar vista previa" : "Close preview"}</Button>
-         <Button disabled={!canPrepare || locked || !dispatchReady || !delivery?.email.ready || !frozenName.trim() || !frozenEmail.trim() || unresolved || accepted || action.isPending}
-             onClick={() => { setEmailPreview(null); void openSendConfirmation(); }}>{es ? "Enviar cotización" : "Send quotation"}</Button>
+         {!guided && <Button disabled={!canPrepare || locked || !dispatchReady || !delivery?.email.ready || !frozenName.trim() || !frozenEmail.trim() || unresolved || accepted || action.isPending}
+             onClick={() => { setEmailPreview(null); void openSendConfirmation(); }}>{es ? "Enviar cotización" : "Send quotation"}</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

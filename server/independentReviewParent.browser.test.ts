@@ -421,11 +421,13 @@ test("real review parent isolates edits and completes explicit final delivery an
     await page.waitForFunction(() => !document.querySelector('[data-testid="offer-send-confirmation"]'));
     assert.equal(customerSends, 1);
     assert.equal(salesStage(quote), "under_review", "provider acceptance does not move the work queue");
-    await page.reload();
-    await page.waitForFunction(() =>
-      document.querySelector('[data-testid="guided-step-delivery"]')?.getAttribute("aria-expanded") === "true");
+    await page.getByTestId("quote-administrative-advance").getByRole("button", { name: "Advance", exact: true }).waitFor();
+    const order = ["guided-delivery-agreement-summary", "guided-delivery-payment", "guided-delivery-email", "quote-administrative-advance"];
+    assert.equal(await page.evaluate(ids => ids.every((id, index) => index === 0 ||
+      !!(document.querySelector(`[data-testid="${ids[index - 1]}"]`)!.compareDocumentPosition(
+        document.querySelector(`[data-testid="${id}"]`)!) & Node.DOCUMENT_POSITION_FOLLOWING)), order), true);
     assert.equal(await page.getByRole("button", { name: "Send email", exact: true }).isDisabled(), true);
-    await page.getByRole("button", { name: "Confirm and advance", exact: true }).click();
+    await page.getByRole("button", { name: "Advance", exact: true }).click();
     await page.getByRole("button", { name: "Confirm progression", exact: true }).click();
     await page.locator("#sent-quote-followup").waitFor();
     assert.equal(progressions, 1); assert.equal(customerSends, 1); assert.equal(salesStage(quote), "sent");

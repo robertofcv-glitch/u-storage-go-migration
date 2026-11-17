@@ -2510,13 +2510,16 @@ test("changed inventory cannot be sent; replacement supersedes stale PDFs and ch
   await assert.rejects(assertFinalOfferCurrent(db, q, o.id), /reemplazada/);
   assert.ok((await finalOfferRows(db, q.id)).find(x => x.id === o.id).supersededAt);
 });
-test("hosted links require verification and deactivation/manual reconciliation before customer-requested revision", async () => {
+test("paste-only hosted links retain URL safety and deactivation/manual reconciliation before customer-requested revision", async () => {
   const f = await fixture(); const q = await ready(f);
   for (const hostedUrl of ["http://pay.example.com/checkout", "https://127.0.0.1/test", "https://user:pass@pay.example.com/x"]) {
     assert.equal(finalOfferInput.safeParse(input(q, { hostedUrl, linkVerification: "Verified recipient and total" })).success, false);
   }
-  assert.equal(finalOfferInput.safeParse(input(q, { hostedUrl: "https://pay.example.com/x" })).success, false);
-  const o = await prepareFinalOffer(q.id, input(q, { hostedUrl: "https://pay.example.com/x", linkVerification: "Provider account checked for matching recipient, amount, currency and expiry" }), f.actor);
+  assert.equal(finalOfferInput.safeParse(input(q, { hostedUrl: "https://pay.example.com/x",
+    paymentInstructions: "", paymentAuthorization: undefined })).success, true);
+  const o = await prepareFinalOffer(q.id, input(q, { hostedUrl: "https://pay.example.com/x",
+    paymentInstructions: "", paymentAuthorization: undefined }), f.actor);
+  assert.equal(o.paymentRequest.linkVerification, undefined, "attachment does not fabricate provider verification");
   await sendFinalOffer(q.id, o.id, f.actor, "es", acceptedTransport);
   await assert.rejects(recordCustomerDecision({ quoteId: q.id, decision: "change_requested", note: "More boxes", actorId: f.customer, expectedProposalVersion: o.version }), /deactivation/);
   await db.update(quoteFinalOfferStates).set({ deactivationEvidence: "Provider confirmed link revoked; reviewed finance records show no funds" }).where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
@@ -2526,6 +2529,31 @@ test("hosted links require verification and deactivation/manual reconciliation b
   assert.equal(changed.priceProposalAmount, null);
   assert.ok((await finalOfferRows(db, q.id))[0].supersededAt);
   await assert.rejects(assertFinalOfferCurrent(db, changed, o.id), /reemplazada/);
+});
+test("an unsent external link is replaced only after reconciliation without rewriting its frozen evidence", async () => {
+  const f = await fixture(), q = await ready(f);
+  const original = await prepareFinalOffer(q.id, input(q, { hostedUrl: "https://pay.example.com/original",
+    paymentInstructions: "", paymentAuthorization: undefined }), f.actor);
+  const snapshot = structuredClone(original.snapshot);
+  const stateBefore = await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, original.id) });
+  const replacement = input(q, { hostedUrl: "https://pay.example.com/replacement",
+    paymentInstructions: "", paymentAuthorization: undefined });
+  await assert.rejects(prepareFinalOffer(q.id, replacement, f.actor), /deactivation|reconciliation/);
+  assert.equal((await finalOfferRows(db, q.id)).length, 1);
+  await db.update(quoteFinalOfferStates).set({
+    deactivationEvidence: "Provider deactivation confirmed and external payment records reconciled with no funds.",
+  }).where(eq(quoteFinalOfferStates.offerRevisionId, original.id));
+  const next = await prepareFinalOffer(q.id, replacement, f.actor);
+  assert.ok(next.version > original.version);
+  assert.equal(next.paymentRequest.hostedUrl, "https://pay.example.com/replacement");
+  assert.equal(next.paymentRequest.linkVerification, undefined);
+  const retained = await db.query.quoteOfferRevisions.findFirst({ where: eq(quoteOfferRevisions.id, original.id) });
+  assert.deepEqual(retained!.snapshot, snapshot);
+  assert.equal(retained!.paymentRequest!.hostedUrl, "https://pay.example.com/original");
+  const stateAfter = await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, original.id) });
+  assert.ok(stateAfter!.supersededAt);
+  assert.deepEqual(stateAfter!.pdfEs, stateBefore!.pdfEs);
+  assert.equal(stateAfter!.acceptedAt, null);
 });
 test("accepted quote and funds cannot be silently moved to a reissued offer; partial/waived/deferred never confirm", async () => {
   const f = await fixture(); const q = await ready(f); const o = await prepareFinalOffer(q.id, input(q), f.actor);

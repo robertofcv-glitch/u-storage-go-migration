@@ -10,10 +10,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { canonical } from "@shared/finalOffer";
+import { canonical, publicPaymentUrl } from "@shared/finalOffer";
 import { ancillaryBreakdown } from "@shared/ancillaryServices";
 import { reconcileInclusiveTotal, priceDateDraft } from "@shared/reviewPreparation";
 import { QuotePaymentPreparation } from "./QuotePaymentPreparation";
+import { FinalOfferPaymentOperations } from "./FinalOfferPaymentOperations";
+import { QuotePaymentReconciliation } from "./QuotePaymentReconciliation";
 import { QuotePaymentLinkRecords } from "./QuotePaymentLinkRecords";
 import { QuoteAdministrativeAdvance } from "./QuoteAdministrativeAdvance";
 import { FinalOfferDelivery, type DeliveryReadiness, type PaymentReadiness } from "./FinalOfferDelivery";
@@ -215,6 +217,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   const [paymentProvider, setPaymentProvider] = useState("existing");
   const [paymentAuthorization, setPaymentAuthorization] = useState("");
   const [hostedUrl, setHostedUrl] = useState("");
+  const [paymentEditing, setPaymentEditing] = useState(false);
   const [linkVerification, setLinkVerification] = useState("");
   const [deadline, setDeadline] = useState("");
   const [deadlineOverrideReason, setDeadlineOverrideReason] = useState("");
@@ -683,7 +686,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
         baseSubtotal: guided ? savedText("baseSubtotal", "") : subtotal,
         taxes: guided ? savedText("taxes", "0") : taxes,
         fees: guided ? savedText("fees", "0") : fees,
-        paymentInstructions, paymentProvider,
+        paymentInstructions: guided ? "" : paymentInstructions,
+        paymentProvider: guided && paymentProvider === "toku" ? "existing" : paymentProvider,
         pricingAgreement: {
           baseAmount: guided ? savedText("baseAmount", "") : effectiveBaseAmount.toFixed(2),
           maneuverAdjustment: guided ? savedText("maneuverAdjustment", "0") : maneuverAdjustment || "0",
@@ -692,8 +696,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
         },
         ...(paymentProvider !== "toku" && hostedUrl.trim() ? { hostedUrl: hostedUrl.trim() } : {}),
         ...(!guided && ancillaryItems.length ? { baseSubtotal: exactBaseSubtotal, addOnAmounts: {} } : {}),
-        ...(paymentProvider !== "toku" && !hostedUrl.trim() && paymentInstructions.trim() && paymentAuthorization.trim() ? { paymentAuthorization } : {}),
-        ...(paymentProvider !== "toku" && hostedUrl.trim() && linkVerification.trim() ? { linkVerification: linkVerification.trim() } : {}),
+        ...(!guided && paymentProvider !== "toku" && !hostedUrl.trim() && paymentInstructions.trim() && paymentAuthorization.trim() ? { paymentAuthorization } : {}),
+        ...(!guided && paymentProvider !== "toku" && hostedUrl.trim() && linkVerification.trim() ? { linkVerification: linkVerification.trim() } : {}),
         ...(!guided || savedDeadline ? { deadline: resolveLocalTime(guided ? savedDeadline : deadline,
           guided ? savedZone : serviceTimezone,
           ((guided ? savedDeadlineDisambiguation : deadlineDisambiguation) || undefined) as Disambiguation | undefined).toISOString() } : {}),
@@ -718,6 +722,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
       });
     },
     onSuccess: () => {
+      setPaymentEditing(false);
       setDeadlineOverrideReason("");
       setDeadlineOverrideEvidence("");
       return refresh();
@@ -804,6 +809,10 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   const offerSendable = !!currentOffer && !currentOffer.supersededAt && !activeOfferStale && currentGuidedEvidence;
   const unresolved = offers.some(offer => ["review", "sending"].includes((offer.deliveryState || "").toLowerCase()));
   const linkDeactivated = !!currentOffer?.deactivationEvidence;
+  const externalLinkNeedsReconciliation = !!currentOffer && !currentOffer.supersededAt &&
+    currentOffer.paymentRequest?.method !== "toku_bound" &&
+    (currentOffer.paymentRequest?.method === "hosted_link" || !!currentOffer.paymentRequest?.hostedUrl) && !linkDeactivated;
+  const externalReplacementBlocked = externalLinkNeedsReconciliation && (!offerSendable || paymentEditing);
   const requiredTotal = (Number(subtotal) || 0) + (Number(taxes) || 0) + (Number(fees) || 0);
   const totalMatches = amount !== "" && Math.abs(Number(amount) - requiredTotal) < 0.005;
   const accessTermsHint = tx(lang,
@@ -842,10 +851,12 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
     !!applicableRange && currency === estimateCurrency &&
     ancillaryCurrenciesMatch && !ancillaryUnavailableNeedsReconfirmation && (!hasAncillaryItems || !!guidedAncillaryBreakdown);
   const canCreate = canPrepare && !data?.readOnly && !reviewSavePending && !contactEditsPending && !preparationBlocker && !linkedService && !sourcingBlocksOffer && data?.calculated && allValidated &&
+    (!guidedPreparationMode || !externalReplacementBlocked) && !deactivate.isPending &&
     (guidedPreparationMode ? guidedTotalValid && guidedEvidenceCurrent : totalMatches) && !preparationDirty && !reviewChangesDirty && !versionConflict &&
     adjustmentValid && agreementEvidenceValid && agreementBaseValid && Number(exactBaseSubtotal) >= 0 &&
      (guidedPreparationMode || deadline) && agreedServiceStart && serviceTimezoneValid && guidedScheduleValid && originCityId && destinationCityId && isValidTimezone(destinationZone) && (guidedPreparationMode || deadlineOverrideComplete) && !unresolved && !offers.some(offer => offer.snapshot && offer.acceptedAt && !offer.supersededAt) &&
-    (paymentProvider === "toku" ? currency === "MXN" : hostedUrl.trim() ? linkVerification.trim().length >= 10 : !paymentInstructions.trim() || paymentAuthorization.trim().length >= 10) &&
+    (paymentProvider === "toku" || !hostedUrl.trim() || publicPaymentUrl(hostedUrl.trim())) &&
+    (guidedPreparationMode || (paymentProvider === "toku" ? currency === "MXN" : hostedUrl.trim() ? true : !paymentInstructions.trim() || paymentAuthorization.trim().length >= 10)) &&
     ancillaryCurrenciesMatch &&
     !ancillaryUnavailableNeedsReconfirmation &&
      (guidedPreparationMode ? guidedTotalValid : hasAncillaryItems
@@ -859,6 +870,15 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
   ];
   const preparationBlockers: Array<CommercialBlocker | false> = [
     ...commonBlockers,
+    guidedPreparationMode && externalReplacementBlocked && {
+      message: tx(lang, "Registra la desactivación o conciliación del enlace anterior antes de preparar su reemplazo.",
+        "Record deactivation or reconciliation of the previous link before preparing its replacement."),
+      step: "delivery", fieldId: "external-link-reconciliation-evidence",
+    },
+    paymentProvider !== "toku" && !!hostedUrl.trim() && !publicPaymentUrl(hostedUrl.trim()) && {
+      message: tx(lang, "Usa una URL HTTPS pública sin credenciales.", "Use a public HTTPS URL without credentials."),
+      step: "delivery", fieldId: "guided-payment-url",
+    },
     preparationBlocker || false,
     data?.readOnly === true && { message: tx(lang, "Preparación no disponible técnicamente: este entorno está en modo de solo lectura.", "Preparation is technically unavailable: this environment is read-only.") },
     (reviewSavePending || contactEditsPending) && { message: tx(lang, "Guarda los cambios pendientes antes de preparar.", "Save pending edits before preparing.") },
@@ -876,7 +896,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
     (!agreedServiceStart || !serviceTimezoneValid || !guidedScheduleValid) && { message: tx(lang, "Completa una fecha y hora válidas del servicio.", "Complete a valid service date and time."), step: "price", fieldId: "guided-service-start" },
     (guidedPreparationMode ? !guidedTotalValid : !totalMatches) && { message: tx(lang, "Revisa el importe, desglose y moneda.", "Review the amount, breakdown and currency."), step: "price", fieldId: "guided-service-amount" },
     (!adjustmentValid || !agreementEvidenceValid || !agreementBaseValid) && { message: tx(lang, "Completa la justificación del precio y su evidencia.", "Complete the pricing explanation and evidence."), step: "price", fieldId: "guided-price-reason" },
-    (paymentProvider === "toku" ? currency !== "MXN" : hostedUrl.trim() ? linkVerification.trim().length < 10 : !!paymentInstructions.trim() && paymentAuthorization.trim().length < 10) && { message: tx(lang, "Verifica los datos del pago que se incluirá en esta cotización, o retíralos para proporcionarlo por separado.", "Verify this quotation's payment details, or remove them to provide payment separately."), step: "delivery", fieldId: "guided-payment-instructions" },
+    !guidedPreparationMode && (paymentProvider === "toku" ? currency !== "MXN" : !hostedUrl.trim() && !!paymentInstructions.trim() && paymentAuthorization.trim().length < 10) && { message: tx(lang, "Verifica los datos del pago que se incluirá en esta cotización, o retíralos para proporcionarlo por separado.", "Verify this quotation's payment details, or remove them to provide payment separately."), step: "delivery", fieldId: "guided-payment-url" },
     (!guidedPreparationMode && (!deadline || !deadlineOverrideComplete)) && { message: tx(lang, "Completa la vigencia y la evidencia de excepción si corresponde.", "Complete the deadline and exception evidence when applicable.") },
     (!ancillaryCurrenciesMatch || ancillaryUnavailableNeedsReconfirmation || (!guidedPreparationMode && hasAncillaryItems && !ancillarySubtotalCurrent)) && { message: tx(lang, "Revisa y guarda adicionales, cantidades y moneda.", "Review and save add-ons, quantities and currency."), step: "inventory" },
     unresolved && { message: tx(lang, "El envío está pendiente o sin resolver. Concílialo; no vuelvas a enviar.", "Delivery is pending or unresolved. Reconcile it; do not resend.") },
@@ -1346,20 +1366,6 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
         </section>
       </section>}
       {guidedStep === "delivery" && <section className="space-y-4">
-        <QuotePaymentLinkRecords key={quoteId} quoteId={quoteId} lang={lang} onUseLink={url => {
-          setPaymentProvider("existing"); setHostedUrl(url); setLinkVerification("");
-          setPaymentInstructions(""); setPaymentAuthorization("");
-        }} />
-        {(!offerSendable || currentOffer?.supersededAt) && <QuotePaymentPreparation
-          lang={lang} disabled={!canPrepare || data.readOnly === true || createOffer.isPending || versionConflict}
-          value={{ paymentInstructions, paymentAuthorization, paymentProvider, hostedUrl, linkVerification }}
-          onChange={value => {
-            if (value.paymentInstructions !== undefined) setPaymentInstructions(value.paymentInstructions);
-            if (value.paymentAuthorization !== undefined) setPaymentAuthorization(value.paymentAuthorization);
-            if (value.paymentProvider !== undefined) setPaymentProvider(value.paymentProvider);
-            if (value.hostedUrl !== undefined) setHostedUrl(value.hostedUrl);
-            if (value.linkVerification !== undefined) setLinkVerification(value.linkVerification);
-          }} />}
         <div className={`rounded-xl border p-4 ${guidedEvidenceCurrent ? "border-[#b6cbbd] bg-[#edf7f1]" : "border-amber-300 bg-amber-50"}`} data-testid="guided-delivery-agreement-summary">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
@@ -1384,15 +1390,67 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
             )}>{tx(lang, "Revisar acuerdo", "Review agreement")}</Button>
           </div>
         </div>
+        <section className="space-y-3" data-testid="guided-delivery-payment">
+          {(!offerSendable || paymentEditing || currentOffer?.supersededAt) ? <QuotePaymentPreparation
+            lang={lang} disabled={!canPrepare || data.readOnly === true || createOffer.isPending || versionConflict}
+            value={{ paymentInstructions, paymentAuthorization, paymentProvider, hostedUrl, linkVerification }}
+            onChange={value => {
+              if (value.paymentProvider !== undefined) setPaymentProvider(value.paymentProvider);
+              if (value.hostedUrl !== undefined) setHostedUrl(value.hostedUrl);
+              setPaymentInstructions(""); setPaymentAuthorization(""); setLinkVerification("");
+            }} /> : <div className="space-y-2 rounded-lg border p-3" data-testid="saved-payment-link">
+              <h4 className="font-semibold">{tx(lang, "Pago del cliente", "Customer payment")}</h4>
+              <p className="text-xs">{tx(lang, "Adjuntar un enlace no verifica al proveedor ni acredita pago.", "Attaching a link is not provider verification or payment evidence.")}</p>
+              {currentOffer.paymentRequest?.hostedUrl && currentOffer.paymentReadiness?.ready
+                ? <a className="block break-all underline" href={currentOffer.paymentRequest.hostedUrl} target="_blank" rel="noopener noreferrer">{currentOffer.paymentRequest.hostedUrl}</a>
+                : <p className="text-sm">{currentOffer.paymentReadiness?.safeError || (currentOffer.paymentRequest?.hostedUrl
+                  ? tx(lang, "Enlace retenido o no disponible. No se puede sustituir como si no existiera.", "Link held or unavailable. It cannot be replaced as though absent.")
+                  : tx(lang, "Sin enlace · se proporcionará por separado.", "No link · will be provided separately."))}</p>}
+              {!currentOffer.acceptedAt && !unresolved && <Button type="button" variant="outline" size="sm"
+                disabled={!canPrepare || data.readOnly === true} onClick={() => {
+                  setPaymentProvider("existing"); setHostedUrl(currentOffer.paymentRequest?.hostedUrl || "");
+                  setPaymentInstructions(""); setPaymentAuthorization(""); setLinkVerification(""); setPaymentEditing(true);
+                }}>{tx(lang, "Cambiar enlace", "Change link")}</Button>}
+            </div>}
+          {paymentEditing && <p role="status" className="text-xs">{tx(lang,
+            "Actualizar prepara otra revisión; no modifica el PDF anterior. Los enlaces retenidos o vencidos requieren la conciliación existente.",
+            "Updating prepares another revision; it does not change the previous PDF. Held or expired links require existing reconciliation.")}</p>}
+          {paymentEditing && <Button type="button" size="sm" variant="outline" disabled={createOffer.isPending}
+            onClick={() => { setPaymentEditing(false); setHostedUrl(""); setPaymentProvider("existing"); setActionError(""); }}>
+            {tx(lang, "Cancelar cambio", "Cancel change")}</Button>}
+          {(!offerSendable || paymentEditing) && externalLinkNeedsReconciliation && <QuotePaymentReconciliation
+            lang={lang} evidence={deactivateEvidence} onChange={setDeactivateEvidence}
+            pending={deactivate.isPending} disabled={!canPrepare || data.readOnly === true || versionConflict}
+            onSave={() => { setActionError(""); deactivate.mutate(currentOffer.id); }} />}
+          {linkDeactivated && (!offerSendable || paymentEditing) && <p role="status" className="text-xs">{tx(lang,
+            "Conciliación anterior registrada. Prepara una nueva revisión antes de enviar; el enlace anterior no se reactiva.",
+            "Previous reconciliation recorded. Prepare a new revision before sending; the previous link is not reactivated.")}</p>}
+          {currentOffer?.paymentRequest?.method === "toku_bound" && paymentEditing && <p role="status" className="text-xs text-amber-950">{tx(lang,
+            "Finanzas debe expirar o conciliar el enlace TOKU antes de reemplazarlo. Una declaración manual no lo sustituye.",
+            "Finance must expire or reconcile the TOKU link before replacement. A manual assertion cannot replace this.")}</p>}
+          {!!deactivate.error && actionError && <p role="alert" className="text-sm text-red-800">{actionError}</p>}
+          {offerSendable && !paymentEditing && <FinalOfferPaymentOperations compact quoteId={quoteId} offer={currentOffer}
+            lang={lang} canPrepare={canPrepare && allValidated && localMatchesSavedDraft && !reviewSavePending && !contactEditsPending && !preparationBlocker && !sourcingBlocksOffer}
+            refresh={refresh} onError={setActionError} />}
+          <QuotePaymentLinkRecords key={quoteId} quoteId={quoteId} lang={lang}
+            onUseLink={!offerSendable || paymentEditing ? url => {
+              setPaymentProvider("existing"); setHostedUrl(url); setLinkVerification("");
+              setPaymentInstructions(""); setPaymentAuthorization("");
+            } : undefined} />
+        </section>
+        <section className="space-y-3" data-testid="guided-delivery-email">
         {manual.data?.route === "manual" && <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
           {tx(lang, "Al preparar autorizas este total, moneda y cita guardados con asignación manual fuera de la plataforma. No registra aceptación de un Mover, pago, reserva de recursos ni confirmación del servicio. Preparar no envía el correo.", "Preparing authorizes this saved total, currency and appointment with assignment managed manually outside the platform. It records no Mover acceptance, payment, reserved resources or confirmed service. Preparing does not send email.")}
         </p>}
-        {!offerSendable ? <div role={currentOffer ? "alert" : "status"} data-testid={currentOffer ? "guided-stale-offer" : "guided-prepare-offer-panel"}
+        {!offerSendable || paymentEditing ? <div role={currentOffer ? "alert" : "status"} data-testid={currentOffer ? "guided-stale-offer" : "guided-prepare-offer-panel"}
           className={`space-y-3 rounded-lg border p-4 ${currentOffer ? "border-amber-300 bg-amber-50" : "border-[#d9d0df] bg-[#fbf9fb]"}`}>
-          <div><p className="font-semibold text-[#24152e]">{currentOffer
+          <div><p className="font-semibold text-[#24152e]">{paymentEditing && offerSendable
+            ? tx(lang, "Preparar enlace actualizado", "Prepare updated link") : currentOffer
             ? tx(lang, "Borrador congelado desactualizado · no enviar", "Frozen draft is stale · do not send")
             : tx(lang, "Preparar la revisión congelada", "Prepare the frozen revision")}</p>
-            <p className="mt-1 text-sm text-[#6d6075]">{currentOffer
+            <p className="mt-1 text-sm text-[#6d6075]">{paymentEditing && offerSendable
+              ? tx(lang, "Confirma la nueva revisión antes de habilitar su envío. La revisión anterior se conserva sin cambios.",
+                "Confirm the new revision before enabling its delivery. The previous revision is retained unchanged.") : currentOffer
               ? tx(lang, `La versión v${currentOffer.version} ya no corresponde al alcance, cálculo, asignación, precio o fecha vigentes. Su envío está bloqueado.`, `Revision v${currentOffer.version} no longer matches the current scope, estimate, allocation, price, or schedule. Sending it is blocked.`)
               : tx(lang, "Usa únicamente el precio y horario guardados. La vigencia de 48 horas (o el límite de seguridad cercano al servicio) la calcula el servidor.", "Uses only the saved price and schedule. The server calculates the 48-hour validity (or the nearer service safety limit).")}</p></div>
           {currentOffer && <p className="text-sm font-semibold text-amber-950">{tx(lang, "Importe congelado anterior", "Previous frozen amount")}: {money(currentOffer.amount, currentOffer.currency)}</p>}
@@ -1427,9 +1485,10 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
             <Button variant="outline" onClick={() => previewPdf(currentOffer)}><Download className="mr-2 h-4 w-4" />{tx(lang, "Ver PDF", "View PDF")}</Button>
           </div>
           {!canCreate && !currentOffer.acceptedAt && <CommercialActionGuidance lang={lang} blockers={preparationBlockers} />}
-          <FinalOfferDelivery key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && allValidated && localMatchesSavedDraft && !reviewSavePending && !contactEditsPending && !preparationBlocker && !sourcingBlocksOffer}
+          <FinalOfferDelivery guided key={currentOffer.id} quoteId={quoteId} offer={currentOffer} lang={lang} canPrepare={canPrepare && allValidated && localMatchesSavedDraft && !reviewSavePending && !contactEditsPending && !preparationBlocker && !sourcingBlocksOffer}
             delivery={data.delivery} refresh={refresh} onError={setActionError} />
         </>}
+        </section>
         <QuoteAdministrativeAdvance key={`advance-${quoteId}`} quoteId={quoteId} lang={lang} onChanged={refresh} />
       </section>}
     </div>;

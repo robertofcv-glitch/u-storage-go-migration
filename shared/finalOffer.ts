@@ -16,6 +16,14 @@ export const reviewDetailsSchema = z.object({
 }).strict();
 const text = z.string().trim().min(1).max(10000);
 const money = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/);
+/** Syntactic safety only, never provider verification or evidence of payment. */
+export function publicPaymentUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return value.length <= 2000 && url.protocol === "https:" && !url.username && !url.password &&
+      url.hostname.includes(".") && !/(^|\.)localhost$|\.local$|\.test$|^[\d.]+$|:/.test(url.hostname);
+  } catch { return false; }
+}
 export const finalOfferInput = z.object({
   guided: z.boolean().optional(),
   manualAgreementId: z.string().uuid().optional(),
@@ -54,12 +62,8 @@ export const finalOfferInput = z.object({
   if (total <= 0n || total !== moneyMinor(v.subtotal)! + moneyMinor(v.taxes)! + moneyMinor(v.fees)!)
     ctx.addIssue({ code: "custom", message: "Total must equal subtotal plus taxes plus fees and be positive" });
   if (v.hostedUrl) {
-    let url: URL | undefined;
-    try { url = new URL(v.hostedUrl); } catch { /* Report supplied malformed URLs as field validation, never a server error. */ }
-    if (!url || url.protocol !== "https:" || url.username || url.password ||
-        !url.hostname.includes(".") || /(^|\.)localhost$|\.local$|\.test$|^[\d.]+$|:/.test(url.hostname) ||
-        !v.linkVerification)
-      ctx.addIssue({ code: "custom", path: ["hostedUrl"], message: "Hosted link requires public HTTPS and documented verification of recipient, amount, currency and expiry" });
+    if (!publicPaymentUrl(v.hostedUrl))
+      ctx.addIssue({ code: "custom", path: ["hostedUrl"], message: "Hosted link requires a public HTTPS URL without credentials" });
   }
   if (v.paymentInstructions && !v.hostedUrl && v.paymentProvider !== "toku" && !v.paymentAuthorization)
     ctx.addIssue({ code: "custom", path: ["paymentAuthorization"], message: "Document authorization for supplied payment instructions, or omit them to send the payment link separately" });

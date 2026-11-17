@@ -13,6 +13,17 @@ Keep existing-link paste and future TOKU generation distinct. When no link
 exists, state that it will be provided separately; expired historical
 references are not payable links.
 
+Existing-link entry is URL-only: do not require instructions, authorization
+narratives or verification essays. Explicit attachment records staff intent,
+not provider verification. Keep generation status-only until TOKU is connected.
+
+**Why:** The owner explicitly requested minimal conditional payment inputs and
+deferred expanded generation forms and integration work.
+
+**How to apply:** Keep saved agreement → payment → preview/email → manual
+advancement in DOM, visual and keyboard order. Preserve URL safety and held-link
+reconciliation rather than substituting invented verification text.
+
 The email-send action and the manual move to Enviada are separate controls.
 Place manual progression at the end, after delivery controls. Actual email
 evidence remains truthful, but the team's work queue waits for manual
