@@ -3,7 +3,7 @@ export const ADMIN_WORKSPACE_DEFINITIONS = [
   { key: "admin-sales", label: { en: "Sales", es: "Ventas" }, routes: ["/admin/dashboard/commercial-overview", "/admin/dashboard/assisted-sales", "/admin/dashboard/quotes", "/admin/dashboard/quote-stages"] },
   { key: "admin-operations", label: { en: "Operations", es: "Operaciones" }, routes: ["/admin/dashboard/services", "/admin/dashboard/partner-documents", "/admin/dashboard/partners", "/admin/dashboard/inventory", "/admin/dashboard/ustorage", "/admin/dashboard/pricing"] },
   { key: "admin-customer-care", label: { en: "Customer Care", es: "Atención al cliente" }, routes: ["/admin/dashboard/services", "/admin/dashboard/ratings", "/admin/dashboard/inbox", "/admin/dashboard/communications", "/admin/dashboard/ai-agent"] },
-  { key: "admin-growth", label: { en: "Marketing", es: "Marketing" }, routes: ["/admin/dashboard/seo-marketing", "/admin/dashboard/website-analytics", "/admin/dashboard/blog"] },
+  { key: "admin-growth", label: { en: "Marketing", es: "Marketing" }, routes: ["/admin/dashboard/seo-marketing", "/admin/dashboard/website-analytics", "/admin/dashboard/campaign-links", "/admin/dashboard/blog"] },
   { key: "admin-finance", label: { en: "Finance", es: "Finanzas" }, routes: ["/admin/dashboard/payments", "/admin/dashboard/ancillary-services"] },
   { key: "admin-organization", label: { en: "Organization", es: "Organización" }, routes: ["/admin/dashboard/usuarios", "/admin/dashboard/roles"] },
   { key: "admin-system", label: { en: "System", es: "Sistema" }, routes: ["/admin/dashboard/database", "/admin/dashboard/settings", "/admin/dashboard/communication-settings"] },

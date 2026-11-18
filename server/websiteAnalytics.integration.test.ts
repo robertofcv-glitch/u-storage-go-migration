@@ -4,8 +4,10 @@ import express from "express";
 import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { sql } from "drizzle-orm";
+import { readFile } from "node:fs/promises";
+import { CAMPAIGN_API, CAMPAIGN_ORIGIN } from "@shared/campaignLinks";
 import { db, pool, closeWebsiteTelemetryDatabase } from "./db";
-import { freshLaunchState, platformRoles, platformRoleModules, userRoles, adminPermissions, marketingPageViews } from "@shared/schema";
+import { freshLaunchState, platformRoles, platformRoleModules, userRoles, adminPermissions, marketingPageViews, marketingCampaignLinks } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { storage } from "./storage";
@@ -20,7 +22,8 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
   process.env.SESSION_SECRET = "synthetic_website_test_secret";
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
   const emails: Record<string, string> = { root: INITIAL_ADMIN_EMAIL, marketing: "fixture-marketing@u-storagelogistics.com",
-    analytics: "fixture-analytics@u-storagelogistics.com", other: "fixture-other@u-storagelogistics.com" };
+    teammate: "fixture-marketing-teammate@u-storagelogistics.com", analytics: "fixture-analytics@u-storagelogistics.com",
+    database: "fixture-database@u-storagelogistics.com", other: "fixture-other@u-storagelogistics.com" };
   mock.method(clerkClient.sessions, "getSession", async (subject: string) => ({ status: "active", userId: subject }));
   mock.method(clerkClient.users, "getUser", async (subject: string) => ({ id: subject, primaryEmailAddressId: "primary",
     emailAddresses: [{ id: "primary", emailAddress: emails[subject], verification: { status: "verified" } }] }));
@@ -39,8 +42,8 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as any).port}`;
   const cookies: Record<string, string> = {};
-  const request = async (path: string, actor = "", body?: object, headers: Record<string, string> = {}) => {
-    const response = await fetch(base + path, { method: body ? "POST" : "GET",
+  const request = async (path: string, actor = "", body?: object, headers: Record<string, string> = {}, method = body ? "POST" : "GET") => {
+    const response = await fetch(base + path, { method,
       headers: { "Content-Type": "application/json", Cookie: `fixture_provider=${actor}; ${cookies[actor] || ""}`, ...headers },
       ...(body ? { body: JSON.stringify(body) } : {}) });
     const cookie = response.headers.getSetCookie().find(value => value.startsWith("launch.preferences="));
@@ -48,11 +51,13 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
     return response;
   };
   try {
+    const userIds: Record<string, string> = {};
     for (const actor of Object.keys(emails)) {
       const identity = await (await request("/api/impersonate/current", actor)).json();
+      userIds[actor] = identity.user.id;
       if (actor === "root") continue;
       const [role] = await db.insert(platformRoles).values({ slug: `website_${actor}`, name: `Website ${actor}` }).returning();
-      await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: `module:${actor === "other" ? "dashboard" : actor}` });
+      await db.insert(platformRoleModules).values({ roleId: role.id, moduleKey: `module:${actor === "other" ? "dashboard" : actor === "teammate" ? "marketing" : actor}` });
       await db.insert(userRoles).values(["admin", role.slug].map(role => ({ userId: identity.user.id, role })));
       await db.insert(adminPermissions).values({ userId: identity.user.id, canManageUsers: false, canManageMovers: false,
         canManageQuotes: false, canManageSettings: false, canAccessDatabase: false, canManageAdmins: false, isSuperAdmin: false });
@@ -101,15 +106,15 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
       referrerUrl: "https://www.google.com/search?q=private" };
     assert.equal((await request("/api/track/pageview", "", first)).status, 201);
     assert.equal((await request("/api/analytics/page-view", "", { pagePath: "/about", sessionId: id, utmSource: "instagram", referrerUrl: "https://u-storage-go-V2.replit.app/" })).status, 201);
-    const saved = await db.select().from(marketingPageViews).orderBy(marketingPageViews.createdAt);
-    assert.equal(saved.length, 2);
-    for (const row of saved) {
+    const savedViews = await db.select().from(marketingPageViews).orderBy(marketingPageViews.createdAt);
+    assert.equal(savedViews.length, 2);
+    for (const row of savedViews) {
       assert.equal(row.utmSource, "google"); assert.equal(row.utmCampaign, "launch");
       assert.equal(row.referrerUrl, "google.com"); assert.equal(row.sourceType, "website:v1:preview:paid_search");
       assert.equal(row.userId, null); assert.equal(row.pageTitle, null); assert.equal(row.userAgent, null);
       assert.equal(row.ipCity, null); assert.notEqual(row.sessionId, id);
     }
-    assert.equal(saved[0].sessionId, saved[1].sessionId);
+    assert.equal(savedViews[0].sessionId, savedViews[1].sessionId);
     for (const endpoint of ["/api/track/pageview", "/api/analytics/page-view"]) {
       assert.equal((await request(endpoint, "", { pagePath: "/", pageTitle: "x".repeat(5000) })).status, 413);
       for (const pagePath of ["/dashboard", "/sign-in", "/pay/toku/private", "/quote?token=private", "/mover/invitations/private"])
@@ -123,7 +128,7 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
     assert.equal(report.pages.find((p: any) => p.path === "/QR").views, 1);
     assert.equal(report.sources.find((s: any) => s.channel === "paid_search").views, 2);
     assert.equal(report.referrers[0].domain, "google.com");
-    assert.equal(JSON.stringify(report).includes(saved[0].sessionId!), false);
+    assert.equal(JSON.stringify(report).includes(savedViews[0].sessionId!), false);
     assert.equal(JSON.stringify(report).includes("alice"), false);
     assert.equal((await (await request("/api/admin/website-analytics", "marketing")).json()).totalViews, 0);
     process.env.REPLIT_DEPLOYMENT = "1";
@@ -148,6 +153,77 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
     for (const row of ownRows) {
       assert.equal(row.referrerUrl, null); assert.equal(row.sourceType, "website:v1:preview:direct_unknown");
     }
+    // Reproduce an unapplied rollout, then install just the reviewed DDL on the isolated fixture.
+    await db.execute(sql`drop table marketing_campaign_links`);
+    const campaign = { landingPath: "/about", utmSource: "newsletter", utmMedium: "email",
+      utmCampaign: "otoño 2026", utmContent: "botón principal", note: "Internal October — CTA" };
+    const list = (actor = "marketing", query = "", before?: string) => request(`${CAMPAIGN_API}/search`, actor, { query, before });
+    assert.equal((await (await list()).json()).code, "CAMPAIGN_LIBRARY_UNAVAILABLE");
+    const unavailableSave = await request(CAMPAIGN_API, "marketing", campaign);
+    assert.equal(unavailableSave.status, 503);
+    assert.equal((await unavailableSave.text()).includes(campaign.note), false);
+    assert.equal((await request(url, "marketing")).status, 200, "Campaign storage must not gate analytics");
+    await db.execute(sql.raw(await readFile("migrations/0087_marketing_campaign_links.sql", "utf8")));
+    assert.deepEqual(await (await list()).json(), { links: [], next: null });
+    for (const actor of ["analytics", "database", "other", ""]) {
+      for (const response of [await list(actor), await request(CAMPAIGN_API, actor, campaign),
+        await request(`${CAMPAIGN_API}/00000000-0000-4000-8000-000000000000/note`, actor, { note: "blocked" }, {}, "PATCH")]) {
+        assert.ok([401, 403].includes(response.status), `${actor} unexpected status: ${response.status}`);
+      }
+    }
+    assert.equal((await request("/api/admin/db/tables/marketing_campaign_links/metadata", "database")).status, 404);
+    for (const invalid of [
+      { landingPath: "https://example.test/path" }, { landingPath: "/about?token=example" },
+      { landingPath: "/dashboard" }, { utmSource: "visitor@example.test" }, { utmCampaign: "unknown" },
+      { utmMedium: "5599999999" }, { utmContent: "password" }, { note: "x".repeat(501) },
+      { url: "https://example.test" }, { createdBy: "not-the-caller" },
+    ]) {
+      assert.equal((await request(CAMPAIGN_API, "marketing", { ...campaign, ...invalid })).status, 400);
+    }
+    const response = await request(CAMPAIGN_API, "marketing", campaign);
+    assert.equal(response.status, 201);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    const saved = await response.json();
+    const publicUrl = new URL(saved.url);
+    assert.equal(publicUrl.origin, CAMPAIGN_ORIGIN);
+    assert.equal(publicUrl.pathname, "/about");
+    assert.deepEqual(Object.fromEntries(publicUrl.searchParams), {
+      utm_source: campaign.utmSource, utm_medium: campaign.utmMedium, utm_campaign: campaign.utmCampaign, utm_content: campaign.utmContent,
+    });
+    assert.equal(saved.note, campaign.note);
+    for (const value of ["OCTOBER", "NEWSLETTER", "Otoño"]) {
+      assert.deepEqual((await (await list("teammate", value)).json()).links, [saved]);
+    }
+    assert.deepEqual((await (await list("teammate", "%")).json()).links, [], "Search treats wildcard text literally");
+    const notePath = `${CAMPAIGN_API}/${saved.id}/note`;
+    assert.equal((await request(notePath, "teammate", { note: "Partner directory", utmSource: "changed" }, {}, "PATCH")).status, 400);
+    const edited = await request(notePath, "teammate", { note: "Partner directory" }, {}, "PATCH");
+    assert.equal(edited.status, 200);
+    assert.deepEqual(await edited.json(), { ...saved, note: "Partner directory" });
+    assert.deepEqual((await (await list("marketing", "directory")).json()).links, [{ ...saved, note: "Partner directory" }]);
+    const [stored] = await db.select().from(marketingCampaignLinks);
+    assert.equal(stored.createdBy, userIds.marketing);
+    assert.equal(stored.updatedBy, userIds.teammate);
+    assert.ok(stored.updatedAt >= stored.createdAt);
+    await db.insert(marketingCampaignLinks).values(Array.from({ length: 25 }, () => ({
+      landingPath: "/about", utmSource: "newsletter", utmMedium: "email", utmCampaign: "follow-up",
+      url: saved.url, createdBy: userIds.marketing, updatedBy: userIds.marketing, createdAt: stored.createdAt,
+    })));
+    const firstPage = await (await list()).json();
+    assert.equal(firstPage.links.length, 25);
+    assert.equal(firstPage.next, firstPage.links.at(-1).id);
+    const secondPage = await (await list("marketing", "", firstPage.next)).json();
+    assert.equal(secondPage.links.length, 1);
+    assert.equal(secondPage.next, null);
+    assert.equal(new Set([...firstPage.links, ...secondPage.links].map(link => link.id)).size, 26);
+    assert.equal((await request("/api/track/pageview", "", {
+      pagePath: publicUrl.pathname, utmSource: publicUrl.searchParams.get("utm_source"), utmMedium: publicUrl.searchParams.get("utm_medium"),
+      utmCampaign: publicUrl.searchParams.get("utm_campaign"), utmContent: publicUrl.searchParams.get("utm_content"), note: saved.note,
+    })).status, 201);
+    const tracked = await (await request(url, "marketing")).json();
+    assert.deepEqual(tracked.campaigns.find((row: any) => row.campaign === campaign.utmCampaign),
+      { source: campaign.utmSource, medium: campaign.utmMedium, campaign: campaign.utmCampaign, views: 1 });
+    for (const value of [campaign.utmContent, campaign.note, "Partner directory"]) assert.equal(JSON.stringify(tracked).includes(value), false);
     // Missing optional storage is not a zero report, and cannot break public navigation.
     await db.execute(sql`alter table marketing_page_views rename to website_fixture_hidden`);
     try {

@@ -131,7 +131,7 @@ test("keeps the stable growth workspace identity while displaying Marketing", ()
   assert.deepEqual(marketingDefinition, {
     key: "admin-growth",
     label: { en: "Marketing", es: "Marketing" },
-    routes: ["/admin/dashboard/seo-marketing", "/admin/dashboard/website-analytics", "/admin/dashboard/blog"],
+    routes: ["/admin/dashboard/seo-marketing", "/admin/dashboard/website-analytics", "/admin/dashboard/campaign-links", "/admin/dashboard/blog"],
   });
 
   const links = [

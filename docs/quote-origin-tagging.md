@@ -99,6 +99,11 @@ Assisted authoring never copies the operator's personal browser acquisition.
 
 ## Naming and copyable links
 
+For the approved published site, use **Marketing → Campaign links** to
+generate a URL and store a private usage note. See the
+[campaign links guide](website-analytics.md#campaign-links). The examples
+below also document tags outside the generator's scope.
+
 Replace `https://example.com` below with the **approved public origin**. These are
 templates, not a claim about this project's published domain. Use lowercase
 snake_case, stable campaign names (`product_city_period`), placement/content

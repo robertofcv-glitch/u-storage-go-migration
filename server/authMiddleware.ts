@@ -272,7 +272,7 @@ export async function activateCallerPlatformRole(req: Request, role: string) {
   return { ok: true as const, access };
 }
 
-export function requirePlatformPermission(permission: string) {
+export function requirePlatformPermission(permission: string, options?: { moduleOnly?: boolean }) {
   return async (req: Request, res: Response, next: NextFunction) => {
     const userId = getCallerUserId(req);
     if (!userId) return res.status(401).json({ message: "Authentication required" });
@@ -299,7 +299,7 @@ export function requirePlatformPermission(permission: string) {
         quoteAuditContext.getStore()?.platformRequirements?.add(management ? "action:quotes:manage" : "capability:quotes:assisted");
       }
       const action = permission.startsWith("module:") ? `action:${permission.slice(7)}:manage` : undefined;
-      if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && !capture && action) {
+      if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && !capture && action && !options?.moduleOnly) {
         if (!hasPlatformManagement(access.effectivePermissions, action))
           return res.status(403).json({ code: "PLATFORM_ACTION_DENIED", message: "This workspace role has read-only access" });
         quoteAuditContext.getStore()?.platformRequirements?.add(action);

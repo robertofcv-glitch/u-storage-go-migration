@@ -33,6 +33,7 @@ import { partnerLanding, partnerPathAllowed } from "@shared/partnerAccess";
 import { PartnerWorkGuard } from "@/components/mover/PartnerWorkGuard";
 import { PublicArrivalCapture } from "@/components/PublicArrivalCapture";
 import { useAssistedCaptureNavigation } from "@/hooks/useAssistedCaptureNavigation";
+import { CAMPAIGN_PAGE } from "@shared/campaignLinks";
 
 const Home = lazy(() => import("@/pages/Home"));
 const Quote = lazy(() => import("@/pages/Quote"));
@@ -96,6 +97,7 @@ const AdminPricing = lazy(() => import("@/pages/admin/AdminPricing"));
 const AdminInventory = lazy(() => import("@/pages/admin/AdminInventory"));
 const AdminAnalytics = lazy(() => import("@/pages/admin/AdminAnalytics"));
 const AdminWebsiteAnalytics = lazy(() => import("@/pages/admin/AdminWebsiteAnalytics"));
+const AdminCampaignLinks = lazy(() => import("@/pages/admin/AdminCampaignLinks"));
 const AdminSeoMarketing = lazy(() => import("@/pages/admin/AdminSeoMarketing"));
 const AdminBlog = lazy(() => import("@/pages/admin/AdminBlog"));
 const AdminPayments = lazy(() => import("@/pages/admin/AdminPayments"));
@@ -163,6 +165,7 @@ function Router() {
               <Route path="/admin/dashboard" component={AdminOverview} />
               <Route path="/admin/dashboard/analytics" component={AdminAnalytics} />
               <Route path="/admin/dashboard/website-analytics" component={AdminWebsiteAnalytics} />
+              <Route path={CAMPAIGN_PAGE} component={AdminCampaignLinks} />
                <Route path="/admin/dashboard/commercial-overview" component={AdminCommercialOverview} />
                <Route path="/admin/dashboard/assisted-sales" component={AdminAssistedSales} />
                <Route path="/admin/dashboard/quote-stages" component={AdminQuoteStages} />

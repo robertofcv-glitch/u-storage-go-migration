@@ -1,4 +1,6 @@
 import { collectWebsiteView, websiteAnalyticsReport, websiteAnalyticsCollection, websiteTrackingLimit } from "./websiteAnalytics";
+import { campaignLinksRouter } from "./campaignLinksRouter";
+import { CAMPAIGN_API } from "@shared/campaignLinks";
 import { blogActionHandler } from "./blogActionHandlers";
 import { requireCommunicationAccess } from "./communicationAuthorization";
 import { communicationWorkspaceRouter } from "./communicationWorkspaceRouter";
@@ -498,6 +500,7 @@ export async function registerRoutes(
     next();
   });
   guardAdminModule("module:marketing", ["seo", "blog", "website-analytics"]);
+  app.use(CAMPAIGN_API, campaignLinksRouter());
   app.get("/api/admin/website-analytics", isAuthenticated, requireAdmin, websiteAnalyticsReport);
   app.get("/api/admin/website-analytics/collection", isAuthenticated, requireAdmin, websiteAnalyticsCollection);
   guardAdminModule("module:settings", ["settings", "website-config", "quote-workflow-statuses", "cities", "countries", "services", "addons", "crm", "seed-config"]);

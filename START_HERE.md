@@ -27,6 +27,9 @@ need their own approval settings.
 The separate quote, account, city-pricing, blog-removal and page-view writers
 are unchanged and keep working.
 
+For Marketing campaign links, see the [approved schema rollout and
+no-query browser check](docs/website-analytics.md#campaign-library-rollout-and-no-query-smoke-check).
+
 ### Owner check after republishing (no queries)
 
 Republish, sign in as an administrator and try, in the browser:

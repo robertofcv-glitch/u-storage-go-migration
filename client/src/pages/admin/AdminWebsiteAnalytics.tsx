@@ -20,6 +20,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import type { WebsiteCollectionFailure, WebsiteEnvironment, WebsiteReport } from "@shared/websiteAnalytics";
+import { CAMPAIGN_PAGE } from "@shared/campaignLinks";
+import { Link } from "wouter";
 
 type Preset = "7" | "30" | "90" | "custom";
 type ReportFailure = Error & { status?: number; code?: string };
@@ -418,6 +420,9 @@ export default function AdminWebsiteAnalytics() {
               </SectionCard>
 
               <SectionCard title={text.campaigns} description={text.campaignsDesc}>
+                <Link href={CAMPAIGN_PAGE} className="mb-4 inline-block text-sm font-medium text-[#275d59] underline underline-offset-4">
+                  {es ? "Abrir enlaces de campaña" : "Open campaign links"}
+                </Link>
                 <DataTable headers={[text.source, text.medium, text.campaign, text.count]} empty={text.none}
                   rows={report.campaigns.map((entry) => [
                     displayAcquisitionLabel(entry.source, es),

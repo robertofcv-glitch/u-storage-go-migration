@@ -80,7 +80,7 @@ release process; startup never applies it to customer or production data.
 `companies`, `company_memberships`, `company_migration_markers`,
 `conversation_assignments`, `conversations`, `crew_assignment_reservations`,
 `crew_availability_windows`, `crm_outbox`, `dispatch_assignments`,
-`email_campaigns`, `email_logs`, `inventory_items`, `marketing_page_views`,
+`email_campaigns`, `email_logs`, `inventory_items`, `marketing_page_views`, `marketing_campaign_links`,
 `messages`, `mover_profiles`, `operational_services`, `partner_calendar_exceptions`,
 `partner_company_memberships`, `partner_crews`, `partner_documents`,
 `partner_operating_schedules`, `partner_status_history`, `partner_vehicles`,

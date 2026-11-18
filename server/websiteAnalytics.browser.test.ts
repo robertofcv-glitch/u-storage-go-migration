@@ -9,6 +9,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { aggregateWebsite, websiteRange } from "@shared/websiteAnalytics";
 import { reconcileAdminWorkspaceLayout } from "@shared/adminWorkspaces";
+import { CAMPAIGN_API, CAMPAIGN_ORIGIN, CAMPAIGN_PAGE, buildCampaignUrl, type CampaignLink } from "@shared/campaignLinks";
 import { selectPlatformOption } from "./testSupport/platformSelect";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -54,6 +55,7 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
   page.setDefaultNavigationTimeout(60000);
   const origin = `http://127.0.0.1:${(server.address() as any).port}`;
   let state = "data", permissions = ["module:marketing"], delay = false;
+  let libraryUnavailable = false, savedLink: CampaignLink | undefined;
   let serverEnvironment = "published";
   const collectionFixture = () => ({
     environment: serverEnvironment,
@@ -76,6 +78,26 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     if (url.origin !== origin) return route.abort();
     if (!url.pathname.startsWith("/api/")) return route.continue();
     let data: unknown = {};
+    if (url.pathname.startsWith(CAMPAIGN_API)) {
+      assert.equal(url.search, "");
+      if (libraryUnavailable) return route.fulfill({ status: 503, json: { code: "CAMPAIGN_LIBRARY_UNAVAILABLE" } });
+      const body = route.request().postDataJSON();
+      if (url.pathname === `${CAMPAIGN_API}/search`) {
+        const matches = savedLink && [savedLink.note, savedLink.utmSource, savedLink.utmCampaign]
+          .some(value => value.toLowerCase().includes(body.query.toLowerCase()));
+        return route.fulfill({ json: { links: matches ? [savedLink] : [], next: null } });
+      }
+      if (url.pathname === CAMPAIGN_API && route.request().method() === "POST") {
+        assert.equal(body.url, undefined, "The client submits tags, not a trusted URL");
+        savedLink = { ...body, id: "00000000-0000-4000-8000-000000000001", url: buildCampaignUrl(body) };
+        return route.fulfill({ status: 201, json: savedLink });
+      }
+      assert.equal(route.request().method(), "PATCH");
+      assert.ok(savedLink);
+      assert.deepEqual(Object.keys(body), ["note"]);
+      savedLink = { ...savedLink, note: body.note };
+      return route.fulfill({ json: savedLink });
+    }
     if (url.pathname === "/api/admin/website-analytics/collection") {
       if (state === "denied") return route.fulfill({ status: 403, json: {} });
       return route.fulfill({ json: collectionFixture() });
@@ -185,8 +207,80 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await page.screenshot({ path: "generated-artifacts/website-analytics-mobile.jpg", fullPage: true });
     await page.reload(); await page.getByText("Vistas registradas", { exact: true }).waitFor();
+
+    await page.getByRole("link", { name: "Abrir enlaces de campaña", exact: true }).click();
+    await page.getByRole("heading", { name: "Enlaces de campaña", exact: true }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await page.goto(origin + CAMPAIGN_PAGE + "?lang=en");
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+    await page.getByText("No saved links yet.", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Generate UTM" }).click();
+    await page.getByRole("alert").filter({ hasText: "Source, medium and campaign are required." }).waitFor();
+    await selectPlatformOption(page.getByRole("combobox", { name: "Channel preset" }), "newsletter");
+    await selectPlatformOption(page.getByRole("combobox", { name: "Landing page" }), "/about");
+    await page.getByLabel("Campaign", { exact: true }).fill("autumn-moves");
+    await page.getByLabel("Placement label (optional)").fill("October button");
+    await page.getByRole("button", { name: "Generate UTM" }).click();
+    await page.getByText("Generated · not saved", { exact: true }).waitFor();
+    const generatedUrl = await page.getByLabel("Campaign URL", { exact: true }).inputValue();
+    assert.equal(new URL(generatedUrl).origin, CAMPAIGN_ORIGIN);
+    assert.equal(new URL(generatedUrl).pathname, "/about");
+    assert.equal(new URL(generatedUrl).searchParams.get("utm_content"), "October button");
+    await page.getByRole("button", { name: "Copy link", exact: true }).click();
+    await page.getByText("Link copied.", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), generatedUrl);
+    await page.getByRole("textbox", { name: /^Private usage note/ }).fill("October newsletter — main button");
+    await page.getByRole("button", { name: "Save link", exact: true }).click();
+    await page.getByText("Saved to library", { exact: true }).waitFor();
+    await page.reload();
+    await page.getByText("October newsletter — main button", { exact: true }).waitFor();
+    const filter = page.getByRole("textbox", { name: "Find by campaign, source or note" });
+    await filter.fill("missing"); await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.getByText("No links match your search.", { exact: true }).waitFor();
+    await filter.fill("main button"); await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.getByText("October newsletter — main button", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Clear search", exact: true }).click();
+    await page.getByRole("button", { name: "Edit note", exact: true }).click();
+    await page.getByRole("textbox", { name: /^Private usage note/ }).fill("Partner directory listing");
+    await page.getByRole("button", { name: "Save note", exact: true }).click();
+    await page.getByText("Partner directory listing", { exact: true }).waitFor();
+    assert.equal(await page.getByLabel("Campaign URL", { exact: true }).inputValue(), generatedUrl);
+    await page.getByRole("main").getByRole("link", { name: "Website analytics", exact: true }).click();
+    await page.getByRole("heading", { name: "Website analytics", exact: true }).waitFor();
+    libraryUnavailable = true;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(origin + CAMPAIGN_PAGE + "?lang=es");
+    await page.getByRole("alert").filter({ hasText: "El almacenamiento de enlaces no está disponible." }).waitFor();
+    await selectPlatformOption(page.getByRole("combobox", { name: "Canal predefinido" }), "social");
+    await page.getByLabel("Campaña", { exact: true }).fill("mudanzas-otono");
+    await page.getByRole("button", { name: "Generar UTM" }).click();
+    assert.equal(await page.getByRole("button", { name: "Guardar enlace", exact: true }).isEnabled(), false);
+    await page.getByRole("button", { name: "Copiar enlace", exact: true }).click();
+    await page.getByText("Enlace copiado.", { exact: true }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await page.screenshot({ path: "generated-artifacts/campaign-links-mobile.jpg", fullPage: true });
+    libraryUnavailable = false;
     // Public tracking, including StrictMode's effect setup/cleanup and ordinary rerenders.
     const before = tracks.length;
+    const fixtureLanding = new URL(generatedUrl);
+    fixtureLanding.searchParams.set("tracking-fixture", "1");
+    const freshTab = await browser.newContext();
+    await freshTab.route("**/*", async route => {
+      const requestUrl = new URL(route.request().url());
+      if (requestUrl.origin !== origin) return route.abort();
+      if (requestUrl.pathname !== "/api/track/pageview") return route.continue();
+      const payload = route.request().postDataJSON();
+      assert.equal(payload.utmSource, "newsletter"); assert.equal(payload.utmMedium, "email");
+      assert.equal(payload.utmCampaign, "autumn-moves"); assert.equal(payload.utmContent, undefined);
+      assert.equal(payload.note, undefined);
+      return route.fulfill({ json: { success: true } });
+    });
+    try {
+      const landingPage = await freshTab.newPage();
+      await Promise.all([landingPage.waitForResponse(r => r.url().includes("/api/track/pageview") && r.ok()),
+        landingPage.goto(origin + fixtureLanding.pathname + fixtureLanding.search)]);
+    } finally { await freshTab.close(); }
     await Promise.all([page.waitForRequest(r => r.url().includes("/api/track/pageview")),
       page.goto(origin + "/?tracking-fixture=1&utm_source=instagram&utm_medium=social&utm_campaign=launch")]);
     await page.getByRole("button", { name: "Rerender 0" }).click();

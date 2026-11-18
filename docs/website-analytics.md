@@ -6,6 +6,48 @@ endpoint `/api/admin/website-analytics` is intentionally outside the general
 Analytics prefix; it does not grant general Analytics, quote funnel, revenue or
 other reports. Existing `/api/admin/analytics/marketing` remains Analytics-only.
 
+## Campaign links
+
+**Marketing → Campaign links / Enlaces de campaña** creates links for the
+published site (`https://u-storage-go.com.mx`), even from preview. Website
+analytics links to the generator from its **Campaigns** section. Use the same
+campaign name across channels; choose a source and medium for each (for example,
+`newsletter` / `email` and `instagram` / `social`). A placement label becomes
+public `utm_content`. The site report groups views by source, medium and
+campaign—not by placement or saved link. Private usage notes are stored
+separately and are not sent to analytics or included in links.
+
+The current `module:marketing` grants library read, create and note-edit access.
+Public tags and the original URL are immutable through the library; to change
+them, create a new link. Generating or copying alone does not save anything.
+
+### Campaign library rollout and no-query smoke check
+
+`migrations/0087_marketing_campaign_links.sql` is additive, with no backfill.
+It is included in the reviewed development schema process and in the
+marker-verified local rehearsal; application startup does not install it.
+Prepare the intended development schema through the reviewed rollout process,
+then review a Publish schema diff for the new table and index only for this
+feature. Production schema changes and publishing require separate approval.
+If the table is absent or a request fails, the library reports unavailability
+instead of appearing empty; generating and copying remain available.
+
+After the approved rollout, with approved synthetic values only:
+
+1. As Marketing staff, open **Website analytics → Campaigns → Open campaign links**.
+   Choose **Home** and **Email newsletter**. Enter an approved unique campaign
+   label and `main-button` as the optional placement. Generate and copy; confirm
+   the URL has the published domain and only the expected UTM values.
+2. Enter an approved synthetic note, save, and reload. As a second Marketing
+   user, find the link by note, edit the note, and copy the link again. The URL
+   must be identical and must not contain the note.
+3. Open the link in a fresh browser session that allows collection. In Website
+   analytics select **Published**, include today's UTC date, and refresh. Look
+   for the expected source, medium and campaign in the Campaigns table. Neither
+   the note nor placement should appear as a reporting dimension.
+4. With a staff role without Marketing, confirm the sidebar entry is hidden and
+   the direct campaign page is denied. No owner-run SQL is needed.
+
 ## Measurement contract
 
 - Date controls are inclusive calendar dates in **UTC**; the database interval

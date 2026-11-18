@@ -4,6 +4,19 @@ import { ADMIN_PAGE_MODULES, canAccessAdminPage, canSeeAdminLink } from "./admin
 import { hasPlatformPermission, permissionsForPlatformRoles } from "./platformAdmin";
 import { adminSidebarLinks } from "../client/src/lib/adminSidebar";
 import { DEFAULT_ADMIN_WORKSPACE_LAYOUT } from "./adminWorkspaces";
+import { CAMPAIGN_PAGE } from "./campaignLinks";
+
+test("Campaign links belongs to Marketing without granting access to other reports", () => {
+  const link = adminSidebarLinks.find(item => item.href === CAMPAIGN_PAGE)!;
+  assert.ok(link);
+  for (const permissions of [[], ["module:analytics"], ["module:database"], ["action:marketing:manage"]]) {
+    assert.equal(canAccessAdminPage(CAMPAIGN_PAGE, permissions), false);
+    assert.equal(canSeeAdminLink(link, permissions), false);
+  }
+  assert.equal(canAccessAdminPage(CAMPAIGN_PAGE, ["module:marketing"]), true);
+  assert.equal(canSeeAdminLink(link, ["module:marketing"]), true);
+  assert.equal(canAccessAdminPage("/admin/dashboard/analytics", ["module:marketing"]), false);
+});
 
 test("separate sales pages and unchanged capture URLs require selected-role quote access", () => {
   for (const path of ["/admin/dashboard/commercial-overview", "/admin/dashboard/assisted-sales", "/admin/dashboard/quotes",

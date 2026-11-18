@@ -62,14 +62,15 @@ export function externalDomain(value: unknown, ownHosts: string[] = []): string 
       ownHosts.some(own => referringHost(own) === host)) return;
   return host;
 }
+export function websiteCampaignTag(value: unknown) {
+  const tag = marketingText(value);
+  return tag && !["direct_unknown", "unknown", "none"].includes(tag.toLowerCase()) &&
+    !/\d{7,}|[a-f0-9]{8}-[a-f0-9-]{27,}/i.test(tag) ? tag : undefined;
+}
 export function websiteAcquisition(input: Record<string, unknown>, ownHosts: string[] = []) {
   const host = externalDomain(input.referrerUrl, ownHosts);
-  const tag = (v: unknown) => {
-    const value = marketingText(v);
-    return value && !["direct_unknown", "unknown", "none"].includes(value.toLowerCase()) &&
-      !/\d{7,}|[a-f0-9]{8}-[a-f0-9-]{27,}/i.test(value) ? value : undefined;
-  };
-  const utmSource = tag(input.utmSource), utmMedium = tag(input.utmMedium), utmCampaign = tag(input.utmCampaign);
+  const utmSource = websiteCampaignTag(input.utmSource), utmMedium = websiteCampaignTag(input.utmMedium),
+    utmCampaign = websiteCampaignTag(input.utmCampaign);
   const touch = makeAcquisitionTouch({ capturedAt: Date.now(), landingPage: input.pagePath,
     referringHost: host, utmSource, utmMedium, utmCampaign,
     paidMarker: input.paidMarker === "google" ? "google" : undefined });

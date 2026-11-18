@@ -19,7 +19,8 @@ import {
   ClipboardList,
   Truck,
   UserRoundPlus,
-  CalendarClock
+  CalendarClock,
+  Link2,
 } from "lucide-react";
 
 export interface SidebarLink {
@@ -56,6 +57,7 @@ export const adminSidebarLinks: SidebarLink[] = [
   { href: "/admin/dashboard/database", label: "Database", labelEs: "Base de Datos", icon: Database, permission: "module:database" },
   { href: "/admin/dashboard/seo-marketing", label: "SEO & Marketing", labelEs: "SEO y Marketing", icon: Search, permission: "module:marketing" },
   { href: "/admin/dashboard/website-analytics", label: "Website analytics", labelEs: "Analítica del sitio", icon: BarChart3, permission: "module:marketing" },
+  { href: "/admin/dashboard/campaign-links", label: "Campaign links", labelEs: "Enlaces de campaña", icon: Link2, permission: "module:marketing" },
   { href: "/admin/dashboard/blog", label: "Blog", labelEs: "Blog", icon: BookOpen, permission: "module:marketing" },
   { href: "/admin/dashboard/usuarios", label: "Companies & Users", labelEs: "Empresas y usuarios", icon: Users, permission: "module:users", relatedPermissions: ["module:companies"] },
   { href: "/admin/dashboard/roles", label: "Roles & visibility", labelEs: "Roles y visibilidad", icon: SlidersHorizontal, permission: "module:role_management" },

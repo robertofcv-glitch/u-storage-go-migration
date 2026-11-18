@@ -32,7 +32,7 @@ export const excludeTables = [
   "companies", "company_memberships", "company_migration_markers",
   "conversation_assignments", "conversations", "crew_assignment_reservations",
   "crew_availability_windows", "crm_outbox", "dispatch_assignments", "email_campaigns",
-  "email_logs", "inventory_items", "marketing_page_views", "messages", "mover_profiles",
+  "email_logs", "inventory_items", "marketing_page_views", "marketing_campaign_links", "messages", "mover_profiles",
   "operational_services", "partner_calendar_exceptions", "partner_company_memberships",
   "partner_crews", "partner_documents", "partner_operating_schedules", "partner_status_history",
   "mover_lifecycle_events", "mover_document_waiver_events", "mover_document_policies", "mover_incident_events",
