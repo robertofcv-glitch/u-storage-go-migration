@@ -7,7 +7,7 @@ import { db, pool } from "./db";
 import { users, userRoles, adminPermissions, moverProfiles, companies, partnerParticipation, partnerVehicles,
   partnerCrews, truckTypes, personnelAllocations, quotes, countries, cities, vehicleAvailabilityWindows,
   crewAvailabilityWindows, partnerCalendarExceptions, dispatchAssignments, assignmentReservations,
-  crewAssignmentReservations, documentTypes, partnerDocuments } from "@shared/schema";
+  crewAssignmentReservations, documentTypes, partnerDocuments, inventoryCategories, inventoryItems } from "@shared/schema";
 import { assessPartnerCapacity } from "./services/partnerCapacity";
 import { localBoundary } from "@shared/vehicleAvailability";
 import { registerOperationsPartnersRouter } from "./operationsPartnersRouter";
@@ -45,7 +45,8 @@ test("capacity evidence is explicit, company-local, staffed, bounded and never r
   const day = "2030-01-07", zone = "America/Tijuana";
   const at = (time: string) => localBoundary(day, time, zone);
   const from = at("10:00"), to = at("12:00");
-  const get = (more: any = {}) => assessPartnerCapacity({ companyId: company.id, from, to, ...more });
+  // Staffing is opt-in (vehicle-only is the default); these checks cover staffed capacity.
+  const get = (more: any = {}) => assessPartnerCapacity({ companyId: company.id, from, to, vehicleOnly: false, ...more });
   await t.test("activation and creation never configure available time", async () => {
     const evidence = await quoteAuditContext.run({ actorId: actors.ops }, () => get());
     assert.equal(evidence.companyApproval.state, "ready");
@@ -182,6 +183,35 @@ test("capacity evidence is explicit, company-local, staffed, bounded and never r
     assert.ok((await get({ quoteId: quote.id })).combinations[0].reasons.some(r => r.code === "driver_license_expired"));
     await db.update(partnerCrews).set({ licenseExpiresOn: "2040-01-01" }).where(eq(partnerCrews.id, driver.id));
   });
+  await t.test("oversized items: unconfirmed truck dimensions warn, a misfit blocks with the item and reason, a fit passes", async () => {
+    await db.insert(inventoryCategories).values({ key: "capacity_fridge", labelEs: "Refrigeradores", labelEn: "Fridges",
+      estLengthM: "0.80", estWidthM: "0.70", estHeightM: "1.90", mustStayUpright: true });
+    const baseline = await get({ quoteId: quote.id });
+    assert.equal(baseline.sizeFit, undefined, "no oversized items, no size verdict");
+    await db.insert(inventoryItems).values({ quoteId: quote.id, itemName: "Refrigerador", category: "capacity_fridge", quantity: 1 });
+    let evidence = await get({ quoteId: quote.id });
+    assert.equal(evidence.sizeRequirements?.[0]?.label, "Refrigerador");
+    assert.equal(evidence.vehicles[0].sizeFit?.state, "unknown", "no truck dimensions: neither a pass nor a fail");
+    assert.equal(evidence.sizeFit?.state, "unknown");
+    assert.equal(evidence.quoteSuitability.state, baseline.quoteSuitability.state, "unconfirmed dimensions are a warning only");
+    assert.equal(evidence.combinations[0].state, baseline.combinations[0].state);
+    assert.ok(evidence.combinations[0].reasons.some(r => r.code === "vehicle_dimensions_unconfirmed"));
+    await db.update(truckTypes).set({ cargoLengthM: "3.00", cargoWidthM: "1.80", cargoHeightM: "1.50" }).where(eq(truckTypes.id, type.id));
+    evidence = await get({ quoteId: quote.id });
+    assert.equal(evidence.vehicles[0].sizeFit?.state, "not_fit");
+    assert.deepEqual(evidence.sizeFit?.blockers, [{ label: "Refrigerador", codes: ["too_tall"] }]);
+    assert.notEqual(evidence.quoteSuitability.state, "ready", "a partner whose vehicles cannot carry the item is not a capacity match");
+    const reason = evidence.combinations[0].reasons.find(r => r.code === "item_does_not_fit");
+    assert.equal(reason?.detail, "Refrigerador no cabe (alto)");
+    assert.equal(evidence.supplySummary?.readyCombinations, 0);
+    const group = await get({ quoteId: quote.id, vehicleIds: [vehicle.id, second.id] });
+    assert.equal(group.combinations.at(-1)?.sizeFit?.state, "not_fit", "a selected group needs at least one vehicle that fits");
+    await db.update(truckTypes).set({ cargoHeightM: "2.20" }).where(eq(truckTypes.id, type.id));
+    evidence = await get({ quoteId: quote.id });
+    assert.equal(evidence.sizeFit?.state, "fit");
+    assert.equal(evidence.quoteSuitability.state, baseline.quoteSuitability.state);
+    assert.ok(!evidence.combinations[0].reasons.some(r => r.code === "item_does_not_fit"));
+  });
   const app = express();
   app.use(express.json());
   app.use((req: any, _res, next) => { req.clerkLocalUserId = actors[req.header("x-actor") || "ops"]; req.session = {}; next(); });
@@ -208,6 +238,13 @@ test("capacity evidence is explicit, company-local, staffed, bounded and never r
         for (const privateValue of [vehicle.id, driver.id, helper.id, driver.name, helper.name])
           assert.ok(!JSON.stringify(dto).includes(privateValue), "no private resource identities in Commercial evidence");
       }
+      await db.update(truckTypes).set({ cargoHeightM: "1.50" }).where(eq(truckTypes.id, type.id));
+      const tooSmall = await (await request("sales", body)).json();
+      assert.notEqual(tooSmall.quoteSuitability.state, "ready");
+      assert.deepEqual(tooSmall.sizeFit, { state: "not_fit", blockers: [{ label: "Refrigerador", codes: ["too_tall"] }], unconfirmed: [] });
+      assert.ok(tooSmall.quoteSuitability.reasons.every((r: any) => Object.keys(r).length === 1 && r.code), "commercial reasons stay code-only");
+      assert.ok(!JSON.stringify(tooSmall).includes(vehicle.id) && !JSON.stringify(tooSmall).includes(type.id), "size evidence names items, never vehicles");
+      await db.update(truckTypes).set({ cargoHeightM: "2.20" }).where(eq(truckTypes.id, type.id));
       assert.equal((await request("sales", { ...body, vehicleIds: [vehicle.id] })).status, 403);
       assert.equal((await request("sales", { ...body, crewIds: [driver.id] })).status, 403);
       const detailPath = `/admin/operations/partners/${company.id}/capacity/suitability`;
@@ -224,11 +261,13 @@ test("capacity evidence is explicit, company-local, staffed, bounded and never r
       assert.equal((await resourceRequest("client")).status, 403);
       assert.equal((await resourceRequest("ops", { moverProfileId: "different-company" })).status, 409);
       await db.update(partnerCrews).set({ licenseExpiresOn: "2029-12-31" }).where(eq(partnerCrews.id, driver.id));
-      const excluded = await (await request("sales", body)).json();
-      assert.notEqual(excluded.quoteSuitability.state, "ready");
-      assert.ok(excluded.quoteSuitability.reasons.some((r: any) => r.code === "driver_license_expired"));
-      assert.ok(excluded.quoteSuitability.reasons.every((r: any) => Object.keys(r).length === 1 && r.code));
-      assert.ok(!JSON.stringify(excluded).includes(driver.id));
+      // Sourcing suitability is vehicle-first; staffing credentials are judged at service allocation.
+      const vehicleFirst = await (await request("sales", body)).json();
+      assert.equal(vehicleFirst.quoteSuitability.state, "ready");
+      assert.ok(!vehicleFirst.quoteSuitability.reasons.some((r: any) => r.code === "driver_license_expired"));
+      assert.ok(!JSON.stringify(vehicleFirst).includes(driver.id));
+      const staffed = await get({ quoteId: quote.id });
+      assert.ok(staffed.combinations[0].reasons.some(r => r.code === "driver_license_expired"), "explicit staffed checks still exclude");
       await db.update(partnerCrews).set({ licenseExpiresOn: "2040-01-01" }).where(eq(partnerCrews.id, driver.id));
       assert.equal((await request("client", body)).status, 403);
       assert.equal((await request("ops", { ...body, startsAt: "2030-01-07T10:00" })).status, 400);

@@ -7,6 +7,7 @@ import { QuoteLifecycleError } from "./quoteLifecycle";
 import { configuredAppointmentCity } from "./cityAppointments";
 import { inventoryItems } from "@shared/schema";
 import { quoteInventoryLoad } from "./inventoryLoad";
+import { quoteSizeRequirements } from "./quoteSizeRequirements";
 
 /** Minimal quote-scoped read projection; never exposes contact, plates, other
  * quote IDs, reservation IDs or dispatch write capabilities. No external traffic. */
@@ -23,7 +24,8 @@ export async function quoteIntakeAvailability(quoteId: string) {
     // or unrelated old truck fields to label the current load suitable.
     const quote = { ...saved, originTimezone,
       requiredVehicleVolumeM3: load.volumeComplete ? load.volumeM3 : null,
-      requiredVehicleWeightKg: load.weightComplete ? load.weightKg : null };
+      requiredVehicleWeightKg: load.weightComplete ? load.weightKg : null,
+      sizeRequirements: await quoteSizeRequirements(tx, saved.id) };
     const requested = requestedIntakeWindows(quote);
     if (!requested.windows.length) return projectIntakeAvailability(quote, []);
     const start = requested.windows[0].startsAt;
@@ -49,6 +51,7 @@ export async function quoteIntakeAvailability(quoteId: string) {
       vehicleId: row.vehicle.id, partnerName: row.partner.companyName, vehicleName: row.vehicle.name,
       capacityM3: !row.vehicle.legacyCapacityNeedsReview && row.type?.capacityM3 ? Number(row.type.capacityM3) : null,
       capacityKg: !row.vehicle.legacyCapacityNeedsReview && row.type ? row.type.capacityKg : null,
+      truck: !row.vehicle.legacyCapacityNeedsReview && row.type?.isActive ? row.type : null,
       windows: windows.filter(w => w.vehicleId === row.vehicle.id),
       reservations: reservations.filter(w => w.vehicleId === row.vehicle.id),
       blackouts: blackouts.filter(w => w.moverProfileId === row.partner.id),

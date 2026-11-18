@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   checkItemFitsTruck, buildOversizedItemRequirements, evaluateTruckEligibility, truckFromRow,
-  describeFitReason, describeFitNote, type FitItem, type FitTruck,
+  describeFitReason, describeFitNote, evaluateGroupSizeFit, describeSizeBlocker, describeSizeFit, bestSizeFit,
+  type FitItem, type FitTruck,
 } from "./vehicleFit";
 import { SUGGESTED_CATEGORY_DIMENSIONS, SUGGESTED_TRUCK_DIMENSIONS } from "./catalogDimensions";
 
@@ -175,4 +176,30 @@ test("reasons have plain Spanish and English descriptions", () => {
   assert.match(describeFitReason(wide, "en"), /^Too wide/);
   assert.match(describeFitNote("item_dimensions_unknown", "es"), /sin límite/);
   assert.match(describeFitNote("truck_dimensions_unknown", "en"), /no size limit/);
+});
+
+test("vehicle groups: one fitting vehicle carries an item, unmeasured vehicles are unconfirmed, misfits name the item", () => {
+  const requirements = buildOversizedItemRequirements(
+    [{ itemName: "Refrigerador", category: "fridges" }, { itemName: "Sofá", category: "sofas" }],
+    [{ key: "fridges", estLengthM: "0.8", estWidthM: "0.7", estHeightM: "1.9", mustStayUpright: true },
+      { key: "sofas", estLengthM: "2.2", estWidthM: "0.9", estHeightM: "0.8" }]);
+  const low = { id: "low", name: "Low", cargoLengthM: "3.0", cargoWidthM: "1.8", cargoHeightM: "1.5" };
+  const tall = { id: "tall", name: "Tall", cargoLengthM: "3.0", cargoWidthM: "1.8", cargoHeightM: "2.2" };
+  const short = { id: "short", name: "Short", cargoLengthM: "1.5", cargoWidthM: "1.2", cargoHeightM: "2.2" };
+  const unmeasured = { id: "none", name: "None" };
+  assert.deepEqual(evaluateGroupSizeFit(requirements, [low]), { state: "not_fit", blockers: [{ label: "Refrigerador", codes: ["too_tall"] }], unconfirmed: [] });
+  assert.equal(evaluateGroupSizeFit(requirements, [low, tall]).state, "fit");
+  assert.equal(evaluateGroupSizeFit(requirements, [low, short]).state, "fit", "each item may travel in a different vehicle");
+  assert.deepEqual(evaluateGroupSizeFit(requirements, [unmeasured]), { state: "unknown", blockers: [], unconfirmed: ["Refrigerador", "Sofá"] });
+  assert.deepEqual(evaluateGroupSizeFit(requirements, [null]).state, "unknown", "no truck type is unconfirmed, never a pass");
+  const mixed = evaluateGroupSizeFit(requirements, [low, unmeasured]);
+  assert.deepEqual(mixed, { state: "unknown", blockers: [], unconfirmed: ["Refrigerador"] });
+  assert.equal(evaluateGroupSizeFit([], [low]).state, "fit");
+  const blocker = { label: "Refrigerador", codes: ["too_tall" as const, "does_not_pass_door" as const] };
+  assert.equal(describeSizeBlocker({ label: "Refrigerador", codes: ["too_tall"] }), "Refrigerador no cabe (alto)");
+  assert.equal(describeSizeBlocker(blocker, "en"), "Refrigerador does not fit (height, door)");
+  assert.equal(describeSizeFit({ state: "not_fit", blockers: [blocker, { label: "Piano", codes: ["too_long"] }], unconfirmed: [] }),
+    "Refrigerador no cabe (alto, puerta); Piano no cabe (largo)");
+  assert.equal(bestSizeFit([evaluateGroupSizeFit(requirements, [low]), mixed])?.state, "unknown");
+  assert.equal(bestSizeFit([]), null);
 });

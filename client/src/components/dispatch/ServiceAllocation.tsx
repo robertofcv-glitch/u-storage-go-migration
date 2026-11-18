@@ -13,6 +13,7 @@ import { useOperationalSetup } from "@/hooks/useOperationalSetup";
 import { usePartnerRequest } from "@/hooks/usePartnerRequest";
 import { usePartnerCompany } from "@/contexts/PartnerCompanyContext";
 import { Link } from "wouter";
+import { describeSizeBlocker, describeSizeFit, evaluateGroupSizeFit, type ItemRequirement, type SizeFit, type TruckDimensionRow } from "@shared/vehicleFit";
 
 type Role = "driver" | "helper";
 type Entry = { crewId: string; vehicleId: string; function: Role };
@@ -20,7 +21,8 @@ type Person = { id: string; name: string; capabilities: string[]; habitualVehicl
 type Allocation = {
   assignment: { id: string; moverProfileId: string; startsAt: string; endsAt: string; updatedAt: string };
   version: number; draft: Entry[]; confirmed: Entry[];
-  vehicles: Array<{ id: string; name: string }>; fleet: Array<{ id: string; name: string }>;
+  vehicles: Array<{ id: string; name: string }>; fleet: Array<{ id: string; name: string; truck?: TruckDimensionRow | null }>;
+  sizeRequirements?: ItemRequirement[];
   people: Person[]; vehicleValidation: { valid: boolean }; rosterConfirmed: boolean; canReview: boolean;
   requests: Array<{ id: string; status: string; vehicleIds: string[]; reason: string }>;
   editable?: boolean;
@@ -95,6 +97,12 @@ export function ServiceAllocation({ assignmentId, companyId, admin = false, lang
   });
   const suggested = (vehicleId: string, role: Role) => people.find(p => p.available && approved(p, role) && p.habitualVehicleId === vehicleId && !entries.some(e => e.crewId === p.id));
   const addRow = (vehicleId: string) => setLocal([...entries, { crewId: "", vehicleId, function: "helper" }]);
+  // Shared fit rule, applied before saving: only a known misfit blocks.
+  const sizeRequirements = data?.sizeRequirements || [];
+  const sizeFitFor = (ids: string[]): SizeFit | null => !data || !sizeRequirements.length ? null :
+    evaluateGroupSizeFit(sizeRequirements, ids.map(id => data.fleet.find(v => v.id === id)?.truck ?? null));
+  const selectedUnits = validationUnits ?? data?.vehicles.map(unit => unit.id) ?? [];
+  const selectionSize = selectedUnits.length ? sizeFitFor(selectedUnits) : null;
   const commitDraft = () => send("draft", { roster: entries.filter(e => e.crewId && e.vehicleId) });
   return <Card className="mt-4 overflow-hidden border-[#e6dce9]">
     <CardHeader className="bg-[#faf7fb] pb-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><CardTitle className="flex items-center gap-2 text-base text-[#382443]"><ClipboardCheck className="h-4 w-4 text-[#824b85]" />{t("Asignación por servicio", "Service allocation")}</CardTitle><p className="mt-1 text-xs text-muted-foreground">{t("La validación de unidades, el borrador y la confirmación son pasos distintos. Esto no autoriza la salida.", "Unit validation, a provisional draft, and roster confirmation are separate. This does not approve departure.")}</p></div><Button variant="outline" size="sm" onClick={() => void allocation.refetch()} disabled={allocation.isFetching}><RefreshCw className={`mr-2 h-3.5 w-3.5 ${allocation.isFetching ? "animate-spin" : ""}`} />{t("Actualizar", "Refresh")}</Button></div></CardHeader>
@@ -120,9 +128,11 @@ export function ServiceAllocation({ assignmentId, companyId, admin = false, lang
             <input type="checkbox" checked={(validationUnits ?? data.vehicles.map(unit => unit.id)).includes(v.id)} onChange={e => {
               const current = validationUnits ?? data.vehicles.map(unit => unit.id);
               setValidationUnits(e.target.checked ? [...current, v.id] : current.filter(id => id !== v.id));
-            }} />{v.name}</label>)}</div>
+            }} />{v.name}<SizeMark fit={sizeFitFor([v.id])} es={es} /></label>)}</div>
+          {selectionSize?.state === "not_fit" && <p role="alert" data-testid="allocation-size-not-fit" className="mb-2 rounded border border-orange-200 bg-orange-50 p-2 text-xs text-orange-950">{t("Ningún vehículo seleccionado lleva", "No selected vehicle carries")}: {selectionSize.blockers.map(b => describeSizeBlocker(b, lang)).join("; ")}</p>}
+          {selectionSize?.state === "unknown" && <p data-testid="allocation-size-unknown" className="mb-2 text-xs text-muted-foreground">{t("Medidas sin confirmar", "Dimensions not confirmed")}: {selectionSize.unconfirmed.join(", ")}</p>}
           <Textarea aria-label={t("Motivo de selección", "Unit selection reason")} value={validationReason} onChange={e => setValidationReason(e.target.value)} />
-          <Button className="mt-2" size="sm" variant="outline" disabled={command.isPending || !validationReason.trim() || !(validationUnits ?? data.vehicles.map(v => v.id)).length}
+          <Button className="mt-2" size="sm" variant="outline" disabled={command.isPending || !validationReason.trim() || !(validationUnits ?? data.vehicles.map(v => v.id)).length || selectionSize?.state === "not_fit"}
             onClick={() => send("validate_vehicles", { vehicleIds: validationUnits ?? data.vehicles.map(v => v.id), reason: validationReason.trim() })}>{t("Validar unidades", "Validate units")}</Button>
         </details>}
         <div className="flex flex-wrap items-center gap-2 border-b pb-3">
@@ -153,7 +163,7 @@ export function ServiceAllocation({ assignmentId, companyId, admin = false, lang
           </section>)}
         </div>
         {!!people.length && <section className="rounded-lg border border-[#e9dfeb] p-3"><div><h3 className="font-semibold text-[#382443]">{t("Personal y credenciales", "Personnel & credentials")}</h3><p className="text-xs text-muted-foreground">{t("Revisa requisitos según tu autoridad; el gerente puede abrir y cargar evidencia.", "Review requirements only with assigned authority; managers can open and upload evidence.")}</p></div><div className="mt-3 flex flex-wrap gap-2">{people.map(person => <span key={person.id} className="inline-flex items-center gap-1.5 rounded-md border bg-white p-1">{data.canReview && <Button size="sm" variant="ghost" onClick={() => setReviewPerson(person)}><ShieldCheck className="mr-1.5 h-3.5 w-3.5" />{person.name}</Button>}{!data.canReview && <span className="px-2 text-sm font-medium">{person.name}</span>}{!admin && <Link href={`/mover/dashboard/documents?crewId=${encodeURIComponent(person.id)}&partnerCompany=${encodeURIComponent(companyScope || "")}`} className="rounded px-2 py-1.5 text-xs font-semibold text-[#824b85] hover:bg-[#f8f3f9]">{t("Evidencia", "Evidence")}</Link>}</span>)}</div></section>}
-        {data.requests.map(item => <div key={item.id} className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><div><Badge variant="outline">{item.status}</Badge><p className="mt-1">{item.reason || t("Solicitud de unidades", "Unit request")}</p><p className="text-xs text-muted-foreground">{t("Unidades solicitadas", "Requested units")}: {item.vehicleIds.join(", ")}</p></div>{admin && item.status === "pending" && <div className="space-y-2"><p className="text-xs font-semibold">{t("Elige deliberadamente unidades aprobadas", "Deliberately select replacement units")}</p><div className="flex flex-wrap gap-2">{data.fleet.map(vehicle => <label key={vehicle.id} className="flex items-center gap-2 rounded border bg-white px-2 py-1.5"><input data-testid={`replacement-unit-${item.id}-${vehicle.id}`} type="checkbox" checked={(replacementUnits[item.id] || []).includes(vehicle.id)} onChange={e => setReplacementUnits(current => ({ ...current, [item.id]: e.target.checked ? [...(current[item.id] || []), vehicle.id] : (current[item.id] || []).filter(id => id !== vehicle.id) }))} />{vehicle.name}</label>)}</div><Textarea aria-label={t("Motivo de decisión de solicitud", "Vehicle request decision reason")} placeholder={t("Motivo requerido para denegar", "Reason required to deny")} value={reason} onChange={e => setReason(e.target.value)} /><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => send("validate_vehicles", { vehicleIds: replacementUnits[item.id] || [], requestId: item.id, reason: t("Reemplazo seleccionado por Operaciones", "Replacement selected by Operations") })} disabled={!(replacementUnits[item.id] || []).length || command.isPending || command.isError}>{t("Aplicar unidades seleccionadas", "Apply selected units")}</Button><Button size="sm" variant="destructive" onClick={() => send("deny_vehicle", { requestId: item.id, reason: reason.trim() })} disabled={!reason.trim() || command.isPending || command.isError}>{t("Denegar", "Deny")}</Button></div></div>}</div>)}
+        {data.requests.map(item => <div key={item.id} className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><div><Badge variant="outline">{item.status}</Badge><p className="mt-1">{item.reason || t("Solicitud de unidades", "Unit request")}</p><p className="text-xs text-muted-foreground">{t("Unidades solicitadas", "Requested units")}: {item.vehicleIds.join(", ")}</p></div>{admin && item.status === "pending" && <div className="space-y-2"><p className="text-xs font-semibold">{t("Elige deliberadamente unidades aprobadas", "Deliberately select replacement units")}</p><div className="flex flex-wrap gap-2">{data.fleet.map(vehicle => <label key={vehicle.id} className="flex items-center gap-2 rounded border bg-white px-2 py-1.5"><input data-testid={`replacement-unit-${item.id}-${vehicle.id}`} type="checkbox" checked={(replacementUnits[item.id] || []).includes(vehicle.id)} onChange={e => setReplacementUnits(current => ({ ...current, [item.id]: e.target.checked ? [...(current[item.id] || []), vehicle.id] : (current[item.id] || []).filter(id => id !== vehicle.id) }))} />{vehicle.name}<SizeMark fit={sizeFitFor([vehicle.id])} es={es} /></label>)}</div>{sizeFitFor(replacementUnits[item.id] || [])?.state === "not_fit" && <p role="alert" className="text-xs text-orange-950">{describeSizeFit(sizeFitFor(replacementUnits[item.id] || [])!, lang)}</p>}<Textarea aria-label={t("Motivo de decisión de solicitud", "Vehicle request decision reason")} placeholder={t("Motivo requerido para denegar", "Reason required to deny")} value={reason} onChange={e => setReason(e.target.value)} /><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => send("validate_vehicles", { vehicleIds: replacementUnits[item.id] || [], requestId: item.id, reason: t("Reemplazo seleccionado por Operaciones", "Replacement selected by Operations") })} disabled={!(replacementUnits[item.id] || []).length || command.isPending || command.isError || sizeFitFor(replacementUnits[item.id] || [])?.state === "not_fit"}>{t("Aplicar unidades seleccionadas", "Apply selected units")}</Button><Button size="sm" variant="destructive" onClick={() => send("deny_vehicle", { requestId: item.id, reason: reason.trim() })} disabled={!reason.trim() || command.isPending || command.isError}>{t("Denegar", "Deny")}</Button></div></div>}</div>)}
         {!admin && <div className="space-y-2 rounded-lg border bg-[#fcfaf8] p-3"><Label>{t("Solicitar unidades de reemplazo", "Request replacement units")}</Label><div className="flex flex-wrap gap-2">{data.fleet.map(v => <label key={v.id} className="flex items-center gap-2 rounded border bg-white px-2 py-1.5 text-sm"><input type="checkbox" disabled={!canManage} checked={requestUnits.includes(v.id)} onChange={e => setRequestUnits(e.target.checked ? [...requestUnits, v.id] : requestUnits.filter(id => id !== v.id))} />{v.name}</label>)}</div><Textarea disabled={!canManage} aria-label={t("Motivo", "Reason")} placeholder={t("Motivo de la solicitud", "Reason for request")} value={reason} onChange={e => setReason(e.target.value)} /><Button size="sm" onClick={() => send("request_vehicle", { vehicleIds: requestUnits, reason: reason.trim() })} disabled={!canManage || !requestUnits.length || !reason.trim() || command.isPending}>{t("Enviar solicitud", "Send request")}</Button></div>}
         {!canManage && <p className="text-xs text-muted-foreground">{t("Acceso de solo lectura.", "Read-only access.")}</p>}
         {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900"><span className="flex items-start gap-2"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{error}</span>{pendingCommand && command.isError && <Button size="sm" variant="outline" onClick={() => command.mutate(pendingCommand)}>{t("Reintentar mismo comando", "Retry same command")}</Button>}</div>}
@@ -162,6 +172,13 @@ export function ServiceAllocation({ assignmentId, companyId, admin = false, lang
       <CredentialReview person={reviewPerson} assignmentId={assignmentId} companyId={companyId || data?.assignment.moverProfileId} lang={lang} onClose={() => setReviewPerson(null)} />
     </CardContent>
   </Card>;
+}
+
+function SizeMark({ fit, es }: { fit: SizeFit | null; es: boolean }) {
+  if (!fit) return null;
+  if (fit.state === "fit") return null;
+  if (fit.state === "unknown") return <Badge variant="outline" data-testid="unit-size-unknown" className="text-[10px]">{es ? "Medidas sin confirmar" : "Dimensions not confirmed"}</Badge>;
+  return <Badge variant="outline" data-testid="unit-size-not-fit" className="border-orange-300 text-[10px] text-orange-900">{fit.blockers.map(b => describeSizeBlocker(b, es ? "es" : "en")).join("; ")}</Badge>;
 }
 
 export function CredentialReview({ person, assignmentId, companyId, lang, onClose }: { person: Person | null; assignmentId?: string; companyId?: string; lang: "es" | "en"; onClose: () => void }) {

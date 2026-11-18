@@ -189,6 +189,26 @@ test("intake claim is atomic, versioned, permission-bound, audited and isolated 
     await db.insert(inventoryItems).values({ quoteId: fresh.id, itemName: "Fixture load", category: categoryKey, quantity: 1 });
     const measured = await (await fetch(`${base}/${fresh.id}/intake-availability`, { headers: headers(sales.id) })).json();
     assert.equal(measured.windows[0].candidates[0].suitability, "suitable");
+    // Oversized items: the shared fit rule marks too-small vehicles; unknown truck sizes stay neutral.
+    const originalType = { cargoLengthM: type.cargoLengthM, cargoWidthM: type.cargoWidthM, cargoHeightM: type.cargoHeightM,
+      doorWidthM: type.doorWidthM, doorHeightM: type.doorHeightM };
+    await db.update(inventoryCategories).set({ estLengthM: "0.80", estWidthM: "0.70", estHeightM: "1.90", mustStayUpright: true })
+      .where(eq(inventoryCategories.key, categoryKey));
+    try {
+      await db.update(truckTypes).set({ cargoLengthM: "3.00", cargoWidthM: "1.80", cargoHeightM: "1.50", doorWidthM: null, doorHeightM: null }).where(eq(truckTypes.id, type.id));
+      const small = (await (await fetch(`${base}/${fresh.id}/intake-availability`, { headers: headers(sales.id) })).json()).windows[0].candidates[0];
+      assert.equal(small.sizeFit, "not_fit");
+      assert.equal(small.suitability, "insufficient");
+      assert.deepEqual(small.sizeBlockers, [{ label: "Fixture load", codes: ["too_tall"] }]);
+      await db.update(truckTypes).set({ cargoLengthM: null, cargoWidthM: null, cargoHeightM: null }).where(eq(truckTypes.id, type.id));
+      const unconfirmed = (await (await fetch(`${base}/${fresh.id}/intake-availability`, { headers: headers(sales.id) })).json()).windows[0].candidates[0];
+      assert.equal(unconfirmed.sizeFit, "unknown");
+      assert.equal(unconfirmed.suitability, "suitable", "unconfirmed truck dimensions are not a fail");
+    } finally {
+      await db.update(truckTypes).set(originalType).where(eq(truckTypes.id, type.id));
+      await db.update(inventoryCategories).set({ estLengthM: null, estWidthM: null, estHeightM: null, mustStayUpright: null })
+        .where(eq(inventoryCategories.key, categoryKey));
+    }
     await db.insert(inventoryItems).values({ quoteId: fresh.id, itemName: "Unmatched load", category: "not-configured", quantity: 1 });
     const partialLoad = await (await fetch(`${base}/${fresh.id}/intake-availability`, { headers: headers(sales.id) })).json();
     assert.equal(partialLoad.windows[0].candidates[0].suitability, "unknown",

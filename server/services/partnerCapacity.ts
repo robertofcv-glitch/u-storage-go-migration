@@ -16,6 +16,8 @@ import { onboardingProjection } from "./moverOnboarding";
 import { partnerParticipationSchemaReady } from "./partnerParticipation";
 import { configuredAppointmentCity } from "./cityAppointments";
 import { bufferedInterval, resourceBuffers } from "@shared/resourceScheduling";
+import { bestSizeFit, describeSizeFit, evaluateGroupSizeFit, type ItemRequirement, type SizeFit, type TruckDimensionRow } from "@shared/vehicleFit";
+import { quoteSizeRequirements } from "./quoteSizeRequirements";
 
 export type PartnerCapacityInput = { companyId: string; from: Date; to: Date; quoteId?: string; method?: "directAllocation" | "bidding";
   vehicleIds?: string[]; crewIds?: string[]; excludeAssignmentId?: string; vehicleOnly?: boolean };
@@ -114,8 +116,11 @@ async function assessSnapshot(tx: any, input: PartnerCapacityInput): Promise<Cap
   const { types, allocations, people, reservations } = staffing;
   result.personnel = people.map(safePerson);
   const timeDimension = buffersKnown ? ready() : dim("unknown", "buffers_not_configured");
+  // Vehicles inherit their truck type's dimensions; an unreviewed type is unconfirmed.
+  const sizeTypes = new Map<string, TruckDimensionRow | null>();
   for (const row of calendar.vehicles) {
     const type = types.find((t: any) => t.id === row.vehicle.truckTypeId);
+    sizeTypes.set(row.vehicle.id, type?.isActive && !row.vehicle.legacyCapacityNeedsReview ? type : null);
     const checks = [timeDimension, docs("vehicle", [row.vehicle.id])];
     if (!row.vehicle.isActive) checks.push(dim("blocked", "vehicle_inactive", undefined, row.vehicle.id));
     if (!row.vehicle.availabilityPattern && !row.windows.some((w: any) => w.isAvailable))
@@ -135,6 +140,7 @@ async function assessSnapshot(tx: any, input: PartnerCapacityInput): Promise<Cap
   }
   let quote: any;
   let quoteChecks: CapacityDimension[] = [];
+  let sizeRequirements: ItemRequirement[] | null = null;
   if (input.quoteId) {
     quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
     if (!quote) throw new AvailabilityError("Quote not found", 404);
@@ -174,6 +180,12 @@ async function assessSnapshot(tx: any, input: PartnerCapacityInput): Promise<Cap
     if ([quote.requiredVehicleWeightKg, quote.requiredVehicleVolumeM3, quote.requiredCrewCount]
       .some(v => v == null || !Number.isFinite(Number(v)) || Number(v) < 0))
       quoteChecks.push(dim("unknown", "quote_requirements_missing"));
+    sizeRequirements = await attempt("size_requirements", t => quoteSizeRequirements(t, quote.id));
+    if (sizeRequirements) {
+      result.sizeRequirements = sizeRequirements.map(r => ({ label: r.label, ...r.dimensions, mustStayUpright: r.mustStayUpright, basis: r.basis }));
+      if (sizeRequirements.length) for (const vehicle of result.vehicles)
+        vehicle.sizeFit = evaluateGroupSizeFit(sizeRequirements, [sizeTypes.get(vehicle.id)]);
+    }
   }
   const groups = result.vehicles.slice(0, 100).map(v => [v.id]);
   if (result.vehicles.length > 100) result.reasons.push({ code: "candidate_limit", detail: "First 100 vehicles; select an explicit group to inspect others" });
@@ -222,6 +234,16 @@ async function assessSnapshot(tx: any, input: PartnerCapacityInput): Promise<Cap
       else if (Number(quote.requiredVehicleWeightKg || 0) > selected.reduce((n, v) => n + (v?.capacityKg || 0), 0) ||
         Number(quote.requiredVehicleVolumeM3 || 0) > selected.reduce((n, v) => n + (v?.capacityM3 || 0), 0))
         checks.push(dim("blocked", "capacity_insufficient"));
+      let sizeFit: SizeFit | undefined;
+      if (!sizeRequirements) checks.push(dim("unknown", "size_requirements_unavailable"));
+      else if (sizeRequirements.length) {
+        sizeFit = evaluateGroupSizeFit(sizeRequirements, vehicleIds.map(id => sizeTypes.get(id)));
+        // Unconfirmed truck dimensions are a warning, never a pass or a fail.
+        if (sizeFit.state === "not_fit") checks.push(dim("blocked", "item_does_not_fit", describeSizeFit(sizeFit)));
+        else if (sizeFit.state === "unknown") checks.push(dim("ready", "vehicle_dimensions_unconfirmed", sizeFit.unconfirmed.join(", ")));
+      }
+      result.combinations.push({ vehicleIds, roster, ...combineCapacity(checks), ...(sizeFit ? { sizeFit } : {}) });
+      continue;
     }
     result.combinations.push({ vehicleIds, roster, ...combineCapacity(checks) });
   }
@@ -234,6 +256,9 @@ async function assessSnapshot(tx: any, input: PartnerCapacityInput): Promise<Cap
     const fit = combinations.some(c => c.state === "ready") ? ready() : result.vehicles.length > 100 && !input.vehicleIds?.length ?
       dim("unknown", "candidate_limit") : combineCapacity(combinations.length ? combinations : [dim("blocked", "no_vehicles")]);
     result.quoteSuitability = combineCapacity([result.methodEligibility[input.method || "directAllocation"], fit]);
+    const considered = (input.vehicleIds?.length ? combinations : result.combinations).flatMap(c => c.sizeFit ? [c.sizeFit] : []);
+    const summary = bestSizeFit(considered);
+    if (summary) result.sizeFit = summary;
   }
   const readyCombinations = result.combinations.filter(c => c.state === "ready");
   result.supplySummary = { vehiclesAssessed: result.vehicles.length,

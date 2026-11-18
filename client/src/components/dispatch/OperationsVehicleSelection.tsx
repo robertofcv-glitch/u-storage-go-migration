@@ -9,11 +9,13 @@ import { Label } from "@/components/ui/label";
 import { PlatformSelect } from "@/components/ui/platform-select";
 import { Textarea } from "@/components/ui/textarea";
 import { wallClockToUTC } from "@shared/timezone";
+import { describeSizeBlocker, evaluateGroupSizeFit, type ItemRequirement, type SizeFit, type TruckDimensionRow } from "@shared/vehicleFit";
 
 type PartnerOption = { id: string; companyName: string; operatingTimezone?: string | null };
 type VehicleRow = { vehicle: { id: string; name: string; moverProfileId: string; isActive?: boolean } };
 type Selection = { vehicleIds: string[]; moverProfileId: string; startsAt: string; endsAt: string; jobKey: string; actorId: string; at: string };
-type SelectionState = { version: number; selection: Selection | null; canSelect: boolean };
+type SelectionState = { version: number; selection: Selection | null; canSelect: boolean;
+  sizeRequirements?: ItemRequirement[]; vehicleTrucks?: Array<{ vehicleId: string; truck: TruckDimensionRow | null }> };
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
   if (!response.ok) {
@@ -52,6 +54,10 @@ export function OperationsVehicleSelection({ quoteId, partners, lang, enabled = 
     enabled: enabled && selection.data?.canSelect === true,
     queryFn: ({ signal }) => api<VehicleRow[]>("/api/admin/dispatch/fleet", { signal }),
   });
+  const sizeRequirements = selection.data?.sizeRequirements || [];
+  const sizeFitFor = (ids: string[]): SizeFit | null => !sizeRequirements.length || !ids.length ? null :
+    evaluateGroupSizeFit(sizeRequirements, ids.map(id => selection.data?.vehicleTrucks?.find(row => row.vehicleId === id)?.truck ?? null));
+  const selectionSize = sizeFitFor(vehicleIds);
   const availableVehicles = (fleet.data || []).filter(row => row.vehicle.moverProfileId === partnerId && row.vehicle.isActive !== false);
   const save = useMutation({
     mutationFn: (body: Record<string, unknown>) => api(`/api/admin/dispatch/quotes/${encodeURIComponent(quoteId)}/vehicle-selection`, { method: "POST", body: JSON.stringify(body) }),
@@ -91,14 +97,22 @@ export function OperationsVehicleSelection({ quoteId, partners, lang, enabled = 
         {fleet.isLoading && <div role="status" className="h-16 animate-pulse rounded-lg bg-[#f2edf3]" />}
         {fleet.isError && <p role="alert" className="text-sm text-rose-800">{(fleet.error as Error).message}</p>}
         <fieldset className="space-y-2" disabled={save.isPending || (!!pendingCommand && save.isError)}><legend className="text-sm font-semibold">{t("Unidades exactas", "Exact units")} ({vehicleIds.length})</legend>
-          <div className="grid gap-2 sm:grid-cols-2">{availableVehicles.map(row => <label key={row.vehicle.id} className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border p-3 text-sm ${vehicleIds.includes(row.vehicle.id) ? "border-[#ef7521] bg-[#fff3e9]" : "bg-white"}`}><span className="flex items-center gap-2"><input type="checkbox" checked={vehicleIds.includes(row.vehicle.id)} onChange={event => setVehicleIds(current => event.target.checked ? [...current, row.vehicle.id] : current.filter(id => id !== row.vehicle.id))} /><Truck className="h-4 w-4 text-[#824b85]" />{row.vehicle.name}</span>{vehicleIds.includes(row.vehicle.id) && <Check className="h-4 w-4 text-[#824b85]" />}</label>)}</div>
+          <div className="grid gap-2 sm:grid-cols-2">{availableVehicles.map(row => <label key={row.vehicle.id} className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border p-3 text-sm ${vehicleIds.includes(row.vehicle.id) ? "border-[#ef7521] bg-[#fff3e9]" : "bg-white"}`}><span className="flex items-center gap-2"><input type="checkbox" checked={vehicleIds.includes(row.vehicle.id)} onChange={event => setVehicleIds(current => event.target.checked ? [...current, row.vehicle.id] : current.filter(id => id !== row.vehicle.id))} /><Truck className="h-4 w-4 text-[#824b85]" />{row.vehicle.name}<UnitSizeMark fit={sizeFitFor([row.vehicle.id])} es={es} /></span>{vehicleIds.includes(row.vehicle.id) && <Check className="h-4 w-4 text-[#824b85]" />}</label>)}</div>
+          {selectionSize?.state === "not_fit" && <p role="alert" data-testid="selection-size-not-fit" className="rounded border border-orange-200 bg-orange-50 p-2 text-xs text-orange-950">{t("Ningún vehículo seleccionado lleva", "No selected vehicle carries")}: {selectionSize.blockers.map(b => describeSizeBlocker(b, lang)).join("; ")}</p>}
+          {selectionSize?.state === "unknown" && <p data-testid="selection-size-unknown" className="text-xs text-muted-foreground">{t("Medidas sin confirmar", "Dimensions not confirmed")}: {selectionSize.unconfirmed.join(", ")}</p>}
           {!availableVehicles.length && fleet.isSuccess && <p className="rounded border border-dashed p-3 text-sm text-muted-foreground">{t("No hay unidades activas para este Mover.", "No active units are available for this Mover.")}</p>}
         </fieldset>
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]"><label className="text-xs font-semibold text-[#6d6075]">{t("Motivo requerido", "Reason required")}<Textarea maxLength={2000} className="mt-1" value={reason} onChange={event => setReason(event.target.value)} /></label><Button className="self-end" onClick={validate} disabled={save.isPending || !startsAt || !endsAt || !timezone.trim() || !vehicleIds.length || !reason.trim() || !fleet.isSuccess}>{pendingCommand && save.isError ? t("Reintentar misma selección", "Retry same selection") : t("Validar unidades", "Validate vehicles")}<ShieldCheck className="ml-2 h-4 w-4" /></Button></div>
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]"><label className="text-xs font-semibold text-[#6d6075]">{t("Motivo requerido", "Reason required")}<Textarea maxLength={2000} className="mt-1" value={reason} onChange={event => setReason(event.target.value)} /></label><Button className="self-end" onClick={validate} disabled={save.isPending || !startsAt || !endsAt || !timezone.trim() || !vehicleIds.length || !reason.trim() || !fleet.isSuccess || selectionSize?.state === "not_fit"}>{pendingCommand && save.isError ? t("Reintentar misma selección", "Retry same selection") : t("Validar unidades", "Validate vehicles")}<ShieldCheck className="ml-2 h-4 w-4" /></Button></div>
         {validationError && <p role="alert" className="text-sm text-rose-800">{validationError}</p>}
         {save.isError && <p role="alert" className="flex flex-wrap items-center justify-between gap-2 text-sm text-rose-800">{(save.error as Error).message}{pendingCommand && <Button size="sm" variant="outline" onClick={() => save.mutate(pendingCommand)}><RefreshCw className="mr-1 h-3.5 w-3.5" />{t("Reintentar misma selección", "Retry same selection")}</Button>}</p>}
       </>}
       {selection.data && !selection.data.canSelect && <p className="text-xs text-[#6d6075]">{t("Vista de lectura: solo Operaciones con permiso de preparación puede cambiar esta selección.", "Read-only: only Operations with service-prepare permission can change this selection.")}</p>}
     </CardContent>
   </Card>;
+}
+
+function UnitSizeMark({ fit, es }: { fit: SizeFit | null; es: boolean }) {
+  if (!fit || fit.state === "fit") return null;
+  if (fit.state === "unknown") return <Badge variant="outline" className="text-[10px]">{es ? "Medidas sin confirmar" : "Dimensions not confirmed"}</Badge>;
+  return <Badge variant="outline" className="border-orange-300 text-[10px] text-orange-900">{fit.blockers.map(b => describeSizeBlocker(b, es ? "es" : "en")).join("; ")}</Badge>;
 }

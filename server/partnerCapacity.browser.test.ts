@@ -35,6 +35,10 @@ test("Operations capacity and Commercial query show local context, live exclusio
   const reads: any[] = [], writes: string[] = [];
   let fail = false, block = false, delayed = false, malformed = false;
   let release: (() => void) | undefined;
+  let size: "fit" | "not_fit" | "unknown" | null = null;
+  const sizeFit = () => size === "not_fit" ? { state: "not_fit" as const, blockers: [{ label: "Refrigerador", codes: ["too_tall" as const] }], unconfirmed: [] }
+    : size === "unknown" ? { state: "unknown" as const, blockers: [], unconfirmed: ["Refrigerador"] }
+      : { state: "fit" as const, blockers: [], unconfirmed: [] };
   const dimension = { state: "ready" as const, reasons: [] };
   const payload = (id: string): CapacityAssessment => ({
     checkedAt: "2026-10-29T10:00:00Z", preliminary: true, holdsResources: false, companyId: id, timezone: "America/Tijuana",
@@ -44,9 +48,10 @@ test("Operations capacity and Commercial query show local context, live exclusio
     genericCapacity: dimension, quoteSuitability: block ? { state: "blocked", reasons: [{ code: "document_expired" }] } : dimension,
     serviceTimezones: { origin: { city: "Pickup", timezone: "America/Tijuana" }, destination: { city: "Delivery", timezone: "America/Cancun" } },
     vehicles: [{ ...dimension, id: id + "-vehicle", name: id + " actual truck", capacityKg: 1500, capacityM3: 15,
-      intervals: [{ startsAt: "2030-01-07T16:00:00Z", endsAt: "2030-01-08T02:00:00Z" }], reservations: [] }],
-    combinations: [{ ...dimension, vehicleIds: [id + "-vehicle"], roster: [{ crewId: id + "-driver", vehicleId: id + "-vehicle", source: "regular" }] }],
+      intervals: [{ startsAt: "2030-01-07T16:00:00Z", endsAt: "2030-01-08T02:00:00Z" }], reservations: [], ...(size ? { sizeFit: sizeFit() } : {}) }],
+    combinations: [{ ...dimension, vehicleIds: [id + "-vehicle"], roster: [{ crewId: id + "-driver", vehicleId: id + "-vehicle", source: "regular" }], ...(size ? { sizeFit: sizeFit() } : {}) }],
     reasons: [],
+    ...(size ? { sizeFit: sizeFit(), sizeRequirements: [{ label: "Refrigerador", lengthM: 0.8, widthM: 0.7, heightM: 1.9, mustStayUpright: true, basis: "category" as const }] } : {}),
   });
   await page.route("**/api/**", async route => {
     const request = route.request(), url = new URL(request.url());
@@ -74,6 +79,18 @@ test("Operations capacity and Commercial query show local context, live exclusio
     await page.getByText("company-a actual truck", { exact: true }).first().waitFor({ state: "attached" });
     await page.waitForFunction(() => document.body.textContent?.includes("no cita de entrega"));
     assert.ok(reads.some(r => r.body?.startsAt === "2030-01-07T18:00:00.000Z"));
+    size = "not_fit";
+    await page.getByRole("button", { name: "Actualizar evaluación", exact: true }).click();
+    await page.getByTestId("capacity-size-fit").getByText("Refrigerador no cabe (alto)", { exact: true }).waitFor();
+    assert.equal(await page.getByTestId("capacity-size-fit").getAttribute("data-state"), "not_fit");
+    assert.ok(await page.locator('[data-testid="size-fit-badge"][data-state="not_fit"]').count() >= 1, "vehicle and combination rows name the misfit");
+    size = "unknown";
+    await page.getByRole("button", { name: "Actualizar evaluación", exact: true }).click();
+    await page.locator('[data-testid="capacity-size-fit"][data-state="unknown"]').waitFor();
+    assert.ok(await page.getByTestId("capacity-size-fit").getByText(/Medidas sin confirmar: Refrigerador/).count());
+    assert.equal(await page.locator('[data-testid="size-fit-badge"][data-state="fit"]').count(), 0, "unconfirmed dimensions are not a pass");
+    assert.equal(await page.locator('[data-testid="size-fit-badge"][data-state="not_fit"]').count(), 0, "unconfirmed dimensions are not a fail");
+    size = null;
     block = true;
     await page.getByRole("button", { name: "Actualizar evaluación", exact: true }).click();
     await page.getByText("Documento vencido", { exact: false }).waitFor();
@@ -93,8 +110,10 @@ test("Operations capacity and Commercial query show local context, live exclusio
     await page.getByText("company-b actual truck", { exact: true }).first().waitFor({ state: "attached" });
     await page.getByRole("button", { name: "Language", exact: true }).click();
     await page.getByText(/does not hold resources/).waitFor();
+    size = "not_fit";
     await page.getByRole("button", { name: "Commercial mode", exact: true }).click();
     await page.getByText(/does not hold resources/).waitFor();
+    await page.getByTestId("capacity-size-fit").getByText("Refrigerador does not fit (height)", { exact: true }).waitFor();
     assert.equal(await page.getByText(/actual truck/).count(), 0, "Commercial renders summary rather than resource identities");
     const commercialRead = reads.filter(r => r.path.includes("/quotes/")).at(-1);
     assert.ok(commercialRead);

@@ -256,6 +256,61 @@ test("multi-vehicle functions, replacement rollback, and buffered individual con
   assert.deepEqual(await db.select().from(s.assignmentCrews).where(eq(s.assignmentCrews.assignmentId, f.assignment.id)), links);
 });
 
+test("oversized items block new too-small vehicle selections with the reason, never saved validations", async () => {
+  const f = await fixture();
+  const [base] = await db.select().from(s.truckTypes).where(eq(s.truckTypes.id, f.vehicle.truckTypeId!));
+  const original = { cargoLengthM: base.cargoLengthM, cargoWidthM: base.cargoWidthM, cargoHeightM: base.cargoHeightM,
+    doorWidthM: base.doorWidthM, doorHeightM: base.doorHeightM };
+  const categoryKey = `allocation-fridge-${f.q.id}`;
+  await db.insert(s.inventoryCategories).values({ key: categoryKey, labelEs: "Refrigeradores", labelEn: "Fridges",
+    estLengthM: "0.80", estWidthM: "0.70", estHeightM: "1.90", mustStayUpright: true });
+  // Fixture-only: the booked quote's scope is locked, so seed inventory as if captured before booking.
+  await db.execute(sql`ALTER TABLE inventory_items DISABLE TRIGGER quote_scope_guard`);
+  try { await db.insert(s.inventoryItems).values({ quoteId: f.q.id, itemName: "Refrigerador", category: categoryKey, quantity: 1 }); }
+  finally { await db.execute(sql`ALTER TABLE inventory_items ENABLE TRIGGER quote_scope_guard`); }
+  const { id: _id, ...typeFields } = base;
+  const addVehicle = async (name: string, dims: Record<string, string | null>) => {
+    const [type] = await db.insert(s.truckTypes).values({ ...typeFields, name: `${name} ${f.q.id}`, ...dims }).returning();
+    const [vehicle] = await db.insert(s.partnerVehicles).values({ moverProfileId: f.partner.id, name, truckTypeId: type.id,
+      legacyCapacityNeedsReview: false }).returning();
+    await db.insert(s.vehicleAvailabilityWindows).values({ vehicleId: vehicle.id,
+      startsAt: new Date(+f.assignment.startsAt - 7200000), endsAt: new Date(+f.assignment.endsAt + 7200000) });
+    return vehicle;
+  };
+  try {
+    // Shrinking the existing van's type after validation does not retroactively invalidate it.
+    await db.update(s.truckTypes).set({ cargoLengthM: "3.00", cargoWidthM: "1.80", cargoHeightM: "1.50", doorWidthM: null, doorHeightM: null })
+      .where(eq(s.truckTypes.id, base.id));
+    const view: any = await db.transaction(tx => allocationView(tx, f.assignment.id, { userId: f.admin.id }, true));
+    assert.equal(view.vehicleValidation.valid, true, "saved validations are not re-judged by the size rule");
+    assert.equal(view.rosterConfirmed, true);
+    assert.equal(view.sizeRequirements[0].label, "Refrigerador");
+    assert.equal(Number(view.fleet.find((v: any) => v.id === f.vehicle.id).truck.cargoHeightM), 1.5, "the UI can flag before saving");
+    const holds = await db.select().from(s.assignmentReservations).where(eq(s.assignmentReservations.assignmentId, f.assignment.id));
+    await assert.rejects(f.allocate("validate_vehicles", { vehicleIds: [f.vehicle.id] }),
+      (e: any) => e.status === 422 && /Refrigerador no cabe \(alto\)/.test(e.message));
+    assert.deepEqual(await db.select().from(s.assignmentReservations).where(eq(s.assignmentReservations.assignmentId, f.assignment.id)), holds);
+    const unconfirmed = await addVehicle("Synthetic unmeasured van", { cargoLengthM: null, cargoWidthM: null, cargoHeightM: null, doorWidthM: null, doorHeightM: null });
+    await f.allocate("validate_vehicles", { vehicleIds: [unconfirmed.id] });
+    const tall = await addVehicle("Synthetic tall van", { cargoLengthM: "3.00", cargoWidthM: "1.80", cargoHeightM: "2.20", doorWidthM: null, doorHeightM: null });
+    await f.allocate("validate_vehicles", { vehicleIds: [f.vehicle.id, tall.id] });
+    const linked = await db.select().from(s.assignmentVehicles).where(eq(s.assignmentVehicles.assignmentId, f.assignment.id));
+    assert.deepEqual(linked.map(r => r.vehicleId).sort(), [f.vehicle.id, tall.id].sort(), "one vehicle that fits is enough");
+    // Quote-level Operations selection uses the same rule.
+    const start = new Date(+f.assignment.startsAt + 3 * 86400000), end = new Date(+start + 3600000);
+    await db.insert(s.vehicleAvailabilityWindows).values({ vehicleId: f.vehicle.id, startsAt: new Date(+start - 3600000), endsAt: new Date(+end + 3600000) });
+    const [other] = await db.insert(s.quotes).values({ userId: f.q.userId, fromAddress: "Synthetic", toAddress: "Synthetic",
+      homeSize: "studio", serviceMode: "general_point_to_point", moveDate: start }).returning();
+    await db.insert(s.inventoryItems).values({ quoteId: other.id, itemName: "Refrigerador", category: categoryKey, quantity: 1 });
+    await assert.rejects(selectQuoteVehicles(other.id, { moverProfileId: f.partner.id, vehicleIds: [f.vehicle.id], startsAt: start, endsAt: end,
+      expectedVersion: 0, key: crypto.randomUUID(), reason: "Synthetic too-small selection" }, { userId: f.ops.id, activeRole: f.roles.ops }),
+      /Refrigerador no cabe \(alto\)/);
+    assert.equal((await db.select().from(s.quoteVehicleSelections).where(eq(s.quoteVehicleSelections.quoteId, other.id))).length, 0);
+  } finally {
+    await db.update(s.truckTypes).set(original).where(eq(s.truckTypes.id, base.id));
+  }
+});
+
 test("inline credential decisions bind shared versions, reject incomplete evidence and retain private boundaries", async () => {
   const f = await fixture(), next = await newPerson(f, false);
   const type: any = await saveDocumentType(null, { key: crypto.randomUUID(), nameEs: "Credencial sintética", nameEn: "Synthetic credential",

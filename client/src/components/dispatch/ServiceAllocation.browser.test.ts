@@ -24,7 +24,13 @@ test("service allocation renders vehicle-first drafts and sends an explicit draf
     draft: [],
     confirmed: [],
     vehicles: [{ id: "truck-1", name: "Lirio 12" }, { id: "truck-2", name: "Nube 8" }],
-    fleet: [{ id: "truck-1", name: "Lirio 12" }, { id: "truck-2", name: "Nube 8" }],
+    fleet: [
+      { id: "truck-1", name: "Lirio 12", truck: { id: "type-small", name: "Small", cargoLengthM: "3.00", cargoWidthM: "1.80", cargoHeightM: "1.50" } },
+      { id: "truck-2", name: "Nube 8", truck: { id: "type-tall", name: "Tall", cargoLengthM: "3.00", cargoWidthM: "1.80", cargoHeightM: "2.20" } },
+      { id: "truck-3", name: "Sin medidas", truck: null },
+    ],
+    sizeRequirements: [{ rowIndex: 0, label: "Refrigerador", category: "fridges", quantity: 1, basis: "category",
+      dimensions: { lengthM: 0.8, widthM: 0.7, heightM: 1.9 }, mustStayUpright: true }],
     people: [
       { id: "crew-1", name: "Ada Salgado", capabilities: ["driver"], habitualVehicleId: "truck-1", approvals: { driver: { status: "approved", valid: true } }, available: true },
       { id: "crew-2", name: "Ben Solis", capabilities: ["helper"], habitualVehicleId: "truck-2", approvals: { helper: { status: "pending", valid: false } }, available: true },
@@ -158,6 +164,22 @@ test("service allocation renders vehicle-first drafts and sends an explicit draf
     await replacement;
     assert.equal(lastCommand?.command, "validate_vehicles");
     assert.deepEqual(lastCommand?.vehicleIds, ["truck-2"]);
+
+    // Oversized items are flagged before saving: one fitting vehicle is enough,
+    // a known misfit blocks, and unconfirmed truck sizes are neither pass nor fail.
+    const units = page.locator("details").filter({ has: page.getByText("Select service units", { exact: true }) });
+    await page.getByText("Select service units", { exact: true }).click();
+    await page.getByLabel("Unit selection reason").fill("Synthetic size check");
+    assert.equal(await page.getByTestId("allocation-size-not-fit").count(), 0, "the tall van carries the fridge");
+    await page.getByTestId("unit-size-not-fit").filter({ hasText: "Refrigerador does not fit (height)" }).first().waitFor();
+    await page.getByTestId("unit-size-unknown").filter({ hasText: "Dimensions not confirmed" }).first().waitFor();
+    await units.getByRole("checkbox", { name: /Nube 8/ }).uncheck();
+    await page.getByTestId("allocation-size-not-fit").filter({ hasText: "Refrigerador does not fit (height)" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Validate units", exact: true }).isDisabled(), true, "a known misfit cannot be saved");
+    await units.getByRole("checkbox", { name: /Lirio 12/ }).uncheck();
+    await units.getByRole("checkbox", { name: /Sin medidas/ }).check();
+    await page.getByTestId("allocation-size-unknown").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Validate units", exact: true }).isDisabled(), false, "unconfirmed dimensions do not block");
     // Two tabs share a server session, but each editor stays bound to its own
     // selected company through the real company-scoped request helper.
     const context = await browser.newContext();

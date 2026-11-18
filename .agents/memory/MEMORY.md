@@ -113,3 +113,4 @@
 - [Quote delivery intent](quote-delivery-intent.md) — Mexico phone defaults, linked payments in both channels and final manual progression separate from actual delivery evidence.
 - [Service-first staffing](service-first-staffing.md) — explicit function/vehicle rosters govern staffing; reusable credentials and the narrow approved-person swap exception stay separate.
 - [Catalog dimension source](catalog-dimension-source.md) — suggested item/truck sizes fill only never-prepared rows; admin edits or clears are never refilled.
+- [Partner size-fit policy](partner-size-fit-policy.md) — misfits block new selections only; unconfirmed sizes warn; saved validations never re-judged.

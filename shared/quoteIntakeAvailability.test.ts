@@ -46,3 +46,23 @@ test("malformed, incomplete and excessive ranges stay explicit and bounded", () 
   assert.equal(requestedIntakeWindows({ moveDate: "2027-01-01" }).reason, "city_timezone_review");
   assert.equal(requestedIntakeWindows({ originTimezone: "America/Cancun", moveDate: "2027-01-01" }).windows[0].startsAt.toISOString(), "2027-01-01T13:00:00.000Z");
 });
+test("oversized items mark too-small vehicles, keep unconfirmed truck dimensions neutral and skip quotes without them", () => {
+  const sizeRequirements = [{ rowIndex: 0, label: "Refrigerador", category: "fridges", quantity: 1, basis: "category" as const,
+    dimensions: { lengthM: 0.8, widthM: 0.7, heightM: 1.9 }, mustStayUpright: true }];
+  const truck = (cargoHeightM: number | null) => ({ id: "type", name: "Type", cargoLengthM: 3, cargoWidthM: 1.8, cargoHeightM });
+  const candidate = (row: IntakeFleetEvidence, requirements = sizeRequirements) =>
+    projectIntakeAvailability({ ...quote, sizeRequirements: requirements }, [row]).windows[0].candidates[0];
+  const small = candidate({ ...fleet, truck: truck(1.5) });
+  assert.equal(small.sizeFit, "not_fit");
+  assert.equal(small.suitability, "insufficient", "volume and weight alone cannot make a too-small vehicle suitable");
+  assert.deepEqual(small.sizeBlockers, [{ label: "Refrigerador", codes: ["too_tall"] }]);
+  const tall = candidate({ ...fleet, truck: truck(2.2) });
+  assert.equal(tall.sizeFit, "fit");
+  assert.equal(tall.suitability, "suitable");
+  for (const unknown of [{ ...fleet, truck: null }, { ...fleet, truck: { id: "type", name: "No sizes" } }]) {
+    const result = candidate(unknown);
+    assert.equal(result.sizeFit, "unknown", "medidas sin confirmar: neither a pass nor a fail");
+    assert.equal(result.suitability, "suitable");
+  }
+  assert.equal(candidate({ ...fleet, truck: truck(1.5) }, []).sizeFit, null);
+});

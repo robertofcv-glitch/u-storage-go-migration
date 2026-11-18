@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { formatQuantity } from "@shared/numberPresentation";
 import { Button } from "@/components/ui/button";
+import { describeSizeBlocker, type SizeFitBlocker } from "@shared/vehicleFit";
 
 /** Displaced Nueva evidence remains read-only in All details, never on stage entry. */
 export function IntakeOperationalDetails({ quoteId, quote, lang }: { quoteId: string; quote: any; lang: "es" | "en" }) {
@@ -49,6 +50,9 @@ export function IntakeOperationalDetails({ quoteId, quote, lang }: { quoteId: st
             {(window.candidates || []).map((candidate: any, i: number) => <div key={i} className="mt-2 rounded bg-muted p-2">
               <p>{candidate.partnerName} · {candidate.vehicleName}</p>
               <p>{labels[candidate.availability]} · {labels[candidate.suitability]} · {measure(candidate.capacityM3, "m³")} / {measure(candidate.capacityKg, "kg")}</p>
+              {candidate.sizeFit === "not_fit" && <p className="text-orange-900" data-testid="intake-size-not-fit">{tr("Vehículo demasiado pequeño", "Vehicle too small")}: {(candidate.sizeBlockers || []).map((b: SizeFitBlocker) => describeSizeBlocker(b, lang)).join("; ")}</p>}
+              {candidate.sizeFit === "unknown" && <p className="text-xs" data-testid="intake-size-unknown">{tr("Medidas sin confirmar", "Dimensions not confirmed")}</p>}
+              {candidate.sizeFit === "fit" && <p className="text-xs" data-testid="intake-size-fit">{tr("Artículos grandes caben", "Oversized items fit")}</p>}
               <p className="text-xs">{candidate.evidenceUpdatedAt || tr("Antigüedad de evidencia desconocida", "Evidence freshness unknown")}</p>
             </div>)}
           </div>)}

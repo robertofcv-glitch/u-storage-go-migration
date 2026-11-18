@@ -55,7 +55,8 @@ export function registerServiceAllocationRoutes(r: Router, admin: any[], errors:
       { companyId, crewId: req.params.id, activeRole: actor(req).activeRole }));
   }));
   r.get("/admin/dispatch/quotes/:quoteId/vehicle-selection", requireAdmin, requirePlatformPermission("module:quotes"),
-    handle(async (req, res) => res.json(await quoteVehicleSelection(req.params.quoteId, actor(req)))));
+    handle(async (req, res) => res.json(await quoteVehicleSelection(req.params.quoteId, actor(req),
+      typeof req.query.companyId === "string" && req.query.companyId ? req.query.companyId : undefined))));
   r.post("/admin/dispatch/quotes/:quoteId/vehicle-selection", ...serviceAdmin,
     handle(async (req, res) => res.json(await selectQuoteVehicles(req.params.quoteId, req.body, actor(req)))));
 }

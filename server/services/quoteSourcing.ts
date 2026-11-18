@@ -20,6 +20,7 @@ import { routeCityReview } from "./routeCityReview";
 import { partnerParticipationSchemaReady } from "./partnerParticipation";
 import { assessPartnerCapacity } from "./partnerCapacity";
 import { commercialCapacityView } from "@shared/partnerCapacity";
+import { describeSizeFit } from "@shared/vehicleFit";
 import { lockCompany } from "./vehicleAvailability";
 import { protectedDirectFulfillment } from "./directFulfillment";
 
@@ -403,7 +404,7 @@ export async function requireDirectCapacity(tx: any, q: any, c: any) {
      vehicleOnly: true,
     excludeAssignmentId: c.excludeAssignmentId }, tx);
   if (capacity.quoteSuitability.state !== "ready")
-    fail(`Review preliminary capacity (${capacity.quoteSuitability.state}): ${[...new Set(capacity.quoteSuitability.reasons.map(r => r.code))].join(", ")}. Review quote requirements or ask Operations to resolve resources, schedules and buffers.`);
+    fail(`Review preliminary capacity (${capacity.quoteSuitability.state}): ${[...new Set(capacity.quoteSuitability.reasons.map(r => r.code))].join(", ")}${capacity.sizeFit?.state === "not_fit" ? ` (${describeSizeFit(capacity.sizeFit)})` : ""}. Review quote requirements or ask Operations to resolve resources, schedules and buffers.`);
   return commercialCapacityView(capacity);
 }
 export async function sourcingIssue(tx: any, q: any, c: any, readOnly = false, capacityCheck = true) {

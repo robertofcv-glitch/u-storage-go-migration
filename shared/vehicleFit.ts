@@ -242,3 +242,58 @@ export function describeFitNote(note: FitNote, language: "es" | "en" = "es"): st
   if (note === "item_dimensions_unknown") return language === "es" ? "Sin medidas del artículo: sin límite de tamaño" : "No item dimensions: no size limit";
   return language === "es" ? "Camión sin medidas de carga: sin límite de tamaño" : "Truck has no cargo dimensions: no size limit";
 }
+
+/* ---------- Vehicle groups (partner capacity, intake, service allocation) ---------- */
+
+export type SizeFitState = "fit" | "not_fit" | "unknown";
+export type SizeFitBlocker = { label: string; codes: FitReasonCode[] };
+/**
+ * Size fit for a group of vehicles that will carry the quote together.
+ * - An item is carried when at least one vehicle with known dimensions fits it.
+ * - If no measured vehicle fits it but a vehicle has no dimensions (or no truck
+ *   type), the item is "unconfirmed": neither a pass nor a fail.
+ * - Otherwise the item is a blocker, with the closest vehicle's reasons.
+ */
+export type SizeFit = { state: SizeFitState; blockers: SizeFitBlocker[]; unconfirmed: string[] };
+
+export function evaluateGroupSizeFit(requirements: ItemRequirement[], trucks: Array<TruckDimensionRow | null | undefined>): SizeFit {
+  const fitTrucks = trucks.map(row => row ? truckFromRow(row) : null);
+  const blockers: SizeFitBlocker[] = [];
+  const unconfirmed: string[] = [];
+  for (const requirement of requirements) {
+    let carried = false, unknown = false;
+    let closest: FitReason[] | null = null;
+    for (const truck of fitTrucks) {
+      if (!truck) { unknown = true; continue; }
+      const result = checkItemFitsTruck(requirement, truck);
+      if (result.notes.includes("truck_dimensions_unknown")) { unknown = true; continue; }
+      if (result.fits) { carried = true; break; }
+      if (!closest || result.reasons.length < closest.length) closest = result.reasons;
+    }
+    if (carried) continue;
+    if (unknown) unconfirmed.push(requirement.label);
+    else blockers.push({ label: requirement.label, codes: [...new Set((closest ?? []).map(reason => reason.code))] });
+  }
+  return { state: blockers.length ? "not_fit" : unconfirmed.length ? "unknown" : "fit", blockers, unconfirmed };
+}
+
+const shortCodeNames: Record<FitReasonCode, { es: string; en: string }> = {
+  too_long: { es: "largo", en: "length" },
+  too_wide: { es: "ancho", en: "width" },
+  too_tall: { es: "alto", en: "height" },
+  does_not_pass_door: { es: "puerta", en: "door" },
+};
+/** Short warning such as "Refrigerador no cabe (alto)". */
+export function describeSizeBlocker(blocker: SizeFitBlocker, language: "es" | "en" = "es"): string {
+  const codes = blocker.codes.map(code => shortCodeNames[code]?.[language] ?? code).join(", ");
+  const suffix = codes ? ` (${codes})` : "";
+  return language === "es" ? `${blocker.label} no cabe${suffix}` : `${blocker.label} does not fit${suffix}`;
+}
+export function describeSizeFit(fit: SizeFit, language: "es" | "en" = "es"): string {
+  return fit.blockers.map(blocker => describeSizeBlocker(blocker, language)).join("; ");
+}
+/** Best group first: fit, then unconfirmed, then fewest blockers. */
+export function bestSizeFit(fits: SizeFit[]): SizeFit | null {
+  const rank = (fit: SizeFit) => fit.state === "fit" ? 0 : fit.state === "unknown" ? 1 : 2;
+  return [...fits].sort((a, b) => rank(a) - rank(b) || a.blockers.length - b.blockers.length)[0] ?? null;
+}

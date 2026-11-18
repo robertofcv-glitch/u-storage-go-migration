@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CapacityAssessment, CapacityDimension, CapacityReason, CapacityVehicle } from "@shared/partnerCapacity";
 import { capacityAssessmentSchema } from "@shared/partnerCapacity";
+import { describeSizeBlocker, type SizeFit } from "@shared/vehicleFit";
 import { formatDateTime, utcToWallClockInput, wallClockToUTC } from "@shared/timezone";
 import type { Disambiguation } from "@shared/cityTime";
 import { AlertCircle, Check, CircleHelp, Clock3, RefreshCw, ShieldAlert, Truck, Users } from "lucide-react";
@@ -74,7 +75,25 @@ const reasonNames: Record<string, { es: string; en: string }> = {
   drivers_required: { es: "Se requiere un conductor por vehículo", en: "One driver is required per vehicle" },
   capacity_insufficient: { es: "La capacidad combinada no cubre los requisitos de la cotización", en: "Combined capacity does not meet quote requirements" },
   no_vehicles: { es: "No hay vehículos para evaluar", en: "There are no vehicles to assess" },
+  item_does_not_fit: { es: "Un artículo grande no cabe en los vehículos seleccionados", en: "An oversized item does not fit the selected vehicles" },
+  vehicle_dimensions_unconfirmed: { es: "Medidas sin confirmar", en: "Dimensions not confirmed" },
+  size_requirements_unavailable: { es: "No se pudieron revisar las medidas de los artículos", en: "Item dimensions could not be checked" },
 };
+/** Fit, not-fit with item names, or unconfirmed truck dimensions (never a pass). */
+function SizeFitBadge({ fit, es }: { fit: SizeFit; es: boolean }) {
+  if (fit.state === "fit") return <span data-testid="size-fit-badge" data-state="fit" className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"><Check className="h-3 w-3"/>{label(es, "Artículos grandes caben", "Oversized items fit")}</span>;
+  if (fit.state === "unknown") return <span data-testid="size-fit-badge" data-state="unknown" className="inline-flex items-center gap-1 rounded-full border border-[#d9d0df] bg-[#f7f3f8] px-2 py-0.5 text-[10px] font-semibold text-[#61536a]"><CircleHelp className="h-3 w-3"/>{label(es, "Medidas sin confirmar", "Dimensions not confirmed")}</span>;
+  return <span data-testid="size-fit-badge" data-state="not_fit" className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[10px] font-semibold text-orange-900"><ShieldAlert className="h-3 w-3"/>{fit.blockers.map(b => describeSizeBlocker(b, es ? "es" : "en")).join("; ")}</span>;
+}
+function SizeFitSummary({ fit, es }: { fit: SizeFit; es: boolean }) {
+  const tone = fit.state === "not_fit" ? "border-orange-200 bg-orange-50 text-orange-950" : fit.state === "unknown" ? "border-[#e5dce8] bg-[#fcfafc] text-[#4f4357]" : "border-emerald-200 bg-emerald-50 text-emerald-900";
+  return <div role={fit.state === "not_fit" ? "alert" : undefined} data-testid="capacity-size-fit" data-state={fit.state} className={`rounded-md border p-2.5 text-xs ${tone}`}>
+    <p className="font-semibold">{label(es, "Tamaño de artículos grandes", "Oversized item size")}</p>
+    {fit.state === "fit" && <p className="mt-1">{label(es, "Los vehículos evaluados pueden llevar los artículos grandes.", "The assessed vehicles can carry the oversized items.")}</p>}
+    {!!fit.blockers.length && <ul className="mt-1 list-disc space-y-0.5 pl-4">{fit.blockers.map((b, i) => <li key={`${b.label}-${i}`}>{describeSizeBlocker(b, es ? "es" : "en")}</li>)}</ul>}
+    {!!fit.unconfirmed.length && <p className="mt-1">{label(es, "Medidas sin confirmar", "Dimensions not confirmed")}: {fit.unconfirmed.join(", ")}</p>}
+  </div>;
+}
 function reasonText(reason: CapacityReason, es: boolean) {
   const known = reasonNames[reason.code];
   const title = known ? (es ? known.es : known.en) : es ? "Motivo operativo" : reason.code.replace(/[_-]+/g, " ").replace(/^\w/, letter => letter.toUpperCase());
@@ -364,6 +383,7 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
         <p>{label(es, "Destino", "Destination")} · {assessment.serviceTimezones.destination.city} · {assessment.serviceTimezones.destination.timezone}<br/>{fmt(assessment.window.endsAt, assessment.serviceTimezones.destination.timezone)}<br/><span className="text-muted-foreground">{label(es, "Fin de la ventana consultada, no cita de entrega.", "End of the queried window, not a delivery appointment.")}</span></p>
       </div>}
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{dimensionRows.map(([title, dimension]) => <Indicator key={title} title={title} dimension={dimension} es={es} stale={staleAssessment}/>)}</div>
+      {assessment.sizeFit && <SizeFitSummary fit={assessment.sizeFit} es={es}/>}
       {(!lockedWindow || suppliedAssessment != null) && !!assessment.vehicles.length && <details className="rounded-lg border border-[#e5dce8] bg-white">
         <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-[#382443]">{label(es, "Detalle de vehículos", "Vehicle details")} <span className="ml-1 font-mono text-muted-foreground">{assessment.vehicles.length}</span></summary>
         <div className="divide-y border-t">{assessment.vehicles.map(vehicle => <VehicleRow key={vehicle.id} vehicle={vehicle} es={es} timezone={assessment.timezone} stale={staleAssessment}/>)}</div>
@@ -372,6 +392,7 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
         <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-[#382443]">{label(es, "Combinaciones evaluadas", "Evaluated combinations")} <span className="ml-1 font-mono text-muted-foreground">{assessment.combinations.length}</span></summary>
         <div className="space-y-2 border-t p-2">{assessment.combinations.map((combination, index) => <div key={`${combination.vehicleIds.join(",")}-${index}`} className="rounded-md bg-[#fbf9fb] p-2 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{combination.vehicleIds.map(id => vehicleOptions.find(vehicle => vehicle.id === id)?.name || id.slice(0, 8)).join(" · ") || label(es, "Sin vehículo", "No vehicle")}</span><StateMark state={combination.state} es={es} stale={staleAssessment}/></div>
+          {combination.sizeFit && <div className="mt-1"><SizeFitBadge fit={combination.sizeFit} es={es}/></div>}
           {!!combination.roster.length && <p className="mt-1 text-[#62566a]">{combination.roster.map(row => {
             const personName = people.find(person => person.id === row.crewId)?.name || row.crewId.slice(0, 8);
             const vehicleName = row.vehicleId ? vehicleOptions.find(vehicle => vehicle.id === row.vehicleId)?.name || row.vehicleId.slice(0, 8) : label(es, "sin unidad", "unassigned");
@@ -388,7 +409,7 @@ export function PartnerCapacityAssessment({ companyId, companyName, scope, es, q
 function VehicleRow({ vehicle, es, timezone, stale }: { vehicle: CapacityVehicle; es: boolean; timezone: string; stale: boolean }) {
   const status = vehicle.state;
   return <details className="px-3 py-2">
-    <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-xs"><Truck className="h-3.5 w-3.5 text-[#ef7521]"/><span className="font-semibold">{vehicle.name}</span><StateMark state={status} es={es} stale={stale}/><span className="ml-auto text-muted-foreground">{vehicle.capacityKg ?? "—"} kg · {vehicle.capacityM3 ?? "—"} m³</span></summary>
+    <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-xs"><Truck className="h-3.5 w-3.5 text-[#ef7521]"/><span className="font-semibold">{vehicle.name}</span><StateMark state={status} es={es} stale={stale}/>{vehicle.sizeFit && <SizeFitBadge fit={vehicle.sizeFit} es={es}/>}<span className="ml-auto text-muted-foreground">{vehicle.capacityKg ?? "—"} kg · {vehicle.capacityM3 ?? "—"} m³</span></summary>
     <div className="mt-2 grid gap-2 pl-5 sm:grid-cols-2">
       <div><p className="text-[11px] font-semibold">{label(es, "Intervalos disponibles", "Available intervals")}</p>
         {!vehicle.intervals.length ? <p className="text-[11px] text-muted-foreground">—</p> : vehicle.intervals.map((interval, index) => <p key={index} className="text-[11px] text-muted-foreground">{formatDateTime(interval.startsAt, { timezone, locale: es ? "es" : "en" })} – {formatDateTime(interval.endsAt, { timezone, locale: es ? "es" : "en" })}</p>)}

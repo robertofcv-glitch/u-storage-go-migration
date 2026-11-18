@@ -6,6 +6,8 @@ import { assignmentCrews, assignmentVehicles, assignmentReservations, crewAssign
 import { allocationCommand, rosterShapeIssues, sameRosterSlots, type ServiceRosterEntry } from "@shared/serviceAllocation";
 import { bufferedInterval, resourceBuffers } from "@shared/resourceScheduling";
 import { PersonnelError, effectivePersonnel } from "./personnel";
+import { describeSizeFit, evaluateGroupSizeFit } from "@shared/vehicleFit";
+import { quoteSizeRequirements } from "./quoteSizeRequirements";
 import { coversInterval, effectiveAvailability, lockCompany } from "./vehicleAvailability";
 import { allocationHash, allocationReplay, allocationReceipt, requireAllocationSchema, credentialProjection,
   managerAuthority, operationsAuthority, lockAllocationEvidence, type AllocationActor } from "./personnelCredentials";
@@ -27,7 +29,9 @@ export async function vehicleEvidenceKey(tx: any, ids: string[]) {
     .where(inArray(partnerVehicles.id, ids));
   return allocationHash(rows.sort((a: any, b: any) => a.id.localeCompare(b.id)));
 }
-export async function validateServiceVehicles(tx: any, a: any, q: any, ids: string[], exclude?: string) {
+/** `checkSize` applies only to new selections; roster confirmation and earlier
+ * saved validations are not retroactively re-judged by the size rule. */
+export async function validateServiceVehicles(tx: any, a: any, q: any, ids: string[], exclude?: string, options: { checkSize?: boolean } = {}) {
   if (!ids.length || new Set(ids).size !== ids.length) throw new PersonnelError("Selecciona unidades distintas / Select distinct vehicles", 400);
   const vehicles = await tx.select({ vehicle: partnerVehicles, type: truckTypes }).from(partnerVehicles)
     .leftJoin(truckTypes, eq(truckTypes.id, partnerVehicles.truckTypeId)).where(inArray(partnerVehicles.id, ids));
@@ -37,6 +41,13 @@ export async function validateServiceVehicles(tx: any, a: any, q: any, ids: stri
   if (Number(q.requiredVehicleWeightKg || 0) > vehicles.reduce((n: number, r: any) => n + Number(r.type.capacityKg || 0), 0) ||
     Number(q.requiredVehicleVolumeM3 || 0) > vehicles.reduce((n: number, r: any) => n + Number(r.type.capacityM3 || 0), 0))
     throw new PersonnelError("Capacidad insuficiente / Insufficient vehicle capacity");
+  if (options.checkSize) {
+    const requirements = await quoteSizeRequirements(tx, q.id);
+    // Unconfirmed truck dimensions are neither a pass nor a fail; only a known misfit blocks.
+    const fit = requirements.length ? evaluateGroupSizeFit(requirements, vehicles.map((r: any) => r.type)) : null;
+    if (fit?.state === "not_fit")
+      throw new PersonnelError(`Ningún vehículo seleccionado lleva un artículo grande: ${describeSizeFit(fit, "es")} / No selected vehicle carries an oversized item: ${describeSizeFit(fit, "en")}`, 422);
+  }
   const company = await tx.query.moverProfiles.findFirst({ where: eq((await import("@shared/schema")).moverProfiles.id, a.moverProfileId) });
   if (!resourceBuffers(company)) throw new PersonnelError("Configura tiempos de traslado y retorno / Configure scheduling buffers");
   const occupied = bufferedInterval(a, resourceBuffers(company));
@@ -90,8 +101,14 @@ export async function allocationView(tx: any, assignmentId: string, actor: Alloc
   const state = await tx.query.serviceAllocations.findFirst({ where: eq(allocations.assignmentId, assignmentId) });
   const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, assignment.quoteId) });
   const links = await tx.select().from(assignmentVehicles).where(eq(assignmentVehicles.assignmentId, assignmentId));
-  const fleet = await tx.select({ id: partnerVehicles.id, name: partnerVehicles.name }).from(partnerVehicles)
+  const fleetRows = await tx.select({ id: partnerVehicles.id, name: partnerVehicles.name, needsReview: partnerVehicles.legacyCapacityNeedsReview, type: truckTypes })
+    .from(partnerVehicles).leftJoin(truckTypes, eq(truckTypes.id, partnerVehicles.truckTypeId))
     .where(and(eq(partnerVehicles.moverProfileId, assignment.moverProfileId), eq(partnerVehicles.isActive, true)));
+  // Inherited truck-type dimensions only, so the UI applies the shared fit rule before saving.
+  const fleet = fleetRows.map((r: any) => ({ id: r.id, name: r.name,
+    truck: r.type?.isActive && !r.needsReview ? { id: r.type.id, name: r.type.name, cargoLengthM: r.type.cargoLengthM,
+      cargoWidthM: r.type.cargoWidthM, cargoHeightM: r.type.cargoHeightM, doorWidthM: r.type.doorWidthM, doorHeightM: r.type.doorHeightM } : null }));
+  const sizeRequirements = quote ? await quoteSizeRequirements(tx, quote.id) : [];
   const directory = await tx.select({ id: partnerCrews.id }).from(partnerCrews)
     .where(and(eq(partnerCrews.moverProfileId, assignment.moverProfileId), eq(partnerCrews.identityKind, "individual"), eq(partnerCrews.isActive, true)));
   const { moverProfiles } = await import("@shared/schema");
@@ -118,7 +135,7 @@ export async function allocationView(tx: any, assignmentId: string, actor: Alloc
       state.vehicleValidation.jobKey === vehicleJobKey(quote, assignment) &&
       state.vehicleValidation.resourceKey === await vehicleEvidenceKey(tx, links.map((l: any) => l.vehicleId)) &&
       selectedVehicleKey(state.vehicleValidation.vehicleIds) === selectedVehicleKey(links.map((l: any) => l.vehicleId)) },
-    canReview, requests: await tx.select().from(requests).where(eq(requests.assignmentId, assignmentId)) };
+    canReview, sizeRequirements, requests: await tx.select().from(requests).where(eq(requests.assignmentId, assignmentId)) };
 }
 export async function serviceAllocationCommand(assignmentId: string, raw: unknown, actor: AllocationActor, admin: boolean) {
   const b = allocationCommand.parse(raw), fingerprint = allocationHash({ b, actor, admin }), scope = "allocation:" + assignmentId;
@@ -171,7 +188,7 @@ export async function serviceAllocationCommand(assignmentId: string, raw: unknow
       if (!admin) throw new PersonnelError("Solo Operaciones / Operations only", 403);
       const next = b.vehicleIds || ids;
       for (const id of [...new Set([...ids, ...next])].sort()) await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${id},0))`);
-      patch.vehicleValidation = { ...await validateServiceVehicles(tx, a, q, next, assignmentId), actorId: actor.userId, at: new Date().toISOString() };
+      patch.vehicleValidation = { ...await validateServiceVehicles(tx, a, q, next, assignmentId, { checkSize: true }), actorId: actor.userId, at: new Date().toISOString() };
       if (selectedVehicleKey(next) !== selectedVehicleKey(ids)) {
         // Preserve exact old holds on every rejection. Selection is not permission
         // to manufacture a released reservation or change protected appointments.
