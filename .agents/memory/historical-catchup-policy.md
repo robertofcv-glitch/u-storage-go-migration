@@ -40,3 +40,14 @@ the administrator's actual action/time, and never fabricate a customer send.
 **Why:** The owner said the payment step comes next and will imply acceptance,
 but that payment/acceptance UX/UI is separate future work. Do not implement
 that next-stage workflow as part of quotation preparation or progression.
+
+For Enviada, the owner approved recording and verifying payment for a
+historical quote that was advanced without sending. This is a staff-only
+ledger action, not authorization to fabricate delivery or mark a service as
+performed.
+
+**Why:** Historical services can already have been paid even when the quote
+was never sent; the existing send prerequisite must not hide real funds.
+**How to apply:** Preserve the “sin enviar” label and the verified evidence,
+actor, and actual action time. Keep the exception scoped to historical
+records and existing payment permissions, not ordinary unpaid or unsent quotes.
