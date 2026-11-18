@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { administrativeProgressionInput, administrativelyAdvanced, manualSendConfirmationPending } from "./quoteAdministrativeProgression";
+import { administrativeProgressionInput, administrativelyAdvanced, administrativeWorkStage, manualSendConfirmationPending } from "./quoteAdministrativeProgression";
 import { salesStage } from "./quoteSalesWorkspace";
 
 test("administrative advancement moves the work queue without delivery or payment evidence", () => {
@@ -33,4 +33,30 @@ test("new email delivery waits for manual queue confirmation without falsifying 
   assert.equal(sent.commercialStage, "sent", "actual delivery evidence remains untouched");
   assert.equal(salesStage({ ...sent, finalReview: {} }), "sent", "older sent records are not pulled back");
   assert.equal(salesStage({ ...sent, commercialStage: "confirmed" }), "confirmed", "service outcomes stay authoritative");
+});
+
+test("quote page placement matches Sales after advance, after reopen and for manual send confirmation", () => {
+  const review = { id: "page", isPartial: false, commercialStage: "under_review", finalReview: {} };
+  const advanced = { ...review, finalReview: { administrativeProgression: { kind: "advanced_without_sending" } } };
+  assert.equal(administrativeWorkStage("under_review", advanced), "sent");
+  assert.equal(administrativeWorkStage("under_review", advanced), salesStage(advanced));
+  const reopened = { ...advanced, finalReview: { administrativeProgression: null } };
+  assert.equal(administrativeWorkStage("under_review", reopened), "under_review");
+  assert.equal(administrativeWorkStage("under_review", reopened), salesStage(reopened));
+  // Unstaged legacy submissions classified as Nueva also move with the shared rule.
+  const legacy = { id: "legacy", isPartial: false, commercialStage: null, workflowStatus: "submitted",
+    finalReview: { administrativeProgression: { kind: "advanced_without_sending" } } };
+  assert.equal(administrativeWorkStage("submitted_new", legacy), "sent");
+  assert.equal(salesStage({ ...legacy, commercialState: "submitted_new" }), "sent");
+  // Really emailed, awaiting manual confirmation: En revisión until confirmed.
+  const emailed = { id: "emailed", isPartial: false, commercialStage: "sent", finalReview: { manualSendConfirmationRequired: true } };
+  assert.equal(administrativeWorkStage("sent", emailed), "under_review");
+  assert.equal(administrativeWorkStage("sent", emailed), salesStage(emailed));
+  const confirmed = { ...emailed, finalReview: { ...emailed.finalReview, administrativeProgression: { kind: "delivery_confirmed" } } };
+  assert.equal(administrativeWorkStage("sent", confirmed), "sent");
+  // Booked, performed and closed outcomes are never re-placed.
+  for (const outcome of ["confirmed", "completed", "cancelled", "lost"]) {
+    assert.equal(administrativeWorkStage(outcome, { ...legacy, workflowStatus: null }), outcome);
+    assert.equal(salesStage({ ...legacy, workflowStatus: null, commercialState: outcome }), outcome);
+  }
 });

@@ -117,7 +117,9 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
     await page.getByText("v6").first().waitFor();
     await page.getByText(/Revision: offer-revision-fixture/).waitFor();
     await page.getByText(/Amount: 18,425.50 MXN/).waitFor();
-    assert.equal(await page.getByRole("link", { name: "Sent document" }).getAttribute("href"), "/api/admin/quotes/sent-followup-fixture/final-offers/offer-revision-fixture/pdf?language=en");
+    // Without current-revision send evidence the PDF is only described as prepared.
+    assert.equal(await page.getByRole("link", { name: "Prepared document" }).getAttribute("href"), "/api/admin/quotes/sent-followup-fixture/final-offers/offer-revision-fixture/pdf?language=en");
+    assert.equal(await page.getByRole("link", { name: "Sent document" }).count(), 0);
     assert.equal(await page.getByRole("link", { name: "Customer dashboard" }).getAttribute("href"), "/dashboard/quotes/sent-followup-fixture");
     await page.getByText("Prior revisions (1)").click();
     assert.equal(await page.getByRole("link", { name: "PDF for this revision" }).getAttribute("href"), "/api/admin/quotes/sent-followup-fixture/final-offers/offer-revision-v5/pdf?language=en");

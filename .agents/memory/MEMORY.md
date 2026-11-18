@@ -114,3 +114,4 @@
 - [Service-first staffing](service-first-staffing.md) — explicit function/vehicle rosters govern staffing; reusable credentials and the narrow approved-person swap exception stay separate.
 - [Catalog dimension source](catalog-dimension-source.md) — suggested item/truck sizes fill only never-prepared rows; admin edits or clears are never refilled.
 - [Partner size-fit policy](partner-size-fit-policy.md) — misfits block new selections only; unconfirmed sizes warn; saved validations never re-judged.
+- [Administrative Enviada placement](administrative-placement.md) — quote page shows the Sales work-queue placement; stored stage still governs guards and finance.

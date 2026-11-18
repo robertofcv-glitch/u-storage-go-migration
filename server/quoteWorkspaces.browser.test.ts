@@ -45,6 +45,10 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
   let hasFinalOffer = false;
   let incomplete = false;
   let origin: Record<string, unknown> = {};
+  // Administrative work-queue placement returned by the real commercial read.
+  let placement: "advanced" | "manual" | null = null;
+  const progressionCommands: any[] = [];
+  let preparedArtifact = false;
   const workspacePatches: any[] = [];
   let workspacePatchConflict = false;
   const customer = { id: "client-fixture", fullName: "Customer fixture", email: "customer@example.test", phone: "5550000000" };
@@ -94,9 +98,23 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
         completion: stage === "completed" ? { serviceId: "service-fixture", actorId: "admin-fixture", completedAt: "2026-10-25T12:00:00Z", evidenceReference: "synthetic-signed-performance" } : null,
         safeguards: { currentSend: stage !== "submitted_new", fullyPaid: stage === "confirmed", hasFundsOrUncertainty: stage === "confirmed" },
         transitions: [{ toStage: "under_review", blockedReason: null }, { toStage: "sent", blockedReason: "Current-version successful customer delivery evidence is required" }],
-        audit: [], reopenBlockedReason: stage === "confirmed" ? "Financial obligations" : null } });
+        audit: [], reopenBlockedReason: stage === "confirmed" ? "Financial obligations" : null,
+        ...(placement ? { workQueueStage: placement === "advanced" ? "sent" : "under_review",
+          administrativelyAdvanced: placement === "advanced", advancedWithoutSending: placement === "advanced" } : {}) } });
+    }
+    if (p.endsWith("/administrative-progression")) {
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        progressionCommands.push(body);
+        placement = body.action === "advance" ? "advanced" : null;
+        return route.fulfill({ json: { advanced: body.action === "advance" } });
+      }
+      return route.fulfill({ json: { advanced: placement === "advanced", available: true, canManage: true,
+        emailRecorded: stage === "sent", evidence: placement === "advanced"
+          ? { actorName: "Owner fixture", recordedAt: "2026-11-01T12:00:00Z" } : null } });
     }
     if (p.endsWith("/sent-followup")) return route.fulfill({ json: {
+      ...(preparedArtifact ? { artifactPath: "/api/admin/quotes/workspace-fixture/final-offers/offer-fixture/pdf" } : {}),
       finance: { offer: { id: "offer-fixture", version: 1, amount: "10000.00", currency: "MXN" },
         commercialStage: stage, deadline: "2026-01-01T12:00:00Z", timezone: "America/Mexico_City",
         received: "0.00", verified: "0.00", balance: "10000.00", payable: false,
@@ -233,6 +251,65 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
      const commercialMatrixOnly = process.env.QUOTE_COMMERCIAL_MATRIX_ONLY === "true";
      const closedMatrixOnly = process.env.QUOTE_CLOSED_MATRIX_ONLY === "true";
      const boundedMatrix = intakeMatrixOnly || startedMatrixOnly || commercialMatrixOnly || closedMatrixOnly;
+     if (!intakeMatrixOnly && !startedMatrixOnly && !commercialMatrixOnly) {
+       // "Avanzar sin enviar": the quote page uses the Sales placement while the
+       // stored stage stays En revisión, with honest not-sent labelling.
+       await page.setViewportSize({ width: 1440, height: 900 });
+       stage = "under_review"; placement = "advanced"; preparedArtifact = true;
+       const summary = page.getByLabel("Resumen permanente de cotización");
+       const tracker = page.getByTestId("quote-lifecycle-tracker");
+       for (const reload of [false, true]) {
+         if (reload) await page.reload(); else await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=es`);
+         await page.getByTestId("quote-lifecycle-not-sent").getByText("Avanzada sin enviar", { exact: true }).waitFor();
+         assert.equal((await tracker.locator('[aria-current="step"]').textContent())?.trim(), "3Enviada al cliente · sin enviar");
+         assert.equal(await tracker.locator('[data-state="complete"]').count(), 2);
+         await checkGuidance("es", guidanceByStage.sent.es);
+         await page.locator('nav[role="tablist"]').getByRole("tab").nth(0).getByText("Enviada al cliente · sin enviar", { exact: true }).waitFor();
+         // Every stage header agrees with the lifecycle; none shows the stored En revisión.
+         assert.equal((await page.getByTestId("workspace-stage-badge").textContent())?.trim(), "Enviada al cliente · sin enviar");
+         assert.equal((await page.getByTestId("commercial-guard-stage").textContent())?.trim(), "Enviada al cliente · sin enviar");
+         assert.equal(await page.getByTestId("manual-stage-action").getByRole("button", { name: "Enviada al cliente", exact: true }).count(), 0,
+           "no blocked transition to the stage the quote is already shown in");
+         const followup = page.getByTestId("sent-quote-followup");
+         await followup.getByTestId("sent-followup-not-sent").waitFor();
+         await followup.getByText("Avanzada sin enviar · control de respuesta", { exact: true }).waitFor();
+         assert.equal(await page.getByText("Oferta enviada · control de respuesta", { exact: true }).count(), 0, "no claim that an email was sent");
+         assert.equal(await page.getByText(/se envió sin enlace de pago/).count(), 0, "no claim that a payment link was delivered");
+         assert.equal(await page.getByText("Contactar cliente y preparar oferta final", { exact: false }).count(), 0);
+         // A prepared, unsent offer PDF is never labelled as sent, even if a
+         // stale send flag is present in the follow-up read.
+         await followup.getByRole("link", { name: "Documento preparado", exact: true }).waitFor();
+         assert.equal(await followup.getByRole("link", { name: "Documento enviado", exact: true }).count(), 0);
+       }
+       const card = page.getByTestId("quote-administrative-advance");
+       await card.getByRole("heading", { name: "Avanzada sin enviar", exact: true }).waitFor();
+       await card.getByRole("button", { name: "Volver a revisión", exact: true }).click();
+       await page.getByRole("dialog").getByRole("button", { name: "Confirmar avance", exact: true }).click();
+       // No reload: the lifecycle, next action and workspace refresh together.
+       await summary.getByTestId("quote-lifecycle-status").getByText(COMMERCIAL_LABELS.under_review.es, { exact: true }).waitFor();
+       assert.equal(progressionCommands.at(-1)?.action, "reopen");
+       assert.equal(progressionCommands.at(-1)?.acknowledgeNoSend, true);
+       assert.equal(await page.getByTestId("quote-lifecycle-not-sent").count(), 0);
+       await checkGuidance("es", guidanceByStage.under_review.es);
+       await page.getByTestId("sent-quote-followup").waitFor({ state: "detached" });
+       // A real stored send with current send evidence keeps the sent label.
+       stage = "sent"; placement = null;
+       await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=es`);
+       await page.getByTestId("sent-quote-followup").getByRole("link", { name: "Documento enviado", exact: true }).waitFor();
+       assert.equal((await page.getByTestId("workspace-stage-badge").textContent())?.trim(), "Enviada al cliente");
+       assert.equal((await page.getByTestId("commercial-guard-stage").textContent())?.trim(), "Enviada al cliente");
+       assert.equal(await page.getByTestId("quote-lifecycle-not-sent").count(), 0);
+       // Really emailed, awaiting manual confirmation: stays En revisión.
+       placement = "manual";
+       await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=es`);
+       await summary.getByTestId("quote-lifecycle-status").getByText(COMMERCIAL_LABELS.under_review.es, { exact: true }).waitFor();
+       assert.equal((await tracker.locator('[aria-current="step"]').textContent())?.trim(), "2En revisión");
+       assert.equal(await page.getByTestId("quote-lifecycle-not-sent").count(), 0);
+       assert.equal(await page.getByTestId("sent-quote-followup").count(), 0);
+       placement = null; preparedArtifact = false;
+       assert.deepEqual(errors, []);
+       if (process.env.QUOTE_ADMIN_PLACEMENT_ONLY === "true") return;
+     }
      for (const width of commercialMatrixOnly ? [1440, 320] : closedMatrixOnly ? [1440, 320] : boundedMatrix ? [1440, 390] : [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       for (const lang of ["en", "es"] as const) {

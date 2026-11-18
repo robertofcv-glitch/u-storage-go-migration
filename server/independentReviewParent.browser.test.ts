@@ -71,7 +71,10 @@ test("real review parent isolates edits and completes explicit final delivery an
     ] });
     if (p === "/api/admin/quotes/review-one") return route.fulfill({ json: quote });
     if (p.endsWith("/commercial")) return route.fulfill({ json: {
-      stage: salesStage(quote), version: quote.quoteReviewVersion, ambiguous: false,
+      // Mirrors the real read: stored classification plus the shared placement.
+      stage: quote.commercialStage, workQueueStage: salesStage(quote),
+      administrativelyAdvanced: !!quote.finalReview?.administrativeProgression,
+      version: quote.quoteReviewVersion, ambiguous: false,
       creatorId: null, ownerId: null, ownerAtSendId: null, ownerAtConfirmationId: null,
       transitions: [], audit: [], safeguards: { currentSend: customerSends > 0,
         fullyPaid: false, hasFundsOrUncertainty: false },

@@ -30,6 +30,7 @@ import { ArchivedQuoteContract } from "@/components/quote/ArchivedQuoteContract"
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
 import { SentQuoteFollowup } from "@/components/quote/SentQuoteFollowup";
+import { QuoteAdministrativeAdvance } from "@/components/quote/QuoteAdministrativeAdvance";
 import { NuevaIntake } from "@/components/quote/NuevaIntake";
 import { IntakeOperationalDetails } from "@/components/quote/IntakeOperationalDetails";
 import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
@@ -289,7 +290,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   useEffect(() => {
     for (const item of reviewCatalogItems) seenAddOns.current.set(item.id, item);
   }, [addOnCatalog.data]);
-  const commercial = useQuery<{ stage: CommercialState; fallback?: boolean; lossClosure?: { reasonCode: string; explanation: string; previousState: string; offerRevisionId: string | null; actorId: string; createdAt: string } | null }>({
+  const commercial = useQuery<{ stage: CommercialState; workQueueStage?: CommercialState; administrativelyAdvanced?: boolean; advancedWithoutSending?: boolean; fallback?: boolean; lossClosure?: { reasonCode: string; explanation: string; previousState: string; offerRevisionId: string | null; actorId: string; createdAt: string } | null }>({
     queryKey: [`/api/admin/quotes/${quoteId}/commercial`],
     queryFn: async () => {
       const response = await fetch(`/api/admin/quotes/${quoteId}/commercial`, { credentials: "include" });
@@ -636,7 +637,10 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
   const showWorkspaceServices = workspaceEditorMode !== "route";
   const showWorkspaceFullIntake = workspaceEditorMode === "all";
   const showWorkspaceStorage = showWorkspaceFullIntake || (workspaceEditorMode === "route" && storagePresent);
-  const commercialStage = !commercial.isError && commercial.data?.stage || "needs_review";
+  // Stage workspace follows the team work-queue placement shared with Sales.
+  // `commercial.data.stage` (stored classification) still gates edits and offers.
+  const commercialStage = !commercial.isError && (commercial.data?.workQueueStage || commercial.data?.stage) || "needs_review";
+  const advancedWithoutSending = !commercial.isError && commercialStage === "sent" && commercial.data?.advancedWithoutSending === true;
   // Keep the last successfully verified stage during a background refresh.
   // Gating mount on isFetching makes Nueva's shared observer refetch/unmount in a loop.
   const commercialVerified = commercial.isSuccess && !commercial.isError;
@@ -695,6 +699,10 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     title: t(lang, "Verificando etapa comercial", "Verifying commercial stage"),
     summary: t(lang, "Espera la lectura de evidencia antes de iniciar acciones.", "Wait for evidence verification before starting actions."),
     action: t(lang, "Ver detalles guardados", "View saved details"),
+  } : advancedWithoutSending ? {
+    title: t(lang, "Avanzada sin enviar · seguimiento", "Advanced without sending · follow-up"),
+    summary: t(lang, "Se colocó en Enviada con un avance administrativo. No hay correo enviado ni liga de pago entregada registrados, y no se verificó pago ni aceptación.", "Placed in Sent by an administrative move. No sent email or delivered payment link is recorded, and payment and acceptance are not verified."),
+    action: stageMessages.sent.action,
   } : stageMessages[commercialStage];
   const paymentDeadline = quote?.paymentDeadline ? new Date(quote.paymentDeadline) : null;
   const deadlineExpired = !!quote && quoteDeadlineOverdue({ commercialStage, paymentDeadline: quote.paymentDeadline });
@@ -747,7 +755,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
                 ? <Badge className="bg-[#4e2069] text-white">{commercial.isError ? t(lang, "Etapa no verificada", "Stage unverified") : t(lang, "Verificando etapa…", "Checking stage…")}</Badge>
                 : commercialGroup(commercialStage) === "closed"
                   ? <div className="flex flex-wrap items-center gap-1.5"><Badge className="bg-[#4e2069] text-white">{COMMERCIAL_GROUP_LABELS.closed[lang]}</Badge><Badge variant="outline">{COMMERCIAL_LABELS[commercialStage][lang]}</Badge></div>
-                  : <Badge className="bg-[#4e2069] text-white">{COMMERCIAL_LABELS[commercialStage][lang]}</Badge>}
+                  : <Badge className="bg-[#4e2069] text-white" data-testid="workspace-stage-badge">{COMMERCIAL_LABELS[commercialStage][lang]}{advancedWithoutSending ? t(lang, " · sin enviar", " · not sent") : ""}</Badge>}
             </div>
           </CardHeader>
           <CardContent className="space-y-4 p-4 sm:p-5">
@@ -913,7 +921,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             return <FinalQuoteReview key={`${quoteId}:delivery`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="delivery" />;
           }}
         </GuidedReviewSteps>}
-        {commercialStage === "sent" && <SentQuoteFollowup key={quoteId} quoteId={quoteId} lang={lang} onOpenFinance={() => onNavigate?.("finance")} />}
+        {commercialStage === "sent" && commercial.data?.administrativelyAdvanced && <QuoteAdministrativeAdvance key={`advance-${quoteId}`} quoteId={quoteId} lang={lang} />}
+        {commercialStage === "sent" && <SentQuoteFollowup key={quoteId} quoteId={quoteId} lang={lang} advancedWithoutSending={advancedWithoutSending} onOpenFinance={() => onNavigate?.("finance")} />}
         {["confirmed", "completed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
       </section>
 
@@ -1048,7 +1057,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             linkedService={!!service.data?.id} />
         </div>}
         <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />
-        {!offerAllowed && quote?.workflowMode === "dispatch" && <details className="rounded-xl border p-4">
+        {(!offerAllowed || commercialStage !== "under_review") && quote?.workflowMode === "dispatch" && <details className="rounded-xl border p-4">
           <summary className="cursor-pointer font-semibold">{t(lang, "Ofertas anteriores, documentos y envío", "Offer history, documents and sending")}</summary>
           <div className="mt-4"><FinalQuoteReview quoteId={quoteId} lang={lang} canPrepare={false} linkedService={!!service.data?.id} /></div>
         </details>}

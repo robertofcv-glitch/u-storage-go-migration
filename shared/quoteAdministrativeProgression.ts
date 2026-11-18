@@ -31,3 +31,19 @@ export function manualSendConfirmationPending(quote: ProgressionQuote): boolean 
   return (quote.commercialStage ?? quote.commercialState) === "sent" &&
     quote.finalReview?.manualSendConfirmationRequired === true && !administrativelyAdvanced(quote);
 }
+
+const OUTCOME_STAGES = ["confirmed", "completed", "cancelled", "lost"];
+/** Team work-queue placement shared by Sales and the quote page. Returns null
+ * when the stored/classified commercial stage already applies. This never
+ * changes the stored classification used by guards, finance or delivery. */
+export function administrativePlacement(quote: ProgressionQuote): "under_review" | "sent" | null {
+  // Booked, performed or closed outcomes stay authoritative.
+  if (OUTCOME_STAGES.includes(quote.commercialState ?? quote.commercialStage ?? "")) return null;
+  if (manualSendConfirmationPending(quote)) return "under_review";
+  if (administrativelyAdvanced(quote)) return "sent";
+  return null;
+}
+export function administrativeWorkStage<S extends string>(stage: S, quote: ProgressionQuote): S | "under_review" | "sent" {
+  if (OUTCOME_STAGES.includes(stage)) return stage;
+  return administrativePlacement({ ...quote, commercialState: quote.commercialState ?? stage }) ?? stage;
+}

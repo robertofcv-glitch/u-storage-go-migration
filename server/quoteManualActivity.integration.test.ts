@@ -9,6 +9,8 @@ import { quoteManualActivityRouter } from "./quoteManualActivityRouter";
 import { opportunityTimelineRouter } from "./opportunityTimelineRouter";
 import { salesStage } from "@shared/quoteSalesWorkspace";
 import { commercialQuoteReadProjection } from "./services/quoteLifecycle";
+import { registerServiceOperationsRouter } from "./serviceOperationsRouter";
+import { storage } from "./storage";
 
 test("historical payment-link references persist without sending, charging or changing quote authority", async () => {
   const [staff, customer, viewer] = await db.insert(users).values([
@@ -22,11 +24,18 @@ test("historical payment-link references persist without sending, charging or ch
     fromAddress: "Historical A", toAddress: "Historical B", homeSize: "studio", serviceMode: "general_move",
     moveDate: new Date("2020-03-05T16:00:00Z"), isPartial: false }).returning();
   const app = express(); app.use(express.json());
-  app.use((req: any, _res, next) => { req.clerkLocalUserId = req.get("x-fixture-user"); next(); });
-  app.use("/api", quoteManualActivityRouter());
+  app.use((req: any, _res, next) => { req.clerkLocalUserId = req.get("x-fixture-user"); req.session = {}; next(); });
+  app.use("/api", quoteManualActivityRouter(), registerServiceOperationsRouter());
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>(resolve => server.once("listening", resolve));
   const url = `http://127.0.0.1:${(server.address() as any).port}/api/admin/quotes/${quote.id}/payment-link-records`;
+  // The quote page reads this endpoint for its lifecycle bar and stage workspace.
+  const commercial = async () => {
+    const response = await fetch(url.replace("payment-link-records", "commercial"), { headers: { "x-fixture-user": staff.id } });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  const listed = async (status: string) => (await storage.getAdminQuotesList(status)).some(q => q.id === quote.id);
   const call = (body?: object, uid: string | null = staff.id) => fetch(url, {
     method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", ...(uid ? { "x-fixture-user": uid } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
@@ -66,6 +75,9 @@ test("historical payment-link references persist without sending, charging or ch
     assert.equal((await advance(command, viewer.id)).status, 403);
     assert.equal((await advance({ ...command, acknowledgeNoSend: false })).status, 400);
     assert.equal((await advance({ ...command, paymentVerified: true })).status, 400);
+    const initial = await commercial();
+    assert.equal(initial.workQueueStage, initial.stage);
+    assert.equal(initial.advancedWithoutSending, false);
     const forwards = await Promise.all([advance(command), advance(command)]);
     for (const response of forwards) assert.equal(response.status, 200, await response.clone().text());
     const progressed = (await db.query.quotes.findFirst({ where: eq(quotes.id, quote.id) }))!;
@@ -75,6 +87,13 @@ test("historical payment-link references persist without sending, charging or ch
     const projection = await commercialQuoteReadProjection(progressed);
     assert.equal(projection.advancedWithoutSending, true);
     assert.equal(salesStage({ ...progressed, ...projection }), "sent");
+    const placed = await commercial();
+    assert.equal(placed.workQueueStage, "sent", "quote page uses the same Enviada placement as Sales");
+    assert.equal(placed.stage, initial.stage, "stored classification for guards stays unchanged");
+    assert.equal(placed.advancedWithoutSending, true);
+    assert.equal(placed.safeguards?.currentSend ?? false, false, "placement is not delivery evidence");
+    assert.equal(await listed("sent"), true, "server status filter uses the shared placement");
+    assert.equal(await listed(initial.stage), false);
     assert.equal((progressed.finalReview as any).administrativeProgression.emailSent, false);
     assert.equal((progressed.finalReview as any).administrativeProgression.paymentVerified, false);
     assert.equal((progressed.finalReview as any).administrativeProgression.acceptanceVerified, false);
@@ -82,6 +101,11 @@ test("historical payment-link references persist without sending, charging or ch
     assert.equal((await advance({ key: randomUUID(), action: "reopen", acknowledgeNoSend: true })).status, 200);
     const reopened = (await db.query.quotes.findFirst({ where: eq(quotes.id, quote.id) }))!;
     assert.equal((await commercialQuoteReadProjection(reopened)).advancedWithoutSending, false);
+    const returned = await commercial();
+    assert.equal(returned.workQueueStage, initial.stage, "Volver a revisión restores the review placement");
+    assert.equal(returned.advancedWithoutSending, false);
+    assert.equal(await listed("sent"), false);
+    assert.equal(await listed(initial.stage), true);
     assert.equal((await (await call()).json()).records[0].id, saved.id, "Returning to review retains archived link evidence");
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });

@@ -23,8 +23,15 @@ export function QuoteAdministrativeAdvance({ quoteId, lang, onChanged }: {
     })).json(),
     onSuccess: async () => {
       setAction(null); setNotes(""); setError("");
+      // The quote page's lifecycle, next action and stage workspace read the
+      // commercial endpoint; refresh it together with the Sales list.
+      const base = `/api/admin/quotes/${quoteId}`;
       await Promise.all([client.invalidateQueries({ queryKey: [url] }),
-        client.invalidateQueries({ queryKey: ["/api/admin/quotes"] }), Promise.resolve(onChanged?.())]);
+        client.invalidateQueries({ queryKey: ["/api/admin/quotes"] }),
+        client.invalidateQueries({ queryKey: [`${base}/commercial`] }),
+        client.invalidateQueries({ queryKey: [base] }),
+        client.invalidateQueries({ queryKey: [`${base}/sent-followup`] }),
+        Promise.resolve(onChanged?.())]);
     },
     onError: (e: Error) => setError(e.message),
   });

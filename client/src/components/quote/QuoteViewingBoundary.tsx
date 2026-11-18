@@ -98,7 +98,8 @@ function ReadOnlyQuote({ context }: { context: string }) {
             <AncillarySelectionSummary quote={q} isSpanish={es} includeUnavailable />
           </section>
           {commercial.isError ? <Failure error={commercial.error} es={es} retry={() => void commercial.refetch()} />
-            : <p>{es ? "Etapa" : "Stage"}: {COMMERCIAL_LABELS[commercial.data?.stage as CommercialStage]?.[lang] || "—"}
+            : <p>{es ? "Etapa" : "Stage"}: {COMMERCIAL_LABELS[(commercial.data?.workQueueStage || commercial.data?.stage) as CommercialStage]?.[lang] || "—"}
+              {commercial.data?.advancedWithoutSending && (commercial.data?.workQueueStage || commercial.data?.stage) === "sent" && <span> · {es ? "Avanzada sin enviar" : "Advanced without sending"}</span>}
               {commercial.data?.safeguards?.evidenceUnavailable && <span role="alert"> · {es ? "Evidencia no disponible" : "Evidence unavailable"}</span>}</p>}
           <section className="rounded-xl border p-4"><h2 className="font-semibold">{es ? "Inventario" : "Inventory"}</h2>
             <ul>{q.inventoryItems?.map((item: any) => <li key={item.id}>{item.name || item.itemName} · {item.quantity}</li>)}</ul>

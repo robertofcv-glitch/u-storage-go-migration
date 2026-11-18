@@ -17,6 +17,8 @@ import { CommercialActionGuidance, CommercialFieldError } from "./CommercialActi
 type State = {
   completion?: { serviceId: string; completedAt: string; actorId: string; evidenceReference: string } | null;
   stage: CommercialState; version: number; ambiguous: boolean;
+  /** Team work-queue placement shared with Sales; display only. */
+  workQueueStage?: CommercialState; advancedWithoutSending?: boolean;
   fallback?: boolean;
   creatorId: string | null; ownerId: string | null; ownerAtSendId: string | null; ownerAtConfirmationId: string | null;
   transitions: Array<{ toStage: CommercialStage; blockedReason: string | null }>;
@@ -112,7 +114,10 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
     : reason.includes("structured") ? "Registra un motivo estructurado de cierre."
     : reason.includes("finance") || reason.includes("Paid") ? "Los fondos y obligaciones requieren revisión financiera."
     : reason;
-  const manualTransitions = data.transitions.filter(t => t.toStage !== data.stage && t.toStage !== "submitted_new"
+  // Headers show the same placement as Sales; `data.stage` still drives every guard.
+  const displayStage = data.workQueueStage || data.stage;
+  const notSent = displayStage === "sent" && data.advancedWithoutSending === true;
+  const manualTransitions = data.transitions.filter(t => t.toStage !== data.stage && t.toStage !== displayStage && t.toStage !== "submitted_new"
     && !(data.stage === "submitted_new" && t.toStage === "under_review")
     && !["confirmed", "closed_won", "lost", "closed_lost", "cancelled", "canceled"].includes(t.toStage));
   const transitionAction = manualTransitions.length > 0 ? <section aria-label={lang === "es" ? "Acciones manuales de etapa" : "Manual stage actions"} data-testid="manual-stage-action">
@@ -128,7 +133,7 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
   </section> : null;
   return <Card data-testid="commercial-guard-controls" className="min-w-0 [&_button]:max-w-full [&_button]:whitespace-normal">
     {actionSlot && createPortal(transitionAction, actionSlot)}
-    <CardHeader><CardTitle>{COMMERCIAL_LABELS[data.stage][lang]}</CardTitle></CardHeader>
+    <CardHeader><CardTitle data-testid="commercial-guard-stage">{COMMERCIAL_LABELS[displayStage][lang]}{notSent ? (lang === "es" ? " · sin enviar" : " · not sent") : ""}</CardTitle></CardHeader>
     <CardContent className="space-y-4">
       {canManageQuotes && ["submitted_new", "under_review", "sent"].includes(data.stage) && <section className="rounded-xl border border-[#9a4c49]/20 bg-[#fff8f6] p-3">
         <p className="mb-2 text-sm text-[#6f3838]">{lang === "es"
@@ -220,7 +225,7 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
           }
         }}>
           <DialogHeader><DialogTitle>{lang === "es" ? "Confirmar cambio de etapa" : "Confirm stage change"}</DialogTitle>
-            <DialogDescription>{pendingTransition && `${COMMERCIAL_LABELS[data.stage][lang]} → ${COMMERCIAL_LABELS[pendingTransition][lang]}. ${lang === "es" ? "Se aplicará la acción existente con la versión comercial verificada." : "The existing action will run against the verified commercial version."}`}</DialogDescription>
+            <DialogDescription>{pendingTransition && `${COMMERCIAL_LABELS[displayStage][lang]} → ${COMMERCIAL_LABELS[pendingTransition][lang]}. ${lang === "es" ? "Se aplicará la acción existente con la versión comercial verificada." : "The existing action will run against the verified commercial version."}`}</DialogDescription>
           </DialogHeader>
           <label className="block text-sm font-medium">{lang === "es" ? "Motivo de avance (obligatorio)" : "Transition reason (required)"}
             <Textarea id={`commercial-transition-reason-${quoteId}`} aria-invalid={!transitionReason.trim()} aria-describedby={`commercial-transition-reason-error-${quoteId}`} className="mt-2" value={transitionReason} onChange={event => { setTransitionReason(event.target.value); command.reset(); }} maxLength={2000} disabled={command.isPending} />

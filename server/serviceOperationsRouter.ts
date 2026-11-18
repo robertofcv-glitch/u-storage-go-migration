@@ -14,6 +14,7 @@ import {
 } from "./services/serviceOperations";
 import { commercialEvidence, commercialQuoteReadProjection, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
 import { COMMERCIAL_STAGES, classifyHistoricalQuote, transitionBlockedReason } from "@shared/quoteLifecycle";
+import { administrativeWorkStage, administrativelyAdvanced } from "@shared/quoteAdministrativeProgression";
 import { quotes, quoteAuditEvents, quoteCancellationAuthorizations, quoteServiceCompletions, quoteActivityLog, quoteFinanceEvents } from "@shared/schema";
 import { MANUAL_LOSS_REASONS, LOST_REASONS } from "@shared/quoteFinance";
 import { financeCommand, getQuoteFinance } from "./services/quoteFinance";
@@ -120,10 +121,15 @@ export function registerServiceOperationsRouter() {
       if (!quote) return res.status(404).json({ message: "Quote not found" });
       const owner = quote.followUpOwnerId ? await db.query.users.findFirst({ where: eq(users.id, quote.followUpOwnerId),
         columns: { id: true, fullName: true, email: true } }) : null;
+      // `stage` stays the stored/evidence classification for guards and
+      // finance. `workQueueStage` is the same team placement Sales uses.
+      const placement = (stage: string) => ({ workQueueStage: administrativeWorkStage(stage, quote),
+        administrativelyAdvanced: administrativelyAdvanced(quote),
+        advancedWithoutSending: administrativelyAdvanced(quote) && quote.commercialStage !== "sent" });
       const core = async () => {
         const projection = await commercialQuoteReadProjection(quote, false);
         return res.json({
-          ...projection, commercialEvidenceUnavailable: true, stage: projection.commercialState, version: quote.commercialVersion,
+          ...projection, ...placement(projection.commercialState), commercialEvidenceUnavailable: true, stage: projection.commercialState, version: quote.commercialVersion,
           ownerId: quote.followUpOwnerId, owner, fullyPaid: null,
           transitions: [], safeguards: { evidenceUnavailable: true }, audit: [],
           intakeBlockedReason: null,
@@ -147,7 +153,7 @@ export function registerServiceOperationsRouter() {
          where: and(eq(quoteFinanceEvents.quoteId, quote.id), eq(quoteFinanceEvents.type, "quote.lost")),
          orderBy: desc(quoteFinanceEvents.createdAt),
        }) : null;
-       res.json({ ...classification, completion, lossClosure: closure ? {
+       res.json({ ...classification, ...placement(classification.stage), completion, lossClosure: closure ? {
          ...(closure.metadata as Record<string, unknown>), actorId: closure.actorId, createdAt: closure.createdAt,
        } : priorClosure && (LOST_REASONS as readonly string[]).includes(priorClosure.reason) ? {
          reasonCode: priorClosure.reason, explanation: (priorClosure.data as any)?.notes || "",

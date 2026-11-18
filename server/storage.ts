@@ -167,6 +167,7 @@ import {
 import type { TruckType, InsertTruckType, QuoteDocument, InsertQuoteDocument } from "@shared/schema";
 import { quoteDocuments, presetInventorySets, presetInventoryItems, inventoryCatalogItems, ratings, ratingComments, ratingAiTags, ratingRequests, seoSettings, marketingPageViews, quoteWorkflowStatuses, quoteActivityLog, partnerStatusHistory, documentTypes, partnerDocuments, blogPosts, aiModels, platformSecrets, stripeProfiles, whatsappConversations, whatsappMessages } from "@shared/schema";
 import type { StripeProfile, InsertStripeProfile } from "@shared/schema";
+import { administrativeWorkStage } from "@shared/quoteAdministrativeProgression";
 import type { PartnerStatusHistory, InsertPartnerStatusHistory } from "@shared/schema";
 import type { InventoryCatalogItem, InsertInventoryCatalogItem } from "@shared/schema";
 import type { WhatsappConfig, InsertWhatsappConfig, Conversation, InsertConversation, Message, InsertMessage, ConversationAssignment, InsertConversationAssignment } from "@shared/schema";
@@ -1863,7 +1864,8 @@ export class DatabaseStorage implements IStorage {
       if (discarded.has(r.quote.id)) continue;
       const projection = await quoteReadStage("quote-evidence", () => commercialQuoteReadProjection(r.quote, evidenceSchemaReady));
       const { commercialState } = projection;
-      if (status && status !== "all" && commercialState !== status) continue;
+      // Same team work-queue placement as the Sales list and quote page.
+      if (status && status !== "all" && administrativeWorkStage(commercialState, r.quote) !== status) continue;
       const [inventoryList, serviceAssignments, addOnsList, invitationsList, bidsList, creator, followUpOwner] = await Promise.all([
         quoteReadStage("quote-inventory", () => this.getInventoryByQuote(r.quote.id)),
         quoteReadStage("quote-services", () => this.getQuoteServiceAssignments(r.quote.id)),

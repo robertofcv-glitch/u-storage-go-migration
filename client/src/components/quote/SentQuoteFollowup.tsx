@@ -121,8 +121,10 @@ const amountTotal = (rows: Array<{ amount?: string; currency?: string; status?: 
   return pending.reduce((sum, row) => sum + Number(row.amount), 0);
 };
 
-export function SentQuoteFollowup({ quoteId, lang, onOpenFinance }: {
+export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithoutSending = false }: {
   quoteId: string; lang: Lang; onOpenFinance?: () => void;
+  /** Administrative Enviada placement: never claim an email or payment link was delivered. */
+  advancedWithoutSending?: boolean;
 }) {
   const cache = useQueryClient();
   const path = `/api/admin/quotes/${quoteId}/sent-followup`;
@@ -313,7 +315,9 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance }: {
     <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><p className="text-[11px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{tx(lang, "Seguimiento de oferta", "Offer follow-up")}</p>
-          <CardTitle className="mt-1 text-[#24152e]">{tx(lang, "Oferta enviada · control de respuesta", "Sent offer · response control")}</CardTitle>
+          <CardTitle className="mt-1 text-[#24152e]">{advancedWithoutSending
+            ? tx(lang, "Avanzada sin enviar · control de respuesta", "Advanced without sending · response control")
+            : tx(lang, "Oferta enviada · control de respuesta", "Sent offer · response control")}</CardTitle>
           <CardDescription className="mt-1">{tx(lang, "La entrega, la aceptación y el dinero son evidencias distintas.", "Delivery, acceptance, and funds are separate evidence.")}</CardDescription>
         </div>
         <Button variant="outline" size="sm" onClick={() => onOpenFinance?.()}>{tx(lang, "Abrir finanzas", "Open finance")}</Button>
@@ -321,8 +325,12 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance }: {
     </CardHeader>
     <CardContent className="space-y-5 p-4 sm:p-5">
       {error && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{error}</div>}
-      <SentQuoteSettlement key={quoteId} quoteId={quoteId} lang={lang} data={data} refresh={refresh} />
-      {currentOffer && data.finance.paymentLinkIncluded === false && <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+      <SentQuoteSettlement key={quoteId} quoteId={quoteId} lang={lang} data={data} refresh={refresh}
+        sendVerified={!advancedWithoutSending && data.sendEvidence?.currentSend === true} />
+      {advancedWithoutSending && <p role="note" data-testid="sent-followup-not-sent" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+        {tx(lang, "Avance administrativo: no hay correo enviado al cliente ni liga de pago entregada registrados. Este seguimiento no acredita entrega, pago ni aceptación.", "Administrative move: no customer email send or delivered payment link is recorded. This follow-up does not establish delivery, payment or acceptance.")}
+      </p>}
+      {!advancedWithoutSending && currentOffer && data.finance.paymentLinkIncluded === false && <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
         {tx(lang, "Esta revisión se envió sin enlace de pago. El correo y PDF originales se conservan. Para incluir un enlace después, usa la reapertura controlada y prepara una nueva revisión autorizada; vincularlo a este envío histórico no está permitido. No se enviará nada automáticamente.", "This revision was sent without a payment link. The original email and PDF are retained. Use controlled reopening and prepare an authorized new revision to include a link later; binding to this historical send is not supported. Nothing is sent automatically.")}
       </p>}
       <section className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg bg-[#f7f1f8] px-3 py-2 text-xs text-[#514657]" aria-label={tx(lang, "Resumen financiero", "Finance summary")}>

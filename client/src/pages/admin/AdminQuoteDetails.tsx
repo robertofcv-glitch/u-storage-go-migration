@@ -354,7 +354,8 @@ function ManagedQuoteDetails() {
     return () => window.removeEventListener("quote-workspace-navigate", navigate);
   }, []);
   const { statuses, getStatusLabel, getStatusColor, getStatusDescription } = useWorkflowStatuses();
-  const commercialStateQuery = useQuery<{ stage: import("@shared/quoteLifecycle").CommercialState }>({
+  const commercialStateQuery = useQuery<{ stage: import("@shared/quoteLifecycle").CommercialState;
+    workQueueStage?: import("@shared/quoteLifecycle").CommercialState; advancedWithoutSending?: boolean }>({
     queryKey: [`/api/admin/quotes/${quoteId}/commercial`], enabled: !!quoteId,
   });
 
@@ -872,9 +873,14 @@ function ManagedQuoteDetails() {
   const currentStatus = quoteStageForRecord(quote);
   const isWon = currentStatus === QUOTE_STAGE.CLOSED_WON;
   const commercialStateVerified = commercialStateQuery.isSuccess && !commercialStateQuery.isError;
-  const commercialStage = commercialStateVerified ? commercialStateQuery.data.stage : quoteWorkspaceStage(quote);
+  // Team work-queue placement (same rule as Sales). The stored commercial
+  // classification remains authoritative for guards, finance and delivery.
+  const commercialStage = commercialStateVerified
+    ? commercialStateQuery.data.workQueueStage || commercialStateQuery.data.stage : quoteWorkspaceStage(quote);
+  const advancedWithoutSending = commercialStateVerified && commercialStage === "sent" &&
+    commercialStateQuery.data.advancedWithoutSending === true;
   const commercialStageLabel = commercialStateVerified
-    ? (lang === "es" ? COMMERCIAL_LABELS[commercialStage].es : COMMERCIAL_LABELS[commercialStage].en)
+    ? `${COMMERCIAL_LABELS[commercialStage][lang]}${advancedWithoutSending ? (lang === "es" ? " · sin enviar" : " · not sent") : ""}`
     : commercialStateQuery.isError
       ? (lang === "es" ? "No se pudo verificar la etapa comercial" : "Commercial stage could not be verified")
       : (lang === "es" ? "Verificando etapa comercial" : "Verifying commercial stage");
@@ -962,6 +968,7 @@ function ManagedQuoteDetails() {
         <QuoteLifecycleSummary
           lang={lang}
           stage={commercialStage}
+          advancedWithoutSending={advancedWithoutSending}
           verification={commercialStateQuery.isError ? "error" : commercialStateVerified ? "verified" : "loading"}
           reference={quote.quoteNumber || quote.id.slice(0, 8)}
           customer={quote.contactName || quote.user?.fullName || quote.contactEmail || quote.user?.email || (lang === "es" ? "Cliente sin nombre" : "Unnamed customer")}

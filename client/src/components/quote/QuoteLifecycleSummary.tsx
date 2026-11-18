@@ -4,6 +4,8 @@ import { COMMERCIAL_GROUP_LABELS, COMMERCIAL_LABELS, commercialGroup, type Comme
 type QuoteLifecycleSummaryProps = {
   lang: "es" | "en";
   stage: CommercialState;
+  /** Placed in Enviada administratively: no email, delivery, payment or acceptance evidence. */
+  advancedWithoutSending?: boolean;
   verification: "verified" | "loading" | "error";
   reference: string;
   customer: string;
@@ -21,6 +23,7 @@ const linearStages = ["submitted_new", "under_review", "sent", "closed"] as cons
 export function QuoteLifecycleSummary({
   lang,
   stage,
+  advancedWithoutSending = false,
   verification,
   reference,
   customer,
@@ -52,6 +55,7 @@ export function QuoteLifecycleSummary({
   const currentIndex = verification === "verified"
     ? linearStages.indexOf(group as (typeof linearStages)[number]) : -1;
   const canShowProgress = currentIndex >= 0;
+  const showNotSent = advancedWithoutSending && verification === "verified" && stage === "sent";
   const visibleStatus = verification === "verified"
     ? COMMERCIAL_LABELS[stage][lang]
     : verification === "loading"
@@ -100,6 +104,9 @@ export function QuoteLifecycleSummary({
             aria-live="polite"
           >
             {visibleStatus}
+            {showNotSent && <span className="ml-2 inline-flex rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-950" data-testid="quote-lifecycle-not-sent">
+              {isSpanish ? "Avanzada sin enviar" : "Advanced without sending"}
+            </span>}
           </p>
         </div>
         {stage === "draft" && verification === "verified" && <p className="sr-only">{isSpanish ? "Iniciada está separada del embudo comercial." : "Started is separate from the commercial funnel."}</p>}
@@ -121,7 +128,8 @@ export function QuoteLifecycleSummary({
                     state === "current" ? "border-[#ff6c00] bg-[#ff6c00] text-white" :
                       state === "complete" ? "border-[#4e2069] bg-[#4e2069] text-white" : "border-[#cfc5d3] text-[#6d6075]"
                   }`}>{index + 1}</span>
-                  <span className="break-words">{item === "closed" ? COMMERCIAL_GROUP_LABELS.closed[lang] : COMMERCIAL_LABELS[item][lang]}</span>
+                  <span className="break-words">{item === "closed" ? COMMERCIAL_GROUP_LABELS.closed[lang] : COMMERCIAL_LABELS[item][lang]}
+                    {item === "sent" && state === "current" && showNotSent && <span className="font-normal"> · {isSpanish ? "sin enviar" : "not sent"}</span>}</span>
                 </div>
               </li>
             );

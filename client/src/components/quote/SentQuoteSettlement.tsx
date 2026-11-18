@@ -39,8 +39,10 @@ const post = async (path: string, body: Record<string, unknown>) => {
 };
 
 /** Compact Enviada summary: current offer, distinct payment state, explicit confirmation and requote. */
-export function SentQuoteSettlement({ quoteId, lang, data, refresh }: {
+export function SentQuoteSettlement({ quoteId, lang, data, refresh, sendVerified }: {
   quoteId: string; lang: Lang; data: SettlementData; refresh: () => Promise<unknown>;
+  /** Only current-revision send evidence may label the PDF as sent. */
+  sendVerified: boolean;
 }) {
   const [requote, setRequote] = useState(false);
   const [reason, setReason] = useState("");
@@ -85,7 +87,7 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh }: {
       {tx(lang, "Subir un comprobante, declararlo, iniciar un pago con proveedor y un pago verificado son hechos distintos.", "A receipt upload, an admin declaration, provider initiation and a verified payment are different facts.")}
     </p>
     <div className="flex flex-wrap gap-2">
-      {documentPath && <Button asChild size="sm" variant="outline"><a href={documentPath} target="_blank" rel="noopener noreferrer"><FileText className="mr-1.5 h-4 w-4" />{tx(lang, "Documento enviado", "Sent document")}</a></Button>}
+      {documentPath && <Button asChild size="sm" variant="outline"><a href={documentPath} target="_blank" rel="noopener noreferrer"><FileText className="mr-1.5 h-4 w-4" />{sendVerified ? tx(lang, "Documento enviado", "Sent document") : tx(lang, "Documento preparado", "Prepared document")}</a></Button>}
       {data.customerDashboardPath && <Button asChild size="sm" variant="outline"><a href={data.customerDashboardPath} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-1.5 h-4 w-4" />{tx(lang, "Panel del cliente", "Customer dashboard")}</a></Button>}
     </div>
     {older.length > 0 && <details className="text-sm"><summary className="cursor-pointer font-semibold text-[#4e2069]">{tx(lang, "Revisiones anteriores", "Prior revisions")} ({older.length})</summary>
