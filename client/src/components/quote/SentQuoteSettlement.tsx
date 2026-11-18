@@ -11,7 +11,7 @@ import { CommercialActionGuidance } from "./CommercialActionGuidance";
 type Lang = "es" | "en";
 export type SettlementData = {
   quoteNumber?: string | null;
-  paymentState?: "pending" | "receipt_to_verify" | "partial" | "confirmed" | "exception";
+  paymentState?: "unknown" | "pending" | "receipt_to_verify" | "partial" | "confirmed" | "exception";
   customerDashboardPath?: string; artifactPath?: string | null;
   revisions?: Array<{ id: string; version: number; amount: string; currency: string; sentAt?: string | null; status: "current" | "superseded" | "not_current" }>;
   finance: { offer?: { id: string; amount: string; currency: string; version?: number | null } | null;
@@ -22,9 +22,10 @@ const tx = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
 const money = (v?: string | null, c = "MXN") => v == null ? "—" : `${formatAmount(v, "en-US")} ${c}`;
 const stateCopy = (lang: Lang) => ({
   pending: tx(lang, "Pendiente", "Pending"),
+  unknown: tx(lang, "Estado desconocido", "Status unknown"),
   receipt_to_verify: tx(lang, "Comprobante por verificar", "Receipt to verify"),
   partial: tx(lang, "Parcial", "Partial"),
-  confirmed: tx(lang, "Confirmado", "Confirmed"),
+  confirmed: tx(lang, "Pago total verificado", "Full payment verified"),
   exception: tx(lang, "Excepción de conciliación", "Reconciliation exception"),
 });
 const tone: Record<string, string> = {
@@ -39,10 +40,10 @@ const post = async (path: string, body: Record<string, unknown>) => {
 };
 
 /** Compact Enviada summary: current offer, distinct payment state, explicit confirmation and requote. */
-export function SentQuoteSettlement({ quoteId, lang, data, refresh, sendVerified }: {
+export function SentQuoteSettlement({ quoteId, lang, data, refresh, sendVerified, historical }: {
   quoteId: string; lang: Lang; data: SettlementData; refresh: () => Promise<unknown>;
   /** Only current-revision send evidence may label the PDF as sent. */
-  sendVerified: boolean;
+  sendVerified: boolean; historical?: boolean;
 }) {
   const [requote, setRequote] = useState(false);
   const [reason, setReason] = useState("");
@@ -69,7 +70,7 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh, sendVerified
   const documentPath = data.artifactPath
     ? `${data.artifactPath}${data.artifactPath.includes("?") ? "&" : "?"}language=${lang}`
     : null;
-  const state = data.paymentState || "pending";
+  const state = data.paymentState || "unknown";
   const confirmation = data.finance.confirmation;
   const older = (data.revisions || []).filter(r => r.status !== "current");
   const copy = stateCopy(lang);
@@ -83,9 +84,9 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh, sendVerified
       <Badge variant="outline" className={tone[state]} data-testid="sent-payment-state">{copy[state]}</Badge>
     </div>
     <p className="text-xs text-[#6d6075]">
-      {tx(lang, "Verificado", "Verified")}: {money(data.finance.verified, offer?.currency)} · {tx(lang, "Saldo", "Balance")}: {money(data.finance.balance, offer?.currency)}.{" "}
-      {tx(lang, "Subir un comprobante, declararlo, iniciar un pago con proveedor y un pago verificado son hechos distintos.", "A receipt upload, an admin declaration, provider initiation and a verified payment are different facts.")}
+      {tx(lang, "Verificado", "Verified")}: {money(state !== "unknown" && offer ? data.finance.verified : null, offer?.currency)} · {tx(lang, "Saldo", "Balance")}: {money(state !== "unknown" && offer ? data.finance.balance : null, offer?.currency)}
     </p>
+    <details className="text-sm"><summary className="cursor-pointer text-muted-foreground">{tx(lang, "Documentos y revisiones", "Documents and revisions")}</summary>
     <div className="flex flex-wrap gap-2">
       {documentPath && <Button asChild size="sm" variant="outline"><a href={documentPath} target="_blank" rel="noopener noreferrer"><FileText className="mr-1.5 h-4 w-4" />{sendVerified ? tx(lang, "Documento enviado", "Sent document") : tx(lang, "Documento preparado", "Prepared document")}</a></Button>}
       {data.customerDashboardPath && <Button asChild size="sm" variant="outline"><a href={data.customerDashboardPath} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-1.5 h-4 w-4" />{tx(lang, "Panel del cliente", "Customer dashboard")}</a></Button>}
@@ -103,11 +104,12 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh, sendVerified
 
     {error && <p role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-2 text-sm text-[#8e352c]">{error}</p>}
 
-    {data.finance.canVerify && confirmation && !confirmation.confirmed && <div className="space-y-2 rounded-lg border border-[#e5dfe8] p-3" data-testid="confirm-booking">
-      <p className="text-sm font-semibold text-[#24152e]">{tx(lang, "Confirmar y pasar a Cerrada – Programada", "Confirm and move to Closed – Scheduled")}</p>
+    </details>
+    {data.finance.canVerify && confirmation && !confirmation.confirmed && (confirmation.eligible || state === "confirmed") && <div className="space-y-2 rounded-lg border border-[#e5dfe8] p-3" data-testid="confirm-booking">
+      <p className="text-sm font-semibold text-[#24152e]">{tx(lang, "Confirmar reserva pagada", "Confirm paid booking")}</p>
       {confirmation.eligible
         ? <p className="text-xs text-[#6d6075]">{tx(lang, "El pago está verificado al 100% y se cumplen las condiciones existentes. La verificación por sí sola no avanza la etapa; esta acción sí. No exige disponibilidad de flota.", "Payment is verified at 100% and the existing conditions hold. Verification alone does not advance the stage; this action does. No fleet availability gate is applied.")}</p>
-        : <p className="text-xs text-[#6d6075]">{tx(lang, "Aún no se puede confirmar", "Not yet eligible")}: {confirmation.blocker}</p>}
+        : <p className="text-xs text-[#6d6075]">{tx(lang, "No se puede confirmar la reserva. Revisa el envío, la vigencia y las obligaciones en Ofertas y pagos.", confirmation.blocker || "Booking is not eligible. Review Offers & payments.")}</p>}
       <Label htmlFor={`booking-reason-${quoteId}`} className="text-xs">{tx(lang, "Motivo de la confirmación", "Confirmation reason")}</Label>
       <Textarea id={`booking-reason-${quoteId}`} aria-invalid={!confirmReason.trim()} rows={2} value={confirmReason} onChange={e => { setConfirmReason(e.target.value); setError(""); }} />
       <CommercialActionGuidance lang={lang} blockers={[
@@ -119,7 +121,7 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh, sendVerified
       {confirm.isError && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </div>}
 
-    {data.finance.canOperate && <div className="space-y-2 border-t pt-3">
+    {!historical && data.finance.canOperate && <details className="border-t pt-2"><summary className="cursor-pointer text-sm text-muted-foreground">{tx(lang, "Cambios de oferta", "Offer changes")}</summary><div className="mt-2 space-y-2">
       {!requote ? <Button variant="outline" size="sm" onClick={() => setRequote(true)}><RotateCcw className="mr-2 h-4 w-4" />{tx(lang, "Volver a revisión", "Return to review")}</Button>
         : <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3" data-testid="requote-form">
           <p className="text-xs text-amber-950">{tx(lang, "El cliente pidió cambios. Se conserva la oportunidad y el número; se creará una nueva revisión de la oferta (v+1). La oferta y los enlaces de pago anteriores quedan retirados y nada se envía hasta que revises y envíes la nueva versión.", "The customer asked for changes. The opportunity and quote number are kept; a new offer revision (v+1) is created. The old offer and payment links are retired and nothing is sent until you review and send the new version.")}</p>
@@ -137,6 +139,6 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh, sendVerified
             <Button variant="ghost" onClick={() => { setRequote(false); setReason(""); }}>{tx(lang, "Cancelar", "Cancel")}</Button>
           </div>
         </div>}
-    </div>}
+    </div></details>}
   </section>;
 }

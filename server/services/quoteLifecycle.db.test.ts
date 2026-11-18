@@ -61,8 +61,13 @@ test("commercial foundation guards all writers and atomically appends audit", as
   await recordCustomerDecision({ quoteId: q.id, actorId: actor.id, decision: "accepted", expectedProposalVersion: 1 });
   const accepted = await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) });
   assert.equal(accepted?.commercialStage, "sent", "acceptance alone never confirms");
-  const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) });
-  assert.ok(service);
+  assert.equal(await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }), undefined,
+    "acceptance does not create a service");
+  // Exercise existing legacy collection obligations without asking the
+  // current customer-acceptance command to manufacture a historical service.
+  const [service] = await db.insert(operationalServices).values({ quoteId: q.id, snapshot: {} }).returning();
+  await db.insert(serviceCollections).values({ serviceId: service.id, offerRevisionId: offer.id,
+    status: "pending", amount: "10000.00", currency: "MXN", method: "bank_transfer" });
   await updateCollection(service.id, { actorId: actor.id, status: "waived" });
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))?.commercialStage, "sent");
   await db.update(serviceCollections).set({ amount: "9999.99", currency: "MXN" }).where(eq(serviceCollections.serviceId, service.id));

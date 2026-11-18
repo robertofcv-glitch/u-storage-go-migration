@@ -12,6 +12,7 @@ import { CommercialActionGuidance, CommercialFieldError } from "./CommercialActi
 type CommercialRead = {
   stage: string;
   version: number;
+  safeguards?: { hasFundsOrUncertainty?: boolean; linkedService?: boolean; evidenceUnavailable?: boolean };
   lossClosure?: { reasonCode: string; explanation: string; previousState: string; offerRevisionId: string | null; actorId: string; createdAt: string } | null;
 };
 type LossCommandAttempt = {
@@ -48,8 +49,8 @@ function localizedLossError(message: string, lang: "es" | "en") {
 
 /** Explicit, versioned manual closure. The endpoint remains authoritative for
  * role, funds, sourcing and offer-retirement safeguards. */
-export function LossClosureControl({ quoteId, lang, customer, reference, compact = false }: {
-  quoteId: string; lang: "es" | "en"; customer?: string; reference?: string; compact?: boolean;
+export function LossClosureControl({ quoteId, lang, customer, reference, compact = false, showFundsBlocker = false }: {
+  quoteId: string; lang: "es" | "en"; customer?: string; reference?: string; compact?: boolean; showFundsBlocker?: boolean;
 }) {
   const cache = useQueryClient();
   const [currentLocation, setLocation] = useLocation();
@@ -110,6 +111,8 @@ export function LossClosureControl({ quoteId, lang, customer, reference, compact
   });
   const tr = (es: string, en: string) => lang === "es" ? es : en;
   const allowed = state.isSuccess && !state.isError && !!state.data && eligibleStages.includes(state.data.stage);
+  const safeguards = state.data?.safeguards;
+  const fundsBlocker = showFundsBlocker && (safeguards?.hasFundsOrUncertainty || safeguards?.linkedService || safeguards?.evidenceUnavailable);
   const categoryLabel = (code: string) => {
     const entry = (LOSS_REASON_LABELS as Record<string, { es: string; en: string }>)[code];
     return entry?.[lang] || code;
@@ -155,6 +158,9 @@ export function LossClosureControl({ quoteId, lang, customer, reference, compact
           {state.isError && <div role="alert" className="rounded-lg border border-destructive/30 p-3 text-sm">{localizedLossError((state.error as Error).message, lang)}
             <Button type="button" variant="link" onClick={() => void state.refetch()}>{tr("Reintentar", "Retry")}</Button></div>}
           {state.data && !allowed && <p role="alert" className="text-sm text-destructive">{tr("Esta etapa ya no admite cierre manual. Actualiza la cotización antes de continuar.", "This stage is no longer eligible for manual loss closure. Refresh the quote before continuing.")}</p>}
+          {fundsBlocker && <p role="alert" className="text-sm text-destructive">{safeguards.evidenceUnavailable
+            ? tr("No se pudieron verificar las obligaciones. Revisa Ofertas y pagos antes de cerrar.", "Obligations could not be verified. Review Offers & payments before closing.")
+            : tr("Hay fondos, evidencia pendiente o un servicio vinculado. No se puede marcar como perdida.", "Funds, unresolved evidence, or a linked service prevent marking this quote as lost.")}</p>}
           <label className="block text-sm font-medium">{tr("Categoría del motivo (obligatoria)", "Reason category (required)")}
             <PlatformSelect id={`loss-category-${quoteId}`} aria-invalid={!attempt && !reasonCode} aria-describedby={`loss-category-error-${quoteId}`} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={reasonCode}
               onChange={event => setReasonCode(event.target.value)} disabled={mutation.isPending || !!attempt}>
@@ -187,7 +193,7 @@ export function LossClosureControl({ quoteId, lang, customer, reference, compact
         ]} />
         <DialogFooter>
           <Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>{tr("Volver", "Back")}</Button>
-          <Button type="button" variant="destructive" disabled={(!allowed && !attempt) || (!attempt && (!reasonCode || !explanation.trim())) || state.isFetching || mutation.isPending}
+          <Button type="button" variant="destructive" disabled={(!attempt && (!allowed || fundsBlocker || !reasonCode || !explanation.trim())) || state.isFetching || mutation.isPending}
             onClick={() => mutation.mutate()}>{mutation.isPending ? tr("Guardando…", "Saving…") : attempt ? tr("Reintentar misma solicitud", "Retry same request") : tr("Confirmar pérdida", "Confirm loss")}</Button>
         </DialogFooter>
       </DialogContent>

@@ -22,6 +22,7 @@ type FinanceData = AdjustmentFinance & {
   state?: { deliveryState?: string; acceptedAt?: string; supersededAt?: string }; sentAt?: string; verifiedAt?: string;
   deadline: string | null; timezone: string; payable: boolean; received: string; verified: string; balance: string; paymentRequestStatus?: string;
   providerReversals?: boolean;
+  historicalUnsent?: boolean; guidedVerificationReady?: boolean;
   additionalFundsReviewRequired?: boolean;
   exceptions: FinanceRow[]; receipts: FinanceRow[]; followups: Array<{ id: string; channel: string; outcome: string; evidenceReference?: string; createdAt: string }>;
   nextFollowUpAt?: string | null; cancellation?: any; refunds: Array<{ id: string; status: string; amount: string; reference?: string; evidenceReference?: string; providerManaged?: boolean }>;
@@ -81,6 +82,7 @@ export function QuoteFinancePanel({ quoteId, lang }: { quoteId: string; lang: La
   const [receipt, setReceipt] = useState({ amount: "", currency: "MXN", reference: "", evidenceReference: "", effectiveAt: "", transactionFee: "0", feeEvidence: "" });
   const [verifyReason, setVerifyReason] = useState("");
   const [verifyEvidence, setVerifyEvidence] = useState("");
+  const [termsEvidence, setTermsEvidence] = useState("");
   const [followup, setFollowup] = useState({ channel: "phone", outcome: "", evidenceReference: "" });
   const [cancel, setCancel] = useState({ reasonCode: "customer_requested", reason: "", initiator: "customer", evidenceReference: "" });
   const [approvalReason, setApprovalReason] = useState("");
@@ -92,7 +94,7 @@ export function QuoteFinancePanel({ quoteId, lang }: { quoteId: string; lang: La
   useEffect(() => {
     setError("");
     setReceipt({ amount: "", currency: "MXN", reference: "", evidenceReference: "", effectiveAt: "", transactionFee: "0", feeEvidence: "" });
-    setVerifyReason(""); setVerifyEvidence("");
+    setVerifyReason(""); setVerifyEvidence(""); setTermsEvidence("");
     setFollowup({ channel: "phone", outcome: "", evidenceReference: "" });
     setCancel({ reasonCode: "customer_requested", reason: "", initiator: "customer", evidenceReference: "" });
     setApprovalReason(""); setRefundAmount(""); setRefundOps({});
@@ -105,6 +107,8 @@ export function QuoteFinancePanel({ quoteId, lang }: { quoteId: string; lang: La
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/commercial`] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/history`] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
+    queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/timeline`] }),
+    queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/sent-followup`] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/services?quoteId=${quoteId}`] }),
     queryClient.invalidateQueries({ queryKey: ["/api/admin/services"] }),
     queryClient.invalidateQueries({ predicate: query => typeof query.queryKey[0] === "string" && query.queryKey[0].startsWith("/api/admin/services/") }),
@@ -173,8 +177,8 @@ export function QuoteFinancePanel({ quoteId, lang }: { quoteId: string; lang: La
         <p className="rounded-lg border border-[#e5dfe8] bg-[#fbf9f6] p-3 text-xs text-[#514657]">{tx(lang, "Extender el plazo no edita la oferta congelada. Requiere reapertura controlada y una nueva oferta revisada.", "An extension never edits the frozen offer. It requires a controlled reopen and a newly reviewed offer.")}</p>
       </> : <div className="rounded-xl border border-dashed border-[#c8bdce] bg-white p-5"><p className="font-semibold text-[#351d3d]">{tx(lang, "Aún no hay oferta financiera vigente", "No current finance offer")}</p><p className="mt-1 text-sm text-[#6d6075]">{tx(lang, "Prepara una oferta revisada antes de registrar pagos o vencimientos.", "Prepare a reviewed offer before recording payments or expiry.")}</p></div>}
 
-      {data?.commercialStage === "sent" && <p className="rounded-xl border border-[#e5dfe8] bg-white p-3 text-sm text-[#514657]">{tx(lang, "Registra pagos pendientes y contactos en Etapa actual. Aquí Finanzas valida los comprobantes y revisa las excepciones.", "Record pending payments and contacts in Current stage. Finance validates receipts and reviews exceptions here.")}</p>}
-      {data?.offer && data.commercialStage !== "sent" && <section className="space-y-3 rounded-xl border border-[#e5dfe8] bg-white p-4">
+       {(data?.commercialStage === "sent" || data?.historicalUnsent) && <p className="rounded-xl border border-[#e5dfe8] bg-white p-3 text-sm text-[#514657]">{tx(lang, "Registra pagos y contactos en Etapa actual. Aquí puedes revisar comprobantes y conciliar excepciones.", "Record payments and contacts in Current stage. Review receipts and reconcile exceptions here.")}</p>}
+       {data?.offer && data.commercialStage !== "sent" && !data.historicalUnsent && <section className="space-y-3 rounded-xl border border-[#e5dfe8] bg-white p-4">
         <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Registrar comprobante", "Record payment receipt")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "Registrar un importe no lo verifica. Importes parciales, tardíos, duplicados, moneda incorrecta u oferta sustituida requieren conciliación.", "Recording an amount does not verify it. Partial, late, duplicate, wrong-currency, or superseded receipts require reconciliation.")}</p></div>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           <div><Label>{tx(lang, "Importe", "Amount")}</Label><Input inputMode="decimal" value={receipt.amount} onChange={e => setReceipt({ ...receipt, amount: e.target.value })} /></div>
@@ -213,8 +217,12 @@ export function QuoteFinancePanel({ quoteId, lang }: { quoteId: string; lang: La
             action.isPending && { message: tx(lang, "Operación pendiente. Espera el resultado.", "Operation pending. Wait for the result.") },
           ]} />{error && action.variables?.receiptId === row.id && <p role="alert" className="text-sm text-destructive">{error}</p>}</div>
           <div className="flex flex-wrap gap-2 sm:col-span-2">
-            {data.canVerify && !isProviderManagedReceipt(row) && <Button size="sm" disabled={!verifyReason.trim() || !verifyEvidence.trim() || action.isPending} onClick={() => submit({ action: "verify", receiptId: row.id, reason: verifyReason.trim(), evidenceReference: verifyEvidence.trim() })}><Check className="mr-2 h-4 w-4" />{tx(lang, "Verificar pago", "Verify payment")}</Button>}
-              <Button size="sm" variant="outline" disabled={!data.canVerify || isProviderManagedReceipt(row) || !verifyReason.trim() || !verifyEvidence.trim() || action.isPending} onClick={() => submit({ action: "reconcile", receiptId: row.id, reason: verifyReason.trim(), evidenceReference: verifyEvidence.trim() })}>{tx(lang, "Conciliar excepción", "Reconcile exception")}</Button>
+             {data.historicalUnsent && data.canVerify && !isProviderManagedReceipt(row) && <div className="w-full">
+               <Label htmlFor={`finance-historical-${row.id}`}>{tx(lang, "Evidencia del acuerdo histórico exacto", "Evidence of exact historical agreement")}</Label>
+               <Input id={`finance-historical-${row.id}`} value={termsEvidence} maxLength={2000} onChange={e => setTermsEvidence(e.target.value)} />
+             </div>}
+             {data.canVerify && !isProviderManagedReceipt(row) && <Button size="sm" disabled={!verifyReason.trim() || !verifyEvidence.trim() || (data.historicalUnsent && !termsEvidence.trim()) || action.isPending} onClick={() => submit({ action: "verify", receiptId: row.id, reason: verifyReason.trim(), evidenceReference: verifyEvidence.trim(), ...(data.guidedVerificationReady ? { settlement: data.historicalUnsent ? { historicalTermsEvidence: termsEvidence.trim() } : {} } : {}) })}><Check className="mr-2 h-4 w-4" />{tx(lang, "Verificar pago", "Verify payment")}</Button>}
+               <Button size="sm" variant="outline" disabled={!data.canVerify || isProviderManagedReceipt(row) || !verifyReason.trim() || !verifyEvidence.trim() || (data.historicalUnsent && !termsEvidence.trim()) || action.isPending} onClick={() => submit({ action: "reconcile", receiptId: row.id, reason: verifyReason.trim(), evidenceReference: verifyEvidence.trim(), ...(data.guidedVerificationReady ? { settlement: data.historicalUnsent ? { historicalTermsEvidence: termsEvidence.trim() } : {} } : {}) })}>{tx(lang, "Conciliar excepción", "Reconcile exception")}</Button>
               {isProviderManagedReceipt(row) && <p className="text-xs text-[#6d6075]">{tx(lang, "Este comprobante está gestionado por proveedor y no puede verificarse ni conciliarse manualmente aquí.", "This receipt is provider-managed and cannot be manually verified or reconciled here.")}</p>}
           </div></div>}
         </div>;

@@ -33,11 +33,14 @@ import { queueSentReminder, dispatchSentReminder, getSentQuoteFollowup, sentFoll
 import { DefinitiveRejection } from "./durableDelivery";
 import { queueServiceConfirmation, dispatchServiceConfirmation, retryServiceConfirmation, getPaidHandoff, confirmationMessage, recoverInterruptedServiceConfirmationClaims, processServiceConfirmations } from "./paidServiceConfirmation";
 import { handoffAcceptedQuote, ensureAcceptedServiceTx, setChecklist } from "./serviceOperations";
+import { advanceQuoteWithoutSending } from "./quoteAdministrativeProgression";
+import { randomUUID } from "node:crypto";
 
 test.before(async () => {
   for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0023_quote_additional_charges.sql", "0029_sent_quote_followup.sql", "0059_paid_service_handoff.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql", "0075_assisted_initial_owner.sql", "0077_current_platform_role_guards.sql", "0080_quote_price_adjustments.sql"])
     await db.execute(sql.raw(await readFile(`migrations/${f}`, "utf8")));
   await installSyntheticAllocationGuards();
+  await db.execute(sql.raw(await readFile("migrations/0086_sent_quote_settlement.sql", "utf8")));
 });
 test.after(async () => { await pool.end(); });
 
@@ -92,7 +95,7 @@ test("concurrent explicit confirmation returns one numbered unscheduled move and
     eq(serviceTimelineEvents.type, "service.booking_created")))).length, 1);
 });
 let serial = 0;
-async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHours?: number; disclosedExtraHours?: number; snapshot?: any; weight?: number } = {}) {
+async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHours?: number; disclosedExtraHours?: number; snapshot?: any; weight?: number; unsent?: boolean; hostedUrl?: string } = {}) {
   await db.execute(sql`insert into platform_role_modules(role_id,module_key)
     select id,'action:quotes:manage' from platform_roles where slug='ventas' on conflict do nothing`);
   const suffix = ++serial;
@@ -107,7 +110,7 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
     { userId: operator.id, isSuperAdmin: false, canManageQuotes: false }]);
   let [q] = await db.insert(quotes).values({ userId: customer.id, fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
     homeSize: "studio", serviceMode: "general_point_to_point", workflowMode: "dispatch", isPartial: false,
-     contactName: "Synthetic client", contactEmail: customer.email, requiredVehicleWeightKg: options.weight,
+     contactName: "Synthetic client", contactEmail: customer.email, contactPhone: "+525555555555", requiredVehicleWeightKg: options.weight,
     utmSource: `finance-fixture-${suffix}`, moveDate: new Date(Date.now() + 10 * 86400_000) }).returning();
   [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review", priceProposalVersion: 1,
     priceProposalAmount: "10000.00", priceProposalCurrency: "MXN" }).where(eq(quotes.id, q.id)).returning();
@@ -119,16 +122,20 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
     sentBy: admin.id, deadline: new Date(deadline.getTime() + (options.disclosedExtraHours || 0) * 3600_000), snapshot: { fingerprints: context.fingerprints,
       paymentPolicy: COMMERCIAL_POLICY, agreedServiceStart: start.toISOString(), serviceTimezone: "America/Mexico_City", taxes: "1379.31", ...options.snapshot,
       quote: { ...q, contactName: customer.fullName || "Synthetic customer", contactEmail: customer.email, contactPhone: "+525555555555", ...(options.snapshot?.quote || {}) } },
-    paymentRequest: { instructions: "Synthetic only", amount: "10000.00", currency: "MXN" } }).returning();
-  await db.insert(quoteFinalOfferStates).values({ quoteId: q.id, offerRevisionId: offer.id, acceptedAt: sentAt,
-    deliveryState: "accepted", sendKey: `synthetic-${suffix}`, pdfEs: "synthetic", pdfEn: "synthetic",
-    providerEvidence: { offerRevisionId: offer.id, recipient: customer.email } });
+    ...(options.unsent ? { preparedAt: new Date(), terms: "Synthetic exact terms" } : {}),
+    paymentRequest: { instructions: "Synthetic only", amount: "10000.00", currency: "MXN",
+      ...(options.hostedUrl ? { method: "hosted_link", hostedUrl: options.hostedUrl } : {}) } }).returning();
+  await db.insert(quoteFinalOfferStates).values({ quoteId: q.id, offerRevisionId: offer.id,
+    deliveryState: options.unsent ? "prepared" : "accepted", sendKey: `synthetic-${suffix}`, pdfEs: "synthetic", pdfEn: "synthetic",
+    ...(options.unsent ? {} : { acceptedAt: sentAt, providerEvidence: { offerRevisionId: offer.id, recipient: customer.email } }) });
+  if (!options.unsent) {
   await db.insert(quoteCustomerDecisions).values({ quoteId: q.id, offerRevisionId: offer.id, decision: "offer_sent", actorId: admin.id });
   if (options.ack !== false) await db.insert(quoteCustomerDecisions).values({ quoteId: q.id, offerRevisionId: offer.id, decision: "accepted", actorId: customer.id });
   await db.insert(quoteOfferPaymentWindows).values({ quoteId: q.id, offerRevisionId: offer.id, sentAt, expiresAt: deadline,
     timezone: "America/Mexico_City", serviceStart: start, policy: COMMERCIAL_POLICY });
    [q] = await db.update(quotes).set({ commercialStage: "sent", workflowStatus: "sent",
      priceClientResponse: options.ack === false ? null : "accepted" }).where(eq(quotes.id, q.id)).returning();
+  }
   const command = (body: any, actorId = admin.id) => financeCommand(q.id,
     body.action === "confirm_booking" ? { offerRevisionId: offer.id, ...body } : body, actorId);
   const receive = (overrides: Record<string, unknown> = {}) => command({ action: "receipt", key: `receipt-${suffix}-${Math.random()}`, offerRevisionId: offer.id,
@@ -143,6 +150,97 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
   };
   return { q, offer, command, receive, verify, verifyOnly, admin, customer, operator, deadline, start };
 }
+
+test("guided exact external payment verifies once, records no customer click, and requires explicit booking", async () => {
+  const f = await fixture({ ack: false });
+  const verification = { reason: "Checked synthetic bank deposit" };
+  const body = { action: "receipt", key: randomUUID(), offerRevisionId: f.offer.id, amount: f.offer.amount, currency: "MXN",
+    effectiveAt: new Date().toISOString(), reference: randomUUID(), evidenceReference: "bank-proof", transactionFee: "0", verification };
+  await assert.rejects(f.command(body, f.operator.id), /authority/);
+  const rows = await Promise.all([f.command(body), f.command(body)]);
+  assert.equal(rows[0].id, rows[1].id);
+  assert.equal(rows[0].status, "verified");
+  const view = await getSentQuoteFollowup(f.q.id, f.admin.id);
+  assert.equal(view.acknowledgment, null);
+  assert.equal(view.acceptanceFromPayment, true);
+  assert.equal(view.paymentState, "confirmed");
+  assert.equal(view.finance.confirmation.eligible, true);
+  assert.equal((await getPaidHandoff(f.q.id)).service, null);
+  assert.equal((await db.select().from(quoteFinanceEvents).where(and(eq(quoteFinanceEvents.quoteId, f.q.id),
+    eq(quoteFinanceEvents.type, "receipt.verified")))).length, 1);
+  assert.equal((await f.command({ action: "confirm_booking", reason: "Explicit approval after settlement" })).confirmed, true);
+});
+
+test("historical external verification requires an audited advance and exact terms; it never sends or books", async () => {
+  const f = await fixture({ unsent: true });
+  const body = { key: randomUUID(), reference: randomUUID(), effectiveAt: new Date(Date.now() - 86_400_000).toISOString(),
+    verification: { reason: "Verified off-platform transfer", historicalTermsEvidence: "Signed work order with exact date, amount, and scope" } };
+  await assert.rejects(f.receive(body), /avance histórico/);
+  await advanceQuoteWithoutSending(f.q.id, f.admin.id, { key: randomUUID(), action: "advance", acknowledgeNoSend: true });
+  assert.equal((await getSentQuoteFollowup(f.q.id, f.admin.id)).finance.historicalPaymentEligible, true);
+  await assert.rejects(f.receive({ ...body, verification: { reason: "Insufficient evidence" } }), /acuerdo histórico/);
+  const [first, replay] = await Promise.all([f.receive(body), f.receive(body)]);
+  assert.equal(first.status, "verified");
+  assert.equal(first.id, replay.id);
+  const view = await getSentQuoteFollowup(f.q.id, f.admin.id);
+  assert.equal(view.paymentState, "confirmed");
+  assert.equal(view.finance.historicalUnsent, true);
+  assert.equal(view.finance.confirmation.eligible, false);
+  assert.equal(view.finance.payable, false);
+  assert.equal(view.acknowledgment, null);
+  assert.equal(view.sendEvidence.currentSend, false);
+  assert.equal((await getPaidHandoff(f.q.id)).service, null);
+  assert.equal(await db.query.quoteOfferPaymentWindows.findFirst({ where: eq(quoteOfferPaymentWindows.quoteId, f.q.id) }), undefined);
+  await assert.rejects(f.command({ action: "confirm_booking", reason: "Not a sent offer" }), /Only a sent offer/);
+  await assert.rejects(f.command({ action: "lost", reasonCode: "other", notes: "Should not be lost", evidenceReference: "test" }), /uncertain funds/);
+  await assert.rejects(advanceQuoteWithoutSending(f.q.id, f.admin.id, { key: randomUUID(), action: "reopen", acknowledgeNoSend: true }), /fondos/);
+});
+
+test("historical move reminders require exact contact-only previews and a WhatsApp handoff is not delivery", async () => {
+  const f = await fixture({ unsent: true });
+  await advanceQuoteWithoutSending(f.q.id, f.admin.id, { key: randomUUID(), action: "advance", acknowledgeNoSend: true });
+  const base = { offerRevisionId: f.offer.id, channel: "manual_whatsapp" } as const;
+  const preview = await sentFollowupCommand(f.q.id, { action: "preview", ...base, purpose: "move" }, f.operator.id);
+  assert.ok(preview.previewToken);
+  assert.doesNotMatch(preview.body, /https:|10000|pago|oferta/i);
+  const payment = await sentFollowupCommand(f.q.id, { action: "preview", ...base, purpose: "payment" }, f.operator.id);
+  assert.ok(payment.blocked);
+  await assert.rejects(queueSentReminder(f.q.id, { action: "reminder", key: randomUUID(), ...base, purpose: "move",
+    previewToken: "different-preview" }, f.operator.id), /reminder_preview_changed/);
+  const intent = await queueSentReminder(f.q.id, { action: "reminder", key: randomUUID(), ...base, purpose: "move",
+    previewToken: preview.previewToken }, f.operator.id);
+  const handoff = await dispatchSentReminder(f.q.id, intent.id, f.operator.id);
+  assert.equal(handoff.status, "manual_share_only");
+  assert.match(handoff.manualUrl!, /^https:\/\/wa.me\//);
+  await dispatchSentReminder(f.q.id, intent.id, f.operator.id);
+  const activity = await db.query.quoteActivityLog.findMany({ where: (row, { and, eq }) => and(eq(row.quoteId, f.q.id), eq(row.actionType, "reminder.manual_share_only")) });
+  assert.equal(activity.length, 1);
+  assert.equal(activity[0].actorId, f.operator.id);
+  assert.equal((await getSentQuoteFollowup(f.q.id, f.admin.id)).sendEvidence.currentSend, false);
+});
+
+test("explicit sent payment reminder binds an eligible link and refuses dispatch after the recipient changes", async () => {
+  const link = "https://payments.example.test/synthetic-quote";
+  const f = await fixture({ hostedUrl: link });
+  const base = { offerRevisionId: f.offer.id, channel: "email", purpose: "payment" } as const;
+  const previous = process.env.MIGRATION_MODE;
+  process.env.MIGRATION_MODE = "false"; // Preview/queue are local; dispatch below injects a no-network transport.
+  try {
+    const preview = await sentFollowupCommand(f.q.id, { action: "preview", ...base }, f.operator.id);
+    assert.ok(preview.previewToken);
+    assert.ok(preview.body.includes(link));
+    const queued = await queueSentReminder(f.q.id, { action: "reminder", ...base, key: randomUUID(), previewToken: preview.previewToken }, f.operator.id);
+    await db.update(quotes).set({ contactEmail: "different-recipient@example.test" }).where(eq(quotes.id, f.q.id));
+    let calls = 0;
+    const result = await dispatchSentReminder(f.q.id, queued.id, f.operator.id, async () => { calls++; throw new Error("Unexpected transport"); });
+    assert.equal(calls, 0);
+    assert.equal(result.status, "suppressed");
+    assert.equal(result.safeError, "contact_changed_or_unavailable");
+  } finally {
+    if (previous === undefined) delete process.env.MIGRATION_MODE;
+    else process.env.MIGRATION_MODE = previous;
+  }
+});
 const enqueue = (f: any, channel = "email", key = `reminder-${f.q.id}`) => queueSentReminder(f.q.id,
   { action: "reminder", key, offerRevisionId: f.offer.id, channel }, f.operator.id);
 

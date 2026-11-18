@@ -1,10 +1,11 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { moneyMinor } from "@shared/quoteLifecycle";
+import { whatsappRecipient, separatePaymentLinkText } from "@shared/finalOfferDelivery";
 import { z } from "zod";
 import { db } from "../db";
-import { quotes, quoteOfferRevisions, quoteReminderIntents, quoteFollowupAttempts, quoteFinalOfferStates, quoteCustomerDecisions,
+import { quotes, quoteOfferRevisions, quoteReminderIntents, quoteFollowupAttempts, quoteFinalOfferStates, quoteCustomerDecisions, quoteActivityLog,
   quoteFinanceEvents, quoteCancellations, tokuLinks, tokuEvents, tokuTransactions } from "@shared/schema";
-import { financeQuoteLock, getQuoteFinance, paymentWindow, receiptTotals, requireFinanceAuthority } from "./quoteFinance";
+import { administrativeUnsent, financeQuoteLock, getQuoteFinance, paymentWindow, receiptTotals, requireFinanceAuthority } from "./quoteFinance";
 import { additionalChargeAuthority } from "./quoteAdditionalCharges";
 import { commercialEvidence, QuoteLifecycleError } from "./quoteLifecycle";
 import { fingerprint, DefinitiveRejection } from "./durableDelivery";
@@ -16,15 +17,17 @@ import { fetchEventFacts } from "./toku/webhooks";
 
 function fail(message: string, status = 409): never { throw new QuoteLifecycleError(message, status); }
 const identity = z.string().min(1).max(200);
+const purpose = z.enum(["payment", "move"]);
+type Purpose = z.infer<typeof purpose>;
 const input = z.discriminatedUnion("action", [
   z.object({ action: z.literal("reminder"), key: z.string().min(8).max(150), offerRevisionId: identity,
-    channel: z.enum(["email", "manual_whatsapp"]) }).strict(),
+    channel: z.enum(["email", "manual_whatsapp"]), purpose: purpose.optional(), previewToken: identity.optional() }).strict(),
   z.object({ action: z.literal("dispatch"), reminderId: identity }).strict(),
-  z.object({ action: z.literal("preview"), offerRevisionId: identity, channel: z.enum(["email", "manual_whatsapp"]) }).strict(),
+  z.object({ action: z.literal("preview"), offerRevisionId: identity, channel: z.enum(["email", "manual_whatsapp"]), purpose: purpose.optional() }).strict(),
   z.object({ action: z.literal("recover"), eventId: identity, reason: z.string().trim().min(1).max(2000) }).strict(),
 ]);
-async function requireOperator(actorId: string) {
-  if (!await additionalChargeAuthority(actorId)) fail("Active quote management authority required", 403);
+async function requireOperator(actorId: string, tx?: any) {
+  if (!await additionalChargeAuthority(actorId, tx)) fail("Active quote management authority required", 403);
 }
 const publicReminder = (r: any) => ({ id: r.id, offerRevisionId: r.offerRevisionId, channel: r.channel,
   status: r.status === "sending" ? "ambiguous" : r.status, providerId: r.providerId,
@@ -33,35 +36,84 @@ const publicReminder = (r: any) => ({ id: r.id, offerRevisionId: r.offerRevision
 
 /** Rechecked while holding the SAME quote lock used by payment, acknowledgment,
  * cancellation and reopening. A failed read throws; it is never an unpaid check. */
-async function dispatchFacts(tx: any, q: any, offerId: string, channel: string) {
+async function dispatchFacts(tx: any, q: any, offerId: string, channel: string, purpose?: Purpose) {
   const e = await commercialEvidence(tx, q);
   const o = e.offer;
   const s = o ? await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }) : null;
   const w = o ? await paymentWindow(tx, q.id, o.id) : null;
   const c = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) });
   const totals = await receiptTotals(tx, q, o);
+  const historical = purpose === "move" && administrativeUnsent(q) && !e.hasSentCommitment && !e.currentSend &&
+    !w && s?.deliveryState === "prepared" && !s?.acceptedAt && !s?.providerEvidence && !e.service && !e.hasOutcomeEvidence;
   let blocked: string | null = null;
   if (!o || o.id !== offerId || s?.supersededAt) blocked = "superseded_revision";
-  else if (q.commercialStage !== "sent" || c) blocked = "closed_or_cancelled";
-  else if (!e.currentSend || !s?.acceptedAt || !w) blocked = "send_or_payment_window_unavailable";
+  else if ((q.commercialStage !== "sent" && !historical) || c) blocked = "closed_or_cancelled";
+  else if (!historical && (!e.currentSend || !s?.acceptedAt || !w)) blocked = "send_or_payment_window_unavailable";
   else if (totals.hasFunds || e.hasFundsOrUncertainty || e.fullyPaid) blocked = "funds_recorded_review_before_contact";
-  else if (channel === "email" && (Date.now() >= w.expiresAt.getTime() ||
+  else if (purpose !== "move" && (purpose === "payment" || channel === "email") && (Date.now() >= w.expiresAt.getTime() ||
     !["application_only", "external_unverified"].includes(w.deactivationStatus) || s.deactivationEvidence))
     blocked = "expired_or_deactivated_payment_cta";
-  else if (channel === "email" && !(await paymentReadiness(tx, o, s)).ready)
+  const linkReady = !blocked && purpose !== "move" && s && (await paymentReadiness(tx, o, s)).ready;
+  const intentionallyNoLink = purpose === "payment" && o?.paymentRequest?.method === "no_link" &&
+    !o.paymentRequest.hostedUrl && !s?.paymentBinding;
+  if (!blocked && purpose !== "move" && (purpose === "payment" || channel === "email") && !linkReady && !intentionallyNoLink)
     blocked = "provider_payment_readiness_unavailable";
-  return { blocked, o, s, w };
+  if (!blocked && historical && channel === "email") {
+    const mailbox = await mailboxStatus().catch(() => null);
+    if (mailbox?.cutoff && new Date(q.createdAt) < new Date(mailbox.cutoff)) blocked = "historical_email_cutoff";
+  }
+  const recipient = channel === "email" ? o?.snapshot?.quote?.contactEmail?.trim().toLowerCase() :
+    whatsappRecipient(o?.snapshot?.quote?.contactPhone || "");
+  // On explicit previews, never bind an absent or changed contact.
+  if (!blocked && purpose) {
+    const address = channel === "email" ? q.contactEmail : q.contactPhone;
+    const live = channel === "email" ? address?.trim().toLowerCase() : whatsappRecipient(address || "");
+    if (!recipient || live !== recipient || (channel === "email" && !z.string().email().safeParse(recipient).success))
+      blocked = "contact_changed_or_unavailable";
+  }
+  return { blocked, o, s, w, purpose, recipient, linkReady };
 }
 function message(f: any) {
+  if (f.purpose === "move")
+    return "Hola, te contactamos de U-Storage Go para dar seguimiento a tu mudanza. Responde a este mensaje si quieres revisar los detalles con nuestro equipo.";
   const { o, s, w } = f;
   const expired = Date.now() >= w.expiresAt.getTime() || !!s.deactivationEvidence ||
     !["application_only", "external_unverified"].includes(w.deactivationStatus);
-  const link = outgoingOffer(o, s).paymentRequest?.hostedUrl;
-  // Never invent a host for a relative URL or include an unsafe external URL.
-  const safeLink = typeof link === "string" && /^https:\/\//i.test(link) ? link : "";
+  const link = f.linkReady ? outgoingOffer(o, s).paymentRequest?.hostedUrl : null;
+  // Never invent a host for a relative URL or include URL credentials.
+  let safeLink = "";
+  if (typeof link === "string") {
+    try {
+      const url = new URL(link);
+      if (url.protocol === "https:" && !url.username && !url.password && url.hostname.includes(".") &&
+          !/[\s<>"']/.test(link) && !/(^|\.)(localhost|local|internal)$/.test(url.hostname) &&
+          !/^[\d.:]+$/.test(url.hostname)) safeLink = link;
+    }
+    catch { /* Contact-only wording if a legacy URL is not safely shareable. */ }
+  }
   return expired
     ? `Seguimiento de oferta v${o.version}. La oferta venció o no admite pagos; contacta a nuestro equipo para revisar una nueva oferta. No realices pagos con el enlace anterior.`
-    : `Seguimiento de oferta v${o.version}: ${o.amount} ${o.currency}. Vigente hasta ${w.expiresAt.toISOString()}. ${safeLink ? `Revisa tu solicitud: ${safeLink}` : "Revisa la oferta enviada y contacta a nuestro equipo antes de pagar."}`;
+    : `Seguimiento de oferta v${o.version}: ${o.amount} ${o.currency}. Vigente hasta ${w.expiresAt.toISOString()}. ${safeLink ? `Revisa tu solicitud: ${safeLink}` : "Revisa la oferta enviada y contacta a nuestro equipo antes de pagar."}${!safeLink && o.paymentRequest?.method === "no_link" ? " " + separatePaymentLinkText("es") : ""}`;
+}
+const reminderSubject = (f: any) => f.purpose === "move" ? "Seguimiento de tu mudanza" :
+  `Seguimiento de oferta v${f.o.version}`;
+const previewToken = (f: any, channel: string) => fingerprint({ channel, purpose: f.purpose,
+  revisionId: f.o.id, recipient: f.recipient, subject: reminderSubject(f), body: message(f) });
+
+async function reminderActivity(tx: any, r: any, actorId: string) {
+  await tx.insert(quoteActivityLog).values({ quoteId: r.quoteId, actorId, actorType: "admin",
+    actionType: `reminder.${r.status}`, description: "Recorded a reminder outcome",
+    metadata: { reminderId: r.id, offerRevisionId: r.offerRevisionId, channel: r.channel, outcome: r.status } });
+  return publicReminder(r);
+}
+
+async function persistedReminderFacts(tx: any, q: any, r: any) {
+  const intent = await tx.query.quoteFinanceEvents.findFirst({ where: and(eq(quoteFinanceEvents.quoteId, q.id),
+    eq(quoteFinanceEvents.entityId, r.id), eq(quoteFinanceEvents.type, "reminder.preview_bound")) });
+  const proof = intent?.data as { purpose: Purpose; token: string } | undefined;
+  const f = await dispatchFacts(tx, q, r.offerRevisionId, r.channel, proof?.purpose);
+  if (!f.blocked && proof && previewToken(f, r.channel) !== proof.token) f.blocked = "reminder_preview_changed";
+  return f;
 }
 const escaped = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 type Transport = typeof sendAutomatedSupportEmail;
@@ -73,18 +125,21 @@ export async function previewSentReminder(quoteId: string, body: unknown, actorI
   if (b.action !== "preview") fail("Preview input required", 400);
   return db.transaction(async tx => {
     const q = await financeQuoteLock(tx, quoteId);
-    const f = await dispatchFacts(tx, q, b.offerRevisionId, b.channel);
+    await requireOperator(actorId, tx);
+    const f = await dispatchFacts(tx, q, b.offerRevisionId, b.channel, b.purpose);
     if (f.blocked) return { blocked: f.blocked, channel: b.channel };
-    return { blocked: null, channel: b.channel, offerVersion: f.o.version, subject: `Seguimiento de oferta v${f.o.version}`,
-      body: message(f), recipient: b.channel === "email" ? f.o.snapshot?.quote?.contactEmail || null : null,
-      expiresAt: f.w.expiresAt, notice: "Vista previa: no se ha enviado ningún mensaje." };
+    return { blocked: null, channel: b.channel, offerVersion: f.o.version, subject: reminderSubject(f),
+      body: message(f), recipient: f.recipient || null, previewToken: b.purpose ? previewToken(f, b.channel) : null,
+      expiresAt: b.purpose === "move" ? null : f.w?.expiresAt, notice: "Vista previa: no se ha enviado ningún mensaje." };
   });
 }
-export function paymentState(finance: any): "pending" | "receipt_to_verify" | "partial" | "confirmed" | "exception" {
-  if (finance.exceptions?.length || finance.providerReversals) return "exception";
+export function paymentState(finance: any): "unknown" | "pending" | "receipt_to_verify" | "partial" | "confirmed" | "exception" {
+  if (finance.exceptions?.length || finance.providerReversals || finance.additionalFundsReviewRequired || finance.fundsUnallocated) return "exception";
   if (finance.commercialStage === "confirmed" || finance.confirmation?.confirmed) return "confirmed";
-  const verified = moneyMinor(finance.verified) ?? 0n, total = moneyMinor(finance.offer?.amount) ?? 0n;
-  if (total > 0n && verified >= total) return "confirmed";
+  const verified = moneyMinor(finance.verified), total = moneyMinor(finance.offer?.amount);
+  if (total == null || verified == null || total <= 0n || (finance.historicalUnsent && !finance.historicalPaymentEligible)) return "unknown";
+  if (verified === total) return "confirmed";
+  if (verified > total) return "exception";
   if (verified > 0n) return "partial";
   if (finance.receipts?.some((r: any) => ["pending", "awaiting_validation"].includes(r.status))) return "receipt_to_verify";
   return "pending";
@@ -95,19 +150,28 @@ export async function queueSentReminder(quoteId: string, body: unknown, actorId:
   if (b.action !== "reminder") fail("Reminder input required", 400);
   return db.transaction(async tx => {
     const q = await financeQuoteLock(tx, quoteId);
+    await requireOperator(actorId, tx);
     const hash = fingerprint(b);
     const old = await tx.query.quoteReminderIntents.findFirst({ where: and(eq(quoteReminderIntents.quoteId, quoteId), eq(quoteReminderIntents.key, b.key)) });
     if (old) {
       if (old.fingerprint !== hash) fail("Reminder key reused with a different payload");
       return publicReminder(old);
     }
-    const facts = await dispatchFacts(tx, q, b.offerRevisionId, b.channel);
+    const facts = await dispatchFacts(tx, q, b.offerRevisionId, b.channel, b.purpose);
     if (facts.blocked) fail(facts.blocked);
+    if (b.purpose && b.previewToken !== previewToken(facts, b.channel)) fail("reminder_preview_changed");
     const unresolved = await tx.query.quoteReminderIntents.findFirst({ where: and(eq(quoteReminderIntents.quoteId, quoteId),
       inArray(quoteReminderIntents.status, ["queued", "sending", "ambiguous"])) });
     if (unresolved) fail("Existing reminder needs dispatch or review; do not create another intent");
+    if (b.purpose && await tx.query.quoteReminderIntents.findFirst({ where: and(
+      eq(quoteReminderIntents.quoteId, quoteId), eq(quoteReminderIntents.offerRevisionId, b.offerRevisionId),
+      eq(quoteReminderIntents.channel, b.channel), inArray(quoteReminderIntents.status, ["provider_accepted", "manual_share_only", "delivered"]),
+      sql`${quoteReminderIntents.updatedAt} > now() - interval '5 minutes'`) }))
+      fail("recent_reminder_already_recorded");
     const [row] = await tx.insert(quoteReminderIntents).values({ quoteId, offerRevisionId: b.offerRevisionId,
       channel: b.channel, actorId, key: b.key, fingerprint: hash }).returning();
+    if (b.purpose) await tx.insert(quoteFinanceEvents).values({ quoteId, actorId, entityId: row.id,
+      type: "reminder.preview_bound", reason: b.purpose, data: { purpose: b.purpose, token: b.previewToken } });
     return publicReminder(row);
   });
 }
@@ -119,27 +183,28 @@ export async function dispatchSentReminder(quoteId: string, reminderId: string, 
   await requireOperator(actorId);
   const prepared = await db.transaction(async tx => {
     const q = await financeQuoteLock(tx, quoteId);
+    await requireOperator(actorId, tx);
     const r = await tx.query.quoteReminderIntents.findFirst({ where: and(eq(quoteReminderIntents.id, reminderId), eq(quoteReminderIntents.quoteId, quoteId)) });
     if (!r) fail("Reminder not found", 404);
     if (r.status === "manual_share_only") {
-      const f = await dispatchFacts(tx, q, r.offerRevisionId, r.channel);
+      const f = await persistedReminderFacts(tx, q, r);
       if (f.blocked) return { done: { ...publicReminder(r), safeError: f.blocked } };
-      const phone = String(f.o.snapshot?.quote?.contactPhone || "").replace(/\D/g, "");
-      if (!/^\d{10,15}$/.test(phone)) fail("Frozen customer phone unavailable for manual WhatsApp handoff");
+      const phone = f.recipient;
+      if (!phone) fail("contact_changed_or_unavailable");
       return { done: { ...publicReminder(r), manualUrl: `https://wa.me/${phone}?text=${encodeURIComponent(message(f))}` } };
     }
     if (r.status !== "queued") return { done: publicReminder(r) };
-    const f = await dispatchFacts(tx, q, r.offerRevisionId, r.channel);
+    const f = await persistedReminderFacts(tx, q, r);
     if (f.blocked) {
       const [row] = await tx.update(quoteReminderIntents).set({ status: "suppressed", safeError: f.blocked, updatedAt: new Date() }).where(eq(quoteReminderIntents.id, r.id)).returning();
-      return { done: publicReminder(row) };
+      return { done: await reminderActivity(tx, row, actorId) };
     }
     if (r.channel === "manual_whatsapp") {
-      const phone = String(f.o.snapshot?.quote?.contactPhone || "").replace(/\D/g, "");
-      if (!/^\d{10,15}$/.test(phone)) fail("Frozen customer phone unavailable for manual WhatsApp handoff");
+      const phone = f.recipient;
+      if (!phone) fail("contact_changed_or_unavailable");
       const [row] = await tx.update(quoteReminderIntents).set({ status: "manual_share_only", updatedAt: new Date() }).where(eq(quoteReminderIntents.id, r.id)).returning();
       // Opening a composer is not evidence of sending, receipt or customer contact.
-      return { done: { ...publicReminder(row), manualUrl: `https://wa.me/${phone}?text=${encodeURIComponent(message(f))}` } };
+      return { done: { ...await reminderActivity(tx, row, actorId), manualUrl: `https://wa.me/${phone}?text=${encodeURIComponent(message(f))}` } };
     }
     if (transport === sendAutomatedSupportEmail) {
       const mailbox = await mailboxStatus();
@@ -152,32 +217,37 @@ export async function dispatchSentReminder(quoteId: string, reminderId: string, 
   try {
     return await db.transaction(async tx => {
       const q = await financeQuoteLock(tx, quoteId);
+      await requireOperator(actorId, tx);
       const r = prepared.reminder!;
-      const f = await dispatchFacts(tx, q, r.offerRevisionId, r.channel);
+      const f = await persistedReminderFacts(tx, q, r);
       if (f.blocked) {
         const [row] = await tx.update(quoteReminderIntents).set({ status: "suppressed", safeError: f.blocked, updatedAt: new Date() }).where(eq(quoteReminderIntents.id, r.id)).returning();
-        return publicReminder(row);
+        return reminderActivity(tx, row, actorId);
       }
-      const recipient = f.o.snapshot?.quote?.contactEmail;
+      const recipient = f.recipient;
       if (!recipient) fail("Frozen customer email unavailable");
-      const evidence = await transport(recipient, `Seguimiento de oferta v${f.o.version}`,
-        `<p>${escaped(message(f))}</p>`, undefined, `quote-reminder:${r.id}`,
-        { policy: "transactional", quoteId, templateKey: "quote_payment_reminder" });
+      const exactText = message(f);
+      const evidence = await transport(recipient, reminderSubject(f),
+        `<p>${escaped(exactText)}</p>`, undefined, `quote-reminder:${r.id}`,
+        { policy: "transactional", quoteId, plainText: exactText,
+          templateKey: f.purpose === "move" ? "quote_move_followup" : "quote_payment_reminder" });
       if (evidence.state !== "accepted" || !evidence.id) fail("Provider acceptance unconfirmed");
       const [row] = await tx.update(quoteReminderIntents).set({ status: "provider_accepted", providerId: evidence.id,
         safeError: null, updatedAt: new Date() }).where(eq(quoteReminderIntents.id, r.id)).returning();
       await tx.insert(quoteFinanceEvents).values({ quoteId, entityId: r.id, type: "reminder.provider_accepted",
         actorId, reason: "provider_acceptance_not_delivery_or_read", evidenceReference: evidence.id });
-      return publicReminder(row);
+      return reminderActivity(tx, row, actorId);
     });
   } catch (e: any) {
     const definitive = e instanceof DefinitiveRejection || ["OUTBOUND_PAUSED", "CONTROLLED_TEST_ONLY", "TRANSACTIONAL_POLICY_PAUSED",
       "MAILBOX_REQUIRED", "HISTORICAL_SOURCE_DENIED", "PRELAUNCH_PAUSED", "SHARED_STORE_REQUIRED"].includes(e.code);
-    const [row] = await db.update(quoteReminderIntents).set({ status: definitive ? "failed" : "ambiguous",
-      safeError: definitive ? "provider_rejected_or_transport_paused" : "acceptance_unconfirmed_do_not_resend", updatedAt: new Date() })
-      .where(and(eq(quoteReminderIntents.id, reminderId), eq(quoteReminderIntents.status, "sending"))).returning();
-    if (!row) throw e;
-    return publicReminder(row);
+    return db.transaction(async tx => {
+      const [row] = await tx.update(quoteReminderIntents).set({ status: definitive ? "failed" : "ambiguous",
+        safeError: definitive ? "provider_rejected_or_transport_paused" : "acceptance_unconfirmed_do_not_resend", updatedAt: new Date() })
+        .where(and(eq(quoteReminderIntents.id, reminderId), eq(quoteReminderIntents.status, "sending"))).returning();
+      if (!row) throw e;
+      return reminderActivity(tx, row, actorId);
+    });
   }
 }
 
@@ -222,7 +292,8 @@ export async function getSentQuoteFollowup(quoteId: string, actorId: string) {
     revisions: revisions.map(r => { const st = revisionStates.find(x => x.offerRevisionId === r.id);
       return { id: r.id, version: r.version, amount: r.amount, currency: r.currency, sentAt: st?.acceptedAt || null,
         status: r.id === o?.id && !st?.supersededAt ? "current" : st?.supersededAt ? "superseded" : "not_current" }; }),
-    finance: { ...finance, followups: contactHistory }, acknowledgment: acknowledgment ? { acceptedAt: acknowledgment.createdAt, offerRevisionId: o!.id } : null,
+    finance: { ...finance, followups: contactHistory }, acceptanceFromPayment: qEvidence.acceptanceFromPayment,
+    acknowledgment: acknowledgment ? { acceptedAt: acknowledgment.createdAt, offerRevisionId: o!.id } : null,
     sendEvidence: { currentSend: qEvidence.currentSend, acceptedAt: state?.acceptedAt || null,
       providerEvidence: state?.providerEvidence ? { ...state.providerEvidence as object, amount: o?.amount, currency: o?.currency } : null },
     lastProviderEvidence: provider ? { type: provider.type, reason: provider.reason, evidenceReference: provider.evidenceReference, createdAt: provider.createdAt } : null,

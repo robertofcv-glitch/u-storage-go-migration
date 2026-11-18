@@ -38,6 +38,9 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
   let contact: Record<string, unknown> | null = null;
   let tokuBlocked = true;
   let confirmationConfirmed = false;
+  let historical = false;
+  let canVerify = true;
+  let guidedVerificationReady = true;
   await context.route("**/api/admin/quotes/sent-followup-fixture/*", async route => {
     const url = new URL(route.request().url());
     const isFinance = url.pathname.endsWith("/finance");
@@ -47,7 +50,7 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
       (isFinance ? financeActions : sentActions).push(body);
       if (isFinance && body.action === "receipt") {
         receipt = body;
-        return route.fulfill({ json: { id: "receipt-fixture", status: "pending" } });
+        return route.fulfill({ json: { id: "receipt-fixture", status: body.verification ? "verified" : "awaiting_validation" } });
       }
       if (isFinance && body.action === "followup") {
         contact = body;
@@ -62,6 +65,7 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
           blocked: false, channel: body.channel, offerVersion: 6, subject: "Your moving offer · Q-2048",
           body: 'Hello Maya, your offer is 18,425.50 MXN.\nOffer revision v6 remains valid for review.\nhttps://payments.example.test/request?note=<img src=x onerror="window.__reminderPreviewInjected=true">',
           recipient: body.channel === "email" ? "maya@example.test" : "+52 55 0101 0202",
+          previewToken: "preview-fixture",
           expiresAt: "2020-01-01T00:00:00.000Z", notice: "Preview only. No message has been sent.",
         } });
       }
@@ -89,9 +93,11 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
       finance: {
         offer: { id: "offer-revision-fixture", amount: "18425.50", currency: "MXN", version: 6, deadline: "2020-01-01T00:00:00.000Z" },
         deadline: "2020-01-01T00:00:00.000Z", timezone: "America/Mexico_City",
-        received: "0", verified: "0", balance: "18425.50", payable: false, canOperate: true, canVerify: true,
-        confirmation: { confirmed: confirmationConfirmed, eligible: true, blocker: null },
-        receipts: receipt ? [{ id: "receipt-fixture", source: "bank_transfer", amount: "450", currency: "MXN", status: "pending", reference: "bank-778", evidenceReference: "proof-778" }] : [],
+        received: "0", verified: "0", balance: "18425.50", payable: false, canOperate: true, canVerify, guidedVerificationReady,
+        historicalUnsent: historical, historicalPaymentEligible: historical,
+        confirmation: { confirmed: confirmationConfirmed, eligible: !historical, blocker: null },
+        receipts: receipt ? [{ id: "receipt-fixture", offerRevisionId: "offer-revision-fixture", source: "bank_transfer", amount: "450", currency: "MXN",
+          status: receipt.verification ? "verified" : "awaiting_validation", reference: receipt.reference, evidenceReference: receipt.evidenceReference }] : [],
         exceptions: [], followups: contact ? [{ id: "contact-fixture", offerRevisionId: "offer-revision-fixture", channel: "phone", outcome: "contacted", evidenceReference: "call-log-8", createdAt: "2025-01-02T12:00:00.000Z" }] : [],
         providerReversals: false, additionalFundsReviewRequired: false,
       },
@@ -112,7 +118,8 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
   try {
     await page.goto(base, { waitUntil: "domcontentloaded" });
     await page.getByTestId("sent-quote-followup").waitFor();
-    await page.locator('[data-testid="sent-quote-followup"] details summary').last().click();
+    await page.getByText("Diagnostic details & evidence", { exact: true }).click();
+    await page.getByText("Documents and revisions", { exact: true }).click();
     await page.getByText("18,425.50 MXN").first().waitFor();
     await page.getByText("v6").first().waitFor();
     await page.getByText(/Revision: offer-revision-fixture/).waitFor();
@@ -123,15 +130,18 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
     assert.equal(await page.getByRole("link", { name: "Customer dashboard" }).getAttribute("href"), "/dashboard/quotes/sent-followup-fixture");
     await page.getByText("Prior revisions (1)").click();
     assert.equal(await page.getByRole("link", { name: "PDF for this revision" }).getAttribute("href"), "/api/admin/quotes/sent-followup-fixture/final-offers/offer-revision-v5/pdf?language=en");
-    await page.getByText("Ambiguous").waitFor();
+    await page.getByText(/^Reminders ·/).click();
+    await page.getByText("Ambiguous", { exact: true }).waitFor();
     await page.getByText("In progress or interrupted").waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, "mobile summary fits the viewport");
     const confirmation = page.getByTestId("confirm-booking");
     await confirmation.locator("textarea").fill("Customer payment verified against the bank statement");
     await confirmation.getByRole("button", { name: "Confirm booking" }).click();
-    await page.waitForFunction(() => document.body.textContent?.includes("Confirm and move to Closed – Scheduled") === false);
+    await confirmation.waitFor({ state: "detached" });
     assert.equal(financeActions.some(body => body.action === "confirm_booking" && body.reason === "Customer payment verified against the bank statement"), true, "confirmation requires an explicit reason and uses the finance endpoint");
     assert.equal((await page.locator('[data-testid="sent-quote-followup"]').textContent())?.includes("in_progress_or_interrupted"), false, "internal delivery tokens are never rendered raw");
+    assert.equal(await page.getByRole("button", { name: "Preview message" }).count(), 0, "reminder form stays hidden until requested");
+    await page.getByRole("button", { name: "Send reminder", exact: true }).click();
     assert.equal(await page.getByRole("button", { name: "Preview message" }).isDisabled(), false, "email remains previewable so staff can inspect the exact terms");
     assert.equal(sentActions.some(body => body.action === "reminder"), false, "choosing a channel never sends");
     await page.getByRole("button", { name: "Preview message" }).click();
@@ -150,19 +160,20 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
     assert.equal(await page.evaluate(() => (window as any).__reminderPreviewInjected), undefined);
     assert.equal(await page.getByRole("button", { name: "Create share link" }).isDisabled(), false);
     await page.getByRole("button", { name: "Create share link" }).click();
-    await page.getByRole("button", { name: "Open contact link" }).waitFor();
+    await page.getByRole("button", { name: "Open WhatsApp" }).waitFor();
     assert.ok(sentActions.find(body => body.action === "preview" && body.offerRevisionId === "offer-revision-fixture"));
     assert.ok(sentActions.find(body => body.action === "reminder")?.key, "manual queue action includes a retained idempotency key");
     assert.equal(sentActions.filter(body => body.action === "dispatch").length, 1, "manual send is dispatched only after the deliberate send action");
     await page.getByText("Manual sharing is not proof that the message was sent, delivered, or read.").waitFor();
 
+    await page.getByRole("button", { name: "Confirm payment", exact: true }).click();
     const receiptForm = page.getByTestId("sent-followup-receipt");
     await receiptForm.getByLabel("Amount", { exact: true }).fill("450");
     await receiptForm.getByLabel("Currency", { exact: true }).fill("MXN");
     await receiptForm.locator('input[type="datetime-local"]').fill("2025-01-02T10:30");
     await receiptForm.getByLabel("Reference", { exact: true }).fill("bank-778");
     await receiptForm.getByLabel("Evidence reference", { exact: true }).fill("proof-778");
-    await page.getByRole("button", { name: "Record evidence", exact: true }).click();
+    await page.getByRole("button", { name: "Save receipt", exact: true }).click();
     await page.waitForFunction(() => document.body.textContent?.includes("450.00 MXN") || false);
     assert.equal(receipt?.source, "bank_transfer");
     assert.equal(receipt?.transactionFee, "0");
@@ -170,8 +181,8 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
     assert.equal(financeActions.some(body => body.action === "receipt"), true, "receipt action posts only to the finance endpoint");
     assert.equal(sentActions.some(body => body.action === "receipt"), false, "sent-followup endpoint rejects finance commands");
     await page.getByText(/Bank transfer · 450.00 MXN/).waitFor();
-    await page.getByText("Pending").last().waitFor();
-    assert.equal(await page.getByRole("button", { name: "Open contact link" }).count(), 0, "manual URL is suppressed after funds evidence appears");
+    await page.getByText("Awaiting validation", { exact: true }).last().waitFor();
+    assert.equal(await page.getByRole("button", { name: "Open WhatsApp" }).count(), 0, "manual URL is suppressed after funds evidence appears");
 
     const contactForm = page.getByTestId("sent-followup-contact");
     await selectPlatformOption(contactForm.getByRole("combobox", { name: "Outcome", exact: true }), "contacted");
@@ -188,12 +199,53 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
     assert.equal(await page.getByRole("alert").filter({ hasText: "Toku is blocked for this quote" }).count(), 0, "pure bank-transfer history does not show a generic red Toku-blocked alert");
     tokuBlocked = false;
     await page.reload({ waitUntil: "domcontentloaded" });
-    await page.locator('[data-testid="sent-quote-followup"] details summary').last().click();
+    await page.getByText("Diagnostic details & evidence", { exact: true }).click();
     await storedRecovery.waitFor();
     await storedRecovery.locator("input").nth(0).fill("signed-event-without-transaction");
     await storedRecovery.locator("input").nth(1).fill("Check provider status before replay");
     await storedRecovery.getByRole("button", { name: "Look up and recover" }).click();
     assert.ok(sentActions.some(body => body.action === "recover" && body.eventId === "signed-event-without-transaction" && body.reason === "Check provider status before replay"));
+    historical = true;
+    receipt = null;
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.getByRole("heading", { name: "Advanced without sending" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Confirm booking" }).count(), 0);
+    await page.getByRole("button", { name: "Confirm payment", exact: true }).click();
+    await receiptForm.getByLabel("Amount", { exact: true }).fill("18425.50");
+    await receiptForm.locator('input[type="datetime-local"]').fill("2025-01-02T10:30");
+    await receiptForm.getByLabel("Reference", { exact: true }).fill("historical-bank");
+    await receiptForm.getByLabel("Evidence reference", { exact: true }).fill("historical-statement");
+    await page.getByLabel("Verification reason").fill("Matched the transfer");
+    assert.equal(await page.getByRole("button", { name: "Record and verify" }).isDisabled(), true);
+    await page.getByLabel("Evidence of exact historical agreement").fill("Signed work order");
+    await page.getByRole("button", { name: "Record and verify" }).click();
+    await page.getByText("Payment verified. No booking was confirmed.").waitFor();
+    assert.deepEqual(financeActions.at(-1)?.verification, { reason: "Matched the transfer", historicalTermsEvidence: "Signed work order" });
+    historical = false;
+    receipt = { reference: "already-pending", evidenceReference: "previous-bank-record" };
+    for (const mode of ["record-only staff", "older database"]) {
+      canVerify = mode !== "record-only staff";
+      guidedVerificationReady = true;
+      await page.reload({ waitUntil: "domcontentloaded" });
+      if (mode === "older database") {
+        await page.getByRole("button", { name: "Confirm payment", exact: true }).click();
+        await page.getByRole("button", { name: "Verify payment", exact: true }).waitFor();
+        guidedVerificationReady = false;
+        await page.getByRole("dialog", { name: "Record evidence" }).waitFor({ timeout: 25000 });
+      } else {
+        await page.getByRole("button", { name: "Record evidence", exact: true }).click();
+      }
+      assert.equal(await page.getByRole("button", { name: "Record and verify" }).count(), 0, mode);
+      assert.equal(await page.getByRole("combobox", { name: "Receipt to verify" }).count(), 0, mode);
+      await receiptForm.getByLabel("Amount", { exact: true }).fill("125.00");
+      await receiptForm.locator('input[type="datetime-local"]').fill("2025-01-02T10:30");
+      await receiptForm.getByLabel("Reference", { exact: true }).fill(mode);
+      await receiptForm.getByLabel("Evidence reference", { exact: true }).fill("new-bank-record");
+      await page.getByRole("dialog", { name: "Record evidence" }).getByRole("button", { name: "Save receipt", exact: true }).click();
+      await receiptForm.waitFor({ state: "hidden" });
+      assert.equal(financeActions.at(-1)?.reference, mode);
+      assert.equal(financeActions.at(-1)?.verification, undefined);
+    }
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

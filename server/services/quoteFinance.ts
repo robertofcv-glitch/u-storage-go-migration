@@ -1,4 +1,6 @@
 import { and, eq, lte, sql } from "drizzle-orm";
+import { administrativelyAdvanced } from "@shared/quoteAdministrativeProgression";
+import { explicitInstant } from "@shared/cityTime";
 import { historicalCatchup } from "@shared/historicalQuotation";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -19,12 +21,14 @@ const required = z.string().trim().min(1).max(2000);
 const id = z.string().min(1);
 const key = z.string().min(8).max(150);
 const amount = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/);
+const verification = z.object({ reason: required, historicalTermsEvidence: required.optional() }).strict();
 export const financeInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("receipt"), key, offerRevisionId: id, amount, currency: z.string().regex(/^[A-Z]{3}$/),
     source: z.enum(["bank_transfer", "external_other", "toku_declaration"]).default("bank_transfer"),
     reference: required, evidenceReference: required, effectiveAt: z.union([z.date(), z.string().datetime({ offset: true }).transform(value => new Date(value))]), transactionFee: amount,
-    feeEvidence: z.string().trim().max(2000).default("") }).strict(),
-  z.object({ action: z.enum(["verify", "reconcile"]), receiptId: id, reason: required, evidenceReference: required }).strict(),
+     feeEvidence: z.string().trim().max(2000).default(""), verification: verification.optional() }).strict(),
+   z.object({ action: z.enum(["verify", "reconcile"]), receiptId: id, reason: required, evidenceReference: required,
+     settlement: z.object({ historicalTermsEvidence: required.optional() }).strict().optional() }).strict(),
   z.object({ action: z.literal("confirm_booking"), offerRevisionId: id, reason: required }).strict(),
   z.object({ action: z.literal("followup"), key, offerRevisionId: id, channel: z.enum(["email", "phone", "sms", "whatsapp"]),
     outcome: z.enum(["no_response", "contacted", "declined", "postponed"]), evidenceReference: required }).strict(),
@@ -91,17 +95,44 @@ export async function quoteLedgerEvidence(tx: any, q: any, offer: any) {
     q.userId ? eq(quoteCustomerDecisions.actorId, q.userId) : sql`false`) }) : null;
   const reversal = await tx.query.quoteFinanceEvents.findFirst({ where: and(eq(quoteFinanceEvents.quoteId, q.id),
     sql`${quoteFinanceEvents.type} in ('toku.refunded','toku.chargeback','toku.chargeback_reversed')`) });
-  return { fullyPaid: !reversal && hasReviewedFullPayment(offer, totals.receipts, !!acknowledged), hasReversal: !!reversal, totals };
+  const manualAcceptance = offer && await tx.query.quoteFinanceEvents.findFirst({ where: and(
+    eq(quoteFinanceEvents.quoteId, q.id), eq(quoteFinanceEvents.entityId, offer.id),
+    eq(quoteFinanceEvents.type, "payment.commercial_acceptance")) });
+  const exactExternal = totals.valid.length > 0 && totals.valid.every(externalReceipt);
+  const acceptanceFromPayment = !!manualAcceptance && exactExternal;
+  return { fullyPaid: !reversal && hasReviewedFullPayment(offer, totals.receipts, !!acknowledged || acceptanceFromPayment),
+    acceptanceFromPayment, acknowledged: !!acknowledged, hasReversal: !!reversal, totals };
 }
 export type ConfirmationOrigin = "manual_command" | "provider_evidence" | "ledger_recovery";
 const providerReceipt = (r: any) => r.source === "toku_provider" && /^toku:/.test(r.key || "");
+const externalReceipt = (r: any) => ["bank_transfer", "external_other"].includes(r.source) &&
+  !/^toku[:_]/i.test(r.key || "") && !/^toku[:_]/i.test(r.reference || "");
+
+export const administrativeUnsent = (q: any) => q.commercialStage !== "sent" &&
+  administrativelyAdvanced(q) && q.finalReview?.administrativeProgression?.kind === "advanced_without_sending";
+
+async function settlementContractReady(tx: any) {
+  const result = await tx.execute(sql`select to_regprocedure('quote_historical_payment_terms(quotes,quote_offer_revisions)') is not null
+    and position('quote_historical_payment_terms' in coalesce(pg_get_functiondef(to_regprocedure('guard_quote_receipt()')), '')) > 0
+    and position('payment.commercial_acceptance' in coalesce(pg_get_functiondef(to_regprocedure('quote_has_full_payment(quotes)')), '')) > 0
+    and exists(select 1 from pg_trigger where tgrelid=to_regclass('quote_payment_receipts') and tgname='quote_receipt_guard'
+      and tgenabled='O' and not tgisinternal) as ready`);
+  return result.rows[0]?.ready === true;
+}
+
+async function historicalTerms(tx: any, q: any, o: any) {
+  if (!administrativeUnsent(q) || !explicitInstant(o?.snapshot?.agreedServiceStart) || !await settlementContractReady(tx)) return false;
+  const result = await tx.execute(sql`select quote_historical_payment_terms(q,o) as eligible
+    from quotes q cross join quote_offer_revisions o where q.id=${q.id} and o.id=${o.id}`);
+  return result.rows[0]?.eligible === true;
+}
 /** Why the shared booking transition cannot run now, or null when every existing
  * guard holds. Pure read: reminders, refreshes and provider initiation never call the writer. */
 export async function confirmationBlocker(tx: any, q: any, allowHistoricalDates = historicalCatchup.enabled): Promise<string | null> {
   if (!["sent", "confirmed"].includes(q.commercialStage)) return "Only a sent offer can be confirmed";
   const e = await commercialEvidence(tx, q);
   if (!e.currentSend) return "Current-version delivery evidence is required";
-  if (!e.fullyPaid) return "Verified payment must cover 100% of the final total and the customer acknowledgment is required";
+  if (!e.fullyPaid || await hasAdditionalFundsForReview(tx, q.id)) return "Verified payment must cover 100% of the final total without unresolved funds, with commercial acceptance";
   const window = await paymentWindow(tx, q.id, e.offer!.id);
   const cancellation = await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) });
   if (!window || cancellation) return "Payment window or cancellation state blocks confirmation";
@@ -116,12 +147,14 @@ export async function confirmQuoteFromLedger(tx: any, q: any, actorId: string, o
   // provider callback to book late money against an expired payment window.
   if (await confirmationBlocker(tx, q, origin === "manual_command" && historicalCatchup.enabled)) return;
   const e = await commercialEvidence(tx, q);
+  if (origin !== "manual_command" && !(await quoteLedgerEvidence(tx, q, e.offer)).acknowledged) return;
   if (origin === "ledger_recovery") {
     const t = await receiptTotals(tx, q, e.offer);
     if (!t.valid.length || !t.valid.every(providerReceipt)) return;
   }
   const alreadyConfirmed = q.commercialStage === "confirmed";
-  const updated = alreadyConfirmed ? q : await applyCommercialStage(tx, q, "confirmed", actorId, "verified_full_payment_and_acknowledgment");
+  const updated = alreadyConfirmed ? q : await applyCommercialStage(tx, q, "confirmed", actorId,
+    e.acceptanceFromPayment ? "verified_full_external_payment" : "verified_full_payment_and_acknowledgment");
   if (!alreadyConfirmed) await tx.update(quotes).set({ status: "confirmed",
     ...(!updated.commercialConfirmedAt ? { commercialConfirmedAt: new Date(), ownerAtConfirmationId: q.followUpOwnerId } : {}) }).where(eq(quotes.id, q.id));
   const { ensureAcceptedServiceTx } = await import("./serviceOperations");
@@ -152,11 +185,12 @@ async function eligibleReceipt(tx: any, q: any, r: any, now: Date) {
   const w = o ? await paymentWindow(tx, q.id, o.id) : null;
   const state = o ? await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }) : null;
   if (!o || o.id !== r.offerRevisionId || state?.supersededAt) return "superseded_revision";
-  if (q.commercialStage !== "sent") return "closed_opportunity";
+  const historical = await historicalTerms(tx, q, o);
+  if (q.commercialStage !== "sent" && !historical) return "closed_opportunity";
   if (await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) })) return "cancellation_pending";
-  if (!w || !state?.acceptedAt) return "missing_send_or_timing";
+  if (!historical && (!w || !state?.acceptedAt)) return "missing_send_or_timing";
   if (r.currency !== o.currency) return "wrong_currency";
-   if (r.effectiveAt < w.sentAt || r.effectiveAt >= w.expiresAt || now >= w.expiresAt) return "late_payment";
+  if (!historical && (r.effectiveAt < w.sentAt || r.effectiveAt >= w.expiresAt || now >= w.expiresAt)) return "late_payment";
   if (r.effectiveAt > now) return "future_effective_time";
   const totals = await receiptTotals(tx, q, o);
   const other = totals.receipts.filter((x: any) => x.id !== r.id && x.currency === o.currency && x.offerRevisionId === o.id && x.status === "verified");
@@ -164,6 +198,50 @@ async function eligibleReceipt(tx: any, q: any, r: any, now: Date) {
   if (paid > moneyMinor(o.amount)!) return "overpayment";
   if (paid < moneyMinor(o.amount)!) return "partial_payment";
   return null;
+}
+
+async function verifyExternalReceipt(tx: any, q: any, r: any, actorId: string, now: Date, opts: {
+  reason: string; evidenceReference: string; reconcile: boolean;
+  guided: boolean; historicalTermsEvidence?: string;
+}) {
+  if (!externalReceipt(r)) fail("Toku settlement requires authenticated provider evidence; human override is disabled");
+  if (r.status === "verified") return r;
+  const offer = await current(tx, q);
+  const historical = await historicalTerms(tx, q, offer);
+  if (administrativeUnsent(q) && (!historical || !opts.historicalTermsEvidence))
+    fail("Documenta el acuerdo histórico exacto de la revisión vigente antes de verificar el pago.");
+  const exception = await eligibleReceipt(tx, q, r, now);
+  const duplicate = await tx.select({ id: quotePaymentReceipts.id }).from(quotePaymentReceipts)
+    .where(and(eq(quotePaymentReceipts.quoteId, q.id), eq(quotePaymentReceipts.reference, r.reference)));
+  const blocked = duplicate.length > 1 ? "duplicate_reference" : exception;
+  if (blocked && !(opts.reconcile && blocked === "partial_payment")) {
+    if (r.status === "reconciliation" && r.exception === blocked) return r;
+    const [held] = await tx.update(quotePaymentReceipts).set({ status: "reconciliation", exception: blocked }).where(eq(quotePaymentReceipts.id, r.id)).returning();
+    await event(tx, q.id, "receipt.reconciliation_required", actorId, blocked, r.id, opts.evidenceReference);
+    return held;
+  }
+  if (r.status === "reconciliation" && !opts.reconcile && !opts.guided) fail("Finance must explicitly reconcile this receipt");
+  // The trigger checks historical terms evidence in the same transaction.
+  await event(tx, q.id, "receipt.verified", actorId, opts.reason, r.id, opts.evidenceReference, {
+    offerRevisionId: r.offerRevisionId, amount: r.amount, currency: r.currency,
+    ...(historical ? { historicalTermsEvidence: opts.historicalTermsEvidence,
+      progressionRecordedAt: q.finalReview.administrativeProgression.recordedAt } : {}),
+  });
+  const [verified] = await tx.update(quotePaymentReceipts).set({ status: "verified", exception: null, verifiedAt: now, verifiedBy: actorId }).where(eq(quotePaymentReceipts.id, r.id)).returning();
+  await tx.insert(quoteActivityLog).values({ quoteId: q.id, actorId, actorType: "admin",
+    actionType: historical ? "payment.historical_verified" : "payment.external_verified",
+    description: "Verified an external payment receipt",
+    metadata: { receiptId: r.id, offerRevisionId: r.offerRevisionId, amount: r.amount, currency: r.currency } });
+  if (!historical && opts.guided && await settlementContractReady(tx)) {
+    const commercial = await commercialEvidence(tx, q);
+    const totals = await receiptTotals(tx, q, offer);
+    if (commercial.currentSend && !commercial.acceptanceFromPayment &&
+        totals.valid.every(externalReceipt) && hasReviewedFullPayment(offer, totals.receipts, true)) {
+      await event(tx, q.id, "payment.commercial_acceptance", actorId, "verified_full_external_payment", offer.id,
+        opts.evidenceReference, { receiptId: r.id, amount: offer.amount, currency: offer.currency });
+    }
+  }
+  return verified;
 }
 async function cleanupOperations(tx: any, q: any, actorId: string) {
   const services = await tx.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id));
@@ -234,14 +312,15 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
   const b = financeInput.parse(input);
   const { additionalChargeAuthority } = await import("./quoteAdditionalCharges");
   if (!await additionalChargeAuthority(actorId)) fail("Active quote management authority required", 403);
-  if (["verify", "reconcile", "confirm_booking"].includes(b.action)) await requireFinanceAuthority(actorId, "verify");
+  const verifies = ["verify", "reconcile", "confirm_booking"].includes(b.action) || (b.action === "receipt" && !!b.verification);
+  if (verifies) await requireFinanceAuthority(actorId, "verify");
   if (["lost", "cancel"].includes(b.action)) await requireFinanceAuthority(actorId, "supervisor");
   if (["approve_cancel", "refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve");
   return db.transaction(async tx => {
     const q = await financeQuoteLock(tx, quoteId);
     // Waiting for an outcome/payment lock is not a permission lease.
     if (!await additionalChargeAuthority(actorId, tx)) fail("Active quote management authority required", 403);
-    if (["verify", "reconcile", "confirm_booking"].includes(b.action)) await requireFinanceAuthority(actorId, "verify", tx);
+    if (verifies) await requireFinanceAuthority(actorId, "verify", tx);
     if (["lost", "cancel"].includes(b.action)) await requireFinanceAuthority(actorId, "supervisor", tx);
     if (["approve_cancel", "refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve", tx);
     const now = new Date();
@@ -256,38 +335,35 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
         if (previous.fingerprint !== fingerprint) fail("Receipt key reused with a different payload");
         return previous;
       }
+      if (administrativeUnsent(q) && !await historicalTerms(tx, q, o))
+        fail("Se requieren términos históricos exactos y una revisión preparada vigente.");
+      if (b.verification) {
+        if (!await settlementContractReady(tx)) fail("La verificación guiada de pagos no está habilitada en esta base de datos.", 503);
+        if (q.commercialStage !== "sent" && !administrativeUnsent(q)) fail("Solo se admite una oferta enviada o un avance histórico autorizado.");
+        if (!externalReceipt(b)) fail("Provider-managed payments require authenticated evidence");
+      }
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"payment-reference:" + b.reference}, 0))`);
       if (await tx.query.quoteAdditionalChargeReceipts.findFirst({ where: eq(quoteAdditionalChargeReceipts.reference, b.reference) }))
         fail("Reference already belongs to an additional-charge receipt");
       const duplicate = await tx.query.quotePaymentReceipts.findFirst({ where: and(eq(quotePaymentReceipts.quoteId, q.id), eq(quotePaymentReceipts.reference, b.reference)) });
       const exception = b.source === "toku_declaration" || /^toku[:_]/i.test(b.reference)
         ? "provider_evidence_required" : duplicate ? "duplicate_reference" : await eligibleReceipt(tx, q, { ...b, id: "" }, now);
-      const { action, ...values } = b;
+      const { action, verification, ...values } = b;
       const [r] = await tx.insert(quotePaymentReceipts).values({ ...values, quoteId, fingerprint, actorId,
         status: exception ? "reconciliation" : "awaiting_validation", exception }).returning();
       await event(tx, quoteId, "receipt.recorded", actorId, exception || "awaiting_validation", r.id, b.evidenceReference);
+      if (verification) return verifyExternalReceipt(tx, q, r, actorId, now, {
+        ...verification, evidenceReference: b.evidenceReference, guided: true, reconcile: false,
+      });
       return r;
     }
     if (b.action === "verify" || b.action === "reconcile") {
       const r = await tx.query.quotePaymentReceipts.findFirst({ where: and(eq(quotePaymentReceipts.id, b.receiptId), eq(quotePaymentReceipts.quoteId, quoteId)) });
       if (!r) fail("Receipt not found", 404);
-      if (r.source === "toku_declaration" || /^toku[:_]/i.test(r.key) || /^toku[:_]/i.test(r.reference))
-        fail("Toku settlement requires authenticated provider evidence; human override is disabled");
-      if (r.status === "verified") return r;
-      const exception = await eligibleReceipt(tx, q, r, now);
-      // Real duplicates, late and wrong-currency funds cannot be allocated by this command.
-      const duplicate = await tx.select().from(quotePaymentReceipts).where(and(eq(quotePaymentReceipts.quoteId, q.id), eq(quotePaymentReceipts.reference, r.reference)));
-      const blocked = duplicate.length > 1 ? "duplicate_reference" : exception;
-      if (blocked && !(b.action === "reconcile" && blocked === "partial_payment")) {
-        const [held] = await tx.update(quotePaymentReceipts).set({ status: "reconciliation", exception: blocked }).where(eq(quotePaymentReceipts.id, r.id)).returning();
-        await event(tx, quoteId, "receipt.reconciliation_required", actorId, blocked, r.id, b.evidenceReference);
-        return held;
-      }
-      if (r.status === "reconciliation" && b.action !== "reconcile") fail("Finance must explicitly reconcile this receipt");
-      const [verified] = await tx.update(quotePaymentReceipts).set({ status: "verified", exception: null, verifiedAt: now, verifiedBy: actorId }).where(eq(quotePaymentReceipts.id, r.id)).returning();
-      await event(tx, quoteId, "receipt.verified", actorId, b.reason, r.id, b.evidenceReference);
-      // Verification records funds only; Confirmar y pasar a Cerrada is a separate command.
-      return verified;
+      if (b.settlement && !await settlementContractReady(tx))
+        fail("La verificación guiada de pagos no está habilitada en esta base de datos.", 503);
+      return verifyExternalReceipt(tx, q, r, actorId, now, { reason: b.reason, evidenceReference: b.evidenceReference,
+        guided: !!b.settlement, reconcile: b.action === "reconcile", ...b.settlement });
     }
     if (b.action === "confirm_booking") {
       const offer = await current(tx, q);
@@ -474,11 +550,15 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
   const now = new Date();
   const additionalFundsReviewRequired = await hasAdditionalFundsForReview(db, quoteId);
   const state = o ? await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }) : null;
+  const commercial = await commercialEvidence(db, q);
   const { additionalChargeRows, additionalChargeAuthority } = await import("./quoteAdditionalCharges");
   const active = user?.isActive === true;
   const providerReversals = await db.select().from(quoteFinanceEvents).where(and(eq(quoteFinanceEvents.quoteId, quoteId),
     sql`${quoteFinanceEvents.type} in ('toku.refunded','toku.chargeback','toku.chargeback_reversed')`));
   const providerManaged = totals.valid.some((r: any) => r.key?.startsWith("toku:") || r.reference?.startsWith("toku:"));
+  const fundsUnallocated = totals.receipts.some((r: any) => r.status === "verified" &&
+    (r.offerRevisionId !== o?.id || r.currency !== o?.currency)) ||
+    (!totals.hasFunds && q.commercialStage !== "confirmed" && commercial.hasFundsOrUncertainty);
   const verifiedAt = totals.valid.reduce((latest: Date | null, r: any) => r.verifiedAt && (!latest || r.verifiedAt > latest) ? r.verifiedAt : latest, null);
   const fees = totals.valid.reduce((n: bigint, r: any) => n + moneyMinor(r.transactionFee)!, 0n);
   const adjustments = await (await import("./quoteAdjustments")).getQuoteAdjustments(quoteId);
@@ -495,6 +575,9 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
     authorized: false,
   } : null;
   const confirmationBlock = q.commercialStage === "sent" ? await confirmationBlocker(db, q) : null;
+  const historicalUnsent = administrativeUnsent(q);
+  const guidedVerificationReady = await settlementContractReady(db);
+  const historicalPaymentEligible = historicalUnsent && await historicalTerms(db, q, o);
   const canAmend = active && q.commercialStage === "confirmed" && !!q.commercialConfirmedAt && !cancellation && !adjustments.pending &&
     await additionalChargeAuthority(actorId);
   const canManageAdjustments = active && await additionalChargeAuthority(actorId);
@@ -502,18 +585,19 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
   const paymentLinkReady = o && state && paymentLinkIncluded
     ? (await (await import("./finalOfferPayments")).paymentReadiness(db, o, state)).ready : false;
   return { offer: o, paymentLinkIncluded, adjustments, canAmend, canManageAdjustments, quoteReviewVersion: q.quoteReviewVersion,
+    historicalUnsent, historicalPaymentEligible, guidedVerificationReady,
     confirmation: { confirmed: q.commercialStage === "confirmed", eligible: q.commercialStage === "sent" && !confirmationBlock, blocker: confirmationBlock },
     commercialStage: q.commercialStage, deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || (o?.snapshot as any)?.serviceTimezone || null,
     canCancel: q.commercialStage === "confirmed" && !!q.commercialConfirmedAt &&
       !!await db.query.operationalServices.findFirst({ where: and(eq(operationalServices.quoteId, q.id),
         sql`${operationalServices.stage} not in ('in_progress','finished','completed','cancelled')`) }),
     canCloseLost: ["submitted_new", "under_review", "sent"].includes(q.commercialStage || "") &&
-      !(await commercialEvidence(db, q)).hasFundsOrUncertainty &&
+      !commercial.hasFundsOrUncertainty &&
       !await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }),
     refundPreview,
     state: state ? { deliveryState: state.deliveryState, acceptedAt: state.acceptedAt, supersededAt: state.supersededAt } : null,
     sentAt: state?.acceptedAt || w?.sentAt || null, verifiedAt,
-    additionalFundsReviewRequired,
+    additionalFundsReviewRequired, fundsUnallocated,
     remainingRefundable: !additionalFundsReviewRequired && cancellation?.status === "cancelled" && (cancellation.calculation as any)?.eligibility !== "pending_finance_review"
       ? obligation?.remainingRefundable ?? null : null,
     canCreateCharge: active && ["sent", "confirmed"].includes(q.commercialStage || "") && !q.isPartial &&

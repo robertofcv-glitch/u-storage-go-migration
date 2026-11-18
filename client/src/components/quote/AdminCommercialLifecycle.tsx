@@ -30,6 +30,9 @@ import { ArchivedQuoteContract } from "@/components/quote/ArchivedQuoteContract"
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
 import { SentQuoteFollowup } from "@/components/quote/SentQuoteFollowup";
+import { QuoteActivityWorkspace } from "@/components/quote/QuoteActivityWorkspace";
+import { LossClosureControl } from "@/components/quote/LossClosureControl";
+import { hasPlatformManagement, PLATFORM_MANAGEMENT_PERMISSIONS } from "@shared/platformAdmin";
 import { QuoteAdministrativeAdvance } from "@/components/quote/QuoteAdministrativeAdvance";
 import { NuevaIntake } from "@/components/quote/NuevaIntake";
 import { IntakeOperationalDetails } from "@/components/quote/IntakeOperationalDetails";
@@ -745,7 +748,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       <CoverageRecoveryDialog open={coverageRecoveryOpen} onOpenChange={setCoverageRecoveryOpen} code={coverageFailure?.code} evidence={coverageFailure}
         onChangeAddress={()=>{setCoverageRecoveryOpen(false);setWorkspaceEditorMode("all");setWorkspaceOpen(true);requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-testid="review-from-address"]')?.focus());}} />
         <section id="quote-workspace-stage" role="tabpanel" aria-label={t(lang, "Espacio de etapa", "Stage workspace")} hidden={activeTab !== "stage"} className="min-w-0 space-y-4 [&_div]:min-w-0 [&_button]:min-w-0 [&_button]:max-w-full [&_button]:whitespace-normal [&_input]:min-w-0 [&_textarea]:min-w-0">
-        {(commercialStage !== "under_review" || quote?.workflowMode !== "dispatch") && <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
+        {commercialStage !== "sent" && (commercialStage !== "under_review" || quote?.workflowMode !== "dispatch") && <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
           <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -834,17 +837,13 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             </div>}
             <div className="flex flex-wrap gap-2">
               {commercialStage !== "submitted_new" && (["confirmed", "completed"].includes(commercialStage) ? <Button onClick={() => setLocation(service.data?.id ? `/admin/dashboard/services/${service.data.id}` : "/admin/dashboard/services")}><ArrowRight className="mr-2 h-4 w-4" />{t(lang, "Ir a Servicios", "Go to Services")}</Button> : <Button disabled={commercialStage === "draft" && !canContinue} onClick={() => {
-                if (commercialStage === "sent") {
-                  document.getElementById("sent-quote-followup")?.scrollIntoView({ behavior: "smooth", block: "start" });
-                  return;
-                }
                 if (commercialStage === "draft" && ["public", "assisted"].includes(quote?.quoteOrigin || "")) {
                   setLocation(`/admin/dashboard/quotes/assisted/${quoteId}`);
                   return;
                 }
                 onNavigate?.(commercialStage === "under_review" || commercialStage === "draft" || commercialStage === "needs_review" ? "details" : commercialStage === "cancelled" || commercialStage === "lost" ? "finance" : "details");
               }}>
-                {commercialStage === "sent" || commercialStage === "cancelled" || commercialStage === "lost" ? <CircleDollarSign className="mr-2 h-4 w-4" /> : <ArrowRight className="mr-2 h-4 w-4" />}
+                {commercialStage === "cancelled" || commercialStage === "lost" ? <CircleDollarSign className="mr-2 h-4 w-4" /> : <ArrowRight className="mr-2 h-4 w-4" />}
                 {workspaceStageMessage.action}
               </Button>)}
               {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <Button variant="outline" onClick={() => onNavigate?.("finance")}>{t(lang, "Abrir finanzas", "Open finance")}</Button>}
@@ -853,7 +852,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
           </CardContent>
         </Card>}
         {workspaceConflict && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Otra revisión cambió los datos. Tus cambios siguen aquí, pero no pueden sobrescribirla. Descarta tus cambios para cargar los datos actuales.", "Another revision changed the data. Your edits are retained but cannot overwrite it. Discard your changes to load the current data.")}<Button variant="outline" size="sm" className="ml-2" onClick={resetWorkspaceDraft}>{t(lang, "Descartar cambios", "Discard changes")}</Button></div>}
-        {(commercialStage !== "under_review" || quote?.workflowMode !== "dispatch") && <CommercialGuardControls key={`guard:${quoteId}`} quoteId={quoteId} lang={lang} />}
+        {commercialStage !== "sent" && (commercialStage !== "under_review" || quote?.workflowMode !== "dispatch") && <CommercialGuardControls key={`guard:${quoteId}`} quoteId={quoteId} lang={lang} />}
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" &&
           <ReviewCallSummary quoteId={quoteId} lang={lang} editable={offerAllowed && !service.data?.id} />}
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <GuidedReviewSteps lang={lang} steps={guidedReviewSteps} resetKey={quoteId}>
@@ -924,8 +923,17 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
             return <FinalQuoteReview key={`${quoteId}:delivery`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="delivery" />;
           }}
         </GuidedReviewSteps>}
-        {commercialStage === "sent" && commercial.data?.administrativelyAdvanced && <QuoteAdministrativeAdvance key={`advance-${quoteId}`} quoteId={quoteId} lang={lang} />}
-        {commercialStage === "sent" && <SentQuoteFollowup key={quoteId} quoteId={quoteId} lang={lang} advancedWithoutSending={advancedWithoutSending} onOpenFinance={() => onNavigate?.("finance")} />}
+        {commercialStage === "sent" && <>
+          <SentQuoteFollowup key={quoteId} quoteId={quoteId} lang={lang} advancedWithoutSending={advancedWithoutSending}
+            moveContext={[quote?.fromAddress, quote?.toAddress].filter(Boolean).join(" → ")} onOpenFinance={() => onNavigate?.("finance")} />
+          <QuoteActivityWorkspace quoteId={quoteId} lang={lang} active={activeTab === "stage"} compact
+            onNavigateToStage={() => onNavigate?.("stage")} onOpenHistory={() => onNavigate?.("activity")} />
+          {hasPlatformManagement(principal?.effectivePermissions || [], PLATFORM_MANAGEMENT_PERMISSIONS.canManageQuotes) && <LossClosureControl quoteId={quoteId} lang={lang} compact showFundsBlocker customer={quote?.contactName || quote?.user?.fullName || undefined} />}
+          {commercial.data?.administrativelyAdvanced && <details className="rounded-lg border p-3">
+            <summary className="cursor-pointer text-sm">{t(lang, "Avance administrativo", "Administrative progression")}</summary>
+            <div className="mt-3"><QuoteAdministrativeAdvance key={`advance-${quoteId}`} quoteId={quoteId} lang={lang} /></div>
+          </details>}
+        </>}
         {["confirmed", "completed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
       </section>
 

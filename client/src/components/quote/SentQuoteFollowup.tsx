@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CommercialActionGuidance, CommercialFieldError } from "./CommercialActionGuidance";
 import { SentQuoteSettlement, type SettlementData } from "@/components/quote/SentQuoteSettlement";
 import { formatAppointment, resolveLocalTime, type Disambiguation } from "@shared/cityTime";
@@ -24,9 +25,10 @@ type Finance = {
   paymentLinkIncluded?: boolean;
   confirmation?: SettlementData["finance"]["confirmation"];
   exceptions?: Array<{ id: string; status?: string; exception?: string; amount?: string; currency?: string; reference?: string }>;
-  receipts?: Array<{ id: string; source?: string; status?: string; amount?: string; currency?: string; reference?: string; evidenceReference?: string; effectiveAt?: string; createdAt?: string; providerManaged?: boolean }>;
+  receipts?: Array<{ id: string; offerRevisionId?: string; source?: string; status?: string; amount?: string; currency?: string; reference?: string; evidenceReference?: string; effectiveAt?: string; createdAt?: string; providerManaged?: boolean }>;
   followups?: Array<{ id: string; offerRevisionId?: string; channel: string; outcome: string; evidenceReference?: string; createdAt: string }>;
   canOperate?: boolean; canVerify?: boolean;
+  historicalUnsent?: boolean; historicalPaymentEligible?: boolean; guidedVerificationReady?: boolean;
 };
 type FollowupData = SettlementData & {
   finance: Finance & SettlementData["finance"];
@@ -38,9 +40,11 @@ type FollowupData = SettlementData & {
   reminders: Reminder[];
   toku: { links: Array<{ id: string; offerRevisionId: string; status: string; providerState?: string | null }>; events: Array<{ eventId: string; eventType: string; state: string; safeError?: string | null; receivedAt: string }>; blocked: boolean };
   canOperate: boolean; canRecover: boolean; emailReady: boolean;
+  acceptanceFromPayment?: boolean;
 };
+type Purpose = "payment" | "move";
 type ReminderPreview = {
-  blocked: boolean;
+  blocked: string | boolean | null;
   channel: "email" | "manual_whatsapp";
   offerVersion: number | string | null;
   subject: string;
@@ -48,6 +52,7 @@ type ReminderPreview = {
   recipient: string;
   expiresAt: string | null;
   notice: string | null;
+  previewToken?: string;
 };
 
 const tx = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
@@ -74,12 +79,21 @@ const safeStatusMessage = (lang: Lang, value?: string | null) => {
     funds_recorded_review_before_contact: ["Hay fondos registrados. Revisa la evidencia antes de volver a contactar.", "Funds are recorded. Review the evidence before contacting the customer again."],
     expired_or_deactivated_payment_cta: ["La acción de pago venció o fue desactivada.", "The payment action expired or was deactivated."],
     provider_payment_readiness_unavailable: ["La disponibilidad del proveedor de pagos no se pudo confirmar.", "Payment provider readiness could not be confirmed."],
+    superseded_revision: ["La revisión cambió. Actualiza la cotización.", "The revision changed. Refresh the quote."],
+    closed_or_cancelled: ["La etapa no admite este recordatorio. Si no hubo envío, elige seguimiento de mudanza.", "This stage does not allow this reminder. If the quote was not sent, choose move follow-up."],
+    send_or_payment_window_unavailable: ["No hay envío vigente ni plazo de pago confirmado.", "No current send or confirmed payment window."],
+    contact_changed_or_unavailable: ["El contacto de la revisión cambió o no está disponible.", "The contact for this revision changed or is unavailable."],
+    reminder_preview_changed: ["El mensaje cambió. Genera otra vista previa antes de enviar.", "The message changed. Preview it again before sending."],
+    recent_reminder_already_recorded: ["Ya se registró un recordatorio reciente por este canal.", "A reminder was recently recorded for this channel."],
+    provider_rejected_or_transport_paused: ["El proveedor rechazó el mensaje o el envío está pausado.", "The provider rejected the message or outbound is paused."],
+    acceptance_unconfirmed_do_not_resend: ["No se pudo confirmar la aceptación del proveedor. No lo reenvíes.", "Provider acceptance is unknown. Do not resend."],
+    historical_email_cutoff: ["La política de correo excluye esta cotización histórica. Usa WhatsApp para contacto manual.", "Email policy excludes this historical quote. Use WhatsApp for manual contact."],
   };
   if (safeMessages[value]) return tx(lang, ...safeMessages[value]);
   if (/^[a-z0-9_]+$/i.test(value) && value.includes("_")) {
     return tx(lang, "Detalle del proveedor no disponible.", "Provider detail is unavailable.");
   }
-  return humanStatus(value);
+  return value;
 };
 const localizedStatus = (lang: Lang, value?: string | null) => {
   if (!value) return "—";
@@ -121,8 +135,9 @@ const amountTotal = (rows: Array<{ amount?: string; currency?: string; status?: 
   return pending.reduce((sum, row) => sum + Number(row.amount), 0);
 };
 
-export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithoutSending = false }: {
+export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithoutSending = false, moveContext }: {
   quoteId: string; lang: Lang; onOpenFinance?: () => void;
+  moveContext?: string;
   /** Administrative Enviada placement: never claim an email or payment link was delivered. */
   advancedWithoutSending?: boolean;
 }) {
@@ -131,14 +146,20 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
   const financePath = `/api/admin/quotes/${quoteId}/finance`;
   const key = [path];
   const [channel, setChannel] = useState<"email" | "manual_whatsapp">("email");
-  const [preview, setPreview] = useState<{ payload: ReminderPreview; quoteId: string; revisionId: string; version: number | null; channel: "email" | "manual_whatsapp"; dataUpdatedAt: number } | null>(null);
+  const [purpose, setPurpose] = useState<Purpose>(advancedWithoutSending ? "move" : "payment");
+  const [dialog, setDialog] = useState<"payment" | "reminder" | null>(null);
+  const [verifyReason, setVerifyReason] = useState("");
+  const [termsEvidence, setTermsEvidence] = useState("");
+  const [paymentOutcome, setPaymentOutcome] = useState("");
+  const [receiptToVerify, setSelectedReceiptId] = useState("");
+  const [openedRevision, setOpenedRevision] = useState("");
+  const [preview, setPreview] = useState<{ payload: ReminderPreview; quoteId: string; revisionId: string; version: number | null; channel: "email" | "manual_whatsapp"; purpose: Purpose } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [receipt, setReceipt] = useState({ source: "bank_transfer", amount: "", currency: "MXN", effectiveAt: "", reference: "", evidenceReference: "" });
   const [contact, setContact] = useState({ channel: "phone", outcome: "", evidenceReference: "" });
   const [recoveryReason, setRecoveryReason] = useState<Record<string, string>>({});
   const [storedEventId, setStoredEventId] = useState("");
   const [storedEventReason, setStoredEventReason] = useState("");
-  const [manualUrls, setManualUrls] = useState<Record<string, string>>({});
   const [dispatching, setDispatching] = useState(false);
   const [error, setError] = useState("");
   const attempt = useRef<Record<string, string>>({});
@@ -156,7 +177,6 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
     setRecoveryReason({});
     setStoredEventId("");
     setStoredEventReason("");
-    setManualUrls({});
     setDispatching(false);
     setError("");
     attempt.current = {};
@@ -165,16 +185,10 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
     if (finance.data?.canOperate === false) {
       setReceipt({ source: "bank_transfer", amount: "", currency: "MXN", effectiveAt: "", reference: "", evidenceReference: "" });
       setContact({ channel: "phone", outcome: "", evidenceReference: "" });
-      setManualUrls({});
       setStoredEventId("");
       setStoredEventReason("");
     }
   }, [finance.data?.canOperate]);
-  useEffect(() => {
-    const dto = finance.data?.finance;
-    const fundsPresent = Number(dto?.received || 0) > 0 || Number(dto?.verified || 0) > 0 || !!dto?.receipts?.length;
-    if (fundsPresent) setManualUrls({});
-  }, [finance.data?.finance?.received, finance.data?.finance?.verified, finance.data?.finance?.receipts?.length]);
 
   const refresh = async () => Promise.all([
     cache.invalidateQueries({ queryKey: key }),
@@ -183,30 +197,55 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
     cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/commercial`] }),
     cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/history`] }),
     cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
+    cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/timeline`] }),
   ]);
   const operation = useMutation({
     mutationFn: (payload: Record<string, unknown>) => request(
-      ["receipt", "followup"].includes(String(payload.action)) ? financePath : path,
+      ["receipt", "followup", "verify", "reconcile"].includes(String(payload.action)) ? financePath : path,
       payload,
     ),
-    onSuccess: async () => { setError(""); await refresh(); },
+    onSuccess: async (result, variables) => {
+      setError("");
+      if (["receipt", "verify", "reconcile"].includes(String(variables.action))) {
+        setDialog(null);
+        setPaymentOutcome(result.status === "verified"
+          ? tx(lang, "Pago verificado. No se confirmó ninguna reserva.", "Payment verified. No booking was confirmed.")
+          : result.status === "reconciliation"
+            ? tx(lang, "Comprobante guardado. Requiere conciliación en Ofertas y pagos.", "Receipt saved. It needs reconciliation in Offers & payments.")
+            : tx(lang, "Comprobante guardado. Pendiente de verificación.", "Receipt saved. Awaiting verification."));
+        setReceipt({ source: "bank_transfer", amount: "", currency: String(variables.currency || currentOffer?.currency || "MXN"), effectiveAt: "", reference: "", evidenceReference: "" });
+        setVerifyReason(""); setTermsEvidence("");
+      }
+      await refresh();
+    },
     onError: (cause) => setError((cause as Error).message),
   });
   const ensureKey = (signature: string) => attempt.current[signature] || (attempt.current[signature] = crypto.randomUUID());
   const data = finance.data;
   const currentOffer = data?.finance?.offer;
+  const historical = advancedWithoutSending || data?.finance.historicalUnsent === true;
+  const canVerify = data?.finance.canVerify === true && data?.finance.guidedVerificationReady === true;
+  const selectedReceiptId = canVerify ? receiptToVerify : "";
+  useEffect(() => {
+    if (!canVerify) setSelectedReceiptId("");
+  }, [canVerify]);
+  const canRecord = !!currentOffer && (!historical || data?.finance.historicalPaymentEligible === true);
+  const pendingExternal = data?.finance.receipts?.filter(row => row.offerRevisionId === currentOffer?.id && !row.providerManaged &&
+    ["bank_transfer", "external_other"].includes(row.source || "") && row.status === "awaiting_validation") || [];
+  const existingReceipt = pendingExternal.find(row => row.id === selectedReceiptId);
   const canOperate = data?.canOperate === true;
   const currency = currentOffer?.currency || receipt.currency || "MXN";
+  const frozenMove = currentOffer?.snapshot?.quote as { fromAddress?: string; toAddress?: string } | undefined;
+  const displayedMove = [frozenMove?.fromAddress, frozenMove?.toAddress].filter(Boolean).join(" → ") || moveContext;
   const deadline = data?.finance?.deadline || currentOffer?.deadline || null;
   const previewIsCurrent = !!preview && preview.quoteId === quoteId && preview.revisionId === currentOffer?.id
-    && preview.version === (currentOffer?.version ?? null) && preview.channel === channel
-    && preview.dataUpdatedAt === finance.dataUpdatedAt && !finance.isFetching
-    && String(preview.payload.offerVersion ?? "") === String(currentOffer?.version ?? "");
+    && preview.version === (currentOffer?.version ?? null) && preview.channel === channel && preview.purpose === purpose
+    && !finance.isFetching && !finance.isError
+    && (preview.payload.blocked || String(preview.payload.offerVersion ?? "") === String(currentOffer?.version ?? ""));
   useEffect(() => {
     if (preview && (preview.quoteId !== quoteId || preview.revisionId !== currentOffer?.id
-      || preview.version !== (currentOffer?.version ?? null) || preview.channel !== channel
-      || preview.dataUpdatedAt !== finance.dataUpdatedAt)) setPreview(null);
-  }, [preview, quoteId, currentOffer?.id, currentOffer?.version, channel, finance.dataUpdatedAt]);
+      || preview.version !== (currentOffer?.version ?? null) || preview.channel !== channel || preview.purpose !== purpose)) setPreview(null);
+  }, [preview, quoteId, currentOffer?.id, currentOffer?.version, channel, purpose]);
   const expired = deadline ? new Date(deadline).getTime() <= Date.now() : false;
   const [receiptDisambiguation, setReceiptDisambiguation] = useState("");
   const financialZone = data?.finance?.timezone || "";
@@ -217,20 +256,29 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
   })();
   const receiptValid = /^\d+(\.\d{1,2})?$/.test(receipt.amount) && Number(receipt.amount) > 0
     && /^[A-Z]{3}$/.test(receipt.currency) && !!effectiveInstant && !!receipt.reference.trim() && !!receipt.evidenceReference.trim();
-  const submitReceipt = () => {
-    if (!currentOffer || !receiptValid) return;
+  const submitReceipt = (verify: boolean) => {
+    if (!currentOffer || currentOffer.id !== openedRevision || !canRecord || finance.isFetching ||
+        (selectedReceiptId && !existingReceipt) || (verify && (!canVerify || !verifyReason.trim() || historical && !termsEvidence.trim()))) return;
+    if (existingReceipt && verify) {
+      operation.mutate({ action: "verify", receiptId: existingReceipt.id, reason: verifyReason.trim(),
+        evidenceReference: receipt.evidenceReference.trim() || existingReceipt.evidenceReference,
+        settlement: { ...(historical ? { historicalTermsEvidence: termsEvidence.trim() } : {}) } });
+      return;
+    }
+    if (!receiptValid || existingReceipt) return;
     const fields = {
       action: "receipt", source: receipt.source, offerRevisionId: currentOffer.id, amount: receipt.amount,
       currency: receipt.currency, effectiveAt: effectiveInstant!.toISOString(),
       reference: receipt.reference.trim(), evidenceReference: receipt.evidenceReference.trim(),
       transactionFee: "0", feeEvidence: "",
+      ...(verify ? { verification: { reason: verifyReason.trim(), ...(historical ? { historicalTermsEvidence: termsEvidence.trim() } : {}) } } : {}),
     };
     const signature = JSON.stringify(fields);
     operation.mutate({ ...fields, key: ensureKey(signature) });
   };
   const sendReminder = async () => {
     if (!currentOffer || !data?.canOperate || !previewIsCurrent || preview?.payload.blocked) return;
-    const queuedFields = { action: "reminder", offerRevisionId: currentOffer.id, channel };
+    const queuedFields = { action: "reminder", offerRevisionId: currentOffer.id, channel, purpose, previewToken: preview?.payload.previewToken };
     const signature = JSON.stringify(queuedFields);
     const idempotencyKey = ensureKey(signature);
     try {
@@ -239,14 +287,14 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
       const queued = await request(path, { ...queuedFields, key: idempotencyKey }) as Reminder;
       await refresh();
       if (queued?.id) {
-        const dispatched = await request(path, { action: "dispatch", reminderId: queued.id });
-        if (dispatched?.manualUrl) setManualUrls(current => ({ ...current, [queued.id]: dispatched.manualUrl }));
+        await request(path, { action: "dispatch", reminderId: queued.id });
       }
       delete attempt.current[signature];
       setPreview(null);
+      setDialog(null);
       await refresh();
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(safeStatusMessage(lang, (cause as Error).message));
       await refresh();
     } finally { setDispatching(false); }
   };
@@ -254,8 +302,7 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
     try {
       setError("");
       setDispatching(true);
-      const dispatched = await request(path, { action: "dispatch", reminderId });
-      if (dispatched?.manualUrl) setManualUrls(current => ({ ...current, [reminderId]: dispatched.manualUrl }));
+      await request(path, { action: "dispatch", reminderId });
       await refresh();
     } catch (cause) { setError((cause as Error).message); await refresh(); }
     finally { setDispatching(false); }
@@ -264,17 +311,15 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
     if (!currentOffer || !canOperate || finance.isFetching) return;
     setPreviewLoading(true);
     setError("");
-    const dataUpdatedAt = finance.dataUpdatedAt;
     try {
-      const payload = await request(path, { action: "preview", offerRevisionId: currentOffer.id, channel }) as ReminderPreview;
-      const latestUpdatedAt = cache.getQueryState(key)?.dataUpdatedAt ?? 0;
-      if (latestUpdatedAt !== dataUpdatedAt || payload.channel !== channel
-        || String(payload.offerVersion ?? "") !== String(currentOffer.version ?? "")) {
+      const payload = await request(path, { action: "preview", offerRevisionId: currentOffer.id, channel, purpose }) as ReminderPreview;
+      if (payload.channel !== channel
+        || (!payload.blocked && String(payload.offerVersion ?? "") !== String(currentOffer.version ?? ""))) {
         setPreview(null);
         setError(tx(lang, "La oferta cambió o la vista previa no coincide. Vuelve a actualizarla antes de enviar.", "The offer changed or the preview does not match. Refresh the preview before sending."));
         return;
       }
-      setPreview({ payload, quoteId, revisionId: currentOffer.id, version: currentOffer.version ?? null, channel, dataUpdatedAt });
+      setPreview({ payload, quoteId, revisionId: currentOffer.id, version: currentOffer.version ?? null, channel, purpose });
     } catch (cause) {
       setError((cause as Error).message);
       setPreview(null);
@@ -296,14 +341,23 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
       <Button variant="outline" onClick={() => finance.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{tx(lang, "Reintentar", "Retry")}</Button>
     </CardContent>
   </Card>;
-  const moneyVerified = data.finance.verified == null ? "—" : money(data.finance.verified, currency);
-  const received = data.finance.received == null ? "—" : money(data.finance.received, currency);
-  const balance = data.finance.balance == null ? "—" : money(data.finance.balance, currency);
   const providerEvents = data.toku?.events || [];
   const hasTokuEvidence = !!data.toku?.links?.length || !!providerEvents.length
     || !!data.finance.receipts?.some(row => row.providerManaged || row.source?.toLowerCase().startsWith("toku"));
   const fundsPresent = Number(data.finance.received || 0) > 0 || Number(data.finance.verified || 0) > 0 || !!data.finance.receipts?.length;
   const canShareManualUrl = canOperate && !fundsPresent && !finance.isFetching;
+  const openManual = async (id: string) => {
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) { setError(tx(lang, "Permite ventanas emergentes para abrir WhatsApp.", "Allow pop-ups to open WhatsApp.")); return; }
+    tab.opener = null;
+    try {
+      const result = await request(path, { action: "dispatch", reminderId: id });
+      if (typeof result.manualUrl !== "string" || !result.manualUrl.startsWith("https://wa.me/")) {
+        tab.close();
+        setError(safeStatusMessage(lang, result.safeError) || tx(lang, "El enlace ya no está disponible.", "The link is no longer available."));
+      } else tab.location.replace(result.manualUrl);
+    } catch (cause) { tab.close(); setError(safeStatusMessage(lang, (cause as Error).message)); }
+  };
   const pendingReceiptTotal = amountTotal(data.finance.receipts, row => !["verified", "duplicate_replay"].includes(String(row.status || "").toLowerCase()), currency);
   const isOpenException = (row: { status?: string }) => !["resolved", "reconciled", "closed", "verified"].includes(String(row.status || "").toLowerCase());
   const pendingExceptions = data.finance.exceptions?.filter(isOpenException);
@@ -314,36 +368,49 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
   return <Card id="sent-quote-followup" className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm" data-testid="sent-quote-followup">
     <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><p className="text-[11px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{tx(lang, "Seguimiento de oferta", "Offer follow-up")}</p>
-          <CardTitle className="mt-1 text-[#24152e]">{advancedWithoutSending
-            ? tx(lang, "Avanzada sin enviar · control de respuesta", "Advanced without sending · response control")
-            : tx(lang, "Oferta enviada · control de respuesta", "Sent offer · response control")}</CardTitle>
-          <CardDescription className="mt-1">{tx(lang, "La entrega, la aceptación y el dinero son evidencias distintas.", "Delivery, acceptance, and funds are separate evidence.")}</CardDescription>
+        <div><CardTitle role="heading" aria-level={2} className="text-[#24152e]">{historical
+            ? tx(lang, "Avanzada sin enviar", "Advanced without sending")
+            : tx(lang, "Enviada al cliente", "Sent to customer")}</CardTitle>
+          {displayedMove && <CardDescription className="mt-1">{displayedMove}</CardDescription>}
+          {!!currentOffer?.snapshot?.agreedServiceStart && <CardDescription>{tx(lang, "Inicio acordado", "Agreed start")}: {date(String(currentOffer.snapshot.agreedServiceStart))}</CardDescription>}
         </div>
-        <Button variant="outline" size="sm" onClick={() => onOpenFinance?.()}>{tx(lang, "Abrir finanzas", "Open finance")}</Button>
+        {onOpenFinance && <Button variant="outline" size="sm" onClick={onOpenFinance}>{tx(lang, "Ofertas y pagos", "Offers & payments")}</Button>}
       </div>
     </CardHeader>
     <CardContent className="space-y-5 p-4 sm:p-5">
-      {error && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{error}</div>}
+      {error && !dialog && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{error}</div>}
       <SentQuoteSettlement key={quoteId} quoteId={quoteId} lang={lang} data={data} refresh={refresh}
-        sendVerified={!advancedWithoutSending && data.sendEvidence?.currentSend === true} />
-      {advancedWithoutSending && <p role="note" data-testid="sent-followup-not-sent" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-        {tx(lang, "Avance administrativo: no hay correo enviado al cliente ni liga de pago entregada registrados. Este seguimiento no acredita entrega, pago ni aceptación.", "Administrative move: no customer email send or delivered payment link is recorded. This follow-up does not establish delivery, payment or acceptance.")}
+        historical={historical} sendVerified={!historical && data.sendEvidence?.currentSend === true} />
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={!canOperate || !canRecord} onClick={() => {
+          setOpenedRevision(currentOffer!.id); setSelectedReceiptId(canVerify ? pendingExternal[0]?.id || "" : "");
+          setReceipt(current => ({ ...current, currency: currentOffer!.currency }));
+          setError(""); setDialog("payment");
+        }}>{canVerify ? tx(lang, "Confirmar pago", "Confirm payment") : tx(lang, "Registrar evidencia", "Record evidence")}</Button>
+        <Button variant="outline" disabled={!canOperate || !currentOffer} onClick={() => {
+          setPurpose(historical || expired || data.finance.paymentLinkIncluded === false ? "move" : "payment"); setPreview(null); setError(""); setDialog("reminder");
+        }}>{tx(lang, "Enviar recordatorio", "Send reminder")}</Button>
+      </div>
+      {paymentOutcome && <p role="status" className="text-sm">{paymentOutcome}</p>}
+      {!canOperate && <p className="text-sm text-muted-foreground">{tx(lang, "Tu acceso no permite cambiar pagos ni enviar recordatorios.", "Your access does not allow payment changes or reminders.")}</p>}
+      {!historical && canOperate && !currentOffer && <p className="text-sm text-muted-foreground">{tx(lang, "No se pudo identificar la revisión vigente. Revisa Ofertas y pagos.", "The current revision could not be identified. Review Offers & payments.")}</p>}
+      {data.acceptanceFromPayment && !historical && <p className="text-sm">{tx(lang, "Aceptación comercial respaldada por el pago verificado; no se registró un clic del cliente.", "Commercial acceptance is supported by verified payment; no customer click was recorded by this action.")}</p>}
+      {historical && <p role="note" data-testid="sent-followup-not-sent" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+        {tx(lang, "Sin envío de cotización ni enlace de pago. Verificar un pago histórico no confirma ni cierra el servicio.", "No quote or payment link was sent. Verifying a historical payment does not book or close the move.")}
+        {!canRecord && <> {tx(lang, "Se necesita una revisión preparada del acuerdo exacto y la configuración de verificación histórica.", "A prepared revision of the exact agreement and historical verification setup are required.")}</>}
       </p>}
-      {!advancedWithoutSending && currentOffer && data.finance.paymentLinkIncluded === false && <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-        {tx(lang, "Esta revisión se envió sin enlace de pago. El correo y PDF originales se conservan. Para incluir un enlace después, usa la reapertura controlada y prepara una nueva revisión autorizada; vincularlo a este envío histórico no está permitido. No se enviará nada automáticamente.", "This revision was sent without a payment link. The original email and PDF are retained. Use controlled reopening and prepare an authorized new revision to include a link later; binding to this historical send is not supported. Nothing is sent automatically.")}
-      </p>}
-      <section className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg bg-[#f7f1f8] px-3 py-2 text-xs text-[#514657]" aria-label={tx(lang, "Resumen financiero", "Finance summary")}>
-        <span>{tx(lang, "Vencimiento", "Deadline")}: <b className={expired ? "text-[#8e352c]" : "text-[#351d3d]"}>{date(deadline)}</b> · {data.finance.timezone || "UTC"}</span>
-        <span>{tx(lang, "Recibido", "Received")}: <b>{received}</b></span>
-        <span>{tx(lang, "Verificado", "Verified")}: <b>{moneyVerified}</b></span>
-        <span>{tx(lang, "Saldo", "Balance")}: <b>{balance}</b></span>
-      </section>
-
-      {expired && <div role="note" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{tx(lang, "La oferta venció. No hay acción activa de pago. Puedes registrar evidencia recibida o compartir un mensaje solo para contacto; para una nueva oferta usa la reapertura controlada y una nueva revisión. Los fondos permanecen bloqueados hasta conciliación.", "This offer has expired. No active payment action is available. You may record received evidence or share a contact-only message; use guarded reopening and a new review for a new offer. Funds remain blocked pending reconciliation.")}</div>}
-
-      <section className="space-y-3 rounded-xl border border-[#e5dfe8] bg-white p-4">
+      {!historical && deadline && <p className="text-xs text-muted-foreground">{tx(lang, "Vencimiento", "Deadline")}: {date(deadline)}{expired && <> · {tx(lang, "Oferta vencida", "Offer expired")}</>}</p>}
+      <Dialog open={dialog === "reminder"} onOpenChange={value => { if (!value && !dispatching) { setDialog(null); setPreview(null); setError(""); } }}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogHeader><DialogTitle>{tx(lang, "Enviar recordatorio", "Send reminder")}</DialogTitle>
+          <DialogDescription>{tx(lang, "Revisa el mensaje exacto antes de enviarlo.", "Review the exact message before sending.")}</DialogDescription></DialogHeader>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <section className="space-y-3">
         <div className="flex items-start gap-2"><Send className="mt-0.5 h-4 w-4 text-[#ff6c00]" /><div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Contacto deliberado", "Deliberate contact")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "Revisa el mensaje exacto de esta revisión antes de crear el envío.", "Review the exact message for this revision before creating the send.")}</p></div></div>
+        <PlatformSelect aria-label={tx(lang, "Motivo del recordatorio", "Reminder purpose")} value={purpose} disabled={historical || dispatching} onChange={event => { setPurpose(event.target.value as Purpose); setPreview(null); }}>
+          <option value="payment" disabled={historical}>{tx(lang, "Recordatorio de pago", "Payment reminder")}</option>
+          <option value="move">{tx(lang, "Seguimiento de mudanza", "Move follow-up")}</option>
+        </PlatformSelect>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <div className="min-w-0 flex-1"><Label>{tx(lang, "Canal", "Channel")}</Label><PlatformSelect className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={channel} onChange={event => { setChannel(event.target.value as "email" | "manual_whatsapp"); setPreview(null); }}><option value="email" disabled={!data.emailReady}>Email</option><option value="manual_whatsapp">WhatsApp · {tx(lang, "compartir manualmente", "manual share")}</option></PlatformSelect></div>
           <Button variant="outline" disabled={!canOperate || !currentOffer?.id || previewLoading || finance.isFetching} onClick={makePreview}>{previewLoading ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <FileText className="mr-2 h-4 w-4" />}{tx(lang, "Vista previa", "Preview message")}</Button>
@@ -351,7 +418,7 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
         {!data.emailReady && channel === "email" && <p className="text-xs text-[#8e352c]">{tx(lang, "El correo no está disponible: falta una configuración de envío aprobada.", "Email is unavailable because an approved sending mailbox is not ready.")}</p>}
         {!canOperate && <p className="text-xs text-[#6d6075]">{tx(lang, "Operación no disponible; consulta permisos o estado de la cotización.", "Operation unavailable; check permissions or quote status.")}</p>}
         {channel === "manual_whatsapp" && <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-950">{tx(lang, "WhatsApp se comparte manualmente. Crear o abrir un enlace no demuestra que el mensaje se haya enviado, entregado ni leído.", "WhatsApp is shared manually. Creating or opening a link is not proof that a message was sent, delivered, or read.")}</p>}
-        {preview && previewIsCurrent && <div className="space-y-3 rounded-lg border border-[#d9d0df] bg-[#fbf9fc] p-3" data-testid="sent-followup-preview" aria-live="polite">
+        {preview && previewIsCurrent && (preview.payload.blocked ? <p role="alert" className="text-sm text-destructive">{typeof preview.payload.blocked === "string" ? safeStatusMessage(lang, preview.payload.blocked) : preview.payload.notice}</p> : <div className="space-y-3 rounded-lg border border-[#d9d0df] bg-[#fbf9fc] p-3" data-testid="sent-followup-preview" aria-live="polite">
           <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold text-[#351d3d]">{tx(lang, "Mensaje exacto · revisión", "Exact message · revision")} v{String(preview.payload.offerVersion)}</h4><span className="font-mono text-[11px] text-[#6d6075]">{currentOffer?.id}</span></div>
           <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[auto_1fr]">
             <dt className="font-semibold text-[#6d6075]">{tx(lang, "Destinatario", "Recipient")}</dt><dd className="break-all text-[#351d3d]">{preview.payload.recipient || "—"}</dd>
@@ -360,51 +427,47 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
           </dl>
           <div className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border border-[#e5dfe8] bg-white p-3 text-sm text-[#351d3d]" data-testid="sent-followup-preview-body">{preview.payload.body}</div>
           {preview.payload.notice && <p className="text-xs text-[#6d6075]">{preview.payload.notice}</p>}
-          {preview.payload.blocked && <p role="alert" className="rounded-md border border-[#e6b4ac] bg-[#fff3f0] p-2 text-sm text-[#8e352c]">{preview.payload.notice || tx(lang, "El servidor bloqueó este envío. No se enviará.", "The server blocked this send. Nothing will be sent.")}</p>}
           <div className="flex flex-col gap-2 border-t border-[#e5dfe8] pt-3 sm:flex-row sm:items-center sm:justify-between">
             {channel === "manual_whatsapp" && <span className="text-xs text-amber-900">{tx(lang, "Enlace manual ≠ evidencia de envío", "Manual link ≠ proof of sending")}</span>}
-            <Button className="sm:ml-auto" disabled={!canOperate || !previewIsCurrent || preview.payload.blocked || operation.isPending || dispatching || (channel === "email" && !data.emailReady) || (expired && channel !== "manual_whatsapp")} onClick={sendReminder}>
+            <Button className="sm:ml-auto" disabled={!canOperate || !previewIsCurrent || !preview.payload.previewToken || operation.isPending || dispatching || (channel === "email" && !data.emailReady)} onClick={sendReminder}>
               {channel === "email" ? <Mail className="mr-2 h-4 w-4" /> : <MessageCircle className="mr-2 h-4 w-4" />}
                {channel === "email" ? tx(lang, "Enviar correo", "Send email") : tx(lang, "Crear enlace", "Create share link")}
             </Button>
           </div>
           <CommercialActionGuidance lang={lang} blockers={[
             (operation.isPending || dispatching) && { message: tx(lang, "Operación pendiente. No vuelvas a enviar.", "Operation pending. Do not send again.") },
-            expired && channel !== "manual_whatsapp" && { message: tx(lang, "La oferta venció. Requiere una revisión controlada.", "The offer expired. Controlled revision is required.") },
             !data.emailReady && channel === "email" && { message: tx(lang, "El correo aprobado no está disponible.", "The approved sending mailbox is unavailable.") },
           ]} />
-        </div>}
+        </div>)}
       </section>
+      </DialogContent></Dialog>
 
-      <section className="space-y-2">
-        <h3 className="font-semibold text-[#24152e]">{tx(lang, "Historial de recordatorios", "Reminder history")}</h3>
-        {!data.reminders.length ? <p className="rounded-lg border border-dashed border-[#c8bdce] p-3 text-sm text-[#6d6075]">{tx(lang, "Aún no hay recordatorios registrados.", "No reminders recorded yet.")}</p> :
-          data.reminders.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e5dfe8] bg-white p-3">
+      {!!data.reminders.length && <details className="space-y-2 rounded-lg border p-3">
+        <summary className="cursor-pointer text-sm font-medium">{tx(lang, "Recordatorios", "Reminders")} · {stateLabel(lang, data.reminders[0].status)}</summary>
+        {data.reminders.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e5dfe8] bg-white p-3">
             <div className="min-w-0"><p className="break-all text-sm font-semibold text-[#351d3d]">{item.channel === "email" ? "Email" : "WhatsApp · manual"} <span className="font-mono text-xs font-normal text-[#6d6075]">· {item.offerRevisionId}</span></p><p className="mt-1 text-xs text-[#6d6075]">{date(item.createdAt)}{item.providerId ? ` · ${item.providerId}` : ""}{item.safeError ? ` · ${safeStatusMessage(lang, item.safeError)}` : ""}</p></div>
             <div className="flex flex-wrap items-center gap-2"><Badge variant="outline" className={statusTone(item.status)}>{stateLabel(lang, item.status)}</Badge>
               {item.status === "queued" && <Button size="sm" variant="outline" disabled={!canOperate || operation.isPending || dispatching} onClick={() => dispatchQueued(item.id)}>{tx(lang, "Despachar", "Dispatch")}</Button>}
-               {canShareManualUrl && (manualUrls[item.id] || item.manualUrl) && <Button size="sm" variant="outline" onClick={() => window.open(manualUrls[item.id] || item.manualUrl, "_blank", "noopener,noreferrer")}>{tx(lang, "Abrir enlace", "Open contact link")}</Button>}
+               {canShareManualUrl && item.status === "manual_share_only" && item.offerRevisionId === currentOffer?.id && <Button size="sm" variant="outline" onClick={() => void openManual(item.id)}>{tx(lang, "Abrir WhatsApp", "Open WhatsApp")}</Button>}
             </div>
             {item.channel === "manual_whatsapp" && <p className="w-full text-xs text-amber-900">{tx(lang, "Compartir manualmente no demuestra que el mensaje se envió, entregó o leyó.", "Manual sharing is not proof that the message was sent, delivered, or read.")}</p>}
           </div>)}
-      </section>
+      </details>}
 
-      <details className="rounded-xl border border-[#e5dfe8] bg-white">
-        <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-[#4e2069] marker:hidden">
-          {tx(lang, "Detalles de diagnóstico y evidencia", "Diagnostic details & evidence")}
-          <span className="ml-2 text-xs font-normal text-[#6d6075]">· {tx(lang, "comprobantes", "receipts")} {data.finance.receipts?.length || 0} · {tx(lang, "eventos", "events")} {providerEvents.length}</span>
-        </summary>
-        <div className="space-y-4 border-t border-[#e5dfe8] p-3 sm:p-4">
-          {data.toku?.blocked && hasTokuEvidence && <div role="alert" className="flex gap-2 rounded-xl border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]"><ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" /><span>{tx(lang, "Toku está bloqueado para esta cotización. No se enviarán acciones de pago hasta resolver la revisión.", "Toku is blocked for this quote. Payment actions remain unavailable until the review is resolved.")}</span></div>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="rounded-lg border border-[#e5dfe8] bg-[#fbf9f6] p-3 text-sm"><p className="text-[11px] font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Comprobantes pendientes", "Pending receipt total")}</p><p className="mt-1 font-semibold text-[#351d3d]">{pendingReceiptTotal == null ? "—" : money(String(pendingReceiptTotal), currency)}</p></div>
-            <div className="rounded-lg border border-[#e5dfe8] bg-[#fbf9f6] p-3 text-sm"><p className="text-[11px] font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Excepciones abiertas", "Open exceptions")}</p><p className="mt-1 font-semibold text-[#351d3d]">{exceptionTotal == null ? "—" : money(String(exceptionTotal), currency)} · {pendingExceptions?.length ?? "—"}</p>{data.finance.additionalFundsReviewRequired && <p className="mt-1 text-xs text-amber-900">{tx(lang, "Revisión de fondos adicionales requerida.", "Additional-funds review required.")}</p>}{data.finance.providerReversals && <p className="mt-1 text-xs text-amber-900">{tx(lang, "Hay reversos; el bruto histórico no significa saldo pagado.", "Reversals exist; historical gross does not mean the balance is paid.")}</p>}</div>
-          </div>
-          <section className="space-y-3 rounded-xl border border-[#e5dfe8] bg-white p-4">
-            <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Registrar fondos recibidos", "Record received funds")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "Esto captura evidencia pendiente, incluso tras el vencimiento; no verifica ni liquida el pago.", "This captures pending evidence, including after expiry; it does not verify or settle payment.")}</p></div>
+      <Dialog open={dialog === "payment"} onOpenChange={value => { if (!value && !operation.isPending) { setDialog(null); setError(""); } }}>
+      <DialogContent className="max-h-[90dvh] max-w-xl overflow-y-auto">
+          <DialogHeader><DialogTitle>{canVerify ? tx(lang, "Confirmar pago", "Confirm payment") : tx(lang, "Registrar evidencia", "Record evidence")}</DialogTitle>
+            <DialogDescription>{tx(lang, "Verificar fondos externos no confirma la reserva. Las excepciones se revisan en Ofertas y pagos.", "Verifying external funds does not book the move. Review exceptions in Offers & payments.")}</DialogDescription>
+          </DialogHeader>
+          <section className="space-y-3">
             {!currentOffer ? <p className="rounded-lg bg-[#fbf9f6] p-3 text-sm text-[#6d6075]">{tx(lang, "No hay una revisión de oferta disponible. El estado financiero no se puede inferir.", "No offer revision is available. Finance status cannot be inferred.")}</p> : <>
-              <div className="grid gap-2 sm:grid-cols-2" data-testid="sent-followup-receipt">
-                <div><Label>{tx(lang, "Origen", "Source")}</Label><PlatformSelect className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={receipt.source} onChange={event => setReceipt({ ...receipt, source: event.target.value })}><option value="bank_transfer">{tx(lang, "Transferencia bancaria", "Bank transfer")}</option><option value="external_other">{tx(lang, "Otro externo", "Other external")}</option><option value="toku_declaration">Toku · {tx(lang, "declaración", "declaration")}</option></PlatformSelect></div>
+              {canVerify && pendingExternal.length > 0 && <PlatformSelect aria-label={tx(lang, "Comprobante a verificar", "Receipt to verify")} value={selectedReceiptId} onChange={e => setSelectedReceiptId(e.target.value)}>
+                <option value="">{tx(lang, "Registrar otro comprobante", "Record another receipt")}</option>
+                {pendingExternal.map(row => <option key={row.id} value={row.id}>{money(row.amount, row.currency)} · {row.reference}</option>)}
+              </PlatformSelect>}
+              {existingReceipt && <p className="text-sm">{money(existingReceipt.amount, existingReceipt.currency)} · {date(existingReceipt.effectiveAt)} · {existingReceipt.reference} · {existingReceipt.evidenceReference}</p>}
+              {!existingReceipt && <div className="grid gap-2 sm:grid-cols-2" data-testid="sent-followup-receipt">
+                <div><Label htmlFor={`payment-source-${quoteId}`}>{tx(lang, "Origen", "Source")}</Label><PlatformSelect id={`payment-source-${quoteId}`} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={receipt.source} onChange={event => setReceipt({ ...receipt, source: event.target.value })}><option value="bank_transfer">{tx(lang, "Transferencia bancaria", "Bank transfer")}</option><option value="external_other">{tx(lang, "Otro externo", "Other external")}</option></PlatformSelect></div>
                 {(["amount", "currency", "reference", "evidenceReference"] as const).map(field => {
                   const label = field === "amount" ? tx(lang, "Importe", "Amount") : field === "currency" ? tx(lang, "Moneda", "Currency") : field === "reference" ? tx(lang, "Referencia", "Reference") : tx(lang, "Referencia de evidencia", "Evidence reference");
                   const invalid = field === "amount" ? !/^\d+(\.\d{1,2})?$/.test(receipt.amount) || Number(receipt.amount) <= 0
@@ -417,16 +480,40 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
                   </div>;
                 })}
                 <div><Label>{tx(lang, "Fecha efectiva (zona contractual del origen)", "Effective at (contractual origin timezone)")} · {financialZone || tx(lang, "Revisar zona", "Timezone needs review")}</Label><Input type="datetime-local" value={receipt.effectiveAt} onChange={event => setReceipt({ ...receipt, effectiveAt: event.target.value })} /><PlatformSelect aria-label={tx(lang, "Hora repetida del pago", "Payment repeated hour")} value={receiptDisambiguation} onChange={event => setReceiptDisambiguation(event.target.value)}><option value="">{tx(lang, "Elegir ocurrencia si se repite", "Choose occurrence if repeated")}</option><option value="earlier">{tx(lang, "Primera", "Earlier")}</option><option value="later">{tx(lang, "Segunda", "Later")}</option></PlatformSelect></div>
-              </div>
+              </div>}
+              {canVerify && <div className="space-y-2">
+                <Label htmlFor={`payment-verification-${quoteId}`}>{tx(lang, "Motivo de verificación", "Verification reason")}</Label>
+                <Input id={`payment-verification-${quoteId}`} maxLength={2000} value={verifyReason} onChange={e => setVerifyReason(e.target.value)} />
+                {historical && <>
+                  <Label htmlFor={`payment-terms-${quoteId}`}>{tx(lang, "Evidencia del acuerdo histórico exacto", "Evidence of exact historical agreement")}</Label>
+                  <Input id={`payment-terms-${quoteId}`} maxLength={2000} value={termsEvidence} onChange={e => setTermsEvidence(e.target.value)} />
+                  <p className="text-xs text-muted-foreground">{tx(lang, "Indica dónde consta el acuerdo con el cliente para el precio, fecha y alcance de esta revisión.", "Identify the evidence that the customer agreed to this revision's price, date and scope.")}</p>
+                </>}
+              </div>}
               <CommercialActionGuidance lang={lang} blockers={[
                 !canOperate && { message: tx(lang, "La etapa o tus permisos no permiten registrar fondos.", "The current stage or your permissions do not allow recording funds.") },
-                !receiptValid && { message: tx(lang, "Completa importe positivo, moneda de tres letras, fecha válida en la zona indicada, referencia y evidencia. Registrar no verifica el pago.", "Complete a positive amount, three-letter currency, valid date in the indicated timezone, reference and evidence. Recording does not verify payment.") },
+                !existingReceipt && !receiptValid && { message: tx(lang, "Completa importe positivo, moneda de tres letras, fecha válida en la zona indicada, referencia y evidencia.", "Complete a positive amount, three-letter currency, valid date in the indicated timezone, reference and evidence.") },
+                currentOffer.id !== openedRevision && { message: tx(lang, "Cambió la revisión. Cierra y vuelve a abrir el formulario.", "The revision changed. Close and reopen this form.") },
                 operation.isPending && { message: tx(lang, "Guardado pendiente.", "Save pending.") },
               ]} />
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-              <Button disabled={!canOperate || !receiptValid || !currentOffer?.id || operation.isPending} onClick={submitReceipt}>{tx(lang, "Registrar evidencia", "Record evidence")}</Button>
+              <div className="flex flex-wrap gap-2">
+                {canVerify && <Button disabled={!canOperate || !canRecord || finance.isFetching || currentOffer.id !== openedRevision || operation.isPending ||
+                  (!existingReceipt && (!receiptValid || !!selectedReceiptId)) || !verifyReason.trim() || (historical && !termsEvidence.trim())}
+                  onClick={() => submitReceipt(true)}>{existingReceipt ? tx(lang, "Verificar pago", "Verify payment") : tx(lang, "Registrar y verificar", "Record and verify")}</Button>}
+                {!selectedReceiptId && <Button variant={canVerify ? "outline" : "default"} disabled={!canOperate || !canRecord || finance.isFetching || currentOffer.id !== openedRevision || !receiptValid || operation.isPending}
+                  onClick={() => submitReceipt(false)}>{tx(lang, "Guardar comprobante", "Save receipt")}</Button>}
+              </div>
             </>}
           </section>
+      </DialogContent></Dialog>
+      <details className="rounded-xl border border-[#e5dfe8] bg-white">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-medium">{tx(lang, "Detalles de diagnóstico y evidencia", "Diagnostic details & evidence")}</summary>
+        <div className="space-y-4 border-t border-[#e5dfe8] p-3 sm:p-4">
+          {data.toku?.blocked && hasTokuEvidence && <p role="alert" className="text-sm text-destructive">{tx(lang, "Toku está bloqueado para esta cotización.", "Toku is blocked for this quote.")}</p>}
+          {!historical && data.finance.paymentLinkIncluded === false && <p className="text-sm">{tx(lang, "Esta revisión se envió sin enlace de pago. Usa una nueva revisión autorizada si hace falta un enlace.", "This revision was sent without a payment link. Use an authorized new revision if a link is needed.")}</p>}
+          <p className="text-sm">{tx(lang, "Comprobantes pendientes", "Pending receipt total")}: {pendingReceiptTotal == null ? "—" : money(String(pendingReceiptTotal), currency)}
+            {" · "}{tx(lang, "Excepciones abiertas", "Open exceptions")}: {pendingExceptions?.length ?? "—"} ({exceptionTotal == null ? "—" : money(String(exceptionTotal), currency)})</p>
           <div className="rounded-xl border border-[#e5dfe8] bg-white p-3 text-sm"><p className="font-semibold text-[#351d3d]">{tx(lang, "Evidencia de envío vigente", "Current-send evidence")}</p>{data.sendEvidence ? <><p className="mt-1">{data.sendEvidence.currentSend ? tx(lang, "Hay evidencia asociada a la versión vigente.", "Evidence is associated with the current revision.") : tx(lang, "No hay confirmación de envío de la versión vigente.", "No current-revision send confirmation.")}</p><p className="mt-1 text-xs text-[#6d6075]">{tx(lang, "Revisión", "Revision")}: {data.sendEvidence.providerEvidence?.offerRevisionId || data.sendEvidence.providerEvidence?.revisionId || "—"} · {tx(lang, "Importe", "Amount")}: {data.sendEvidence.providerEvidence?.amount != null ? money(String(data.sendEvidence.providerEvidence.amount), data.sendEvidence.providerEvidence?.currency || currency) : "—"}</p></> : <p className="mt-1 text-[#6d6075]">{tx(lang, "No se proporcionó evidencia de envío; el estado no se infiere.", "Send evidence was not returned; status is not inferred.")}</p>}</div>
           {data.sendEvidence?.providerEvidence && <p className="text-xs text-[#6d6075]">
             {tx(lang, "Aceptación por proveedor", "Provider acceptance")}: {date(data.sendEvidence.acceptedAt)} ·

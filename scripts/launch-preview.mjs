@@ -86,6 +86,7 @@ try {
   await verification.query(await readFile("migrations/0085_item_truck_dimensions.sql", "utf8"));
   await verification.query("COMMIT");
   await verification.query(await readFile("migrations/0084_service_first_allocation.sql", "utf8"));
+  await verification.query(await readFile("migrations/0086_sent_quote_settlement.sql", "utf8"));
   await verification.end();
   // This operation was separately approved only for a specific prepared preview.
   // Never inherit its approval from another target or authorize schema on startup.

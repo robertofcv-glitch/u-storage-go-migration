@@ -74,6 +74,8 @@ interface Props {
   active: boolean;
   onNavigateToStage: () => void;
   documents?: ReactNode;
+  compact?: boolean;
+  onOpenHistory?: () => void;
 }
 
 const presets: Array<{ value: ActivityType; es: string; en: string; classification: Classification }> = [
@@ -251,7 +253,7 @@ export function QuoteActivityWorkspace(props: Props) {
   return <ActivityWorkspace key={`${props.quoteId}:${JSON.stringify(identity.data)}`} {...props} />;
 }
 
-function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, documents }: Props) {
+function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, documents, compact, onOpenHistory }: Props) {
   const es = lang === "es";
   const queryClient = useQueryClient();
   const identity = useCurrentIdentity();
@@ -355,6 +357,13 @@ function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, documents
 
   return (
     <div className="quote-activity-workspace col-span-full min-w-0 space-y-4">
+      {compact ? <div className="space-y-3 rounded-xl border p-4">
+        <OpportunityTimeline quoteId={quoteId} lang={lang} active={active} compact />
+        <div className="flex flex-wrap gap-2">
+          {data?.canManage && !activityQuery.isError && <Button size="sm" variant="outline" onClick={openNew}>{es ? "Registrar actividad" : "Record activity"}</Button>}
+          <Button size="sm" variant="ghost" onClick={onOpenHistory}>{es ? "Actividad e historial" : "Activity & history"}</Button>
+        </div>
+      </div> : <>
       <div className="quote-activity-working-area" data-testid="activity-working-area">
       <Card className="min-w-0 self-start border-[#4e2069]/15 bg-[#fffdfa] shadow-sm" data-testid="activity-recording">
         <CardHeader className="gap-3">
@@ -443,6 +452,7 @@ function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, documents
       <section className="min-w-0" data-testid="activity-final-timeline">
         <OpportunityTimeline quoteId={quoteId} lang={lang} active={active} />
       </section>
+      </>}
 
       <Dialog open={dialogOpen} onOpenChange={(open) => { if (!postActivity.isPending) setDialogOpen(open); }}>
         <DialogContent className="max-h-[92dvh] w-[calc(100%-1rem)] max-w-xl overflow-y-auto">

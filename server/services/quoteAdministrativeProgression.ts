@@ -36,6 +36,9 @@ export async function advanceQuoteWithoutSending(quoteId: string, actorId: strin
     if (quote.isPartial) fail("Guarda la solicitud antes de avanzar. No necesitas enviarla al cliente.");
     if (!administrativeProgressionAvailable(quote))
       fail("La etapa comercial cambió. Este avance no reabre ni altera envíos o servicios existentes.");
+    if (quote.finalReview?.administrativeProgression?.kind === "advanced_without_sending" &&
+        (await (await import("./quoteLifecycle")).commercialEvidence(tx, quote)).hasFundsOrUncertainty)
+      fail("Hay fondos registrados o sin conciliar. El avance histórico debe conservarse.");
     await setAuditActor(tx, actorId, "quote.administrative_progression");
     const now = new Date();
     const [actor] = await tx.select({ name: users.fullName, email: users.email }).from(users).where(eq(users.id, actorId));

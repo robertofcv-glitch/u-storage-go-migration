@@ -40,7 +40,7 @@ function setup(mode: "missing" | "migration" | "live" = "migration") {
     TOKU_REDIRECT_ORIGINS: "https://payments.example.test", TOKU_HOSTED_ORIGINS: "https://checkout.example.test" });
 }
 test.before(async () => {
-  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0021_toku_payments.sql", "0029_sent_quote_followup.sql"])
+  for (const f of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0021_toku_payments.sql", "0029_sent_quote_followup.sql", "0086_sent_quote_settlement.sql"])
     await db.execute(sql.raw(await readFile("migrations/" + f, "utf8")));
   [admin, sales, client] = await db.insert(users).values([
     { email: "toku-admin@example.test", userType: "admin" }, { email: "toku-sales@example.test", userType: "admin" }, { email: "toku-client@example.test", userType: "client" },

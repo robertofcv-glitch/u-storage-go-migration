@@ -1,0 +1,11 @@
+# Enviada: external settlement and reminders
+
+Enviada displays the current revision, payment status, recent activity, and the payment and reminder actions. Ofertas y pagos remains the place to reconcile exceptions. A failed or incomplete finance read is not an unpaid status.
+
+- **Sent offer.** A finance-authorized operator can record and verify external evidence in one operation, or verify a receipt that an authorized operator previously recorded. Exact, exception-free external settlement in this workflow records commercial acceptance against the sent revision. It does not create a customer decision, delivery event, or legal consent. Booking still requires an explicit, guarded command.
+- **Advanced without sending.** The exception requires an audited administrative advance, a current immutable prepared revision with matching price, currency and agreed appointment, and a separate reference to evidence of the exact historical agreement. There must be no recorded send, payment window, or conflicting operational outcome. Settlement does not create a send, payment request, customer decision, service, or notification. It also keeps the advance in place while funds are present. Partial receipts still require reconciliation; duplicate, wrong-currency, excess and future-effective evidence cannot become verified money through that command.
+- **Follow-up.** The send intent binds the selected purpose, exact text, recipient, channel and offer revision. Dispatch checks them again, along with payment and stage safeguards. A move follow-up has no payment link; for historical unsent quotes it is the only purpose available. Existing mailbox and outbound eligibility still apply. Opening WhatsApp prepares a manual share, not proof of contact or delivery.
+
+## Deployment boundary
+
+`migrations/0086_sent_quote_settlement.sql` updates the installed finance guards without backfilling historical records. It is exercised with guard-backed isolated PostgreSQL and is installed by the marker-verified local launch rehearsal. There is no production startup DDL. A separately approved database installation is required before using guided verification on another target. An older target still supports its existing record-only/legacy Finance paths; the new guided verification fails closed. Ordinary Publish does not install PostgreSQL functions.

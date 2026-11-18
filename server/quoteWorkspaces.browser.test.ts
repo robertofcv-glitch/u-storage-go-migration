@@ -265,23 +265,24 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
          assert.equal(await tracker.locator('[data-state="complete"]').count(), 2);
          await checkGuidance("es", guidanceByStage.sent.es);
          await page.locator('nav[role="tablist"]').getByRole("tab").nth(0).getByText("Enviada al cliente · sin enviar", { exact: true }).waitFor();
-         // Every stage header agrees with the lifecycle; none shows the stored En revisión.
-         assert.equal((await page.getByTestId("workspace-stage-badge").textContent())?.trim(), "Enviada al cliente · sin enviar");
-         assert.equal((await page.getByTestId("commercial-guard-stage").textContent())?.trim(), "Enviada al cliente · sin enviar");
+         // The focused workspace replaces the two duplicate stage panels.
+         assert.equal(await page.getByTestId("commercial-guard-stage").count(), 0);
          assert.equal(await page.getByTestId("manual-stage-action").getByRole("button", { name: "Enviada al cliente", exact: true }).count(), 0,
            "no blocked transition to the stage the quote is already shown in");
          const followup = page.getByTestId("sent-quote-followup");
          await followup.getByTestId("sent-followup-not-sent").waitFor();
-         await followup.getByText("Avanzada sin enviar · control de respuesta", { exact: true }).waitFor();
-         assert.equal(await page.getByText("Oferta enviada · control de respuesta", { exact: true }).count(), 0, "no claim that an email was sent");
+         await followup.getByRole("heading", { name: "Avanzada sin enviar", exact: true }).waitFor();
+         assert.equal(await followup.getByRole("heading", { name: "Enviada al cliente", exact: true }).count(), 0, "no claim that an email was sent");
          assert.equal(await page.getByText(/se envió sin enlace de pago/).count(), 0, "no claim that a payment link was delivered");
          assert.equal(await page.getByText("Contactar cliente y preparar oferta final", { exact: false }).count(), 0);
          // A prepared, unsent offer PDF is never labelled as sent, even if a
          // stale send flag is present in the follow-up read.
+         await followup.getByText("Documentos y revisiones", { exact: true }).click();
          await followup.getByRole("link", { name: "Documento preparado", exact: true }).waitFor();
          assert.equal(await followup.getByRole("link", { name: "Documento enviado", exact: true }).count(), 0);
        }
        const card = page.getByTestId("quote-administrative-advance");
+       await page.getByText("Avance administrativo", { exact: true }).click();
        await card.getByRole("heading", { name: "Avanzada sin enviar", exact: true }).waitFor();
        await card.getByRole("button", { name: "Volver a revisión", exact: true }).click();
        await page.getByRole("dialog").getByRole("button", { name: "Confirmar avance", exact: true }).click();
@@ -295,9 +296,9 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
        // A real stored send with current send evidence keeps the sent label.
        stage = "sent"; placement = null;
        await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=es`);
+       await page.getByTestId("sent-quote-followup").getByText("Documentos y revisiones", { exact: true }).click();
        await page.getByTestId("sent-quote-followup").getByRole("link", { name: "Documento enviado", exact: true }).waitFor();
-       assert.equal((await page.getByTestId("workspace-stage-badge").textContent())?.trim(), "Enviada al cliente");
-       assert.equal((await page.getByTestId("commercial-guard-stage").textContent())?.trim(), "Enviada al cliente");
+       assert.equal(await page.getByTestId("commercial-guard-stage").count(), 0);
        assert.equal(await page.getByTestId("quote-lifecycle-not-sent").count(), 0);
        // Really emailed, awaiting manual confirmation: stays En revisión.
        placement = "manual";

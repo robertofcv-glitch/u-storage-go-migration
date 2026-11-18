@@ -17,3 +17,9 @@ nothing, but treating placement as evidence would create false "sent" claims.
 labels administrative Enviada as "sin enviar". Wording that claims something
 was sent (documents, emails, payment links) needs current send evidence. It
 must never be inferred from placement or from an offer that exists.
+
+Historical external verification is a narrow exception to receipt timing, not
+to booking or delivery. It requires the audited advance, immutable current
+terms, and verifier evidence of the exact agreement. Keep it unavailable when
+the matching database guard is absent; do not create a payment window to get
+around the guard.

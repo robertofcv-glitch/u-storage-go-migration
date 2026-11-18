@@ -80,6 +80,7 @@ export async function commercialEvidence(tx: any, quote: any) {
       finalState.providerEvidence?.offerRevisionId === offer.id && finalState.providerEvidence?.recipient === offer.snapshot.quote.contactEmail)) &&
       String(offer.amount) === String(quote.priceProposalAmount) && offer.currency === quote.priceProposalCurrency,
     fullyPaid: offer?.snapshot ? ledger.fullyPaid : !!offer && collection?.offerRevisionId === offer.id && hasFullVerifiedPayment(quote, collection),
+    acceptanceFromPayment: ledger.acceptanceFromPayment,
     // A receipt awaiting validation, refunded/reversed money or a partially paid
     // legacy collection is not an unpaid opportunity that sales may discard.
     hasFundsOrUncertainty: !!additionalFunds || ledger.hasReversal || ledger.totals.hasFunds || (!!collection && (["verified", "awaiting_validation", "refunded", "deferred", "waived"].includes(collection.status) || !!collection.verifiedAt)),

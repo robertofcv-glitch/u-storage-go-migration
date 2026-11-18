@@ -12,6 +12,7 @@ interface OpportunityTimelineProps {
   quoteId: string;
   lang: "es" | "en";
   active: boolean;
+  compact?: boolean;
 }
 
 const sourceLabels: Record<string, { es: string; en: string }> = {
@@ -96,7 +97,7 @@ function validateTimeline(value: unknown): value is OpportunityTimelineData {
   return Array.isArray(candidate.events) && !!candidate.sources && typeof candidate.sources === "object";
 }
 
-export function OpportunityTimeline({ quoteId, lang, active }: OpportunityTimelineProps) {
+export function OpportunityTimeline({ quoteId, lang, active, compact }: OpportunityTimelineProps) {
   const queryClient = useQueryClient();
   const timelineKey = [`/api/admin/quotes/${quoteId}/timeline`];
   const queryKeyRef = useRef(timelineKey);
@@ -177,6 +178,14 @@ export function OpportunityTimeline({ quoteId, lang, active }: OpportunityTimeli
         return Number.isNaN(timeDifference) || timeDifference === 0 ? 0 : timeDifference;
       })
     : [];
+  if (compact) return <section className="space-y-2" aria-label={lang === "es" ? "Actividad reciente" : "Recent activity"}>
+    <h3 className="text-sm font-semibold">{lang === "es" ? "Actividad reciente" : "Recent activity"}</h3>
+    {timelineQuery.isError || unavailableSources.length > 0 ? <p className="text-sm text-muted-foreground">{lang === "es" ? "Parte del historial no está disponible." : "Some history is unavailable."}</p> : null}
+    {timelineQuery.isLoading ? <p className="text-sm text-muted-foreground">{lang === "es" ? "Cargando…" : "Loading…"}</p> :
+      sortedEvents.length ? <ul className="space-y-1 text-sm">{sortedEvents.slice(0, 4).map(item => <li key={item.id}>
+        {item.title[lang]} <span className="text-xs text-muted-foreground">· {actorLabel(item, lang)} · {eventTimestamp(item.occurredAt, lang)}</span>
+      </li>)}</ul> : !timelineQuery.isError && <p className="text-sm text-muted-foreground">{lang === "es" ? "Sin actividad registrada." : "No activity recorded."}</p>}
+  </section>;
 
   const copy = lang === "es"
     ? {

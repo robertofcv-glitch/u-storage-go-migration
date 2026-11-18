@@ -28,6 +28,13 @@ export function safeTimelineText(value: unknown): string | null {
   return value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 1200);
 }
 const labels: Record<string, TimelineText> = {
+  "payment.external_verified": text("Verificó un pago externo", "Verified an external payment"),
+  "payment.historical_verified": text("Verificó un pago histórico · sin enviar", "Verified a historical payment · not sent"),
+  "reminder.provider_accepted": text("El proveedor aceptó el recordatorio", "Provider accepted the reminder"),
+  "reminder.manual_share_only": text("Preparó WhatsApp sin confirmar envío", "Prepared WhatsApp without confirming sending"),
+  "reminder.suppressed": text("Se bloqueó el recordatorio", "Reminder was blocked"),
+  "reminder.ambiguous": text("Resultado del recordatorio incierto", "Reminder outcome uncertain"),
+  "reminder.failed": text("No se envió el recordatorio", "Reminder was not sent"),
   "additional_charge.create": text("Preparó un cobro adicional", "Prepared an additional charge"),
   "additional_charge.link": text("Creó la solicitud de pago adicional", "Created the additional payment request"),
   "additional_charge.sent": text("Registró evidencia de envío del cobro adicional", "Recorded additional-charge sending evidence"),
@@ -209,6 +216,13 @@ export function normalizeTimeline(quote: QuoteEvidence, input: TimelineSources, 
     const m = object(row.metadata);
     const event = add("activity", row, labels[key] || text("Se registró otra actividad en la oportunidad", "Another opportunity activity was recorded"),
       key.startsWith("dispatch.") ? "operational" : "activity");
+    if (["payment.external_verified", "payment.historical_verified"].includes(key) &&
+        /^\d+(\.\d{1,2})?$/.test(String(m.amount)) && /^[A-Z]{3}$/.test(String(m.currency))) {
+      event.details.push(text(`${m.amount} ${m.currency}`, `${m.amount} ${m.currency}`));
+    }
+    if (key.startsWith("reminder.") && (m.channel === "email" || m.channel === "manual_whatsapp")) {
+      event.details.push(m.channel === "email" ? text("Correo electrónico", "Email") : text("WhatsApp manual", "Manual WhatsApp"));
+    }
     if (key === "quote.manual_activity") {
       if (event.actor.availability === "unavailable" && safeTimelineText(row.actorName))
         event.actor = { ...event.actor, name: safeTimelineText(row.actorName), availability: "recorded" };

@@ -967,6 +967,9 @@ export async function sendFinalOffer(quoteId: string, offerId: string, actorId: 
   let prepared: any;
   await db.transaction(async tx => {
     const q = await lockFinalQuote(tx, quoteId);
+    const { administrativeUnsent } = await import("./quoteFinance");
+    if (administrativeUnsent(q) && (await (await import("./quoteLifecycle")).commercialEvidence(tx, q)).hasFundsOrUncertainty)
+      fail("Hay fondos registrados en el avance sin envío. Concílialos antes de enviar o reemplazar la oferta.");
     const candidate = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.id, offerId), eq(quoteOfferRevisions.quoteId, quoteId)) });
     if (candidate) assertFinalOfferContact(q, candidate, recipientBinding);
     const { offer: o, state: s } = await assertFinalOfferCurrent(tx, q, offerId);
