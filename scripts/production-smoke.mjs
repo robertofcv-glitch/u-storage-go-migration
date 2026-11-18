@@ -100,8 +100,11 @@ try {
   await database.query(`UPDATE ancillary_service_config
     SET configuration=configuration || '{"name":"Company insurance","nameEs":"Seguro personalizado","pricingMode":"fixed","fixedAmount":"125.50"}'::jsonb
     WHERE id='ancillary-insurance'`);
-  const customized = await catalog("published catalog preserves custom labels and configured prices", "Seguro personalizado", true);
-  assert.equal(customized.addOns.find(service => service.id === "ancillary-insurance").fixedAmount, "125.50");
+  const customized = await catalog("incomplete catalog stays unavailable while preserving custom labels and configured prices");
+  assert.equal(customized.ready, false);
+  const customInsurance = customized.currentServices.find(service => service.id === "ancillary-insurance");
+  assert.equal(customInsurance.nameEs, "Seguro personalizado");
+  assert.equal(customInsurance.fixedAmount, "125.50");
   await database.query(`UPDATE ancillary_service_config
     SET configuration=configuration || '{"name":"Insurance","nameEs":"Seguro"}'::jsonb
     WHERE id='ancillary-insurance'`);
@@ -174,7 +177,7 @@ try {
     const body = await response.json();
     if (path === "/api/ustorage/branches") assert.match(JSON.stringify(body), /Synthetic test branch/);
     if (path === "/api/features") {
-      assert.equal(body.migrationBlocked, true);
+      assert.equal(body.outboundPaused, true);
       for (const service of ["email", "whatsapp", "crm", "payments"]) assert.equal(body.features[service].available, false, service);
     }
     checks.push(`essential read ${path}`);

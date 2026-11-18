@@ -54,7 +54,7 @@ test("assisted customer selection, direct leads and safe retry in English and Sp
       if (p === "/api/impersonate/current") data = {
         user: { id: "synthetic-sales", fullName: "Synthetic sales", email: "sales@example.test",
           roles: [{ role: "admin" }], platformRoles: ["commercial"], activePlatformRole: "commercial",
-          effectivePermissions: ["module:quotes"] }, isImpersonated: false,
+          effectivePermissions: ["module:quotes", "capability:quotes:assisted"] }, isImpersonated: false,
       };
       else if (p === "/api/admin/workspace-layout") data = { layout: DEFAULT_ADMIN_WORKSPACE_LAYOUT };
       else if (p === "/api/partner/companies" || p === "/api/client/companies") data = { companies: [], activeCompanyId: null };
