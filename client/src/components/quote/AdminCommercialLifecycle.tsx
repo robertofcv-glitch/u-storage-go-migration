@@ -51,6 +51,7 @@ import { GuidedReviewSteps, type GuidedStep, type GuidedStepId } from "@/compone
 import { CommercialActionGuidance } from "./CommercialActionGuidance";
 import { estimateStatusText, type EstimateApplicability } from "@shared/estimateEvidence";
 import { reviewRouteEndpoints } from "@shared/reviewRouteEndpoints";
+import { formatDimensionTriple } from "@shared/catalogDimensions";
 import { useManualSourcing } from "./ManualSourcingPanel";
 
 type Props = {
@@ -68,7 +69,8 @@ type Props = {
     estimatedCurrency?: string | null; moveDate?: string | null; moveAvailabilityStart?: string | null;
     moveAvailabilityEnd?: string | null; fromAddress?: string | null; toAddress?: string | null;
     homeSize?: string | null; storageOption?: string | null; clientNotes?: string | null;
-     inventoryItems?: Array<{ id?: string; itemName: string; quantity: number; category?: string | null; room?: string | null; notes?: string | null }>;
+     inventoryItems?: Array<{ id?: string; itemName: string; quantity: number; category?: string | null; room?: string | null; notes?: string | null;
+       measuredLengthM?: string | null; measuredWidthM?: string | null; measuredHeightM?: string | null }>;
     quoteServices?: Array<{ id?: string; serviceId?: string; service?: { id?: string; name?: string; nameEn?: string; nameEs?: string } }>;
     contactName?: string | null; contactEmail?: string | null; contactPhone?: string | null; updatedAt?: string | null; quoteReviewVersion?: number;
     preferredMoveDates?: string[]; blockedMoveDates?: string[];
@@ -893,7 +895,8 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
               <div className="rounded-lg border border-[#d9d0df] bg-[#fbf9fb] p-3">
                 <p className="font-semibold">{t(lang, "Lista guardada", "Saved list")}</p>
                 <p className="mt-1 text-xs text-[#6d6075]">{quote?.inventoryItems?.length || 0} {t(lang, "registros", "records")} · {quote?.inventoryItems?.reduce((sum, item) => sum + (item.quantity || 0), 0) || 0} {t(lang, "unidades", "units")}</p>
-                <ul className="mt-2 divide-y divide-[#e8e1e9]">{(quote?.inventoryItems || []).slice(0, 12).map((item, index) => <li key={item.id || `${item.itemName}-${index}`} className="flex justify-between gap-3 py-1.5 text-sm"><span className="min-w-0 break-words">{item.itemName}</span><span className="shrink-0 text-[#6d6075]">×{item.quantity}</span></li>)}</ul>
+                <ul className="mt-2 divide-y divide-[#e8e1e9]">{(quote?.inventoryItems || []).slice(0, 12).map((item, index) => <li key={item.id || `${item.itemName}-${index}`} className="flex justify-between gap-3 py-1.5 text-sm"><span className="min-w-0 break-words">{item.itemName}{(() => { const measured = formatDimensionTriple([item.measuredLengthM, item.measuredWidthM, item.measuredHeightM], lang);
+                  return measured ? <span className="block text-xs text-[#6d6075]" data-testid={`review-item-measured-${index}`}>{t(lang, "Medidas reales", "Real measurements")}: {measured}</span> : null; })()}</span><span className="shrink-0 text-[#6d6075]">×{item.quantity}</span></li>)}</ul>
                 {(quote?.inventoryItems?.length || 0) > 12 && <p className="mt-2 text-xs">{t(lang, `y ${quote!.inventoryItems!.length - 12} más`, `and ${quote!.inventoryItems!.length - 12} more`)}</p>}
               </div>
               <div className="rounded-lg border border-[#d9d0df] bg-white p-3">

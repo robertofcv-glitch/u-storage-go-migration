@@ -5,6 +5,7 @@ import { ancillarySummarySelections } from "@shared/ancillaryServices";
 import { primaryAcquisition } from "@shared/quoteAttribution";
 import { getStorageMoveContext } from "@shared/storageMoveContext";
 import { storageTransfer } from "@shared/storageTransfer";
+import { TruckSizeNotice } from "./TruckSizeNotice";
 
 type Lang = "es" | "en";
 type Props = { quoteId: string; quote?: any; lang: Lang };
@@ -220,6 +221,7 @@ export function NuevaIntake({ quote, lang }: Props) {
           </div>
           {estimate && <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-[#ead9c9] pt-2 text-xs text-[#594d60]">
             {customerTruckRows.length > 0 && <p><span className="font-semibold">{copy(lang, "Camiones recomendados", "Recommended trucks")}:</span> {customerTruckRows.map(row => `${row.name}${row.count ? ` × ${qtyText(row.count)}` : ""}`).join(" · ")}</p>}
+            <TruckSizeNotice evidence={truck?.sizeConstraint} lang={lang} testId="nueva-truck-size" />
             {estimate.includedMovers != null || truck?.includedMovers != null || pricingDetails?.some((row: any) => row.includedMovers != null)
               ? <p><span className="font-semibold">{copy(lang, "Cargadores incluidos", "Included movers")}:</span> {qtyText(estimate.includedMovers ?? truck.includedMovers ?? pricingDetails?.find((row: any) => row.includedMovers != null)?.includedMovers)}</p> : null}
             {estimate.estimatedHours != null || truck?.estimatedHours != null || estimate?.synchronizedHours != null

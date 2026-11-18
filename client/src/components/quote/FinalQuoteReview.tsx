@@ -31,6 +31,7 @@ import { reviewRouteEndpoints } from "@shared/reviewRouteEndpoints";
 import { ReviewDrivingMap } from "./ReviewDrivingMap";
 import { CommercialActionGuidance, CommercialFieldError, type CommercialBlocker } from "./CommercialActionGuidance";
 import { ReviewInventorySummary } from "./ReviewInventorySummary";
+import { TruckSizeNotice } from "./TruckSizeNotice";
 import type { ReviewInventorySource } from "@shared/reviewInventorySummary";
 import { estimateStatusText, latestSavedEstimate, type EstimateRange, type EstimateApplicability, type EstimateMetrics } from "@shared/estimateEvidence";
 import { UsgIcon } from "@/components/brand/UsgIcon";
@@ -87,6 +88,7 @@ type ReviewPayload = {
   displayedEstimate?: (EstimateRange & { at: string | null; source: string; metrics?: EstimateMetrics }) | null;
   lastCalculation?: {
     at?: string;
+    metrics?: EstimateMetrics | null;
     summary?: Record<string, unknown> | null;
     inputs?: Record<string, unknown> | null;
     result?: { low: number; high: number; currency: string; summary?: Record<string, unknown> | null; [key: string]: unknown };
@@ -1003,6 +1005,8 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
           cityIncomplete && { message: tx(lang, "Selecciona ambas ciudades activas con zona horaria válida.", "Select both active cities with valid timezones.") },
         ]} /></div>}
         {step === "inventory" && <ReviewInventorySummary quote={inventoryContext} lang={lang} />}
+        {step === "inventory" && data.calculationState === "fresh" &&
+          <TruckSizeNotice evidence={data.lastCalculation?.metrics?.sizeConstraint} lang={lang} testId="inventory-truck-size" />}
         <label data-testid={`guided-confirmation-${step}`} className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ${checked ? "border-[#b6cbbd] bg-[#edf7f1] text-[#28513b]" : "border-[#d9d0df] bg-white text-[#4e2069]"}`}>
         <input type="checkbox" aria-label={label} aria-busy={saveReview.isPending}
           aria-describedby={!checked ? `confirmation-reason-${quoteId}-${step}` : undefined}
@@ -1014,7 +1018,10 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
             setActionError(""); setValidate([]);
             saveReview.mutate(event.target.checked ? undefined : "withdraw");
           }} />
-        {saveReview.isPending ? tx(lang, "Guardando confirmación…", "Saving confirmation…") : label}
+        {saveReview.isPending ? tx(lang, "Guardando confirmación…", "Saving confirmation…")
+          : step === "inventory" && data.lastCalculation?.metrics?.sizeConstraint?.preliminary
+            ? tx(lang, "Confirmo inventario y solución de transporte", "I confirm inventory and the transport solution")
+            : label}
       </label></div>;
     };
     const guidanceError = actionError && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{actionError}
@@ -1124,6 +1131,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
               </li>)}
             </ul>
           </div>}
+          {!inventoryIneligible && <TruckSizeNotice evidence={estimateMetrics?.sizeConstraint} lang={lang} testId="estimate-truck-size" />}
           {displayedRange?.at && <p data-testid="estimate-calculated-at" className="text-xs text-[#6d6075]">{tx(lang, "Calculado", "Calculated")}: {new Date(displayedRange.at).toLocaleString(lang)}</p>}
           <p className="text-xs text-[#6d6075]">{tx(lang, "No reserva recursos ni cambia una oferta ya enviada.", "This does not reserve resources or change an offer already sent.")}</p>
           <details><summary className="cursor-pointer text-xs">{tx(lang, "Historial y detalles", "History and details")}</summary>
@@ -1616,6 +1624,7 @@ function QuoteReview({ quoteId, lang, canPrepare, blocker, preparationBlocker, c
               [tx(lang, "Peso", "Weight"), calculationMetric("weightKg", "totalWeightKg", "weight")],
             ].map(([label, value]) => <div key={label}><dt className="text-[10px] font-bold uppercase tracking-wide text-[#6d6075]">{label}</dt><dd className="mt-0.5 text-sm font-semibold">{value}</dd></div>)}
           </dl>
+          <div className="mt-2"><TruckSizeNotice evidence={data.lastCalculation?.metrics?.sizeConstraint ?? (calculationSummary as any).sizeConstraint} lang={lang} testId="calculation-truck-size" /></div>
         </div>
         <p className="sm:col-span-3 text-sm font-semibold">{tx(lang, "Precio de oferta enviada", "Exact sent-offer price")}: {data.agreedPrice?.amount != null && data.agreedPrice.currency
           ? money(data.agreedPrice.amount, data.agreedPrice.currency) : tx(lang, "No registrado", "Not recorded")}.{" "}

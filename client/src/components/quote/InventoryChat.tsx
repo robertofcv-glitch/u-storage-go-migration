@@ -1,3 +1,5 @@
+import { PreliminaryEstimateNotice } from "./TruckSizeNotice";
+import type { SizeConstraintEvidence } from "@shared/truckSizeConstraint";
 import { quoteRecoveryKind, quoteRecoveryMessage } from "@shared/quoteLimitRecovery";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
@@ -62,6 +64,7 @@ interface EstimatedCost {
 }
 
 interface TruckRecommendation {
+  sizeConstraint?: SizeConstraintEvidence;
   totalWeightKg: number;
   recommendedTruck: string;
   truckCount: number;
@@ -975,6 +978,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
         </div>
       </div>
 
+      <PreliminaryEstimateNotice evidence={truckRecommendation?.sizeConstraint} lang={isSpanish ? "es" : "en"} />
     </div>
   );
 }

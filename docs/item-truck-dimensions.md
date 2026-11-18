@@ -2,12 +2,11 @@
 
 ## Behavior
 
-Quotes still choose trucks by total volume and weight. This feature adds the
-size data and one shared rule (`shared/vehicleFit.ts`) that answers "does this
-item fit this truck?" and "which truck types can carry every oversized item?",
-each with a plain reason: too long, too wide, too tall, or does not pass the door.
-Using the rule in quoting and partner vehicle assignment is follow-up work; no
-quote, offer or assignment changes because of this feature.
+Quotes choose trucks by total volume and weight, plus one shared size rule
+(`shared/vehicleFit.ts`) that answers "does this item fit this truck?" and
+"which truck types can carry every oversized item?", each with a plain reason:
+too long, too wide, too tall, or does not pass the door. Partner vehicle
+assignment does not use the rule yet.
 
 - **Inventario → Categorías**: estimated length × width × height (metres) and a
   **Debe ir de pie** (must stay upright) toggle. Blank dimensions mean "no size
@@ -22,6 +21,45 @@ Fit rule: an item fits when it passes the door opening (or the cargo
 cross-section when no door is set) and fits inside the cargo area. Items may be
 rotated unless upright; upright items keep their height vertical under the
 cargo and door height. A missing dimension on either side means no limit.
+
+## Size-aware truck quoting
+
+Every truck-picking path rejects a fleet in which an oversized item has no
+truck it fits in (`shared/truckSizeConstraint.ts`): the public and assisted
+estimate, the server check when a quote is saved, Rukuberto's chat, the
+inventory-editor **Recalcular** and En revisión **Recalcular rango**. Each path
+keeps its own ranking (fewest trucks, smallest volume, lowest cost); only
+size-invalid fleets are removed.
+
+- The two recalculations now check weight, usable volume (capacity × usable
+  factor, default 0.85) and size. New evidence is saved with the methodology
+  `reviewed-weight-volume-size-formula-v1` (En revisión) or
+  `inventory-weight-volume-size-formula-v1` (inventory editor); older evidence
+  keeps its weight-only label.
+- When the size rule changes the truck choice, the staff breakdown shows, for
+  example, "Se requiere camión de 2.5 Ton por: Sofá grande (largo)".
+- When items fit only different trucks (for example one needs a long cargo
+  area and another a tall door), the quote uses a mixed fleet such as
+  "1x 0.75 Ton + 1x 2.5 Ton", including in the two recalculations.
+- If no active truck in the city fits an item, always provide the standard
+  preliminary estimate: use the largest eligible truck as a **pricing baseline
+  only**, never as confirmation the item fits. No arbitrary surcharge is added.
+  New saved size evidence records `preliminary: true`. Customers see that an item
+  needs review, transport is unconfirmed and the price may change. Staff also see
+  **Artículo sobredimensionado: revisar**, the measurements and pricing truck.
+  En revisión clears prior inventory/scope confirmations so staff must review
+  the transport solution again before preparing a firm offer. Old sent offers
+  and saved evidence are not relabeled or recalculated.
+  Ordinary search bounds do not prevent a larger mixed fleet from being priced.
+  Invalid pricing/capacity configuration still fails explicitly; a truck without
+  cargo volume carries no volume. Rukuberto never substitutes its own guess.
+- Staff can enter real length/width/height for an item in the inventory editor
+  and in the En revisión inventory step (a decimal comma is accepted). Measured
+  values appear next to the item and replace the category estimate for fit
+  only (not volume or weight) in the next recalculation. Customer, chat and
+  public calculations always use category estimates.
+- Saved estimates, sent offers and frozen review evidence are never
+  recalculated; only new calculations and explicit recalculations use the rule.
 
 ## Suggested estimates
 
@@ -87,7 +125,9 @@ category estimates).
 
 `npm run test:item-truck-dimensions` covers the fit rule, validation, the
 migration/suggestion consistency, the startup install (fill once, keep admin
-values, clean failure) and the admin APIs. Partner size warnings are covered by
+values, clean failure), the admin APIs, size-aware selection in every quoting
+path, recalculation with volume, the oversized fallback, staff measurements
+and the staff explanation. Partner size warnings are covered by
 `server/partnerCapacity.integration.test.ts`, `server/partnerCapacity.browser.test.ts`,
 `shared/quoteIntakeAvailability.test.ts`, `server/quoteIntake.integration.test.ts`,
 `server/services/serviceExecution.db.test.ts` and

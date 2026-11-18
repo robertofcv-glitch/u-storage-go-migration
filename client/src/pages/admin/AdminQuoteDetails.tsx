@@ -184,6 +184,9 @@ interface QuoteDetails {
     category: string | null;
     quantity: number;
     notes: string | null;
+    measuredLengthM?: string | null;
+    measuredWidthM?: string | null;
+    measuredHeightM?: string | null;
   }>;
   quoteServices: Array<{ id?: string; service: { id: string; nameEn: string; nameEs: string }; creator?: { fullName?: string | null; email?: string | null } | null; followUpOwner?: { id?: string; fullName?: string | null; email?: string | null } | null }>;
   quoteAddOns: Array<{ addOn: { id: string; nameEn: string; nameEs: string } }>;
@@ -1309,8 +1312,12 @@ function ManagedQuoteDetails() {
             category: item.category,
             room: item.room,
             quantity: item.quantity,
+            measuredLengthM: item.measuredLengthM,
+            measuredWidthM: item.measuredWidthM,
+            measuredHeightM: item.measuredHeightM,
           }))}
           isLocked={true}
+          allowMeasurements
           onItemsChange={() => refetch()}
           onRecalculate={() => refetch()}
           defaultCollapsed={true}

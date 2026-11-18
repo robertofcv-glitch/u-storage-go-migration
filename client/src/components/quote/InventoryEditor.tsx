@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { formatQuantity } from "@shared/numberPresentation";
+import { DIMENSION_LIMITS, dimensionValue, formatDimensionTriple, parseDimensionInput } from "@shared/catalogDimensions";
 import { useClientFetch } from "@/components/client/ClientWorkspace";
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -20,7 +21,17 @@ interface InventoryItem {
   room: string | null;
   quantity: number;
   notes?: string | null;
+  measuredLengthM?: string | number | null;
+  measuredWidthM?: string | number | null;
+  measuredHeightM?: string | number | null;
 }
+
+const MEASURED_KEYS = ["measuredLengthM", "measuredWidthM", "measuredHeightM"] as const;
+type MeasuredKey = typeof MEASURED_KEYS[number];
+const MEASURED_LIMITS: Record<MeasuredKey, number> = {
+  measuredLengthM: DIMENSION_LIMITS.item.lengthM, measuredWidthM: DIMENSION_LIMITS.item.widthM, measuredHeightM: DIMENSION_LIMITS.item.heightM,
+};
+const emptyEditForm = { itemName: '', quantity: 1, category: '', room: '', notes: '', measuredLengthM: '', measuredWidthM: '', measuredHeightM: '' };
 
 interface InventoryCategory {
   id: string;
@@ -42,9 +53,11 @@ interface InventoryEditorProps {
   /** Draft mode is used by review workspaces: all edits stay in the parent until explicitly saved. */
   onDraftItemsChange?: (items: InventoryItem[]) => void;
   draftMode?: boolean;
+  /** Staff-only: real item measurements (metres). Defaults to draft (review) mode. */
+  allowMeasurements?: boolean;
 }
 
-export function InventoryEditor({ quoteId, items, isLocked, onItemsChange, onRecalculate, defaultCollapsed = false, onDraftItemsChange, draftMode = false }: InventoryEditorProps) {
+export function InventoryEditor({ quoteId, items, isLocked, onItemsChange, onRecalculate, defaultCollapsed = false, onDraftItemsChange, draftMode = false, allowMeasurements = draftMode }: InventoryEditorProps) {
   const fetch = useClientFetch();
   const { t, i18n } = useTranslation();
   const lang = i18n.language === 'es' ? 'es' : 'en';
@@ -53,7 +66,7 @@ export function InventoryEditor({ quoteId, items, isLocked, onItemsChange, onRec
 
   const [isCollapsed, setIsCollapsed] = useState(defaultCollapsed);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState({ itemName: '', quantity: 1, category: '', room: '', notes: '' });
+  const [editForm, setEditForm] = useState(emptyEditForm);
   const [showAddForm, setShowAddForm] = useState(false);
   const [newItem, setNewItem] = useState({ itemName: '', quantity: 1, category: 'other' });
   const [recalculating, setRecalculating] = useState(false);
@@ -224,23 +237,45 @@ export function InventoryEditor({ quoteId, items, isLocked, onItemsChange, onRec
 
   const startEditing = (item: InventoryItem) => {
     setEditingItemId(item.id);
-    setEditForm({ itemName: item.itemName, quantity: item.quantity, category: item.category || 'other', room: item.room || '', notes: item.notes || '' });
+    const measured = (value: unknown) => { const number = dimensionValue(value); return number === null ? '' : String(number); };
+    setEditForm({ itemName: item.itemName, quantity: item.quantity, category: item.category || 'other', room: item.room || '', notes: item.notes || '',
+      measuredLengthM: measured(item.measuredLengthM), measuredWidthM: measured(item.measuredWidthM), measuredHeightM: measured(item.measuredHeightM) });
   };
 
   const cancelEditing = () => {
     setEditingItemId(null);
-    setEditForm({ itemName: '', quantity: 1, category: '', room: '', notes: '' });
+    setEditForm(emptyEditForm);
   };
 
   const saveEdit = () => {
     if (isLocked) return;
     if (editingItemId) {
+      const { measuredLengthM: _l, measuredWidthM: _w, measuredHeightM: _h, ...base } = editForm;
+      // Real measurements are staff-only; blank clears a measurement (the category estimate applies).
+      const measured: Partial<Record<MeasuredKey, string | null>> = {};
+      if (allowMeasurements) for (const key of MEASURED_KEYS) {
+        // Accept a decimal comma ("0,8"), common in Spanish input.
+        const parsed = parseDimensionInput(key, editForm[key].trim().replace(",", "."), MEASURED_LIMITS[key]);
+        if (!parsed.ok) {
+          toast({ title: lang === 'es' ? 'Medida no válida' : 'Invalid measurement',
+            description: `${measurementLabel(key)}: ${lang === 'es' ? parsed.issue.messageEs : parsed.issue.message}`, variant: 'destructive' });
+          return;
+        }
+        measured[key] = parsed.value;
+      }
       if (draftMode) {
-        onDraftItemsChange?.(items.map(item => item.id === editingItemId ? { ...item, ...editForm, quantity: Math.max(1, editForm.quantity) } : item));
+        onDraftItemsChange?.(items.map(item => item.id === editingItemId ? { ...item, ...base, ...measured, quantity: Math.max(1, editForm.quantity) } : item));
         setEditingItemId(null);
-      } else updateItemMutation.mutate({ id: editingItemId, data: editForm });
+      } else updateItemMutation.mutate({ id: editingItemId, data: { ...base, ...measured } });
     }
   };
+
+  const measurementLabel = (key: MeasuredKey) => ({
+    measuredLengthM: lang === 'es' ? 'Largo (m)' : 'Length (m)',
+    measuredWidthM: lang === 'es' ? 'Ancho (m)' : 'Width (m)',
+    measuredHeightM: lang === 'es' ? 'Alto (m)' : 'Height (m)',
+  })[key];
+  const measuredText = (item: InventoryItem) => formatDimensionTriple(MEASURED_KEYS.map(key => item[key]), lang);
 
   const handleQuantityChange = (itemId: string, delta: number) => {
     const item = items.find(i => i.id === itemId);
@@ -438,6 +473,14 @@ export function InventoryEditor({ quoteId, items, isLocked, onItemsChange, onRec
                               className="w-20"
                               data-testid={`input-edit-item-quantity-${item.id}`}
                             />
+                            {allowMeasurements && <fieldset className="flex basis-full flex-wrap items-center gap-2" data-testid={`measurements-${item.id}`}>
+                              <legend className="sr-only">{lang === 'es' ? 'Medidas reales' : 'Real measurements'}</legend>
+                              <span className="text-xs text-slate-600">{lang === 'es' ? 'Medidas reales' : 'Real measurements'}</span>
+                              {MEASURED_KEYS.map(key => <Input key={key} type="text" inputMode="decimal" aria-label={measurementLabel(key)}
+                                placeholder={measurementLabel(key)} value={editForm[key]} className="w-28"
+                                onChange={e => setEditForm({ ...editForm, [key]: e.target.value })}
+                                data-testid={`input-edit-item-${key}-${item.id}`} />)}
+                            </fieldset>}
                             <Button size="sm" onClick={saveEdit} disabled={updateItemMutation.isPending} data-testid={`button-save-edit-${item.id}`}>
                               {updateItemMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
                             </Button>
@@ -447,7 +490,12 @@ export function InventoryEditor({ quoteId, items, isLocked, onItemsChange, onRec
                           </div>
                         ) : (
                           <>
-                            <span className="font-medium">{item.itemName}</span>
+                            <span className="flex flex-col">
+                              <span className="font-medium">{item.itemName}</span>
+                              {measuredText(item) && <span className="text-xs text-slate-600" data-testid={`text-item-measured-${item.id}`}>
+                                {lang === 'es' ? 'Medidas reales' : 'Real measurements'}: {measuredText(item)}
+                              </span>}
+                            </span>
                             <div className="flex items-center gap-2">
                               {!isLocked && (
                                 <>

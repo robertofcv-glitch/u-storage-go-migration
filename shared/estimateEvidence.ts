@@ -1,5 +1,6 @@
 import { canonical } from "./finalOffer";
 import { validSubmissionInventory } from "./quoteSubmission";
+import { savedSizeConstraint, type SizeConstraintEvidence } from "./truckSizeConstraint";
 
 export type EstimateRange = { low: string | number; high: string | number; currency: string };
 export type EstimateMetrics = {
@@ -7,6 +8,8 @@ export type EstimateMetrics = {
   truckBreakdown?: Array<{ name: string; count: number }>;
   includedMovers?: number; estimatedHours?: number; totalItemCount?: number;
   totalWeightKg?: number; totalVolumeM3?: number;
+  /** Saved size-rule explanation and oversized-review flag, when the calculation recorded one. */
+  sizeConstraint?: SizeConstraintEvidence;
 };
 /** Only persisted metrics from this result; never fill gaps from today's inventory. */
 export function savedEstimateMetrics(value: any): EstimateMetrics | undefined {
@@ -21,6 +24,8 @@ export function savedEstimateMetrics(value: any): EstimateMetrics | undefined {
       typeof row?.name === "string" && row.name.trim() && Number.isInteger(row.count) && row.count > 0);
     if (rows.length === value.truckBreakdown.length && rows.length) metrics.truckBreakdown = rows;
   }
+  const size = savedSizeConstraint(value.sizeConstraint);
+  if (size) metrics.sizeConstraint = size;
   return Object.keys(metrics).length ? metrics : undefined;
 }
 /** Manual approval is distinct from calculation success and is exact-result bound. */
@@ -52,7 +57,8 @@ export function estimateInputs(q: any, items: any[]): EstimateInputs | null {
     const row: Record<string, string | number> = { itemName: name, category: text(item.category),
       room: text(item.room), notes: text(item.notes) };
     // Preserve explicit estimate-driving attributes if future inventory sources supply them.
-    for (const key of ["weightKg", "volumeM3", "width", "height", "length", "requiresDisassembly"])
+    for (const key of ["weightKg", "volumeM3", "width", "height", "length", "requiresDisassembly",
+      "measuredLengthM", "measuredWidthM", "measuredHeightM"])
       if (item[key] != null) row[key] = text(item[key]);
     const key = canonical(row);
     const existing = inventory.get(key);

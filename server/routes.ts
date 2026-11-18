@@ -9,7 +9,9 @@ import { updateCityPricing, saveCityGeneralPricing, saveCityTruckPricing, saveCi
 import { ensureCityTruckQuoting } from "./services/cityTruckQuotingInstall";
 import { ensureServiceAllocation } from "./services/serviceAllocationInstall";
 import { ensureItemTruckDimensions } from "./services/itemTruckDimensionsInstall";
-import { normalizeMeasuredItemPatch, hasMeasuredItemFields, describeDimensionIssues, MEASURED_ITEM_FIELDS } from "@shared/catalogDimensions";
+import { quoteSizeConstraint } from "./services/truckSizeConstraint";
+import { buildSizeConstraint, sizeAwareCandidates, requireSizeCoverFleet, fleetLabel, sizeInventoryRows, selectSingleTypeFleet, SIZE_AWARE_METHODOLOGY, LEGACY_RECALC_METHODOLOGY } from "@shared/truckSizeConstraint";
+import { normalizeMeasuredItemPatch, hasMeasuredItemFields, describeDimensionIssues, dimensionValue, MEASURED_ITEM_FIELDS } from "@shared/catalogDimensions";
 import { createInventoryCategoryHandler, updateInventoryCategoryHandler, createTruckTypeHandler, updateTruckTypeHandler,
   stripKeys as stripDimensionKeys } from "./catalogDimensionHandlers";
 import { requestedDayLabel, appointmentDisplay } from "@shared/quoteDateDisplay";
@@ -2851,21 +2853,35 @@ export async function registerRoutes(
               };
 
               // Select best fleet
-              let bestFleet: any[] = [];
-              let bestScore = { count: Infinity, totalVol: Infinity, cost: Infinity };
-              for (const fleet of candidateFleets) {
-                const count = fleet.length;
-                const totalVol = fleet.reduce((sum: number, t: any) => sum + t.usableVolume, 0);
-                const { totalCost } = calculateTruckCost(fleet);
-                if (count < bestScore.count ||
-                    (count === bestScore.count && totalVol < bestScore.totalVol) ||
-                    (count === bestScore.count && totalVol === bestScore.totalVol && totalCost < bestScore.cost)) {
-                  bestScore = { count, totalVol, cost: totalCost };
-                  bestFleet = fleet;
+              const pickBestFleet = (fleets: any[][]) => {
+                let best: any[] = [];
+                let score = { count: Infinity, totalVol: Infinity, cost: Infinity };
+                for (const fleet of fleets) {
+                  const count = fleet.length;
+                  const totalVol = fleet.reduce((sum: number, t: any) => sum + t.usableVolume, 0);
+                  const { totalCost } = calculateTruckCost(fleet);
+                  if (count < score.count ||
+                      (count === score.count && totalVol < score.totalVol) ||
+                      (count === score.count && totalVol === score.totalVol && totalCost < score.cost)) {
+                    score = { count, totalVol, cost: totalCost };
+                    best = fleet;
+                  }
                 }
-              }
+                return best;
+              };
+              // Same size rule as the public estimate: uncarried oversized
+              // items reject a fleet before ranking.
+              const sizeConstraint = await quoteSizeConstraint(inventoryItems, categories as any, allTrucks);
+              const unconstrainedFleet = pickBestFleet(candidateFleets);
+              const bestFleet = sizeConstraint.active
+                ? pickBestFleet(sizeAwareCandidates(candidateFleets, sizeConstraint,
+                  { volume: totalVolume, weight: totalWeight }, trucksByVolumeAsc, trucksByVolumeDesc))
+                : unconstrainedFleet;
 
-              const selectedTrucks = bestFleet.length > 0 ? bestFleet : (trucksByVolumeDesc[0] ? [trucksByVolumeDesc[0]] : []);
+              const selectedTrucks = bestFleet.length > 0 ? bestFleet
+                : sizeConstraint.active ? requireSizeCoverFleet(sizeConstraint, { volume: totalVolume, weight: totalWeight }, trucksByVolumeAsc)
+                : (trucksByVolumeDesc[0] ? [trucksByVolumeDesc[0]] : []);
+              const sizeEvidence = sizeConstraint.explain(selectedTrucks, unconstrainedFleet);
               const { totalCost: baseCost, baseHours } = calculateTruckCost(selectedTrucks);
 
               const calculatedLow = Math.round(baseCost);
@@ -2883,17 +2899,39 @@ export async function registerRoutes(
 
               // Update quote with authoritative server-calculated cost values
               // Note: Weight and truck are recalculated from inventory items at display time
-              console.log(`[Quote] Server recalculation: ${totalWeight.toFixed(0)}kg, ${totalVolume.toFixed(2)}m³, ${recommendedTruck}, $${calculatedLow}-$${calculatedHigh}`);
+              console.log(`[Quote] Server recalculation: ${totalWeight.toFixed(0)}kg, ${totalVolume.toFixed(2)}m³, ${recommendedTruck}, $${calculatedLow}-$${calculatedHigh}${sizeEvidence ? ` (size rule: ${sizeEvidence.drivers.length} driver(s), ${sizeEvidence.oversized.length} oversized)` : ""}`);
               await storage.updateQuote(id, {
                 estimatedCost: calculatedLow.toString(),
                 estimatedCostHigh: calculatedHigh.toString(),
                 estimatedCurrency: pricing.currency || 'MXN',
               });
+              if (sizeEvidence?.preliminary) {
+                // Retain the fallback warning with the authoritative saved
+                // amount, even if the caller never requested a public estimate.
+                await storage.logActivity({
+                  action: "estimate.calculated", entityType: "calculation",
+                  details: {
+                    linkedQuoteId: id, quoteSessionId: quoteSessionId || null,
+                    estimateInputs: estimateInputs(quote, inventoryItems),
+                    input: { itemCount: inventoryItems.reduce((sum: number, item: any) => sum + (item.quantity || 1), 0) },
+                    loadRequirements: { totalWeight, totalVolume },
+                    selectedFleet: selectedTrucks.map(truck => truck.name),
+                    selectionMethodology: SIZE_AWARE_METHODOLOGY,
+                    result: { recommendedTruck, truckCount: selectedTrucks.length,
+                      estimatedCost: { low: calculatedLow, high: calculatedHigh, currency: pricing.currency || "MXN" },
+                      sizeConstraint: sizeEvidence },
+                  },
+                });
+              }
             } catch (calcError) {
               console.error('[Quote] Server-side recalculation failed:', calcError);
-              if (["CITY_TRUCKS_UNAVAILABLE", "CITY_PRICING_UNAVAILABLE"].includes((calcError as any)?.code))
+              if (["CITY_TRUCKS_UNAVAILABLE", "CITY_PRICING_UNAVAILABLE", "NO_SIZE_VALID_FLEET"].includes((calcError as any)?.code)) {
+                // The draft and its inventory were saved above, but no authoritative
+                // price exists: never leave a caller-supplied estimate on the draft.
+                await storage.updateQuote(id, { estimatedCost: null, estimatedCostHigh: null } as any);
                 return res.status(409).json({ code: (calcError as any).code, message: (calcError as Error).message,
-                  quoteId: id, truckRecommendation: null, estimatedCost: null });
+                  quoteId: id, draftSaved: true, truckRecommendation: null, estimatedCost: null });
+              }
               // Continue without updating estimates - better to have AI estimate than none
             }
           }
@@ -3318,24 +3356,35 @@ export async function registerRoutes(
       }
       
       // Score and select best fleet: 1. Fewest trucks, 2. Smallest total volume, 3. Lowest cost
-      let bestFleet: any[] = [];
-      let bestScore = { count: Infinity, totalVol: Infinity, cost: Infinity };
-      
-      for (const fleet of candidateFleets) {
-        const count = fleet.length;
-        const totalVol = fleet.reduce((sum: number, t: any) => sum + t.usableVolume, 0);
-        const { totalCost } = calculateTruckCost(fleet, distanceKm);
-        
-        // Compare by priority: count first, then volume, then cost
-        if (count < bestScore.count ||
-            (count === bestScore.count && totalVol < bestScore.totalVol) ||
-            (count === bestScore.count && totalVol === bestScore.totalVol && totalCost < bestScore.cost)) {
-          bestScore = { count, totalVol, cost: totalCost };
-          bestFleet = fleet;
+      const pickBestFleet = (fleets: any[][]) => {
+        let best: any[] = [];
+        let score = { count: Infinity, totalVol: Infinity, cost: Infinity };
+        for (const fleet of fleets) {
+          const count = fleet.length;
+          const totalVol = fleet.reduce((sum: number, t: any) => sum + t.usableVolume, 0);
+          const { totalCost } = calculateTruckCost(fleet, distanceKm);
+          // Compare by priority: count first, then volume, then cost
+          if (count < score.count ||
+              (count === score.count && totalVol < score.totalVol) ||
+              (count === score.count && totalVol === score.totalVol && totalCost < score.cost)) {
+            score = { count, totalVol, cost: totalCost };
+            best = fleet;
+          }
         }
-      }
+        return { best, score };
+      };
+      // Size rule: reject fleets where an oversized item has no truck it fits
+      // in (before ranking); anchor-based fleets keep a valid option available.
+      const sizeConstraint = await quoteSizeConstraint(items, categories as any, allTrucks);
+      const unconstrainedPick = pickBestFleet(candidateFleets);
+      const sizedCandidates = sizeAwareCandidates(candidateFleets, sizeConstraint,
+        { volume: totalVolume, weight: totalWeight }, trucksByVolumeAsc, trucksByVolumeDesc);
+      const { best: bestFleet, score: bestScore } = sizeConstraint.active ? pickBestFleet(sizedCandidates) : unconstrainedPick;
       
-      selectedTrucks = bestFleet.length > 0 ? bestFleet : (trucksByVolumeDesc[0] ? [trucksByVolumeDesc[0]] : []);
+      selectedTrucks = bestFleet.length > 0 ? bestFleet
+        : sizeConstraint.active ? requireSizeCoverFleet(sizeConstraint, { volume: totalVolume, weight: totalWeight }, trucksByVolumeAsc)
+        : (trucksByVolumeDesc[0] ? [trucksByVolumeDesc[0]] : []);
+      const sizeEvidence = sizeConstraint.explain(selectedTrucks, unconstrainedPick.best);
       
       // Debug logging for fleet selection
       console.log('[calculate-estimate] Load requirements:', { totalWeight, totalVolume });
@@ -3414,7 +3463,8 @@ export async function registerRoutes(
           estimatedHours: Math.round(baseHours * 10) / 10,
           constrainingFactor,
           weightBasedTruckCount: selectedTrucks.length,
-          volumeBasedTruckCount: selectedTrucks.length
+          volumeBasedTruckCount: selectedTrucks.length,
+          ...(sizeEvidence ? { sizeConstraint: sizeEvidence } : {}),
         },
         distanceKm,
         durationMinutes,
@@ -3504,8 +3554,10 @@ export async function registerRoutes(
               recommendedTruck: result.truckRecommendation.recommendedTruck,
               truckCount: result.truckRecommendation.truckCount,
               constrainingFactor: result.truckRecommendation.constrainingFactor,
-              estimatedCost: result.estimatedCost
-            }
+              estimatedCost: result.estimatedCost,
+              ...(sizeEvidence ? { sizeConstraint: sizeEvidence } : {}),
+            },
+            selectionMethodology: SIZE_AWARE_METHODOLOGY
           }
         });
       } catch (logError) {
@@ -3516,7 +3568,7 @@ export async function registerRoutes(
     } catch (error: any) {
       if (sendQuoteBudgetError(res, error)) return;
       console.error("Calculate estimate error:", error);
-      if (error?.code === "CITY_TRUCKS_UNAVAILABLE" || error?.code === "CITY_PRICING_UNAVAILABLE")
+      if (["CITY_TRUCKS_UNAVAILABLE", "CITY_PRICING_UNAVAILABLE", "NO_SIZE_VALID_FLEET"].includes(error?.code))
         return res.status(409).json({ code: error.code, message: error.message });
       res.status(500).json({ code: "ESTIMATE_UNAVAILABLE", message: "Estimate temporarily unavailable" });
     }
@@ -5448,6 +5500,10 @@ export async function registerRoutes(
     category: z.string().max(200).nullable().optional(),
     quantity: z.coerce.number().int().min(1).max(100000),
     notes: z.string().max(2000).nullable().optional(),
+    // Staff-entered real measurements (metres); validated by the shared rule.
+    measuredLengthM: z.union([z.string().max(20), z.number()]).nullable().optional(),
+    measuredWidthM: z.union([z.string().max(20), z.number()]).nullable().optional(),
+    measuredHeightM: z.union([z.string().max(20), z.number()]).nullable().optional(),
   }).strict();
   const reviewPatchSchema = z.object({
     expectedReviewVersion: z.coerce.number().int().min(0),
@@ -5661,13 +5717,22 @@ export async function registerRoutes(
           const currentById = new Map(current.map(item => [item.id, item]));
           const seen = new Set<string>();
           let inventoryChanged = false;
-          for (const item of body.inventoryItems) {
+          for (const rawItem of body.inventoryItems) {
+            const { measuredLengthM: _l, measuredWidthM: _w, measuredHeightM: _h, ...item } = rawItem;
+            const measured = normalizeMeasuredItemPatch(rawItem as Record<string, unknown>);
+            if (!measured.ok) throw Object.assign(new Error(describeDimensionIssues(measured.issues)), { status: 400 });
             if (item.id) {
               const existing = currentById.get(item.id);
               if (!existing) throw Object.assign(new Error("Inventory item does not belong to this quote"), { status: 400 });
               seen.add(item.id);
-              const next = { itemName: item.itemName, room: item.room ?? null, category: item.category ?? null, quantity: item.quantity, notes: item.notes ?? null };
-              if (JSON.stringify({ itemName: existing.itemName, room: existing.room, category: existing.category, quantity: existing.quantity, notes: existing.notes }) !== JSON.stringify(next)) {
+              // Omitted measurement keys keep the saved value; null clears it.
+              const measuredNext = Object.fromEntries((["measuredLengthM", "measuredWidthM", "measuredHeightM"] as const)
+                .map(key => [key, key in measured.patch ? (measured.patch as any)[key] ?? null : existing[key] ?? null]));
+              const next = { itemName: item.itemName, room: item.room ?? null, category: item.category ?? null, quantity: item.quantity, notes: item.notes ?? null, ...measuredNext };
+              const sameDimension = (a: unknown, b: unknown) => dimensionValue(a) === dimensionValue(b);
+              if (JSON.stringify({ itemName: existing.itemName, room: existing.room, category: existing.category, quantity: existing.quantity, notes: existing.notes })
+                !== JSON.stringify({ itemName: next.itemName, room: next.room, category: next.category, quantity: next.quantity, notes: next.notes })
+                || (["measuredLengthM", "measuredWidthM", "measuredHeightM"] as const).some(key => !sameDimension(existing[key], (next as Record<string, unknown>)[key]))) {
                 before[`inventory.${item.id}`] = existing;
                 after[`inventory.${item.id}`] = next;
                 await tx.update(inventoryItems).set(next).where(eq(inventoryItems.id, item.id));
@@ -5675,7 +5740,7 @@ export async function registerRoutes(
                 inventoryChanged = true;
               }
             } else {
-              const [created] = await tx.insert(inventoryItems).values({ quoteId: quote.id, ...item, room: item.room ?? null, category: item.category ?? null, notes: item.notes ?? null }).returning();
+              const [created] = await tx.insert(inventoryItems).values({ quoteId: quote.id, ...item, ...measured.patch, room: item.room ?? null, category: item.category ?? null, notes: item.notes ?? null }).returning();
               after[`inventory.${created.id}`] = created;
               changes.push(`inventory.${created.id}`);
               inventoryChanged = true;
@@ -6340,36 +6405,43 @@ export async function registerRoutes(
         categoryWeights[c.key] = parseFloat(c.avgWeightKg?.toString() || '20');
       });
 
-      // Calculate total weight from items
+      const categoryVolumes: Record<string, number> = {};
+      categories.forEach(c => {
+        categoryVolumes[c.key] = parseFloat(c.avgVolumeM3?.toString() || '0.5');
+      });
+
+      // Calculate total weight and volume from items
       let totalWeight = 0;
+      let totalVolume = 0;
       for (const item of items) {
         const weight = categoryWeights[item.category || 'other'] || 20;
         totalWeight += weight * (item.quantity || 1);
+        totalVolume += (categoryVolumes[item.category || 'other'] || 0.5) * (item.quantity || 1);
       }
 
-      // Sort trucks by capacity ascending
-      const sortedTrucks = [...pricing.truckPricing].sort((a, b) => a.capacityKg - b.capacityKg);
-      const largestTruck = sortedTrucks[sortedTrucks.length - 1];
-
-      // Select optimal truck(s)
-      let selectedTruck = sortedTrucks[0];
-      let truckCount = 1;
-
-      if (totalWeight <= (largestTruck?.capacityKg || 10000)) {
-        for (const truck of sortedTrucks) {
-          if (truck.capacityKg >= totalWeight) {
-            selectedTruck = truck;
-            break;
-          }
-        }
-      } else {
-        selectedTruck = largestTruck;
-        truckCount = Math.ceil(totalWeight / (largestTruck?.capacityKg || 10000));
-      }
+      // One truck type that carries weight, usable volume and every oversized
+      // item (saved inventory may hold staff-entered real measurements).
+      const sizeTrucks = pricing.truckPricing.map(truck => ({ ...truck,
+        weightCapacity: truck.capacityKg || 0,
+        usableVolume: Number(truck.capacityM3 || 0) * Number(truck.usableVolumeFactor ?? 0.85) }));
+      const sizeConstraint = await quoteSizeConstraint(items, categories as any, sizeTrucks, { staffMeasured: true });
+      const selection = selectSingleTypeFleet(sizeTrucks, { weight: totalWeight, volume: totalVolume }, sizeConstraint);
+      if (sizeTrucks.length && !selection) return res.status(409).json({
+        code: "NO_SIZE_VALID_FLEET",
+        message: "No active truck combination can carry this inventory; review city trucks.",
+        messageEs: "No hay una combinación de camiones activa que pueda llevar este inventario. Revisa los camiones de la ciudad.",
+      });
+      // Usually one truck type; items needing complementary trucks give a
+      // mixed fleet. Hours and labour follow the largest truck, as before.
+      const fleet = selection?.fleet ?? [];
+      const selectedTruck = fleet.reduce<typeof fleet[number] | undefined>((best, truck) =>
+        !best || truck.capacityKg > best.capacityKg ? truck : best, undefined);
+      const truckCount = fleet.length || 1;
+      const sizeEvidence = selection ? sizeConstraint.explain(fleet, selection.unconstrained) : null;
 
       // Calculate base cost
-      const baseCost = (selectedTruck?.baseRate || 3000) * truckCount;
-      const movers = (selectedTruck?.includedMovers || 2) * truckCount;
+      const baseCost = fleet.length ? fleet.reduce((sum, truck) => sum + (truck.baseRate || 3000), 0) : 3000;
+      const movers = fleet.length ? fleet.reduce((sum, truck) => sum + (truck.includedMovers || 2), 0) : 2;
       const hours = selectedTruck?.baseServiceHours || 4;
       const hourlyRate = selectedTruck?.hourlyRate || 200;
 
@@ -6399,6 +6471,10 @@ export async function registerRoutes(
           reviewVersion: quote.quoteReviewVersion,
           estimate: { low: lowEstimate, high: highEstimate, currency: pricing.currency || "MXN" },
           totalWeightKg: totalWeight,
+          totalVolumeM3: Math.round(totalVolume * 100) / 100,
+          recommendedTruck: fleet.length ? fleetLabel(fleet) : null, truckCount,
+          methodology: LEGACY_RECALC_METHODOLOGY,
+          sizeConstraint: sizeEvidence,
           recalculatedAt: new Date().toISOString(),
         },
       });
@@ -6412,10 +6488,12 @@ export async function registerRoutes(
         },
         truckRecommendation: {
           totalWeightKg: totalWeight,
-          recommendedTruck: selectedTruck?.name || 'Standard Truck',
+          totalVolumeM3: Math.round(totalVolume * 100) / 100,
+          recommendedTruck: fleet.length ? fleetLabel(fleet) : 'Standard Truck',
           truckCount,
           includedMovers: movers,
           estimatedHours: hours,
+          ...(sizeEvidence ? { sizeConstraint: sizeEvidence } : {}),
         }
       });
     } catch (error: any) {
@@ -8762,6 +8840,15 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
             remainingWeight -= selectedTruck.weightCapacity;
             remainingVolume -= selectedTruck.usableVolume;
           }
+          // Same size rule as the saved quote: never suggest a fleet in which
+          // an oversized item has no truck it fits in.
+          const sizeConstraint = buildSizeConstraint(sizeInventoryRows(finalInventory), categories as any, allTrucks, truckTypes as any);
+          const unconstrainedTrucks = selectedTrucks;
+          if (sizeConstraint.active && !sizeConstraint.carries(selectedTrucks)) {
+            selectedTrucks = requireSizeCoverFleet(sizeConstraint, { volume: totalVolume, weight: totalWeight },
+              [...allTrucks].sort((a, b) => a.usableVolume - b.usableVolume));
+          }
+          const sizeEvidence = sizeConstraint.explain(selectedTrucks, unconstrainedTrucks);
           
           // Build truck breakdown
           const truckCounts: Record<string, {truck: typeof allTrucks[0], count: number}> = {};
@@ -8806,7 +8893,8 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
             includedMovers: totalMovers,
             estimatedHours: Math.round(estimatedHours),
             constrainingFactor: totalVolume / (selectedTrucks.reduce((s, t) => s + t.usableVolume, 0)) > 
-                               totalWeight / (selectedTrucks.reduce((s, t) => s + t.weightCapacity, 0)) ? 'volume' : 'weight'
+                               totalWeight / (selectedTrucks.reduce((s, t) => s + t.weightCapacity, 0)) ? 'volume' : 'weight',
+            ...(sizeEvidence ? { sizeConstraint: sizeEvidence } : {}),
           };
           
           realEstimatedCost = {
@@ -8817,6 +8905,8 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
           
           console.log(`[Clara] Real calculation: ${totalItemCount} items, ${Math.round(totalWeight)}kg, ${Math.round(totalVolume*100)/100}m³ -> $${realEstimatedCost.low}-$${realEstimatedCost.high}`);
         } catch (calcError) {
+          // No size-valid fleet is an explicit failure, never replaced by the AI's unverified recommendation.
+          if ((calcError as any)?.code === "NO_SIZE_VALID_FLEET") throw calcError;
           console.error('[Clara] Real calculation failed, using AI estimate:', calcError);
           // Fall back to AI's estimate if calculation fails
           realTruckRecommendation = parsed.truckRecommendation;
@@ -8839,7 +8929,7 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
     } catch (error: any) {
       if (sendQuoteBudgetError(res, error)) return;
       const failure = claraFailureResponse(error, req.body?.language);
-      if (error?.code === "CITY_TRUCKS_UNAVAILABLE" || error?.code === "CITY_PRICING_UNAVAILABLE")
+      if (["CITY_TRUCKS_UNAVAILABLE", "CITY_PRICING_UNAVAILABLE", "NO_SIZE_VALID_FLEET"].includes(error?.code))
         return res.status(409).json({ code: error.code, message: error.message, truckRecommendation: null, estimatedCost: null });
       console.warn("[Clara] Chat request failed:", { code: failure.body.code, status: failure.status });
       res.status(failure.status).json(failure.body);

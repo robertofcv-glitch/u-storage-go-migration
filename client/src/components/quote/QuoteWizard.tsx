@@ -1,3 +1,5 @@
+import { PreliminaryEstimateNotice } from "./TruckSizeNotice";
+import type { SizeConstraintEvidence } from "@shared/truckSizeConstraint";
 import { Button } from "@/components/ui/button";
 import { presentationNumberFormatter } from "@shared/numberPresentation";
 import { Badge } from "@/components/ui/badge";
@@ -286,6 +288,7 @@ export function QuoteWizard({
     includedMovers: number;
     estimatedHours: number;
     constrainingFactor?: 'weight' | 'volume';
+    sizeConstraint?: SizeConstraintEvidence;
   } | null>(null);
   const isSpanish = i18n.language === "es";
   // Display only: keep the original area on the selected option and all requests.
@@ -2940,6 +2943,7 @@ export function QuoteWizard({
                       )}
                       {estimatedCost ? (
                         <>
+                          <PreliminaryEstimateNotice evidence={truckRecommendation?.sizeConstraint} lang={isSpanish ? "es" : "en"} />
                           <p className="text-xs text-slate-600">{isSpanish ? "La estimación base no incluye servicios adicionales." : "The base estimate excludes add-on services."}</p>
                           <div className="text-4xl font-black" style={{ color: primaryColor }} data-testid="text-estimated-cost">
                             ${storageAreaFormatter.format(estimatedCost.low)} - ${storageAreaFormatter.format(estimatedCost.high)} {estimatedCost.currency}

@@ -35,6 +35,9 @@ import { estimateInputs } from "@shared/estimateEvidence";
 import { reviewEstimateEvidence } from "./reviewEstimateEvidence";
 import { routeCityReview } from "./routeCityReview";
 
+import { buildSizeConstraint, fleetLabel, selectSingleTypeFleet, sizeInventoryRows, REVIEW_RECALC_METHODOLOGY } from "@shared/truckSizeConstraint";
+import { loadTruckDimensionRows } from "./truckSizeConstraint";
+
 export class ServiceOperationError extends Error {
   constructor(message: string, public status = 400) { super(message); }
 }
@@ -379,17 +382,32 @@ export async function recalculateReviewedQuoteEstimate(input: {
       !Number.isFinite(t.hourlyRate) || t.hourlyRate < 0 ||
       !Number.isFinite(t.baseServiceHours) || t.baseServiceHours <= 0))
       throw new ServiceOperationError("Resolved truck pricing is incomplete. Review city pricing before recalculating.", 409);
-    const largestTruck = sortedTrucks.at(-1);
-    let selectedTruck: typeof sortedTrucks[number] | undefined = sortedTrucks[0];
-    let truckCount = 1;
-    if (totalWeight <= (largestTruck?.capacityKg || 10000)) {
-      selectedTruck = sortedTrucks.find(truck => truck.capacityKg >= totalWeight) || selectedTruck;
-    } else {
-      selectedTruck = largestTruck;
-      truckCount = Math.ceil(totalWeight / (largestTruck?.capacityKg || 10000));
-    }
-    const baseCost = selectedTruck!.baseRate * truckCount;
-    const totalCost = baseCost + selectedTruck!.baseServiceHours * selectedTruck!.hourlyRate;
+    // Weight, usable volume and item size together: the smallest single truck
+    // type that carries all three, else the largest eligible type counted by
+    // the stricter of weight and volume. Staff measurements override estimates.
+    const categoryVolumes = new Map(categories.map(category => [
+      category.key, Number.parseFloat(category.avgVolumeM3?.toString() || "0.5"),
+    ]));
+    const totalVolume = items.reduce((sum, item) =>
+      sum + (categoryVolumes.get(item.category || "other") ?? 0.5) * (item.quantity || 1), 0);
+    const sizeTrucks = sortedTrucks.map(truck => ({ ...truck, weightCapacity: truck.capacityKg,
+      usableVolume: Number(truck.capacityM3 || 0) * Number(truck.usableVolumeFactor ?? 0.85) }));
+    const sizeConstraint = buildSizeConstraint(sizeInventoryRows(items, true), categories as any, sizeTrucks,
+      await loadTruckDimensionRows(tx));
+    const selection = selectSingleTypeFleet(sizeTrucks, { weight: totalWeight, volume: totalVolume }, sizeConstraint);
+    if (!selection) throw new ServiceOperationError(
+      "No hay una combinación de camiones activa que pueda llevar este inventario. Revisa los camiones de la ciudad. / No active truck combination can carry this inventory; review city trucks.", 409);
+    // Fleets are usually one type; items needing complementary trucks give a
+    // mixed fleet. Hours and labour follow the largest truck, as before.
+    const fleet = selection.fleet;
+    const primary = fleet.reduce((best, truck) => truck.capacityKg > best.capacityKg ? truck : best, fleet[0]);
+    const selectedTruck = sortedTrucks.find(truck => truck.truckTypeId === primary.truckTypeId)!;
+    const truckCount = fleet.length;
+    const recommendedTruck = fleetLabel(fleet);
+    const sizeEvidence = sizeConstraint.explain(fleet, selection.unconstrained);
+    const baseCost = fleet.reduce((sum, truck) => sum + truck.baseRate, 0);
+    const includedMovers = fleet.reduce((sum, truck) => sum + truck.includedMovers, 0);
+    const totalCost = baseCost + selectedTruck.baseServiceHours * selectedTruck.hourlyRate;
     const lowEstimate = Math.round(totalCost * 0.9);
     const highEstimate = Math.round(totalCost * 1.3);
     const now = new Date();
@@ -406,22 +424,31 @@ export async function recalculateReviewedQuoteEstimate(input: {
       inventoryFingerprint: reviewContext.fingerprints.inventory,
       actorId: input.actorId, at: now.toISOString(),
        previous: savedEvidence.displayed || history.previous,
-      metrics: { recommendedTruck: selectedTruck!.name, truckCount,
-        includedMovers: selectedTruck!.includedMovers * truckCount,
-        estimatedHours: selectedTruck!.baseServiceHours, totalItemCount: inventoryLoad.totalUnits,
+      metrics: { recommendedTruck, truckCount,
+        includedMovers,
+        estimatedHours: selectedTruck.baseServiceHours, totalItemCount: inventoryLoad.totalUnits,
         totalWeightKg: totalWeight,
-        ...(inventoryLoad.volumeComplete ? { totalVolumeM3: inventoryLoad.volumeM3 } : {}) },
-      result, summary: { truckCount, loaders: selectedTruck!.includedMovers * truckCount,
-        hours: selectedTruck!.baseServiceHours, itemCount: inventoryLoad.totalUnits,
-        volumeM3: inventoryLoad.volumeM3, weightKg: inventoryLoad.weightKg },
-      inputs: { inventory: items, totalWeightKg: totalWeight, selectedTruck, truckCount,
-        categoryWeights: Object.fromEntries(categoryWeights) },
+        ...(inventoryLoad.volumeComplete ? { totalVolumeM3: inventoryLoad.volumeM3 } : {}),
+        ...(sizeEvidence ? { sizeConstraint: sizeEvidence } : {}) },
+      result, summary: { truckCount, loaders: includedMovers,
+        hours: selectedTruck.baseServiceHours, itemCount: inventoryLoad.totalUnits,
+        volumeM3: inventoryLoad.volumeM3, weightKg: inventoryLoad.weightKg,
+        ...(sizeEvidence ? { sizeConstraint: sizeEvidence } : {}) },
+      inputs: { inventory: items, totalWeightKg: totalWeight, totalVolumeM3: totalVolume, selectedTruck, truckCount,
+        fleet: fleet.map(truck => ({ truckTypeId: truck.truckTypeId, name: truck.name })),
+        categoryWeights: Object.fromEntries(categoryWeights), categoryVolumes: Object.fromEntries(categoryVolumes) },
       pricingProvenance: { resolved: pricing, originCity, cityTruckRates: cityRates,
         fingerprint: createHash("sha256").update(JSON.stringify(pricing)).digest("hex"),
-        methodology: "existing-reviewed-weight-formula", resolvedAt: now.toISOString() },
+        methodology: REVIEW_RECALC_METHODOLOGY, resolvedAt: now.toISOString() },
     };
     const checks = { ...quote.finalReview?.checks };
     delete checks.pricing;
+    // A newly discovered fit exception needs fresh human inventory/scope
+    // confirmation before the existing firm-offer checklist can pass.
+    if (sizeEvidence?.preliminary) {
+      delete checks.inventory;
+      delete checks.scope;
+    }
     await setAuditActor(tx, input.actorId, "administrator_requested_estimate_recalculation");
     const [updated] = await tx.update(quotes).set({
       estimatedCost: lowEstimate.toFixed(2),

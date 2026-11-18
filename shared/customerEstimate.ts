@@ -11,6 +11,8 @@ export type CustomerEstimate = {
     truckCount?: number;
     includedMovers: number | null;
     estimatedHours: number | null;
+    /** Size-rule explanation saved with this calculation (absent on older evidence). */
+    sizeConstraint?: import("./truckSizeConstraint").SizeConstraintEvidence;
   };
   totalItems: number | null;
   totalWeightKg: number | null;

@@ -1,3 +1,5 @@
+import { savedSizeConstraint } from "@shared/truckSizeConstraint";
+
 /** Read-only historical calculation evidence. A calculation is not a delivery receipt.
  * Never reconstruct absent customer tags from today's pricing or fleet catalog.
  */
@@ -15,6 +17,7 @@ export function customerEstimateFromCalculation(log: { createdAt: Date | string;
   const details = d.pricingBreakdown?.baseTruckCostDetails;
   // Each saved cost row represents one truck. Missing crew evidence must not
   // turn into a seemingly complete total.
+  const sizeConstraint = savedSizeConstraint(result.sizeConstraint);
   const includedMovers = Array.isArray(details) && details.length && details.every(row => number(row?.includedMovers) !== null)
     ? details.reduce((sum, row) => sum + row.includedMovers, 0) : null;
   return {
@@ -27,6 +30,7 @@ export function customerEstimateFromCalculation(log: { createdAt: Date | string;
         ? { truckCount: result.truckCount } : {}),
       includedMovers,
       estimatedHours: number(d.pricingBreakdown?.synchronizedHours),
+      ...(sizeConstraint ? { sizeConstraint } : {}),
     },
     totalItems: number(d.input?.itemCount),
     totalWeightKg: number(d.loadRequirements?.totalWeight),

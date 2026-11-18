@@ -115,3 +115,4 @@
 - [Catalog dimension source](catalog-dimension-source.md) — suggested item/truck sizes fill only never-prepared rows; admin edits or clears are never refilled.
 - [Partner size-fit policy](partner-size-fit-policy.md) — misfits block new selections only; unconfirmed sizes warn; saved validations never re-judged.
 - [Administrative Enviada placement](administrative-placement.md) — quote page shows the Sales work-queue placement; stored stage still governs guards and finance.
+- [Size-aware quoting](size-aware-quoting.md) — size filters fleets; mixed fleets for complementary trucks; largest fallback only for fit-nowhere items.
