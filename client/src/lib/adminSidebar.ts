@@ -21,6 +21,7 @@ import {
   UserRoundPlus,
   CalendarClock,
   Link2,
+  MessageSquare,
 } from "lucide-react";
 
 export interface SidebarLink {
@@ -45,6 +46,7 @@ export const adminSidebarLinks: SidebarLink[] = [
   { href: "/admin/dashboard/communications", label: "Communications", labelEs: "Comunicaciones", icon: Mail, permission: "module:communications", relatedPermissions: ["module:communications_content"] },
   { href: "/admin/dashboard/communication-settings", label: "Communications", labelEs: "Comunicaciones", icon: Settings, permission: "module:communication_settings" },
   { href: "/admin/dashboard/inbox", label: "Unified inbox", labelEs: "Bandeja unificada", icon: Mail, permission: "module:communications_inbox", relatedPermissions: ["module:communications"] },
+  { href: "/admin/dashboard/whatsapp-inbox/legacy", label: "WhatsApp Inbox", labelEs: "Bandeja WhatsApp", icon: MessageSquare, permission: "module:whatsapp", badgeKey: "whatsappUnread" },
   { href: "/admin/dashboard/ai-agent", label: "Clara", labelEs: "Clara", icon: Bot, permission: "module:ai_agent" },
   { href: "/admin/dashboard/inventory", label: "Inventory", labelEs: "Inventario", icon: Package, permission: "module:inventory" },
   { href: "/admin/dashboard/pricing", label: "Pricing", labelEs: "Precios", icon: DollarSign, permission: "module:pricing" },

@@ -8,6 +8,7 @@ import AdminCommunications from "../../client/src/pages/admin/AdminCommunication
 import AdminCommunicationSettings from "../../client/src/pages/admin/AdminCommunicationSettings";
 import AdminInbox from "../../client/src/pages/admin/AdminInbox";
 import AdminWhatsAppInboxRedirect from "../../client/src/pages/admin/AdminWhatsAppInboxRedirect";
+import AdminWhatsAppInbox from "../../client/src/pages/admin/AdminWhatsAppInbox";
 import { PartnerCompanyProvider } from "../../client/src/contexts/PartnerCompanyContext";
 import i18n from "../../client/src/lib/i18n";
 import "../../client/src/index.css";
@@ -26,6 +27,7 @@ createRoot(document.getElementById("root")!).render(
       <Route path="/admin/dashboard/communications" component={AdminCommunications} />
       <Route path="/admin/dashboard/communication-settings" component={AdminCommunicationSettings} />
       <Route path="/admin/dashboard/inbox" component={AdminInbox} />
+      <Route path="/admin/dashboard/whatsapp-inbox/legacy" component={AdminWhatsAppInbox} />
       <Route path="/admin/dashboard/whatsapp-inbox" component={AdminWhatsAppInboxRedirect} />
     </Switch></AdminRoute>
   </PartnerCompanyProvider></QueryClientProvider></ClerkProvider>,

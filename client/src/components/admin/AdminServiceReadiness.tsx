@@ -5,10 +5,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AlertTriangle, CheckCircle2, CircleSlash, Wrench } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SERVICE_IDS, serviceReasonText, serviceStateLabel, type ServiceId, type ServiceReadiness } from "@shared/serviceReadiness";
+import type { WhatsAppCloudStatus } from "@shared/whatsappCloud";
+import { WhatsAppCloudEvidence } from "./WhatsAppCloudSettings";
 
 interface ReadinessPayload {
   outboundPaused: boolean;
   services: Partial<Record<ServiceId, ServiceReadiness>>;
+  whatsappCloud?: WhatsAppCloudStatus;
 }
 
 const stateStyles = {
@@ -68,6 +71,9 @@ export function AdminServiceReadiness() {
                   </Badge>
                 </div>
                 <p className={`mt-2 ${style.tone}`}>{serviceReasonText(item.reason, isEs)}</p>
+                {key === "whatsapp" && data.whatsappCloud && <div className="mt-2 border-t pt-2">
+                  <WhatsAppCloudEvidence status={data.whatsappCloud} es={isEs} />
+                </div>}
               </div>;
             })}
           </div>

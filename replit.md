@@ -126,6 +126,6 @@ production, enable outbound delivery or publish as part of profile capture.
     - `@replit/vite-plugin-cartographer`
     - `@replit/vite-plugin-dev-banner`
 - **Email Service:** Gmail (via Replit connector).
-- **WhatsApp Integration:** Twilio WhatsApp Business API (`twilio` npm package). Admin-configurable credentials stored in `whatsapp_config` table. Webhook endpoints at `/api/webhooks/whatsapp/inbound` and `/api/webhooks/whatsapp/status`. Service layer in `server/services/whatsappService.ts`. Conversations auto-created on new inbound messages with phone-to-user matching.
+- **WhatsApp Integration:** Twilio remains the default provider with its existing `/api/webhooks/whatsapp/inbound` and `/api/webhooks/whatsapp/status` endpoints. Direct Meta Cloud API is selectable in Communication Settings after the separately approved additive schema rollout. Meta uses Replit Secrets, a dedicated signed webhook, and the existing WhatsApp Inbox; manual text replies default off and never fall back to Twilio. See [the owner connection checklist](docs/whatsapp-cloud.md).
 - **PDF Generation:** PDFKit library.
 - **Key Packages:** `drizzle-orm`, `drizzle-kit`, `zod`, `zod-validation-error`, `bcryptjs`, `nanoid`, `date-fns`, `ws`, `twilio`.

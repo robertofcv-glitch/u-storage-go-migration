@@ -70,7 +70,8 @@ export async function prepare(client, manifest, approved) {
       (table.clear.includes(c.column_name) || redactedColumns[table.name]?.includes(c.column_name))
         ? `NULL AS ${quote(c.column_name)}` : quote(c.column_name));
     const rows = (await client.query(`SELECT ${selection.join(",")} FROM ${quote(table.schema)}.${quote(table.name)}`)).rows;
-    for (const row of rows) Object.assign(row, overrides[table.name] || {});
+    for (const row of rows) for (const [column, value] of Object.entries(overrides[table.name] || {}))
+      if (Object.hasOwn(row, column)) row[column] = value;
     rows.sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
     data[`${table.schema}.${table.name}`] = rows;
   }

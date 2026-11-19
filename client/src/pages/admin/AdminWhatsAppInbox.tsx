@@ -36,6 +36,8 @@ import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { cn } from "@/lib/utils";
 import { PublicFeatureNotice, featureReady, usePublicFeatures } from "@/components/availability/PublicFeatureNotice";
 import { useAuth } from "@/hooks/useAuth";
+import { serviceReasonText } from "@shared/serviceReadiness";
+import { PlatformActionAuthorization } from "@/components/PlatformActionAuthorization";
 
 interface Conversation {
   id: string;
@@ -71,6 +73,7 @@ interface Message {
 
 interface ConversationDetail extends Conversation {
   messages: Message[];
+  replyReason?: string | null;
 }
 
 interface Agent {
@@ -85,6 +88,17 @@ const statusConfig: Record<string, { color: string; icon: typeof CheckCircle2 }>
   resolved: { color: "bg-accent text-accent-foreground", icon: CheckCircle2 },
   closed: { color: "bg-muted text-muted-foreground", icon: XCircle },
 };
+const outboundStatus: Record<string, [string, string]> = {
+  accepted: ["Aceptado por el proveedor", "Accepted by provider"],
+  queued: ["En cola", "Queued"],
+  sending: ["Enviando", "Sending"],
+  sent: ["Enviado", "Sent"],
+  delivered: ["Entregado", "Delivered"],
+  read: ["Leído", "Read"],
+  failed: ["Falló", "Failed"],
+  undelivered: ["No entregado", "Undelivered"],
+  canceled: ["Cancelado", "Canceled"],
+};
 
 export default function AdminWhatsAppInbox() {
   const { i18n } = useTranslation();
@@ -93,7 +107,7 @@ export default function AdminWhatsAppInbox() {
   const queryClient = useQueryClient();
   const sidebarLinks = getAdminSidebarLinks(i18n.language);
   const { data: publicFeatures, isLoading: featureLoading, isError: featureError } = usePublicFeatures();
-  const whatsappReady = !featureLoading && !featureError && featureReady(publicFeatures, "whatsapp");
+  const serviceReady = !featureLoading && !featureError && featureReady(publicFeatures, "whatsapp");
 
   const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
   const [filterTab, setFilterTab] = useState("all");
@@ -139,6 +153,8 @@ export default function AdminWhatsAppInbox() {
     enabled: !!selectedConvId,
     refetchInterval: 10000,
   });
+  const replyReason = convDetail?.replyReason;
+  const whatsappReady = !!convDetail && (replyReason ? replyReason === "wa_cloud_reply_ready" : serviceReady);
 
   const { data: agents = [] } = useQuery<Agent[]>({
     queryKey: ["/api/admin/whatsapp/agents"],
@@ -170,8 +186,8 @@ export default function AdminWhatsAppInbox() {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/whatsapp/conversations", selectedConvId] });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/whatsapp/conversations", filterTab] });
     },
-    onError: () => {
-      toast({ title: "Error", description: isEs ? "No se pudo enviar el mensaje" : "Failed to send message", variant: "destructive" });
+    onError: (error: Error) => {
+      toast({ title: isEs ? "Respuesta no confirmada" : "Reply not confirmed", description: error.message, variant: "destructive" });
     },
   });
 
@@ -520,6 +536,9 @@ export default function AdminWhatsAppInbox() {
                                 {msg.agentName && (
                                   <span>· {msg.agentName}</span>
                                 )}
+                                {msg.direction === "outbound" && msg.status && outboundStatus[msg.status] && (
+                                  <span>· {outboundStatus[msg.status][isEs ? 0 : 1]}</span>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -531,29 +550,32 @@ export default function AdminWhatsAppInbox() {
 
                   {/* Compose */}
                   <div className="p-3 border-t">
-                    <div className="flex gap-2">
+                    {replyReason && replyReason !== "wa_cloud_reply_ready" && <p className="mb-2 text-sm text-muted-foreground">
+                      {serviceReasonText(replyReason, isEs)}
+                    </p>}
+                    <PlatformActionAuthorization action="action:whatsapp:manage" render={allowed => <div className="flex gap-2">
                       <Input
                         data-testid="input-reply"
                         placeholder={isEs ? "Escribe un mensaje..." : "Type a message..."}
                         value={replyText}
                         onChange={(e) => setReplyText(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter" && !e.shiftKey) {
+                          if (allowed && e.key === "Enter" && !e.shiftKey) {
                             e.preventDefault();
                             handleSendReply();
                           }
                         }}
-                        disabled={replyMutation.isPending || !whatsappReady}
+                        disabled={!allowed || replyMutation.isPending || !whatsappReady}
                       />
                       <Button
                         data-testid="button-send"
-                        platformAction="action:whatsapp:manage" onClick={handleSendReply}
-                        disabled={!replyText.trim() || replyMutation.isPending || !whatsappReady}
+                        onClick={handleSendReply}
+                        disabled={!allowed || !replyText.trim() || replyMutation.isPending || !whatsappReady}
                         size="icon"
                       >
                         <Send className="h-4 w-4" />
                       </Button>
-                    </div>
+                    </div>} />
                   </div>
                 </div>
 

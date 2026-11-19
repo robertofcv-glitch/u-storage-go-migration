@@ -5,6 +5,7 @@ import { Link } from "wouter";
 import { ArrowLeft, CheckCircle2, CircleAlert, Mail, ShieldCheck } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { AdminServiceReadiness } from "@/components/admin/AdminServiceReadiness";
+import { WhatsAppCloudSettings } from "@/components/admin/WhatsAppCloudSettings";
 import { CommunicationReadiness } from "@/components/admin/CommunicationReadiness";
 import { MailboxSettings } from "@/components/admin/email-inbox/MailboxSettings";
 import { EMAIL_INBOX_API, jsonRequest, MailboxStatus } from "@/components/admin/email-inbox/types";
@@ -17,6 +18,7 @@ import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { canReadCommunicationContent, canReadCommunicationInbox } from "@shared/communicationAccess";
 import { inboxReadinessExplanation } from "@shared/emailInboxReadiness";
+import { canAccessAdminPage } from "@shared/adminPageAccess";
 
 type EmailPolicy = {
   functionalEmailsEnabled: boolean;
@@ -218,13 +220,7 @@ export default function AdminCommunicationSettings() {
         </div>
       </details>
 
-      <Card>
-        <CardHeader><CardTitle className="text-base">WhatsApp</CardTitle></CardHeader>
-        <CardContent className="flex flex-wrap items-center justify-between gap-3 text-sm">
-          <p className="text-muted-foreground">{es ? "Canal inactivo y de solo lectura. No se ofrecen operaciones de conexión o reactivación aquí." : "Inactive, read-only channel. No connection or reactivation actions are offered here."}</p>
-          <Badge variant="secondary">{es ? "Inactivo" : "Inactive"}</Badge>
-        </CardContent>
-      </Card>
+      <WhatsAppCloudSettings es={es} canOpenInbox={canAccessAdminPage("/admin/dashboard/whatsapp-inbox/legacy", permissions)} />
     </main>
   </DashboardLayout>;
 }

@@ -171,13 +171,24 @@ import { administrativeWorkStage } from "@shared/quoteAdministrativeProgression"
 import type { PartnerStatusHistory, InsertPartnerStatusHistory } from "@shared/schema";
 import type { InventoryCatalogItem, InsertInventoryCatalogItem } from "@shared/schema";
 import type { WhatsappConfig, InsertWhatsappConfig, Conversation, InsertConversation, Message, InsertMessage, ConversationAssignment, InsertConversationAssignment } from "@shared/schema";
-import { whatsappConfig, conversations, messages as messagesTable, conversationAssignments } from "@shared/schema";
+import { conversations, messages as messagesTable, conversationAssignments } from "@shared/schema";
+import { readWhatsappConfig, writeLegacyWhatsappConfig } from "./services/whatsappConfigStore";
 import type { WhatsappConversation, InsertWhatsappConversation, WhatsappMessage, InsertWhatsappMessage } from "@shared/schema";
 import type { CrmOutbox, InsertCrmOutbox } from "@shared/schema";
 import { crmOutbox } from "@shared/schema";
 import type { UstorageBranch, InsertUstorageBranch, UstorageSettings, InsertUstorageSettings } from "@shared/schema";
 import { ustorageBranches, ustorageSettings } from "@shared/schema";
-import { eq, and, or, isNull, desc, inArray, sql, asc, gte, lte } from "drizzle-orm";
+import { eq, and, or, isNull, desc, inArray, sql, asc, gte, lte, getTableColumns } from "drizzle-orm";
+
+function whatsappInboxMessageFields() {
+  const { metaPhoneId: _phone, metaMessageId: _id, providerTimestamp: _at, ...legacy } = getTableColumns(whatsappMessages);
+  return {
+    ...legacy,
+    metaPhoneId: sql<string | null>`to_jsonb(whatsapp_messages)->>'meta_phone_id'`,
+    metaMessageId: sql<string | null>`to_jsonb(whatsapp_messages)->>'meta_message_id'`,
+    providerTimestamp: sql<Date | null>`to_jsonb(whatsapp_messages)->>'provider_timestamp'`.mapWith(whatsappMessages.providerTimestamp),
+  };
+}
 import { tableMetadataConfig, getTableMetadata } from "@shared/tableMetadata";
 import {
   assertNoDerivedEligibilityFields,
@@ -4676,30 +4687,11 @@ export class DatabaseStorage implements IStorage {
 
   // WhatsApp Config
   async getWhatsappConfig(): Promise<WhatsappConfig | undefined> {
-    const [config] = await db.select().from(whatsappConfig);
-    return config || undefined;
+    return readWhatsappConfig();
   }
 
   async upsertWhatsappConfig(data: Partial<InsertWhatsappConfig>): Promise<WhatsappConfig> {
-    const existing = await this.getWhatsappConfig();
-    if (existing) {
-      const [updated] = await db.update(whatsappConfig)
-        .set({ ...data, updatedAt: new Date() })
-        .where(eq(whatsappConfig.id, existing.id))
-        .returning();
-      return updated;
-    }
-    const insertData: InsertWhatsappConfig = {
-      whatsappNumber: data.whatsappNumber ?? null,
-      isActive: data.isActive ?? false,
-      lastConnectionCheck: data.lastConnectionCheck ?? null,
-      connectionStatus: data.connectionStatus ?? 'not_configured',
-      updatedBy: data.updatedBy ?? null,
-    };
-    const [created] = await db.insert(whatsappConfig)
-      .values(insertData)
-      .returning();
-    return created;
+    return writeLegacyWhatsappConfig(data);
   }
 
   // Conversations (Twilio)
@@ -4841,7 +4833,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getWhatsappConversationByPhone(phone: string): Promise<WhatsappConversation | undefined> {
-    const [conv] = await db.select().from(whatsappConversations).where(eq(whatsappConversations.contactPhone, phone));
+    const [conv] = await db.select().from(whatsappConversations).where(and(eq(whatsappConversations.contactPhone, phone),
+      sql`${whatsappConversations.metadata}->>'metaPhoneId' is null`));
     return conv || undefined;
   }
 
@@ -4855,15 +4848,20 @@ export class DatabaseStorage implements IStorage {
 
   // WhatsApp Admin Inbox Messages
   async getWhatsappMessages(conversationId: string): Promise<WhatsappMessage[]> {
-    return db.select().from(whatsappMessages)
+    return db.select(whatsappInboxMessageFields()).from(whatsappMessages)
       .where(eq(whatsappMessages.conversationId, conversationId))
       .orderBy(asc(whatsappMessages.createdAt));
   }
 
   async createWhatsappMessage(data: InsertWhatsappMessage): Promise<WhatsappMessage> {
-    const [inserted] = await db.insert(whatsappMessages).values(data).onConflictDoNothing().returning();
-    const [existing] = inserted || !data.twilioSid ? [] : await db.select().from(whatsappMessages).where(eq(whatsappMessages.twilioSid, data.twilioSid));
-    const msg = inserted || existing;
+    // Legacy writer must work even before the optional Meta columns exist.
+    const { rows: [inserted] } = await db.execute<{ id: string }>(sql`
+      insert into whatsapp_messages (conversation_id, direction, body, sender_phone, sender_name, agent_id, twilio_sid, media_url, media_type, status)
+      values (${data.conversationId}, ${data.direction}, ${data.body}, ${data.senderPhone ?? null}, ${data.senderName ?? null},
+        ${data.agentId ?? null}, ${data.twilioSid ?? null}, ${data.mediaUrl ?? null}, ${data.mediaType ?? null}, ${data.status ?? "sent"})
+      on conflict do nothing returning id`);
+    const [msg] = inserted || data.twilioSid ? await db.select(whatsappInboxMessageFields()).from(whatsappMessages)
+      .where(inserted ? eq(whatsappMessages.id, inserted.id) : eq(whatsappMessages.twilioSid, data.twilioSid!)) : [];
     if (!msg || msg.conversationId !== data.conversationId || msg.direction !== data.direction) throw new Error("Message identity conflict");
     if (msg.twilioSid) {
       const { receiveWhatsappStatus } = await import("./services/whatsappCallbacks");

@@ -15,6 +15,7 @@ import { publishableKeyFromHost } from "@clerk/shared/keys";
 import { CLERK_PROXY_PATH, clerkProxyMiddleware, getClerkProxyHost } from "./middlewares/clerkProxyMiddleware";
 import { websiteTrackingBodyParser } from "./websiteAnalytics";
 import { requireSameOrigin } from "./sameOrigin";
+import { registerWhatsappCloudWebhook } from "./whatsappCloudWebhook";
 
 const app = express();
 // Bearer checkout pages must not be cached or disclose their URL as a referrer.
@@ -26,6 +27,8 @@ app.use("/pay/toku", (_req, res, next) => {
 app.use(requestLogging);
 app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
 const httpServer = createServer(app);
+
+registerWhatsappCloudWebhook(app);
 
 // Dedicated bounded raw ingress BEFORE the general 15 MB JSON parser. It does
 // not need a browser session, CSRF exemption or a temporary authentication bypass.

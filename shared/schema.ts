@@ -2882,6 +2882,12 @@ export const MESSAGE_STATUS = {
 
 export const whatsappConfig = pgTable("whatsapp_config", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  provider: text("provider").notNull().default("twilio"),
+  metaAppId: text("meta_app_id"),
+  metaWabaId: text("meta_waba_id"),
+  metaPhoneId: text("meta_phone_id"),
+  metaGraphVersion: text("meta_graph_version"),
+  metaOutboundEnabled: boolean("meta_outbound_enabled").notNull().default(false),
   whatsappNumber: text("whatsapp_number"),
   isActive: boolean("is_active").default(false).notNull(),
   lastConnectionCheck: timestamp("last_connection_check"),
@@ -3014,6 +3020,9 @@ export const whatsappMessages = pgTable("whatsapp_messages", {
   senderName: text("sender_name"),
   agentId: varchar("agent_id").references(() => users.id),
   twilioSid: text("twilio_sid"),
+  metaPhoneId: text("meta_phone_id"),
+  metaMessageId: text("meta_message_id"),
+  providerTimestamp: timestamp("provider_timestamp", { withTimezone: true }),
   mediaUrl: text("media_url"),
   mediaType: text("media_type"),
   status: text("status").default('sent'),
@@ -3022,6 +3031,8 @@ export const whatsappMessages = pgTable("whatsapp_messages", {
   index("idx_wa_msg_conv").on(table.conversationId),
   index("idx_wa_msg_created").on(table.createdAt),
   uniqueIndex("uq_wa_messages_twilio_sid").on(table.twilioSid).where(sql`${table.twilioSid} IS NOT NULL`),
+  uniqueIndex("uq_wa_messages_meta_identity").on(table.metaPhoneId, table.metaMessageId)
+    .where(sql`${table.metaPhoneId} IS NOT NULL AND ${table.metaMessageId} IS NOT NULL`),
 ]);
 
 export const insertWhatsappConversationSchema = createInsertSchema(whatsappConversations).omit({ id: true, createdAt: true, updatedAt: true });

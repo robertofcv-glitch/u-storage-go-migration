@@ -43,7 +43,7 @@ export function canAdvanceStatus(from: string, to: string) {
   return Object.hasOwn(rank, from) && Object.hasOwn(rank, to) && rank[to] > rank[from];
 }
 export async function receiveWhatsappStatus(callback: StatusCallback) {
-  if (!callback.messageSid || !Object.hasOwn(rank, callback.messageStatus)) throw new Error("Invalid status callback");
+  if (!callback.messageSid || callback.messageSid.startsWith("meta_cloud:") || !Object.hasOwn(rank, callback.messageStatus)) throw new Error("Invalid status callback");
   return db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"whatsapp:sid:" + callback.messageSid},0))`);
     const [previous] = await tx.select().from(whatsappStatusReceipts).where(eq(whatsappStatusReceipts.sid, callback.messageSid));
@@ -63,7 +63,8 @@ export async function receiveWhatsappStatus(callback: StatusCallback) {
           : { errorCode: null, errorMessage: null }),
       }).where(eq(messages.id, row.id));
     }
-    const [legacy] = await tx.select().from(whatsappMessages).where(eq(whatsappMessages.twilioSid, callback.messageSid)).limit(1);
+    const [legacy] = await tx.select({ id: whatsappMessages.id, status: whatsappMessages.status })
+      .from(whatsappMessages).where(eq(whatsappMessages.twilioSid, callback.messageSid)).limit(1);
     if (legacy && canAdvanceStatus(legacy.status || "sent", status)) await tx.update(whatsappMessages).set({ status }).where(eq(whatsappMessages.id, legacy.id));
   });
 }

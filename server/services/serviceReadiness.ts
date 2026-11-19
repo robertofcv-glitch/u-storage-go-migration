@@ -9,6 +9,7 @@ import { serviceEntry, serviceReasonText, type CredentialPresence, type ServiceI
 import { mailboxStatus } from "./supportMailboxControl";
 import { checkStripeReadiness, type StripeProbe } from "./stripeReadiness";
 import { runtimeGate } from "./toku/adapter";
+import { cloudSecrets, cloudStatus, CLOUD_PROVIDER } from "./whatsappCloudConnection";
 
 export function audioConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
   return !!(env.AI_INTEGRATIONS_OPENAI_API_KEY && env.AI_INTEGRATIONS_OPENAI_BASE_URL);
@@ -88,12 +89,18 @@ export async function getServiceReadiness(options: { stripeProbe?: StripeProbe }
   ]);
   const envCrm = !!(process.env.SALESFORCE_INSTANCE_URL && process.env.SALESFORCE_CLIENT_ID && process.env.SALESFORCE_CLIENT_SECRET);
   const twilioPresence: CredentialPresence = twilio.length === 2 ? "present" : "missing";
+  const whatsappCloud = waConfig?.provider === CLOUD_PROVIDER ? cloudStatus(waConfig, true) : undefined;
+  const metaCredentials: CredentialPresence = Object.values(cloudSecrets()).every(Boolean) ? "present" : "missing";
 
   const email = emailService(mailbox, gmail);
   const services: Record<ServiceId, ServiceReadiness> = {
     email,
     notifications: notificationsService(email, mailbox),
-    whatsapp: twilioPresence === "missing" ? serviceEntry("needs_setup", "twilio_not_configured", twilioPresence, "platform_secret_store")
+    whatsapp: whatsappCloud ? serviceEntry(
+      whatsappCloud.outboundReason === "wa_cloud_reply_ready" ? "ready" : whatsappCloud.outboundReason === "wa_cloud_outbound_off" ? "turned_off" : "needs_setup",
+      whatsappCloud.outboundReason, metaCredentials, "replit_secrets",
+    ) : waConfig && waConfig.provider !== "twilio" ? serviceEntry("needs_setup", "wa_cloud_identity_required", "unknown", "replit_secrets")
+      : twilioPresence === "missing" ? serviceEntry("needs_setup", "twilio_not_configured", twilioPresence, "platform_secret_store")
       : !waConfig?.whatsappNumber ? serviceEntry("needs_setup", "whatsapp_number_missing", twilioPresence, "platform_secret_store")
         : !waConfig.isActive ? serviceEntry("turned_off", "whatsapp_turned_off", twilioPresence, "platform_secret_store")
           : serviceEntry("ready", "whatsapp_ready", twilioPresence, "platform_secret_store"),
@@ -110,7 +117,8 @@ export async function getServiceReadiness(options: { stripeProbe?: StripeProbe }
   };
   if (paused) for (const id of ["email", "notifications", "whatsapp", "toku", "crm"] as const)
     services[id] = serviceEntry("turned_off", pausedReason, services[id].credentials, services[id].credentialSource);
-  return { outboundPaused: paused, services };
+  return { outboundPaused: paused, services,
+    ...(whatsappCloud ? { whatsappCloud: paused ? { ...whatsappCloud, outboundReason: pausedReason } : whatsappCloud } : {}) };
 }
 
 export type ServiceReadinessReport = Awaited<ReturnType<typeof getServiceReadiness>>;

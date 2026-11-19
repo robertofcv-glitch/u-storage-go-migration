@@ -78,7 +78,7 @@ export const overrides = {
     transactional_emails_enabled: false, marketing_emails_enabled: false, provider_settings: null,
   },
   whatsapp_config: {
-    is_active: false, last_connection_check: null, connection_status: "disconnected",
+    is_active: false, last_connection_check: null, connection_status: "disconnected", meta_outbound_enabled: false,
   },
   seo_settings: { google_analytics_id: null, google_tag_manager_id: null, facebook_pixel_id: null },
 };

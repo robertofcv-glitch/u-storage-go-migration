@@ -3,6 +3,11 @@ import { campaignLinksRouter } from "./campaignLinksRouter";
 import { CAMPAIGN_API } from "@shared/campaignLinks";
 import { blogActionHandler } from "./blogActionHandlers";
 import { requireCommunicationAccess } from "./communicationAuthorization";
+import { registerWhatsappCloudSettings } from "./whatsappCloudSettings";
+import { CloudReplyBlocked, inboxReplyReason, sendCloudInboxReply } from "./services/whatsappCloudInbox";
+import { DefinitiveRejection, DeliveryNeedsReview } from "./services/durableDelivery";
+import { metaConversationPhoneId } from "@shared/whatsappCloud";
+import { serviceReasonText } from "@shared/serviceReadiness";
 import { communicationWorkspaceRouter } from "./communicationWorkspaceRouter";
 import { catalogWrite, validateCatalogContent } from "./services/catalogTemplateValidation";
 import { EDITORIAL_PREFIX } from "./services/communicationEditorial";
@@ -43,7 +48,7 @@ import { reorderAncillaryConfigurations } from "./services/ancillaryServices";
 import { inventoryItems as draftInventory } from "@shared/schema";
 import { fromZodError } from "zod-validation-error";
 import { migrationModeEnabled, isMigrationBlockedAction, outboundPausedMessage, whenOutboundReleased } from "./migrationSafety";
-import { audioConfigured, getServiceReadiness, requireServiceReady } from "./services/serviceReadiness";
+import { audioConfigured, getServiceReadiness, requireServiceReady, serviceRefusal } from "./services/serviceReadiness";
 import { retirePreSwitchOutboundOnStartup } from "./services/outboundRetirement";
 import { probeStripeProducts } from "./services/providerTransports";
 import { setupAuth, isAuthenticated } from "./clerkAuth";
@@ -483,6 +488,7 @@ export async function registerRoutes(
     app.use(`/api/admin/${prefix}`, requireAdmin, requireCommunicationAccess("content"));
   for (const prefix of ["email-config", "gmail-status", "whatsapp-config", "whatsapp-status"])
     app.use(`/api/admin/${prefix}`, requireAdmin, requireCommunicationAccess("settings"));
+  registerWhatsappCloudSettings(app);
   guardAdminModule("module:whatsapp", ["whatsapp"]);
   guardAdminModule("module:ai_agent", ["ai-agent", "ai-agent-config", "ai-config", "ai-models", "ai-pricing-prompts", "llm", "seed-ai-config"]);
   guardAdminModule("module:inventory", ["inventory-categories", "inventory-rooms", "category-keywords", "room-keywords", "preset-inventories", "preset-inventory-items", "truck-types"]);
@@ -12823,6 +12829,9 @@ Respond in JSON format:
 
   app.post("/api/admin/whatsapp/send", requireAdmin, requireAdminPermission('canManageSettings'), requireServiceReady("whatsapp"), async (req: Request, res: Response) => {
     try {
+      const selected = await storage.getWhatsappConfig();
+      if (selected && selected.provider !== "twilio")
+        return res.status(409).json({ message: "With Meta Cloud API, only manual text replies from the WhatsApp inbox are supported." });
       const { to, body, templateName, templateParams } = req.body;
 
       if (!to) {
@@ -13041,6 +13050,7 @@ Respond in JSON format:
         ...conv,
         unreadCount: 0,
         messages: enrichedMessages,
+        replyReason: await inboxReplyReason(conv).catch(() => "wa_cloud_check_failed"),
         assignedAgent,
         linkedUser,
         linkedMoverProfile,
@@ -13053,10 +13063,10 @@ Respond in JSON format:
   });
 
   // Send a reply message
-  app.post("/api/admin/whatsapp/conversations/:id/reply", requireAdmin, requireServiceReady("whatsapp"), async (req: Request, res: Response) => {
+  app.post("/api/admin/whatsapp/conversations/:id/reply", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const { body: messageBody } = req.body;
-      if (!messageBody || !messageBody.trim()) {
+      const messageBody = req.body?.body;
+      if (typeof messageBody !== "string" || !messageBody.trim()) {
         return res.status(400).json({ message: "Message body is required" });
       }
 
@@ -13064,6 +13074,20 @@ Respond in JSON format:
       if (!conv) return res.status(404).json({ message: "Conversation not found" });
 
       const agentId = getUserId(req);
+      const config = await storage.getWhatsappConfig();
+
+      if (config?.provider === "meta_cloud") {
+        const intent = req.get("idempotency-key");
+        if (Object.keys(req.body).length !== 1 || messageBody.trim().length > 4096 || !intent ||
+            !/^[A-Za-z0-9_-]{16,128}$/.test(intent) || !agentId)
+          return res.status(400).json({ message: "A plain-text reply and a valid delivery intent are required." });
+        const message = await sendCloudInboxReply(conv, messageBody.trim(), agentId, intent);
+        const agent = await storage.getUser(agentId);
+        return res.json({ ...message, agentName: agent?.fullName || agent?.email || null });
+      }
+      if (metaConversationPhoneId(conv.metadata)) throw new CloudReplyBlocked("wa_cloud_wrong_thread");
+      const refusal = await serviceRefusal("whatsapp");
+      if (refusal) return res.status(refusal.status).json(refusal.body);
 
       const { sendTextMessage } = await import("./services/whatsappService");
       const accepted = await sendTextMessage(conv.contactPhone, messageBody.trim(), req.get("idempotency-key"));
@@ -13089,9 +13113,11 @@ Respond in JSON format:
       }
 
       res.json({ ...message, agentName });
-    } catch (error: any) {
-      console.error("Error sending WhatsApp reply:", error);
-      res.status(500).json({ message: error.message });
+    } catch (error) {
+      if (error instanceof CloudReplyBlocked) return res.status(423).json({ code: "WHATSAPP_REPLY_BLOCKED", reason: error.reason, message: serviceReasonText(error.reason, false) });
+      if (error instanceof DefinitiveRejection) return res.status(409).json({ message: "WhatsApp rejected the reply. Nothing was sent." });
+      if (error instanceof DeliveryNeedsReview) return res.status(409).json({ code: "DELIVERY_NEEDS_REVIEW", message: "Delivery is not confirmed. Do not send this reply again until it is reconciled." });
+      res.status(503).json({ message: "The reply could not be confirmed. Check the conversation before sending again." });
     }
   });
 
@@ -13172,6 +13198,9 @@ Respond in JSON format:
   // Create a new conversation (for testing / manual creation)
   app.post("/api/admin/whatsapp/conversations", requireAdmin, async (req: Request, res: Response) => {
     try {
+      const config = await storage.getWhatsappConfig();
+      if (config?.provider === "meta_cloud")
+        return res.status(409).json({ message: "Meta conversations start with a customer message." });
       const { contactPhone, contactName } = req.body;
       if (!contactPhone) {
         return res.status(400).json({ message: "Contact phone is required" });

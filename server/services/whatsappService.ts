@@ -4,7 +4,11 @@ import { serviceReasonText } from '@shared/serviceReadiness';
 import { storage } from '../storage';
 import { getServiceReadiness } from './serviceReadiness';
 import { deliverTwilioMessage } from './providerTransports';
-import { durableDelivery, fingerprint, classifyProviderCall } from './durableDelivery';
+import { durableDelivery, fingerprint, classifyProviderCall, DefinitiveRejection } from './durableDelivery';
+import { db } from '../db';
+import { lockWhatsappConfig } from './whatsappConfigStore';
+import { CLOUD_PROVIDER } from './whatsappCloudConnection';
+import type { WhatsAppCloudStatus } from '@shared/whatsappCloud';
 
 const TWILIO_ACCOUNT_SID_KEY = 'twilio_account_sid';
 const TWILIO_AUTH_TOKEN_KEY = 'twilio_auth_token';
@@ -19,6 +23,7 @@ export interface WhatsappConnectionStatus {
   accountSid: string | null;
   connectionStatus: string;
   lastChecked: Date | null;
+  cloud?: WhatsAppCloudStatus;
   error?: string;
 }
 
@@ -69,7 +74,18 @@ export async function setTwilioCredentials(
 
 async function getWhatsappNumber(): Promise<string | null> {
   const config = await storage.getWhatsappConfig();
+  if (config && config.provider !== "twilio") throw new DefinitiveRejection("Only replies from the WhatsApp inbox are supported with Meta Cloud API.");
   return config?.whatsappNumber || null;
+}
+
+async function dispatchTwilio<T>(number: string, send: () => Promise<T>) {
+  return db.transaction(async tx => {
+    const config = await lockWhatsappConfig(tx, false);
+    if (config?.provider !== "twilio" || config.whatsappNumber !== number)
+      throw new DefinitiveRejection("The WhatsApp sender changed. Nothing was sent.");
+    assertOutboundAllowed("WhatsApp");
+    return classifyProviderCall(send);
+  });
 }
 
 async function getTwilioClient(): Promise<Twilio.Twilio> {
@@ -102,12 +118,12 @@ export async function sendTextMessage(
   operationId?: string
 ): Promise<{ sid: string; status: string }> {
   assertOutboundAllowed("WhatsApp");
-  const client = await getTwilioClient();
   const whatsappNumber = await getWhatsappNumber();
 
   if (!whatsappNumber) {
     throw new Error('WhatsApp number not configured');
   }
+  const client = await getTwilioClient();
 
   const input = {
     from: getWhatsappFrom(whatsappNumber),
@@ -115,7 +131,7 @@ export async function sendTextMessage(
     body,
   };
   const sid = await durableDelivery("twilio", `twilio:${operationId ? fingerprint(operationId) : fingerprint(input)}`, input,
-    async () => (await classifyProviderCall(() => deliverTwilioMessage(client, input))).sid);
+    async () => (await dispatchTwilio(whatsappNumber, () => deliverTwilioMessage(client, input))).sid);
 
   return { sid, status: "queued" };
 }
@@ -127,12 +143,12 @@ export async function sendTemplateMessage(
   operationId?: string
 ): Promise<{ sid: string; status: string }> {
   assertOutboundAllowed("WhatsApp");
-  const client = await getTwilioClient();
   const whatsappNumber = await getWhatsappNumber();
 
   if (!whatsappNumber) {
     throw new Error('WhatsApp number not configured');
   }
+  const client = await getTwilioClient();
 
   const contentVariables = Object.keys(templateParams).length > 0
     ? JSON.stringify(Object.fromEntries(Object.entries(templateParams).sort(([a], [b]) => a.localeCompare(b))))
@@ -154,7 +170,7 @@ export async function sendTemplateMessage(
   }
 
   const sid = await durableDelivery("twilio", `twilio:${operationId ? fingerprint(operationId) : fingerprint(createOptions)}`, createOptions,
-    async () => (await classifyProviderCall(() => deliverTwilioMessage(client, createOptions))).sid);
+    async () => (await dispatchTwilio(whatsappNumber, () => deliverTwilioMessage(client, createOptions))).sid);
   return { sid, status: "queued" };
 }
 
@@ -211,8 +227,17 @@ export function parseStatusCallback(body: TwilioWebhookBody): StatusCallback {
 }
 
 export async function checkConnectionStatus(): Promise<WhatsappConnectionStatus> {
-  const readiness = (await getServiceReadiness()).services.whatsapp;
+  const report = await getServiceReadiness();
+  const readiness = report.services.whatsapp;
   const config = await storage.getWhatsappConfig();
+  if (config?.provider === CLOUD_PROVIDER && report.whatsappCloud) {
+    const cloud = report.whatsappCloud;
+    const last = cloud.lastSuccessfulCheck;
+    const isConnected = cloud.connectionReason === "wa_cloud_connected";
+    return { isConnected, whatsappNumber: last?.displayPhoneNumber ?? null, accountSid: null,
+      connectionStatus: cloud.connectionReason, lastChecked: last ? new Date(last.checkedAt) : null, cloud,
+      error: isConnected ? undefined : serviceReasonText(cloud.connectionReason, false) };
+  }
   return {
     isConnected: readiness.available, whatsappNumber: config?.whatsappNumber || null,
     accountSid: null, connectionStatus: readiness.reason, lastChecked: null,
