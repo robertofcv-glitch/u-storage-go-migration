@@ -17,6 +17,9 @@ export async function ingestEvent(raw: Buffer, signature: unknown) {
   if (typeof body.event_type !== "string" || body.event_type.length > 120) throw new TokuError("invalid_event", 400);
   const rawBody = raw.toString("utf8"), payloadHash = bodyHash(rawBody);
   return db.transaction(async tx => {
+    // Ingress only retains evidence; provider processing runs out of band.
+    await tx.execute(sql`set local lock_timeout = '5s'`);
+    await tx.execute(sql`set local statement_timeout = '15s'`);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"toku-event:" + body.id},0))`);
     const old = await tx.query.tokuEvents.findFirst({ where: eq(tokuEvents.eventId, body.id) });
     if (old) {
@@ -103,10 +106,12 @@ async function recordReceipt(tx: any, link: any, transaction: any, event: any) {
   if (transaction.currency !== "MXN" || revision?.currency !== "MXN") exception = "currency_mismatch";
   if (minor(transaction.amount) !== minor(revision?.amount || "0")) exception = minor(transaction.amount) < minor(revision?.amount || "0") ? "partial_payment" : "overpayment";
   if (transaction.verifiedFee === undefined) throw new TokuError("fee_evidence_required");
+  const recovered = event.source === "api_recovery";
+  const evidenceReference = recovered ? "toku_api_recovery:" + transaction.providerId : "toku_event:" + event.eventId;
   const receipt = { quoteId: link.quoteId, offerRevisionId: link.offerRevisionId, key: "toku:" + transaction.providerId,
     source: "toku_provider",
     amount: transaction.amount, currency: transaction.currency, reference: "toku:" + transaction.providerId,
-    evidenceReference: "toku_event:" + event.eventId, effectiveAt: transaction.effectiveAt,
+    evidenceReference, effectiveAt: transaction.effectiveAt,
     transactionFee: transaction.verifiedFee, feeEvidence: "toku_authenticated_fees:" + transaction.providerId + ":" + event.eventId,
     actorId: link.creatorId, verifiedBy: exception ? null : link.creatorId, verifiedAt: exception ? null : new Date(),
     status: exception ? "reconciliation" : "verified", exception };
@@ -116,14 +121,15 @@ async function recordReceipt(tx: any, link: any, transaction: any, event: any) {
     await tx.update(tokuTransactions).set({ reconciliation: exception }).where(eq(tokuTransactions.id, transaction.id));
     await discrepancy(tx, event.eventId, exception, transaction.providerId);
   }
-  await tx.insert(quoteFinanceEvents).values({ quoteId: link.quoteId, type: "toku.webhook_receipt", actorId: link.creatorId, reason: exception || "authenticated_provider_receipt", evidenceReference: receipt.evidenceReference });
+  await tx.insert(quoteFinanceEvents).values({ quoteId: link.quoteId, type: recovered ? "toku.api_recovery_receipt" : "toku.webhook_receipt", actorId: link.creatorId, reason: exception || "authenticated_provider_receipt", evidenceReference: receipt.evidenceReference });
   if (!exception) await confirmQuoteFromLedger(tx, q, link.creatorId);
 }
 export async function applyEventFacts(tx: any, event: any, facts: { kind: string; data: any }) {
   const { kind, data } = facts;
   if (kind === "transaction") {
     const t = data.transaction;
-    if (!t || t.id_organization !== process.env.TOKU_ORGANIZATION_ID || t.id_account !== process.env.TOKU_ACCOUNT_ID) throw new TokuError("provider_scope_mismatch");
+    if (!t || (process.env.TOKU_ORGANIZATION_ID && t.id_organization !== process.env.TOKU_ORGANIZATION_ID) ||
+      t.id_account !== process.env.TOKU_ACCOUNT_ID) throw new TokuError("provider_scope_mismatch");
     // Refund transactions may not carry the session; use the locally known
     // original transaction, never customer-provided quote metadata.
     const reversal = ["REVERSED", "CHARGEBACK", "CHARGEBACK_REVERSAL", "VOID"].includes(t.type);

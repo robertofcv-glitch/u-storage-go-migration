@@ -1,11 +1,12 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../../db";
 import { tokuReconciliation, tokuTransactions, tokuLinks } from "@shared/schema";
-import { runtimeGate, tokuAdapter } from "./adapter";
+import { runtimeGate, tokuAdapter, TokuError } from "./adapter";
 import { providerMoney } from "@shared/toku";
+import { apiRecoveryReady, recoverTransaction } from "./recovery";
 
-// Bounded, restart-safe pages with a 48h overlap. List evidence NEVER creates
-// receipts, signed events or paid quotes. It only requests webhook replay/review.
+// Bounded, restart-safe pages with a 48h overlap. List evidence only queues
+// discrepancies. Recovery uses independently fetched detail/fees, not the list.
 export async function reconcile(api = tokuAdapter) {
   if (runtimeGate()) return { state: "blocked", discrepancies: 0 };
   let discrepancies = 0;
@@ -47,7 +48,9 @@ export async function reconcile(api = tokuAdapter) {
         resource==="invoices" && (r.is_paid || r.general_status==="paid") && (known as any).status!=="paid") {
         const inserted = await db.insert(tokuReconciliation).values({
           key: "missing-webhook:" + resource + ":" + r.id, resource, providerId: r.id,
-          state: "provider_replay_required", detail: "Provider list differs from webhook ledger. Request authenticated webhook replay; do not mark paid.",
+          state: resource === "transactions" && r.status === "SUCCESS" && ["PAYMENT","ONETIME","CARD_ON_FILE_PAYMENT","CARDLESS_PAYMENT","PATPASS_PAYMENT"].includes(r.type)
+            ? "recovery_pending" : "provider_replay_required",
+          detail: "Provider list differs from ledger. Payment needs authenticated transaction detail and fees; invoice/list status alone is not payment.",
         }).onConflictDoNothing().returning();
         discrepancies += inserted.length;
       }
@@ -58,5 +61,33 @@ export async function reconcile(api = tokuAdapter) {
     await db.insert(tokuReconciliation).values({ key, resource, state: "checkpoint", detail: "Read-only reconciliation cursor", checkpoint: next })
       .onConflictDoUpdate({ target: tokuReconciliation.key, set: { checkpoint: next, createdAt: new Date() } });
   }
-  return { state: "completed", discrepancies };
+  let recovered = 0;
+  if (!runtimeGate() && await apiRecoveryReady()) {
+    const pending = await db.select().from(tokuReconciliation).where(and(
+      eq(tokuReconciliation.resource, "transactions"),
+      inArray(tokuReconciliation.state, ["recovery_pending","recovery_retry"]),
+    )).limit(20);
+    let attempts = 0;
+    for (const row of pending) {
+      const checkpoint: any = row.checkpoint || {};
+      if (runtimeGate() || attempts >= 3) break;
+      if (checkpoint.retryAfter && new Date(checkpoint.retryAfter) > new Date()) continue;
+      attempts++;
+      try {
+        const result = await recoverTransaction(row.providerId!, api);
+        if (result.state === "recovered") recovered++;
+        await db.update(tokuReconciliation).set({state:"recovered",detail:"Recovered from authenticated Toku API detail and fees; not a webhook"})
+          .where(eq(tokuReconciliation.id,row.id));
+      } catch (error) {
+        const count = Math.min(8, (checkpoint.attempts || 0) + 1);
+        const transient = error instanceof TokuError && ["ambiguous","rate_limited"].includes(error.code);
+        await db.update(tokuReconciliation).set({
+          state: transient && count < 8 ? "recovery_retry" : "review",
+          detail: error instanceof TokuError ? error.code : "recovery_failed",
+          checkpoint: { attempts: count, retryAfter: new Date(Date.now()+Math.min(3600_000,60_000*2**count)).toISOString() },
+        }).where(eq(tokuReconciliation.id,row.id));
+      }
+    }
+  }
+  return { state: "completed", discrepancies, recovered };
 }

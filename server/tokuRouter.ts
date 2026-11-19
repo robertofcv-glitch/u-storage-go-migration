@@ -11,6 +11,7 @@ import { TokuError } from "./services/toku/adapter";
 import { requestRefund, remainingRefundable } from "./services/toku/refunds";
 import { overview, listTransactions, exportCsv, filters, paging } from "./services/toku/analytics";
 import { runTokuWorker } from "./services/toku/worker";
+import { registerTokuWebhook, tokuSetupStatus } from "./services/toku/setup";
 
 const errors: Record<string, string> = {
   outbound_blocked: "Operación bloqueada por seguridad / Operation blocked for safety",
@@ -20,6 +21,8 @@ const errors: Record<string, string> = {
   refund_limit: "Importe superior al saldo reembolsable / Amount exceeds refundable balance",
   delivery_not_enabled: "Canal no habilitado; use copiar enlace / Channel not enabled; use copy link",
   method_not_enabled: "Método no habilitado en la cuenta / Method not enabled for account",
+  published_app_required: "Registra el webhook desde la aplicación publicada / Register the webhook from the published app",
+  registration_needs_review: "Registro sin confirmar. Revisa el endpoint en Toku antes de reintentar; no se creó otro automáticamente / Unconfirmed registration. Review the endpoint in Toku; no automatic duplicate was created",
   offer_link_exists: "Esta revisión ya tiene un enlace / This revision already has a link",
   link_not_expirable: "No se puede vencer un enlace pagado, parcial o completado / A paid, partial or completed link cannot be expired",
 };
@@ -59,6 +62,11 @@ export function registerTokuRouter() {
     } catch (error) { tokuApiError(res, error); }
   });
   r.get("/admin/toku/config", handle(async (_req, res) => res.json(tokuConfig())));
+  r.get("/admin/toku/setup", handle(async (_req, res) => res.json(await tokuSetupStatus())));
+  r.post("/admin/toku/webhook-registration", handle(async (req, res) => {
+    z.object({ confirmed: z.literal(true) }).strict().parse(req.body);
+    res.json(await registerTokuWebhook(getActiveUserId(req)!));
+  }));
   r.get("/admin/toku/links", handle(async (req, res) => {
     const where = and(...filters(req.query, tokuLinks.createdAt),
       ...(req.query.status ? [eq(tokuLinks.status, String(req.query.status))] : []));
@@ -111,7 +119,10 @@ export function registerTokuRouter() {
     res.json({ items: await db.select({ eventId: tokuEvents.eventId, eventType: tokuEvents.eventType,
       state: tokuEvents.state, receivedAt: tokuEvents.receivedAt, attempts: tokuEvents.attempts, safeError: tokuEvents.safeError }).from(tokuEvents)
       .orderBy(desc(tokuEvents.receivedAt)).limit(p.limit).offset(p.offset),
-      reconciliation: await db.select().from(tokuReconciliation).where(sql`${tokuReconciliation.state}<>'checkpoint'`).limit(100) });
+      reconciliation: await db.select({
+        id: tokuReconciliation.id, resource: tokuReconciliation.resource, providerId: tokuReconciliation.providerId,
+        state: tokuReconciliation.state, detail: tokuReconciliation.detail, createdAt: tokuReconciliation.createdAt,
+      }).from(tokuReconciliation).where(sql`${tokuReconciliation.state}<>'checkpoint'`).limit(100) });
   }));
   r.post("/admin/toku/operations/:id/approve", handle(async (req, res) => {
     const b = z.object({ payloadHash: z.string().regex(/^[a-f0-9]{64}$/), evidence: z.string().trim().min(10).max(500) }).strict().parse(req.body);

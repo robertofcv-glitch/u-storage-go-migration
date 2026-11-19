@@ -20,7 +20,7 @@ test("synthetic signed-in payment tabs/create/detail, disabled CFDI and public d
   const browser=await chromium.launch({executablePath:execFileSync("which",["chromium"],{encoding:"utf8"}).trim(),args:["--no-sandbox"]});
   const page=await browser.newPage();page.setDefaultTimeout(15000);
   const base="http://127.0.0.1:"+(server.address() as any).port;
-  let status="simulation_pending", created:any=null, external=0;
+  let status="simulation_pending", created:any=null, external=0, registration:any=null, canPay=false;
   const errors:string[]=[];
   const link=()=>({id:"synthetic-link",customerName:"Synthetic customer",customerEmail:"synthetic@example.test",concept:"Synthetic move",amount:"100.00",currency:"MXN",
     status:"simulation_pending",dryRun:true,expiresAt:"2026-12-20T18:00:00Z",createdAt:"2026-10-15T18:00:00Z",delivery:"copy",deliveryStatus:"suppressed",fiscal:{}});
@@ -31,13 +31,16 @@ test("synthetic signed-in payment tabs/create/detail, disabled CFDI and public d
     if(u.pathname==="/__fixture/provider-session")return route.fulfill({json:{isLoaded:true,isSignedIn:true,sessionId:"synthetic-session"}});
     if(u.pathname==="/api/impersonate/current")return route.fulfill({json:{user:{id:"fixture",roles:[{role:"admin"}],activePlatformRole:"super_admin",effectivePermissions:["*"]},isImpersonated:false}});
     if(u.pathname==="/api/admin/toku/config")return route.fulfill({json:{dryRun:true,blockedReason:"migration",methods:[],deliveryChannels:["copy"],cfdiEnabled:false}});
+    if(u.pathname==="/api/admin/toku/setup")return route.fulfill({json:{prerequisites:{apiKey:true,accountId:true,webhookRegistered:!!registration,webhookSecret:true,migrationOff:true,outboundApproved:true},blockedReason:null,webhookUrl:"https://app.example.test/api/webhooks/toku",registrationState:registration?"registered":"not_registered",accountId:"synthetic-account"}});
+    if(u.pathname==="/api/admin/toku/webhook-registration"&&route.request().method()==="POST"){registration=route.request().postDataJSON();return route.fulfill({json:{registered:true,endpointId:"synthetic-endpoint",webhookUrl:"https://app.example.test/api/webhooks/toku",secret:"synthetic-one-time-secret"}});}
     if(u.pathname==="/api/admin/toku/overview")return route.fulfill({json:{gross:"100.00",refunds:"0.00",chargebacks:"0.00",net:"100.00",averageTicket:"100.00",paidLinks:1,pendingLinks:0,expiredLinks:0,attempts:1,approvalRate:1,failureRate:0,series:[{date:"2026-10-15",amount:"100.00"}],methods:[{method:"card",amount:"100.00",count:1}],failedReasons:[]}});
     if(u.pathname==="/api/admin/toku/events")return route.fulfill({json:{items:[],reconciliation:[]}});
     if(u.pathname==="/api/admin/toku/links" && route.request().method()==="POST"){created=route.request().postDataJSON();return route.fulfill({status:201,json:link()});}
     if(u.pathname==="/api/admin/toku/links")return route.fulfill({json:{items:[link()],total:1}});
     if(u.pathname==="/api/admin/toku/links/synthetic-link")return route.fulfill({json:{link:link(),transactions:[],refunds:[],documents:[],operations:[]}});
     if(u.pathname==="/api/admin/toku/transactions"||u.pathname==="/api/admin/toku/refunds")return route.fulfill({json:{items:[],total:0}});
-    if(u.pathname.startsWith("/api/public/toku/"))return route.fulfill({json:{concept:"Synthetic move",amount:"100.00",currency:"MXN",status,dryRun:status==="simulation_pending",canPay:false}});
+     if(u.pathname.startsWith("/api/public/toku/")&&u.pathname.endsWith("/hosted"))return route.fulfill({status:302,headers:{location:`/pay/toku/${"A".repeat(43)}?result=success`}});
+     if(u.pathname.startsWith("/api/public/toku/"))return route.fulfill({json:{concept:"Synthetic move",amount:"100.00",currency:"MXN",status,dryRun:status==="simulation_pending",canPay}});
     return route.continue();
   });
   try{
@@ -47,6 +50,7 @@ test("synthetic signed-in payment tabs/create/detail, disabled CFDI and public d
         await page.setViewportSize({width,height:900});
         await page.goto(base+"/__toku?lang="+lang);
         await page.getByRole("tab",{name:lang==="es"?"Resumen":"Overview",exact:true}).waitFor();
+         await page.getByText(lang==="es"?"Configuración de cobros reales":"Live payment setup",{exact:true}).waitFor();
         await page.getByText(lang==="es"?"Cobros brutos":"Gross receipts",{exact:true}).first().waitFor();
         const emit=page.getByRole("button",{name:lang==="es"?"Emitir CFDI":"Emit CFDI",exact:true});
         assert.equal(await emit.isDisabled(),true);
@@ -61,8 +65,19 @@ test("synthetic signed-in payment tabs/create/detail, disabled CFDI and public d
       }
     }
     await page.goto(base+"/__toku?lang=en");
+    await page.getByRole("button",{name:"Register webhook",exact:true}).click();
+    await page.getByRole("dialog").getByRole("heading",{name:"Register Toku webhook?",exact:true}).waitFor();
+    assert.equal(registration,null,"registration waits for affirmative confirmation");
+    await page.getByLabel("I confirm this provider registration is intended.").check();
+    await page.getByRole("dialog").getByRole("button",{name:"Register with Toku",exact:true}).click();
+    await page.getByText("synthetic-one-time-secret",{exact:true}).waitFor();
+    assert.deepEqual(registration,{confirmed:true});
+    await page.getByRole("button",{name:"Done",exact:true}).click();
+    assert.equal(await page.getByText("synthetic-one-time-secret",{exact:true}).count(),0,"one-time secret clears on dismissal");
     await page.getByRole("button",{name:"Create payment link",exact:true}).click();
     const dialog=page.getByRole("dialog");
+    assert.equal(await dialog.locator('option[value="sms"]').count(),0);
+    assert.equal(await dialog.locator('option[value="whatsapp"]').count(),0);
     await dialog.locator("#toku-customer").fill("Synthetic created");
     await dialog.getByLabel("Email",{exact:true}).fill("created@example.test");
     await dialog.locator("#toku-amount").fill("150.00");
@@ -80,6 +95,15 @@ test("synthetic signed-in payment tabs/create/detail, disabled CFDI and public d
       if(s==="completed")assert.equal(await page.getByText("Payment confirmed",{exact:true}).count(),0);
       await page.screenshot({path:`generated-artifacts/toku/public-${s}.jpg`,fullPage:true});
     }
+    status="open";canPay=true;
+    await page.goto(base+"/pay/toku/"+"A".repeat(43)+"?lang=en");
+    await page.getByText("You returned from hosted checkout.",{exact:false}).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("result"),"success","payable initial visit redirects to hosted checkout");
+    await page.getByRole("button",{name:"Continue to secure payment",exact:true}).click();
+    await page.getByText("You returned from hosted checkout.",{exact:false}).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("result"),"success");
+    assert.equal(await page.getByText("Payment confirmed",{exact:true}).count(),0,"URL return parameters never imply payment success");
+    assert.equal(await page.locator('script[src*="toku-embedded"]').count(),0);
     assert.equal(external,0,"No third-party script or Toku transport");
     assert.deepEqual(errors,[]);
   }finally{await browser.close();await vite.close();await new Promise<void>(resolve=>server.close(()=>resolve()));await rm(directory,{recursive:true,force:true});}

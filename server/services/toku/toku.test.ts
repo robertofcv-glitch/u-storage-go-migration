@@ -15,7 +15,9 @@ import { issueCfdi } from "./cfdi";
 import { finalReviewContext } from "../finalOffers";
 import { TokuAdapter, runtimeGate } from "./adapter";
 import { bodyHash, verifyTokuSignature } from "./signature";
-import { createLink, linkAction, publicLink, approveOperation, hashPayload } from "./links";
+import { createLink, linkAction, publicLink, approveOperation, hashPayload, checkoutPayload, tokuConfig } from "./links";
+import { registerTokuWebhook, tokuSetupStatus } from "./setup";
+import { apiRecoveryReady, recoverTransaction } from "./recovery";
 import { ingestEvent, processEvents, applyEventFacts } from "./webhooks";
 import { deliverOperation } from "./worker";
 import { reconcile } from "./reconciliation";
@@ -29,9 +31,11 @@ const syntheticSecret = "synthetic-not-a-provider-secret";
 const sign = (id: string, t = Math.floor(Date.now() / 1000)) => `t=${t},s=${createHmac("sha256", syntheticSecret).update(`${t}.${id}`).digest("hex")}`;
 const request = (extras: any = {}) => ({ key: randomUUID(), customerName: "Synthetic customer", customerEmail: "synthetic@example.test",
   customerPhone: "+525500000000", amount: "100.00", concept: "Synthetic move", expiresAt: new Date(Date.now() + 3600_000).toISOString(), ...extras });
-const envKeys = ["MIGRATION_MODE","TOKU_API_KEY","TOKU_WEBHOOK_SECRET","TOKU_OUTBOUND_APPROVED","TOKU_ACTIVATION_EVIDENCE","TOKU_ACCOUNT_ID","TOKU_ORGANIZATION_ID","TOKU_FLOW_NAME","TOKU_ENABLED_METHODS","TOKU_CANONICAL_ORIGIN","TOKU_REDIRECT_ORIGINS","TOKU_HOSTED_ORIGINS"];
+const envKeys = ["NODE_ENV","MIGRATION_MODE","TOKU_API_KEY","TOKU_WEBHOOK_SECRET","TOKU_OUTBOUND_APPROVED","TOKU_ACTIVATION_EVIDENCE","TOKU_ACCOUNT_ID","TOKU_ORGANIZATION_ID","TOKU_FLOW_NAME","TOKU_ENABLED_METHODS","TOKU_CANONICAL_ORIGIN","TOKU_REDIRECT_ORIGINS","TOKU_HOSTED_ORIGINS","TOKU_SMS_WHATSAPP_ENABLED","TOKU_DELIVERY_CHANNELS","TOKU_EMBEDDED_APPROVED"];
 const original = Object.fromEntries(envKeys.map(k => [k, process.env[k]]));
 function setup(mode: "missing" | "migration" | "live" = "migration") {
+  process.env.TOKU_SMS_WHATSAPP_ENABLED = "false";
+  process.env.TOKU_EMBEDDED_APPROVED = "false";
   process.env.MIGRATION_MODE = mode === "migration" ? "true" : "false";
   if (mode === "missing") delete process.env.TOKU_API_KEY; else process.env.TOKU_API_KEY = "synthetic-api-key";
   Object.assign(process.env, { TOKU_WEBHOOK_SECRET: syntheticSecret, TOKU_OUTBOUND_APPROVED: "true", TOKU_ACTIVATION_EVIDENCE: "synthetic-owner-approval",
@@ -65,10 +69,86 @@ test("decimal money, provider units, SAT shapes, local calendar and formula-safe
   assert.equal(createTokuLink.safeParse(request({ wantsFactura: true })).success, false);
   assert.equal(createTokuLink.safeParse(request({ wantsFactura: true, publicoGeneral: true })).success, true);
 });
+test("V1 uses optional organization/default flow, exactly three methods, and explicitly gated messaging", async () => {
+  setup("live");
+  delete process.env.TOKU_ORGANIZATION_ID;
+  delete process.env.TOKU_FLOW_NAME;
+  assert.equal(runtimeGate(), null);
+  process.env.TOKU_DELIVERY_CHANNELS = "email,sms,whatsapp";
+  assert.deepEqual(tokuConfig().methods, ["card","transfer_mx","cash_mx"]);
+  assert.deepEqual(tokuConfig().deliveryChannels, ["copy","email"]);
+  await assert.rejects(createLink(request({methods:["codi"]}),admin.id),/method_not_enabled/);
+  await assert.rejects(createLink(request({delivery:"whatsapp"}),admin.id),/delivery_not_enabled/);
+  const link = await createLink(request(),admin.id);
+  const stored = (await db.query.tokuLinks.findFirst({where:eq(tokuLinks.id,link.id)}))!;
+  const payload = checkoutPayload(stored);
+  assert.equal("flow_name" in payload, false);
+  assert.deepEqual(payload.allowed_payment_options,["card","transfer_mx","cash_mx"]);
+  assert.equal(payload.skip_message_trigger,true);
+  const email = await createLink(request({delivery:"email"}),admin.id);
+  const mailPayload = checkoutPayload((await db.query.tokuLinks.findFirst({where:eq(tokuLinks.id,email.id)}))!);
+  assert.equal(mailPayload.communication_channel,"mail");
+  assert.equal(mailPayload.skip_message_trigger,false);
+  process.env.TOKU_FLOW_NAME = "  ";
+  assert.equal("flow_name" in checkoutPayload(stored),false);
+  process.env.TOKU_SMS_WHATSAPP_ENABLED = "true";
+  assert.ok(tokuConfig().deliveryChannels.includes("whatsapp"));
+  process.env.TOKU_SMS_WHATSAPP_ENABLED = "false";
+  const api = new TokuAdapter(()=>process.env, (async (_url:any, init:any)=>{
+    assert.equal(init.headers["x-api-key"],"synthetic-api-key");
+    assert.equal("x-org-id" in init.headers,false);
+    assert.equal("x-account-key" in init.headers,false);
+    return new Response("{}");
+  }) as typeof fetch);
+  await api.call("/transactions");
+  setup("live");
+});
+test("setup status is local; registration requires super-admin, publication, approval and a durable single attempt", async () => {
+  setup("live");
+  const before = await tokuSetupStatus();
+  assert.equal(before.prerequisites.webhookRegistered,false);
+  assert.equal(before.prerequisites.apiKey,true);
+  let calls = 0;
+  const api = new TokuAdapter(()=>process.env, (async (_url:any,init:any)=>{
+    calls++;
+    const payload=JSON.parse(init.body);
+    return new Response(JSON.stringify({...payload,id:"whepr_synthetic",secret:"one-time-synthetic-secret"}));
+  }) as typeof fetch);
+  await assert.rejects(registerTokuWebhook(sales.id,api));
+  const prior = process.env.NODE_ENV;
+  process.env.NODE_ENV="development";
+  await assert.rejects(registerTokuWebhook(admin.id,api),/published_app_required/);
+  process.env.NODE_ENV="production";
+  process.env.TOKU_OUTBOUND_APPROVED="false";
+  await assert.rejects(registerTokuWebhook(admin.id,api),/outbound_blocked/);
+  assert.equal(calls,0);
+  process.env.TOKU_OUTBOUND_APPROVED="true";
+  // Registration must work before a webhook secret exists.
+  delete process.env.TOKU_WEBHOOK_SECRET;
+  const registered=await registerTokuWebhook(admin.id,api);
+  assert.equal(registered.secret,"one-time-synthetic-secret");
+  assert.equal((await registerTokuWebhook(admin.id,api)).secret,undefined);
+  assert.equal(calls,1);
+  const status=await tokuSetupStatus();
+  assert.equal(status.prerequisites.webhookRegistered,true);
+  assert.equal(status.prerequisites.webhookSecret,false);
+  const op=await db.query.tokuOperations.findFirst({where:eq(tokuOperations.providerId,"whepr_synthetic")});
+  assert.equal(JSON.stringify([status,op]).includes("one-time-synthetic-secret"),false);
+  process.env.TOKU_CANONICAL_ORIGIN="https://other.example.test";
+  process.env.TOKU_REDIRECT_ORIGINS="https://other.example.test";
+  const failing=new TokuAdapter(()=>process.env,(async()=>{calls++;throw new Error("synthetic timeout");}) as typeof fetch);
+  await assert.rejects(registerTokuWebhook(admin.id,failing),/registration_needs_review/);
+  await assert.rejects(registerTokuWebhook(admin.id,failing),/registration_needs_review/);
+  assert.equal(calls,2);
+  if(prior===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=prior;
+  setup("live");
+});
 test("signature uses timestamp.dot.event ID, accepts padded provider IDs, rejects malformed/stale/raw-body-style signatures", () => {
   const id = "wheve_fixture_with_padding=";
   assert.ok(verifyTokuSignature(sign(id), id, syntheticSecret));
-  assert.equal(verifyTokuSignature(sign(id, Math.floor(Date.now()/1000)-301), id, syntheticSecret), null);
+  assert.ok(verifyTokuSignature(sign(id, Math.floor(Date.now()/1000)-6100), id, syntheticSecret));
+  assert.equal(verifyTokuSignature(sign(id, Math.floor(Date.now()/1000)-10801), id, syntheticSecret), null);
+  assert.equal(verifyTokuSignature(sign(id, Math.floor(Date.now()/1000)+301), id, syntheticSecret), null);
   assert.equal(verifyTokuSignature(sign(id) + ",s=duplicate", id, syntheticSecret), null);
   assert.equal(verifyTokuSignature(sign(id), "wheve_other", syntheticSecret), null);
   assert.equal(verifyTokuSignature(sign(id).replace("s=", "v1="), id, syntheticSecret), null);
@@ -130,7 +210,7 @@ async function liveFixture(amount = "100.00") {
   setup("live");
   const link = await createLink(request({ amount }), admin.id);
   const [stored] = await db.select().from(tokuLinks).where(eq(tokuLinks.id, link.id));
-  await db.update(tokuLinks).set({ providerSessionId: "cs_" + randomUUID(), providerCustomerId: "cus_" + randomUUID(), providerInvoiceId: "in_" + randomUUID(), providerUrl: "https://checkout.example.test/session", status: "open" }).where(eq(tokuLinks.id, link.id));
+  await db.update(tokuLinks).set({ providerSessionId: "cs_" + randomUUID(), providerCustomerId: "cus_" + randomUUID(), providerInvoiceId: "in_" + randomUUID(), providerUrl: "https://checkout.example.test/checkout", status: "open" }).where(eq(tokuLinks.id, link.id));
   return (await db.query.tokuLinks.findFirst({ where: eq(tokuLinks.id, link.id) }))!;
 }
 function fact(link: any, id: string, amount = "100.00", extra: any = {}) {
@@ -200,7 +280,7 @@ async function quotedFixture() {
   await db.update(quotes).set({commercialStage:"sent",workflowStatus:"sent"}).where(eq(quotes.id,q.id));
   const link = await createLink(request({quoteId:q.id,offerRevisionId:offer.id}),admin.id);
   await db.update(tokuLinks).set({providerSessionId:"cs_"+randomUUID(),providerInvoiceId:"in_"+randomUUID(),providerCustomerId:"cus_"+randomUUID(),status:"open",
-    providerUrl:"https://checkout.example.test/session"}).where(eq(tokuLinks.id,link.id));
+    providerUrl:"https://checkout.example.test/checkout"}).where(eq(tokuLinks.id,link.id));
   return {q,offer,link:(await db.query.tokuLinks.findFirst({where:eq(tokuLinks.id,link.id)}))!};
 }
 test("guarded sent recovery authenticates unknown transaction correlation and never settles from the request", async () => {
@@ -290,9 +370,9 @@ test("approved create uses documented Mexico body/headers once; execution-time m
     assert.equal(init.headers["x-api-key"],"synthetic-api-key");
     assert.equal(sent.mode,"PAYMENT");assert.equal(sent.billing_data.amount,100);
     assert.equal(sent.invoice_data.currency_code,"MXN");assert.equal(sent.allow_partial_payment,false);
-    assert.equal(sent.skip_message_trigger,true);assert.deepEqual(sent.allowed_payment_options,[]);
+    assert.equal(sent.skip_message_trigger,true);assert.deepEqual(sent.allowed_payment_options,["card","transfer_mx","cash_mx"]);
     return new Response(JSON.stringify({id_checkout_session:"cs_"+randomUUID(),state:"OPEN",unique_external_id:"ruku:"+link.id,
-      url:"https://checkout.example.test/session",billing_data:{id_account:"acc_synthetic",id_customer:"cus_"+randomUUID(),ids_invoice:["in_"+randomUUID()]}}));
+      url:"https://checkout.example.test/checkout",billing_data:{id_account:"acc_synthetic",id_customer:"cus_"+randomUUID(),ids_invoice:["in_"+randomUUID()]}}));
   }) as typeof fetch);
   process.env.MIGRATION_MODE="true";
   assert.equal((await deliverOperation(op.id,api)).state,"blocked");
@@ -323,6 +403,16 @@ test("reconciliation persists pages and discrepancies without signed events or f
   assert.equal(calls,2);
   assert.equal((await db.select().from(tokuTransactions)).length,before);
   assert.ok(await db.query.tokuReconciliation.findFirst({where:eq(tokuReconciliation.key,"missing-webhook:transactions:trs_missing_webhook")}));
+});
+test("API recovery fails closed before an approved evidence guard exists, without calling Toku or fabricating events",async()=>{
+  setup("live");
+  assert.equal(await apiRecoveryReady(),false);
+  let calls=0;
+  const api=new TokuAdapter(()=>process.env,(async()=>{calls++;throw new Error("must not call");}) as typeof fetch);
+  const before=(await db.select().from(tokuEvents)).length;
+  await assert.rejects(recoverTransaction("trs_unapproved",api),/recovery_setup_required/);
+  assert.equal(calls,0);
+  assert.equal((await db.select().from(tokuEvents)).length,before);
 });
 test("linked Toku refund reserves upstream policy budget and only verified reversal settles both ledgers",async()=>{
   const f=await quotedFixture(),id="trs_"+randomUUID(),event={eventId:"wheve_"+randomUUID()};

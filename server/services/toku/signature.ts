@@ -6,9 +6,10 @@ export function verifyTokuSignature(header: unknown, eventId: unknown, secret: s
   const match = /^t=(\d{10}),[ \t]*s=([a-fA-F0-9]{64})$/.exec(header);
   if (!match) return null;
   const timestamp = Number(match[1]);
-  // Local receiver policy: five-minute delivery skew. Toku retries
-  // must freshly sign; older authenticated replay requires provider redelivery.
-  if (Math.abs(now / 1000 - timestamp) > 300) return null;
+  // Toku can retry for ~1h40m; retries are not documented as re-signed.
+  // Allow three hours of age, but only five minutes of future clock skew.
+  const age = now / 1000 - timestamp;
+  if (age > 3 * 3600 || age < -300) return null;
   const expected = createHmac("sha256", secret).update(`${match[1]}.${eventId}`).digest();
   return timingSafeEqual(expected, Buffer.from(match[2], "hex")) ? timestamp : null;
 }

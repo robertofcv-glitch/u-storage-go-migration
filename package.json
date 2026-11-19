@@ -7,6 +7,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "test:toku-v1": "node scripts/run-isolated-tests.mjs server/services/toku/toku.test.ts server/services/serviceReadiness.test.ts server/toku.browser.test.ts",
     "dev:client": "vite dev --port 5000",
     "dev": "NODE_ENV=development tsx server/index.ts",
     "dev:launch": "node scripts/launch-preview.mjs",

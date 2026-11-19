@@ -4,7 +4,7 @@ import { tokuLinks, tokuOperations, tokuRefunds, quoteRefunds } from "@shared/sc
 import { requireFinanceAuthority, hasAdditionalFundsForReview } from "../quoteFinance";
 import { durableDelivery, DefinitiveRejection } from "../durableDelivery";
 import { exclusiveWorker } from "../workerExecution";
-import { runtimeGate, tokuAdapter, TokuError, trustedUrl } from "./adapter";
+import { runtimeGate, tokuAdapter, TokuError, trustedCheckoutUrl } from "./adapter";
 import { executeOperation, checkoutPayload, assertLinkOffer, hashPayload } from "./links";
 import { processEvents } from "./webhooks";
 import { reconcile } from "./reconciliation";
@@ -60,7 +60,7 @@ export async function deliverOperation(id: string, api = tokuAdapter) {
         providerId = response.id_checkout_session;
         if (!providerId || response.state !== "OPEN" || response.billing_data?.id_account !== link.accountId ||
           response.unique_external_id !== "ruku:" + link.id || !response.billing_data?.id_customer) throw new TokuError("ambiguous");
-        const url = trustedUrl(response.url, (process.env.TOKU_HOSTED_ORIGINS || "").split(",").filter(Boolean));
+        const url = trustedCheckoutUrl(response.url);
         await db.update(tokuLinks).set({ status: sql`case when ${tokuLinks.status}='expired' then 'expired' else 'open' end`, providerSessionId: providerId,
           providerUrl: url, providerState: response.state, providerCustomerId: response.billing_data.id_customer,
           providerInvoiceId: response.billing_data.ids_invoice?.length === 1 ? response.billing_data.ids_invoice[0] : null,

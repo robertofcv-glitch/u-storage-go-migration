@@ -17,8 +17,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { TokuSetupStatus } from "@/components/admin/TokuSetupStatus";
 
 type Lang = "en" | "es";
+function paymentMethodLabel(method: string, lang: Lang) {
+  const labels: Record<string, string> = lang === "es"
+    ? { card: "Tarjeta", transfer_mx: "Transferencia SPEI", cash_mx: "Efectivo" }
+    : { card: "Card", transfer_mx: "SPEI transfer", cash_mx: "Cash" };
+  return labels[method] || method.replaceAll("_", " ");
+}
 type TokuConfig = { dryRun: boolean; blockedReason?: string | null; methods: string[]; deliveryChannels: string[]; cfdiEnabled: false };
 type TokuLink = {
   id: string; concept: string; amount: string; currency: string; customerName: string; customerEmail?: string;
@@ -563,6 +570,7 @@ export function TokuPayments({ lang }: { lang: Lang }) {
 
   return (
     <section className="space-y-5" aria-label="Toku payment administration">
+      <TokuSetupStatus lang={lang}/>
       <div className="relative overflow-hidden rounded-2xl border border-[#d9d0df] bg-[#f4eff7] p-5 sm:p-6">
         <div className="absolute -right-8 -top-10 h-44 w-44 rounded-full border border-[#4e2069]/15 shadow-[0_0_0_20px_rgba(78,32,105,.035),0_0_0_42px_rgba(78,32,105,.025)]" aria-hidden="true"/>
         <div className="relative flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
@@ -769,9 +777,9 @@ export function TokuPayments({ lang }: { lang: Lang }) {
                   const selected = values.methods.length === 0 ? [...(config.data?.methods || [])] : [...values.methods];
                   const next = e.target.checked ? [...new Set([...selected, method])] : selected.filter((item) => item !== method);
                   setValues({ ...values, methods: next.length === (config.data?.methods.length || 0) ? [] : next });
-                }}/>{method.replaceAll("_", " ")}</label>)}</div>
+                }}/>{paymentMethodLabel(method, lang)}</label>)}</div>
               </fieldset>
-              <div className="space-y-1"><Label htmlFor="toku-delivery">{w("delivery")}</Label><PlatformSelect id="toku-delivery" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={values.delivery} onChange={(e) => setValues({ ...values, delivery: e.target.value })}><option value="copy">{w("copyOnly")}</option><option value="email" disabled={!config.data?.deliveryChannels.includes("email")}>{w("emailDelivery")} — {config.data?.deliveryChannels.includes("email") ? "" : w("unavailable")}</option><option value="sms" disabled={!config.data?.deliveryChannels.includes("sms")}>{w("smsDelivery")} — {config.data?.deliveryChannels.includes("sms") ? "" : w("unavailable")}</option><option value="whatsapp" disabled={!config.data?.deliveryChannels.includes("whatsapp")}>{w("waDelivery")} — {config.data?.deliveryChannels.includes("whatsapp") ? "" : w("unavailable")}</option></PlatformSelect><div className="text-xs text-muted-foreground">{w("deliveryNote")}</div></div>
+              <div className="space-y-1"><Label htmlFor="toku-delivery">{w("delivery")}</Label><PlatformSelect id="toku-delivery" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={values.delivery} onChange={(e) => setValues({ ...values, delivery: e.target.value })}><option value="copy">{w("copyOnly")}</option>{config.data?.deliveryChannels.includes("email") && <option value="email">{w("emailDelivery")}</option>}{config.data?.deliveryChannels.includes("sms") && <option value="sms">{w("smsDelivery")}</option>}{config.data?.deliveryChannels.includes("whatsapp") && <option value="whatsapp">{w("waDelivery")}</option>}</PlatformSelect><div className="text-xs text-muted-foreground">{w("deliveryNote")}</div></div>
             </fieldset>
             <fieldset className="space-y-3 rounded-xl border p-4"><legend className="px-2 text-sm font-semibold">{w("fiscal")}</legend>
               <label className="flex cursor-pointer items-center gap-2 text-sm"><input type="checkbox" className="accent-[#4e2069]" checked={values.wantsFactura} onChange={(e) => setValues({ ...values, wantsFactura: e.target.checked })}/>{w("wantsInvoice")}</label>

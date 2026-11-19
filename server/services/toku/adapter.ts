@@ -9,7 +9,7 @@ export function runtimeGate(env = process.env) {
   if (migrationModeEnabled(env)) return "migration";
   if (!env.TOKU_API_KEY) return "missing_key";
   if (env.TOKU_OUTBOUND_APPROVED !== "true" || !env.TOKU_ACTIVATION_EVIDENCE) return "activation_required";
-  if (!env.TOKU_ACCOUNT_ID || !env.TOKU_ORGANIZATION_ID || !env.TOKU_FLOW_NAME || !env.TOKU_ENABLED_METHODS) return "account_setup";
+  if (!env.TOKU_ACCOUNT_ID || !env.TOKU_ENABLED_METHODS) return "account_setup";
   return null;
 }
 export function trustedUrl(raw: string, origins: string[]): string {
@@ -24,6 +24,12 @@ export function canonicalOrigin(env = process.env) {
   trustedUrl(raw, allowed);
   return raw;
 }
+export function trustedCheckoutUrl(raw: string, env = process.env) {
+  const safe = trustedUrl(raw, (env.TOKU_HOSTED_ORIGINS || "").split(",").map(v => v.trim()).filter(Boolean));
+  const url = new URL(safe);
+  if (url.pathname !== "/checkout" && url.pathname !== "/checkout/") throw new TokuError("unsafe_url");
+  return safe;
+}
 // The only network boundary. No raw response/error/header logging or persistence.
 // Tests inject synthetic transports, but the execution gate is NEVER bypassed.
 export class TokuAdapter {
@@ -31,8 +37,8 @@ export class TokuAdapter {
   async call(path: string, method = "GET", body?: unknown): Promise<any> {
     const env = this.env();
     if (runtimeGate(env)) throw new TokuError("outbound_blocked", 423);
-    if (!/^\/(?:mx\/checkout-sessions(?:\/[A-Za-z0-9_%=-]+(?:\/expire)?)?|transactions(?:\/[A-Za-z0-9_%=-]+(?:\/fees)?)?|invoices(?:\/[A-Za-z0-9_%=-]+)?|refund\/transaction|billing-documents)(?:\?[^#]*)?$/.test(path)) throw new TokuError("unsupported_endpoint");
-    if (method !== "GET" && !(method === "POST" && (path === "/mx/checkout-sessions" || /^\/mx\/checkout-sessions\/[A-Za-z0-9_%=-]+\/expire$/.test(path) || path === "/refund/transaction"))) throw new TokuError("unsupported_endpoint");
+    if (!/^\/(?:mx\/checkout-sessions(?:\/[A-Za-z0-9_%=-]+(?:\/expire)?)?|transactions(?:\/[A-Za-z0-9_%=-]+(?:\/fees)?)?|invoices(?:\/[A-Za-z0-9_%=-]+)?|refund\/transaction|billing-documents|webhook_endpoints)(?:\?[^#]*)?$/.test(path)) throw new TokuError("unsupported_endpoint");
+    if (method !== "GET" && !(method === "POST" && (path === "/mx/checkout-sessions" || /^\/mx\/checkout-sessions\/[A-Za-z0-9_%=-]+\/expire$/.test(path) || path === "/refund/transaction" || path === "/webhook_endpoints"))) throw new TokuError("unsupported_endpoint");
     const headers: Record<string, string> = { "x-api-key": env.TOKU_API_KEY!, "x-api-version": TOKU_API_VERSION, "Content-Type": "application/json" };
     if (env.TOKU_ACCOUNT_KEY) headers["x-account-key"] = env.TOKU_ACCOUNT_KEY;
     try {

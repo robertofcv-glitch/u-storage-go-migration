@@ -1,5 +1,83 @@
 # Toku México — integration and controlled activation
 
+## V1 account configuration
+
+V1 is admin-created payment links, payment/link monitoring, and the Payments
+ledger. Checkout is hosted by Toku; there is no embedded card form, card-data
+API, wallet, CoDi or CLABE setup in V1. Stripe remains unchanged.
+
+Public settings prepared for this account:
+
+```text
+TOKU_ACCOUNT_ID=acc_aO9w4Qse5xnnUUsw9h4GWCHLEZyVep-p
+TOKU_ENABLED_METHODS=card,transfer_mx,cash_mx
+TOKU_HOSTED_ORIGINS=https://selfstorage.trytoku.com
+TOKU_EMBEDDED_APPROVED=false
+TOKU_SMS_WHATSAPP_ENABLED=false
+```
+
+`TOKU_API_KEY` and `TOKU_WEBHOOK_SECRET` belong only in Replit Secrets.
+`TOKU_ORGANIZATION_ID` is **optional**: the public API uses `x-api-key`;
+`x-org-id` is for the PCI card-data API, which V1 does not use. If an organization
+ID is explicitly configured, payment correlation still checks it. The single
+collection account needs no `TOKU_ACCOUNT_KEY` / `x-account-key`.
+`TOKU_FLOW_NAME` is **optional**; blank/whitespace means omit `flow_name` and use
+Toku's default flow.
+
+The create-link form offers **Tarjeta**, **Transferencia SPEI**, and **Efectivo**.
+Leaving its method selection empty explicitly sends these configured V1
+methods, not an unrestricted empty provider filter. Copy link is the default;
+email is also available. SMS/WhatsApp stay hidden and server-blocked unless
+`TOKU_SMS_WHATSAPP_ENABLED=true` AND the requested channel is listed in
+`TOKU_DELIVERY_CHANNELS`. Dispatch rechecks this setting, including queued work.
+Changing a prepared operation's payload/configuration still requires a new
+review; old simulations never become live.
+
+The Payments setup card makes **no provider calls**. It reports key presence,
+account ID presence, locally retained webhook registration evidence, webhook
+secret presence, migration pause off, and outbound approval plus activation
+evidence. Presence is not a live provider connectivity test or proof of an
+endpoint's current status.
+
+### Owner setup checklist — separately approved live actions
+
+1. Add `TOKU_API_KEY` through Replit Secrets. Do not paste credentials in chat.
+2. Review the prepared changes and any database-guard prerequisites before
+   separately approving a release. This implementation does not turn on
+   `TOKU_OUTBOUND_APPROVED` or set `TOKU_ACTIVATION_EVIDENCE`, and does not alter
+   `MIGRATION_MODE`.
+3. Once the approved code is available in the published app, an active
+   super-admin with Payments access can choose **Registrar webhook** and confirm
+   the real provider action. The action uses `POST /webhook_endpoints`, subscribes
+   to the existing nine event types, and is blocked in development and while
+   any runtime activation gate is closed. Registration does not require the
+   webhook secret to exist yet. It neither contacts customers nor releases old
+   operations.
+4. The verified public callback for this project is
+   **`https://u-storage-go.com.mx/api/webhooks/toku`**. The public deployment URL
+   was obtained from publishing metadata; runtime constructs it only from the
+   explicitly configured canonical origin/redirect allowlist, never request
+   headers. Its public visibility permits provider callbacks.
+5. The registration secret is shown **once**, only in the successful response
+   to that super-admin action. Save it as `TOKU_WEBHOOK_SECRET` in Replit Secrets,
+   then dismiss it. No database, audit record, cache, toast or log retains it.
+   An interrupted response can lose that one-time view: inspect/rotate the
+   endpoint secret securely in Toku rather than creating duplicate endpoints.
+   Repeating a confirmed registration returns the endpoint ID without its secret.
+   An uncertain registration is held for review, never blindly retried.
+6. After separate activation approval, create a new minimal link with a short
+   future expiry, copy it, approve its exact operation in the existing detail
+   panel, and verify the guarded worker creates one session. Open the branded
+   URL and confirm Toku-hosted checkout at `selfstorage.trytoku.com/checkout`.
+   Use an owner-approved real payment only; Toku has no sandbox.
+7. Confirm the resulting transaction, method, amount, fee and status in
+   Payments and its linked quote. Browser return URLs and invoice/list status
+   alone never establish payment. Test missed-webhook API recovery separately
+   only after its evidence guard is installed and approved.
+
+Named isolated suite: **`npm run test:toku-v1`**, separate from the Run button.
+Synthetic tests do not prove real-account API permissions or settlement.
+
 ## Release status / Estado de lanzamiento
 
 This is a separate provider in **Pagos / Payments**, alongside unchanged Stripe
@@ -70,7 +148,7 @@ contains external identity/name/mail/phone_number; `invoice_data` uses
 **`currency_code`**, amount, product_id and invoice_external_id, disables
 automatic payments and sets expiration with `VOID`. It also sets
 `allow_partial_payment:false`, `expiration_datetime`, `redirection_data`,
-`unique_external_id`, `flow_name`, `skip_message_trigger` and, only for explicit
+   `unique_external_id`, optional `flow_name`, `skip_message_trigger` and, only for explicit
 supported delivery, `communication_channel` (`mail`, `sms`, `wsp`).
 Response identity is **`id_checkout_session`**, not `id`.
 
@@ -78,10 +156,10 @@ Amounts sent to create/refund are MXN **major units**, not cent integers.
 Local arithmetic is exact bigint minor units and decimal strings. Additional
 provider decimal precision is accepted only when it is zero, never rounded.
 
-Empty `allowed_payment_options` means no filtering: all options enabled in the
-account/flow, NOT “no methods”. Configured identifiers can be `card`,
-`transfer_mx` (SPEI), `cash_mx` (cash/OXXO where enabled), `codi`, `wallet_mx`,
-`wallet_mx_psp`, `account_mx`. Enable only documented account-supported options.
+Provider-side empty `allowed_payment_options` means no filtering. V1 does not
+send that unrestricted value: it sends the selected or all configured V1
+methods (`card`, `transfer_mx`, `cash_mx`). Older method identifiers remain
+readable as historical evidence, but are not selectable for new V1 operations.
 An invalid configuration fails closed; there is no alternate-method fallback.
 
 Copy is the default and suppresses provider messaging. Reusing a session's
@@ -98,22 +176,22 @@ Initial delivery is a provider best-effort request, not proof of delivery.
    `TOKU_WEBHOOK_SECRET` (and `TOKU_ACCOUNT_KEY` only if Toku requires an account
    credential). Never paste them into chat, source, browser configuration,
    screenshots, persisted previews or logs. No `VITE_*` Toku secret.
-3. Configure **public** `TOKU_ORGANIZATION_ID`, `TOKU_ACCOUNT_ID`,
-   `TOKU_FLOW_NAME`, and comma-separated `TOKU_ENABLED_METHODS` from the actual
-   provider configuration. Never invent IDs. `TOKU_DELIVERY_CHANNELS` accepts
-   explicit `email,sms,whatsapp` only after account capability verification;
-   copy is always available.
+3. Configure the required public `TOKU_ACCOUNT_ID` and `TOKU_ENABLED_METHODS`
+   using the V1 values above. `TOKU_ORGANIZATION_ID` and `TOKU_FLOW_NAME` are
+   optional, not activation prerequisites. Copy/email are available; SMS and
+   WhatsApp require the separate boolean flag and channel allowlist above.
 4. Obtain the verified published deployment URL through the deployment setup.
    Set `TOKU_CANONICAL_ORIGIN` to its exact HTTPS origin and include it in
    `TOKU_REDIRECT_ORIGINS`. No request Host or guessed development URL is used
    for provider redirects. Set `TOKU_HOSTED_ORIGINS` to exact Toku checkout
    origins confirmed for this account. Set `TOKU_DOCUMENT_ORIGINS` separately
    for safe PDF/XML links. Unlisted origins are blocked.
-5. Have Toku allowlist the published checkout domain. After independently
-   validating its iframe configuration, set `TOKU_EMBEDDED_APPROVED=true`.
-   Only authorized live checkout loads the fixed Google Storage script.
-   PAN/CVV live exclusively in Toku-owned iframes. Never add card enrollment.
-   Keep analytics/session recording off `/pay/toku/*`.
+5. Confirm the published checkout domain with Toku. Keep
+   `TOKU_EMBEDDED_APPROVED=false`. V1 never returns embedded-card configuration
+   or loads a card SDK, even if that old flag is changed. The branded page uses
+   a same-origin hosted redirect which revalidates payable state, then allows
+   only the configured Toku origin and `/checkout` path. Keep analytics/session
+   recording off `/pay/toku/*`.
 6. Register `POST {verified-published-origin}/api/webhooks/toku` with explicit
    **`webhook_version: 2026-10-08`** and these nine event types:
    `transaction.success`, `transaction.failed`, `transaction.refund`,
@@ -136,14 +214,17 @@ Bounded raw body (256 KiB); rate limiting; strict `Toku-Signature` header:
 **HMAC-SHA256(secret, timestamp + "." + event.id)**. This is not Stripe-style
 raw-body signing. A valid event ID does not authenticate other financial data.
 
-Receiver policy is a five-minute absolute delivery skew, plus durable event-ID
-and transaction-ID deduplication. Before production registration, confirm that
-Toku redelivery freshly signs timestamps; otherwise approve an adjusted replay
-window explicitly rather than disabling checks. Stored authenticated event
+Receiver policy accepts up to **three hours of age** and no more than five
+minutes of future clock skew, plus durable event-ID and transaction-ID
+deduplication. Toku retries immediately and after 1, 10, 30 and 60 minutes
+(roughly 1h40m total); re-signing of retries is not documented. This window
+supports legitimate retries without removing authentication. Stored authenticated event
 replays are never treated as new payments. Changed bodies with an existing
 signed event ID retain the original and create a safe conflict-review record.
 Unsigned IDs never enter deduplication storage.
 
+Ingress has no provider call, a 5-second database lock timeout and 15-second
+statement timeout, safely below Toku's 120-second acknowledgment deadline.
 Authenticated original JSON, hash, signature timestamp, receipt timestamp,
 event type and processing/retry state are committed **before** acknowledgment.
 Persistence failure returns failure, allowing redelivery. Unknown valid types
@@ -157,7 +238,7 @@ Runtime-blocked intake stores `quarantined` evidence and does **not** query Toku
 or mutate finances/stages. Review/replay is a separate approved operation, not
 an automatic consequence of adding a key.
 
-Processing reads authenticated resources and correlates exact account, org,
+Processing reads authenticated resources and correlates exact account, optional org,
 customer, session/invoice, MXN amount and immutable offer revision. Transaction
 and invoice events cannot double count. Accessed/COMPLETED/browser callbacks
 do not establish settlement. `invoice.paid` without transaction evidence
@@ -207,10 +288,18 @@ not an invented IP check behind Replit's proxy.
   Resolve through a reviewed repair/replay; no bulk “retry all” control.
 * **Reconciliation:** two bounded list pages per worker pass, 50 rows/page,
   transaction date overlap 48h, durable numbered/cursor checkpoints and
-  provider 429 backoff. Invoices use their documented cursor contract. Lists
-  only create discrepancies and **never** mark a quote paid or fabricate
-  signed events. Request fresh provider webhook replay for gaps; an alternative
-  authority policy needs separate owner approval.
+  provider backoff. Invoices use their documented cursor contract. Lists only
+  queue discrepancies; a paid invoice alone never marks payment.
+  The owner approved API-detail recovery: at most three queued transactions per
+  pass are re-fetched along with fees, checked against exact local account,
+  customer, session, amount, currency and current offer, and processed under the
+  same locked settlement rules as webhook receipts. Transaction identity makes
+  a later real webhook idempotent. Provenance is `toku_api_recovery`, never a
+  fabricated signed event. Partial/excess/late/stale or mismatched evidence
+  remains in review. The runtime makes **no schema changes** and recovery stays
+  blocked unless the separately approved database evidence guard supports it.
+  Reconciliation's 48-hour overlap is not a historical backfill; no backfill is
+  authorized by this preparation.
 * **Refunds:** active super-admin + Payments permission + explicit customer,
   amount, reason and remaining-balance confirmation. Linked quotes additionally
   require an approved cancellation/policy ID with unused refundable amount.
@@ -251,26 +340,26 @@ CSD files/password now**, or issue/cancel/stamp/credit-note anything in this tas
 
 ## Verification and remaining production-only checks
 
-Run `npm run check`, `npm run build`, and isolated tests:
-`node scripts/run-isolated-tests.mjs server/services/toku/toku.test.ts server/toku.browser.test.ts`.
+Run `npm run check` and `npm run test:toku-v1` (and build when release checking).
 Tests use synthetic credentials/providers and disposable databases; specialized
 fixtures do not prove real Clerk login or Toku production acceptance.
 
-Production-only prerequisites remain intentionally unexecuted: account/flow/
-method/channel enablement; actual key permissions; fresh webhook redelivery
-policy; domain/iframe allowlisting; verified deployment redirect origins;
-provider-eligible refund policies; edge allowlists; backups/PII retention;
-reviewed schema installation and owner outbound activation. Never claim these
-passed based on synthetic checks.
+Production-only prerequisites remain intentionally unexecuted: actual key
+permissions, provider-side account/method/channel checks, real registration,
+webhook delivery, payment settlement and API recovery, provider-eligible refund
+policies, edge allowlists, retention review, database-guard installation and
+owner outbound activation. Public account/hosted-origin settings were prepared
+from owner-provided identifiers and verified deployment metadata, not from a
+live provider test. Never claim real-account acceptance from synthetic checks.
 
 The workspace's existing `dev:launch` preview requires its separately prepared
-private setup-only dataset/rehearsal receipt and reachable local rehearsal
-PostgreSQL. On this task fork the prepared proof was present but the local
-database connection was refused while `pg_ctl status` reported a process marker;
-normal preview startup remained blocked. The restored source database was not
-used as a fallback. Component browser fixtures verify the real payment UI in
-isolation; they are not evidence of a real Clerk session. Restore the disposable
-local preview database lifecycle before doing full-app signed-in checks.
+private setup-only dataset/rehearsal receipt and loopback PostgreSQL; never use
+the restored source as a fallback. Component browser fixtures verify the real
+payment UI in isolation, not a real signed-in Clerk session. This V1 check
+started the normal preview and inspected the public checkout error state;
+admin setup/registration/checkout behavior was checked with synthetic browser
+fixtures. A platform role-guard installation warning remains in normal preview
+startup and is not evidence of a Toku/provider failure.
 
 ## Quote-scoped final-offer requests
 

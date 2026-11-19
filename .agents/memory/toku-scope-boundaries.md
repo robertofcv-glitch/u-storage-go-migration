@@ -13,7 +13,9 @@ separately enabled. Preserve existing Stripe code.
 **Why:** The owner narrowed the first live release to creating and monitoring
 hosted payment links using the methods available on their real account.
 
-**How to apply:** Connect to the approved quote lifecycle and its full-payment requirement rather than introducing a second confirmation process. Paid status must come from verified webhook processing, not browser redirects. Reconciliation must respect that authority rather than silently substitute list responses for payment events.
+**How to apply:** Connect to the approved quote lifecycle and its full-payment requirement rather than introducing a second confirmation process. Payment may be established by verified webhook processing or owner-approved authenticated transaction-detail and fee recovery with exact account/customer/session/amount/currency correlation. Invoice/list status or browser redirects never prove payment. Record API recovery truthfully, not as a webhook.
+
+**Why:** The owner approved verified API recovery so missed webhooks need not leave real payments unrecorded; this does not authorize production guard installation or activation.
 
 CFDI is foundations only: capture fiscal data, retain and display incoming billing documents, and keep issuance/cancellation/credit-note controls disabled pending Facturama setup.
 

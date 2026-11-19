@@ -407,6 +407,17 @@ args = "npm run test:whatsapp-cloud"
 [workflows.workflow.metadata]
 isValidation = true
 
+[[workflows.workflow]]
+name = "toku-v1"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "flock -x .local/state/browser-validation.lock npm run test:toku-v1"
+
+[workflows.workflow.metadata]
+isValidation = true
+
 [agent]
 mockupState = "FULLSTACK"
 integrations = ["javascript_database:1.0.0", "google-mail:1.0.0", "javascript_openai_ai_integrations:1.0.0"]
@@ -419,6 +430,13 @@ timeoutMs = 180000
 
 [userenv.shared]
 PUBLIC_QUOTE_LIMITS_ENABLED = "false"
+TOKU_ACCOUNT_ID = "acc_aO9w4Qse5xnnUUsw9h4GWCHLEZyVep-p"
+TOKU_EMBEDDED_APPROVED = "false"
+TOKU_ENABLED_METHODS = "card,transfer_mx,cash_mx"
+TOKU_HOSTED_ORIGINS = "https://selfstorage.trytoku.com"
+TOKU_SMS_WHATSAPP_ENABLED = "false"
+TOKU_CANONICAL_ORIGIN = "https://u-storage-go.com.mx"
+TOKU_REDIRECT_ORIGINS = "https://u-storage-go.com.mx"
 
 [userenv.production]
 CLERK_ACCOUNT_MODE = "existing-platform"

@@ -5,17 +5,22 @@ import { tokuLinks, tokuOperations, activityLogs, quotes, quoteOfferRevisions, q
 import { createTokuLink, decimal, minor, TOKU_METHODS } from "@shared/toku";
 import { canonical } from "@shared/finalOffer";
 import { bodyHash } from "./signature";
-import { runtimeGate, TokuError, trustedUrl, canonicalOrigin, tokuAdapter } from "./adapter";
+import { runtimeGate, TokuError, trustedCheckoutUrl, canonicalOrigin, tokuAdapter } from "./adapter";
 import { assertFinalOfferCurrent } from "../finalOffers";
 import { requireFinanceAuthority } from "../quoteFinance";
 
 export const hashPayload = (payload: unknown) => bodyHash(canonical(payload));
+const V1_METHODS = ["card", "transfer_mx", "cash_mx"];
 export function tokuConfig() {
-  const configured = (process.env.TOKU_ENABLED_METHODS || "").split(",").filter(Boolean);
-  const invalid = configured.some(m => !(TOKU_METHODS as readonly string[]).includes(m));
+  const configured = (process.env.TOKU_ENABLED_METHODS || "").split(",").map(m => m.trim()).filter(Boolean);
+  const invalid = configured.some(m => !(TOKU_METHODS as readonly string[]).includes(m)) ||
+    !configured.some(m => V1_METHODS.includes(m));
   const blockedReason = runtimeGate() || (invalid ? "invalid_methods" : null);
-  const deliveryChannels = ["copy", ...(process.env.TOKU_DELIVERY_CHANNELS || "").split(",").filter(m => ["email", "sms", "whatsapp"].includes(m))];
-  return { dryRun: !!blockedReason, blockedReason, methods: invalid ? [] : configured, deliveryChannels, cfdiEnabled: false };
+  const deliveryChannels = ["copy", "email",
+    ...(process.env.TOKU_SMS_WHATSAPP_ENABLED === "true" ? ["sms", "whatsapp"].filter(m =>
+      (process.env.TOKU_DELIVERY_CHANNELS || "").split(",").map(v => v.trim()).includes(m)) : [])];
+  return { dryRun: !!blockedReason, blockedReason,
+    methods: invalid ? [] : configured.filter(m => V1_METHODS.includes(m)), deliveryChannels, cfdiEnabled: false };
 }
 export function safeLink(link: typeof tokuLinks.$inferSelect) {
   const { token, tokenHash, providerUrl, fiscal, payloadHash, ...safe } = link;
@@ -133,11 +138,17 @@ export function checkoutPayload(link: typeof tokuLinks.$inferSelect) {
   const amount = Number(decimal(minor(link.amount))); // bounded 8-digit MXN pesos, NOT cents
   const origin = canonicalOrigin();
   const redirect = origin + "/pay/toku/" + link.token;
-  const methods = link.methods;
+  // An empty selection means all *approved V1* methods, not all options that
+  // might later be enabled in the provider's default flow.
+  const config = tokuConfig();
+  const methods = link.methods.length ? link.methods : config.methods;
+  if (!methods.length) throw new TokuError("method_not_enabled");
   if (methods.some(m => !tokuConfig().methods.includes(m))) throw new TokuError("method_not_enabled");
+  if (!config.deliveryChannels.includes(link.delivery)) throw new TokuError("delivery_not_enabled");
+  const flow = process.env.TOKU_FLOW_NAME?.trim();
   const channel: Record<string, string> = { email: "mail", sms: "sms", whatsapp: "wsp" };
   return {
-    mode: "PAYMENT", flow_name: process.env.TOKU_FLOW_NAME,
+    mode: "PAYMENT", ...(flow ? { flow_name: flow } : {}),
     unique_external_id: "ruku:" + link.id, external_id: link.id,
     billing_data: { id_account: link.accountId, amount, currency: "MXN" },
     customer_data: { external_id: "ruku:" + link.id, name: link.customerName, mail: link.customerEmail, phone_number: link.customerPhone || undefined },
@@ -198,10 +209,8 @@ export async function publicLink(token: string) {
   return { link, result: {
     concept: link.concept, amount: link.amount, currency: link.currency, status, dryRun, canPay,
     ...(canPay ? { hostedPath: "/api/public/toku/" + token + "/hosted" } : {}),
-    ...(canPay && process.env.TOKU_EMBEDDED_APPROVED === "true" && tokuConfig().methods.includes("card") &&
-      (!link.methods.length || link.methods.includes("card")) ? { card: { organizationId: process.env.TOKU_ORGANIZATION_ID, checkoutSessionId: link.providerSessionId } } : {}),
   } };
 }
 export function providerHostedUrl(link: typeof tokuLinks.$inferSelect) {
-  return trustedUrl(link.providerUrl!, (process.env.TOKU_HOSTED_ORIGINS || "").split(",").filter(Boolean));
+  return trustedCheckoutUrl(link.providerUrl!);
 }

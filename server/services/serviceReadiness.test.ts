@@ -62,6 +62,8 @@ test("Toku and Salesforce without their own settings show needs setup, never rea
   assert.equal(tokuService({ TOKU_API_KEY: "synthetic", TOKU_OUTBOUND_APPROVED: "true", TOKU_ACTIVATION_EVIDENCE: "x" }).reason, "toku_account_setup");
   assert.equal(tokuService({ TOKU_API_KEY: "s", TOKU_OUTBOUND_APPROVED: "true", TOKU_ACTIVATION_EVIDENCE: "x",
     TOKU_ACCOUNT_ID: "a", TOKU_ORGANIZATION_ID: "o", TOKU_FLOW_NAME: "f", TOKU_ENABLED_METHODS: "card" }).state, "ready");
+  assert.equal(tokuService({ TOKU_API_KEY: "s", TOKU_OUTBOUND_APPROVED: "true", TOKU_ACTIVATION_EVIDENCE: "x",
+    TOKU_ACCOUNT_ID: "a", TOKU_ENABLED_METHODS: "card,transfer_mx,cash_mx" }).state, "ready");
   assert.equal(crmService("missing", "replit_salesforce", {}).reason, "salesforce_not_connected");
   assert.equal(crmService("unknown", "replit_salesforce", {}).reason, "salesforce_connection_unknown");
   assert.equal(crmService("present", "env_secrets", {}).reason, "crm_approval_required");
