@@ -3,9 +3,15 @@ name: Toku scope boundaries
 description: Owner-requested product boundaries for the separate Mexico Toku integration.
 ---
 
-Provide both admin-created payment links and branded checkout screens, with admin payment analytics, transactions and full/partial refund workflows. Offer all payment methods available through the organization's Toku Mexico configuration. Preserve existing Stripe code.
+V1 is admin-created payment links, link/payment status monitoring and payments
+visible in the admin Payments section, with Toku-hosted checkout only.
+The owner's real account enables card, SPEI transfer and cash; hide CoDi,
+wallets and CLABE options. Keep embedded card entry disabled. Default delivery
+to copying the link, with email available; hide Toku SMS/WhatsApp until
+separately enabled. Preserve existing Stripe code.
 
-**Why:** The owner explicitly requested links and checkout screens, payment administration/analytics, and “All available by toku,” without replacing Stripe.
+**Why:** The owner narrowed the first live release to creating and monitoring
+hosted payment links using the methods available on their real account.
 
 **How to apply:** Connect to the approved quote lifecycle and its full-payment requirement rather than introducing a second confirmation process. Paid status must come from verified webhook processing, not browser redirects. Reconciliation must respect that authority rather than silently substitute list responses for payment events.
 
