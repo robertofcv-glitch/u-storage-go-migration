@@ -18,7 +18,7 @@ import { bodyHash, verifyTokuSignature } from "./signature";
 import { createLink, linkAction, publicLink, approveOperation, hashPayload, checkoutPayload, tokuConfig } from "./links";
 import { registerTokuWebhook, tokuSetupStatus } from "./setup";
 import { apiRecoveryReady, recoverTransaction } from "./recovery";
-import { ingestEvent, processEvents, applyEventFacts } from "./webhooks";
+import { ingestEvent, processEvents, applyEventFacts, fetchEventFacts } from "./webhooks";
 import { deliverOperation } from "./worker";
 import { reconcile } from "./reconciliation";
 import { requestRefund } from "./refunds";
@@ -413,6 +413,175 @@ test("API recovery fails closed before an approved evidence guard exists, withou
   await assert.rejects(recoverTransaction("trs_unapproved",api),/recovery_setup_required/);
   assert.equal(calls,0);
   assert.equal((await db.select().from(tokuEvents)).length,before);
+});
+test("approved recovery guard installs atomically and repeatably without replacing existing finance safeguards",async()=>{
+  const migration=await readFile("migrations/0089_toku_api_recovery_guard.sql","utf8");
+  const before=await db.execute(sql`select pg_get_functiondef('public.guard_quote_receipt()'::regprocedure) as body`);
+  const original=String(before.rows[0].body);
+  await assert.rejects(db.transaction(async tx=>{
+    await tx.execute(sql.raw(original.replace("AND NEW.evidence_reference='toku_event:'||e.event_id)","AND false)")));
+    await tx.execute(sql.raw(migration));
+  }),/Unrecognized provider receipt guard/);
+  assert.equal(await apiRecoveryReady(),false);
+  await db.execute(sql.raw(migration));
+  assert.equal(await apiRecoveryReady(),true);
+  const installed=await db.execute(sql`select pg_get_functiondef('public.guard_quote_receipt()'::regprocedure) as body`);
+  assert.match(String(installed.rows[0].body),/quote_historical_payment_terms/);
+  assert.match(String(installed.rows[0].body),/Verified receipt is immutable/);
+  assert.match(String(installed.rows[0].body),/Finance verification requires separate active authority/);
+  assert.match(String(installed.rows[0].body),/toku_event:/);
+  await db.execute(sql.raw(migration));
+  assert.equal(await apiRecoveryReady(),true);
+  await db.execute(sql`alter table public.toku_reconciliation disable trigger toku_api_recovery_immutable`);
+  assert.equal(await apiRecoveryReady(),false);
+  await db.execute(sql`alter table public.toku_reconciliation enable trigger toku_api_recovery_immutable`);
+  await db.execute(sql`alter table public.quote_payment_receipts disable trigger quote_receipt_guard`);
+  assert.equal(await apiRecoveryReady(),false);
+  await db.execute(sql`alter table public.quote_payment_receipts enable trigger quote_receipt_guard`);
+});
+function recoveryApi(link:any,providerId:string,options:{transaction?:any;customer?:string;fee?:any}={}) {
+  const detail=fact(link,providerId,"100.00",options.transaction).data;
+  if(options.customer)detail.customer.id=options.customer;
+  const fee={transaction_id:providerId,transaction_amount:detail.transaction.amount,fee_amount:"3.00",
+    fees:[{account_id:detail.transaction.id_account}],...options.fee};
+  let calls=0;
+  const api=new TokuAdapter(()=>process.env,(async(url:any)=>{
+    calls++;
+    if(String(url).endsWith("/fees"))return new Response(JSON.stringify(fee));
+    assert.equal(new URL(String(url)).pathname,"/transactions/"+providerId);
+    return new Response(JSON.stringify(detail));
+  }) as typeof fetch);
+  return {api,get calls(){return calls;}};
+}
+test("authenticated API recovery confirms one matching quote and preserves truthful, immutable provenance through concurrent retries and a later webhook",async()=>{
+  const f=await quotedFixture(),id="trs_"+randomUUID();
+  delete process.env.TOKU_ORGANIZATION_ID;
+  const transport=recoveryApi(f.link,id);
+  const before=(await db.select().from(tokuEvents)).length;
+  const results=await Promise.all([recoverTransaction(id,transport.api),recoverTransaction(id,transport.api)]);
+  assert.deepEqual(results.map(r=>r.state).sort(),["already_recorded","recovered"]);
+  assert.equal((await db.query.quotes.findFirst({where:eq(quotes.id,f.q.id)}))?.commercialStage,"confirmed");
+  const receipts=await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId,f.q.id));
+  assert.equal(receipts.length,1);
+  assert.equal(receipts[0].status,"verified");
+  assert.equal(receipts[0].evidenceReference,"toku_api_recovery:"+id);
+  assert.equal(receipts[0].transactionFee,"3.00");
+  assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId,f.q.id))).length,1);
+  assert.equal((await db.select().from(tokuEvents)).length,before,"API recovery never fabricates webhook evidence");
+  const key="api_recovery:"+id;
+  const evidence=await db.query.tokuReconciliation.findFirst({where:eq(tokuReconciliation.key,key)});
+  assert.equal(evidence?.state,"recovered");
+  const rejectedBy=(pattern:RegExp)=>(error:any)=>pattern.test(String(error.cause?.message||error.message));
+  await assert.rejects(db.update(tokuReconciliation).set({checkpoint:{amount:"1.00"}}).where(eq(tokuReconciliation.key,key)),rejectedBy(/immutable/));
+  await assert.rejects(db.update(tokuReconciliation).set({state:"verifying"}).where(eq(tokuReconciliation.key,key)),rejectedBy(/immutable/));
+  await assert.rejects(db.delete(tokuReconciliation).where(eq(tokuReconciliation.key,key)),rejectedBy(/cannot be deleted/));
+  const eventId="wheve_"+randomUUID();
+  await ingestEvent(Buffer.from(JSON.stringify({id:eventId,event_type:"transaction.success",transaction:{id}})),sign(eventId));
+  const webhookFacts=await fetchEventFacts({event_type:"transaction.success",transaction:{id}},transport.api);
+  await db.transaction(tx=>applyEventFacts(tx,{eventId},webhookFacts));
+  assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId,f.q.id))).length,1);
+  assert.equal((await db.query.tokuTransactions.findFirst({where:eq(tokuTransactions.providerId,id)}))?.eventId,key);
+  const [{count}]= (await db.execute(sql`select count(*)::int as count from quote_finance_events where quote_id=${f.q.id} and type='toku.api_recovery_receipt'`)).rows;
+  assert.equal(count,1);
+});
+test("API recovery rejects mismatched account, customer, session, currency, transaction identity and fees without recording money",async()=>{
+  const cases=[
+    {transaction:{id_account:"acc_foreign"}},
+    {customer:"cus_foreign"},
+    {transaction:{id_checkout_session:"cs_foreign"}},
+    {transaction:{currency:"USD"}},
+    {transaction:{id:"trs_foreign"}},
+    {fee:{transaction_id:"trs_foreign"}},
+    {fee:{fees:[{account_id:"acc_foreign"}]}},
+    {fee:{transaction_amount:"99.00"}},
+    {transaction:{type:"CHARGEBACK"}},
+  ];
+  for(const options of cases){
+    const f=await quotedFixture(),id="trs_"+randomUUID();
+    const api=recoveryApi(f.link,id,options).api;
+    await assert.rejects(recoverTransaction(id,api));
+    assert.equal(await db.query.tokuTransactions.findFirst({where:eq(tokuTransactions.providerId,id)}),undefined);
+    assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId,f.q.id))).length,0);
+    assert.equal((await db.query.quotes.findFirst({where:eq(quotes.id,f.q.id)}))?.commercialStage,"sent");
+  }
+});
+test("database guard independently rejects fabricated or mismatched API-recovery receipt evidence",async()=>{
+  const f=await quotedFixture(),providerId="trs_"+randomUUID(),key="api_recovery:"+providerId;
+  const effectiveAt=new Date(Date.now()-5000);
+  const checkpoint={providerId,accountId:f.link.accountId,customerId:f.link.providerCustomerId,
+    sessionId:f.link.providerSessionId,amount:"100.00",currency:"MXN",fee:"3.00",
+    effectiveAt:effectiveAt.toISOString(),fingerprint:"synthetic-evidence"};
+  for(const scenario of ["no_context","account","customer","session","fee","time","source"]){
+    await assert.rejects(db.transaction(async tx=>{
+      await tx.insert(tokuTransactions).values({
+        providerId,linkId:f.link.id,eventId:key,customerId:f.link.providerCustomerId!,
+        accountId:f.link.accountId!,amount:"100.00",currency:"MXN",method:"card",status:"succeeded",effectiveAt,dryRun:false,
+      });
+      await tx.insert(tokuReconciliation).values({key,resource:"transaction_recovery",providerId,state:"verifying",
+        detail:"Synthetic database rejection test",checkpoint:{...checkpoint,
+          ...(scenario==="account"?{accountId:"acc_wrong"}:{}),
+          ...(scenario==="customer"?{customerId:"cus_wrong"}:{}),
+          ...(scenario==="session"?{sessionId:"cs_wrong"}:{}),
+          ...(scenario==="fee"?{fee:"1.00"}:{}),
+          ...(scenario==="time"?{effectiveAt:new Date(Date.now()-60_000).toISOString()}:{}),
+        }});
+      if(scenario!=="no_context")await tx.execute(sql`select set_config('app.toku_verified_event',${key},true)`);
+      await tx.insert(quotePaymentReceipts).values({
+        key:"toku:"+providerId,quoteId:f.q.id,offerRevisionId:f.offer.id,
+        source:scenario==="source"?"bank_transfer":"toku_provider",amount:"100.00",currency:"MXN",
+        reference:"toku:"+providerId,evidenceReference:"toku_api_recovery:"+providerId,effectiveAt,
+        transactionFee:"3.00",feeEvidence:"toku_authenticated_fees:"+providerId+":"+key,
+        actorId:admin.id,status:"verified",verifiedBy:admin.id,verifiedAt:new Date(),fingerprint:"synthetic",
+      });
+    }),(error:any)=>String(error.cause?.message||error.message).includes("Toku receipts require authenticated"),scenario);
+    assert.equal(await db.query.tokuTransactions.findFirst({where:eq(tokuTransactions.providerId,providerId)}),undefined);
+  }
+});
+test("API recovery rechecks activation after provider lookups and records no money if the gate closes",async()=>{
+  const f=await quotedFixture(),id="trs_"+randomUUID();
+  const api=new TokuAdapter(()=>process.env,(async(url:any)=>{
+    if(String(url).endsWith("/fees")){
+      process.env.MIGRATION_MODE="true";
+      return new Response(JSON.stringify({transaction_id:id,transaction_amount:"100.00",fee_amount:"3.00",
+        fees:[{account_id:f.link.accountId}]}));
+    }
+    return new Response(JSON.stringify(fact(f.link,id).data));
+  }) as typeof fetch);
+  await assert.rejects(recoverTransaction(id,api),/outbound_blocked/);
+  assert.equal(await db.query.tokuTransactions.findFirst({where:eq(tokuTransactions.providerId,id)}),undefined);
+  setup("live");
+});
+test("partial, excess, late and superseded API-recovered funds remain in reconciliation, not verified payments",async()=>{
+  for(const scenario of ["partial","excess","late","superseded"]){
+    const f=await quotedFixture(),id="trs_"+randomUUID();
+    if(scenario==="superseded")await db.update(quoteFinalOfferStates).set({supersededAt:new Date()}).where(eq(quoteFinalOfferStates.offerRevisionId,f.offer.id));
+    const transaction=scenario==="partial"?{amount:"50.00"}:scenario==="excess"?{amount:"125.00"}:
+      scenario==="late"?{transaction_date:new Date(Date.now()-7200_000).toISOString()}:{};
+    assert.equal((await recoverTransaction(id,recoveryApi(f.link,id,{transaction}).api)).state,"recovered");
+    const receipt=await db.query.quotePaymentReceipts.findFirst({where:eq(quotePaymentReceipts.quoteId,f.q.id)});
+    assert.equal(receipt?.status,"reconciliation",scenario);
+    assert.ok(receipt?.exception);
+    assert.equal((await db.query.quotes.findFirst({where:eq(quotes.id,f.q.id)}))?.commercialStage,"sent");
+  }
+});
+test("scheduled reconciliation recovers missed payment from detail and fees, never from a paid invoice or tampered list amount",async()=>{
+  const f=await quotedFixture(),id="trs_"+randomUUID();
+  const api=new TokuAdapter(()=>process.env,(async(url:any,init:any)=>{
+    const path=new URL(String(url)).pathname;
+    if(path==="/transactions")return new Response(JSON.stringify({
+      items:[{id,status:"SUCCESS",type:"PAYMENT",amount:"1.00",currency:"MXN"}],total_results:1}));
+    if(path==="/invoices")return new Response(JSON.stringify({items:[{id:"in_list_only",is_paid:true}],next_cursor:null}));
+    // Independently authenticated lookup response, not values from the list.
+    if(path==="/transactions/"+id)return new Response(JSON.stringify(fact(f.link,id).data));
+    if(path==="/transactions/"+id+"/fees")return new Response(JSON.stringify({transaction_id:id,transaction_amount:"100.00",fee_amount:"3.00",fees:[{account_id:f.link.accountId}]}));
+    return new Response("{}",{status:404});
+  }) as typeof fetch);
+  const result=await reconcile(api);
+  assert.equal(result.recovered,1);
+  assert.equal((await db.query.quotes.findFirst({where:eq(quotes.id,f.q.id)}))?.commercialStage,"confirmed");
+  assert.equal((await db.query.quotePaymentReceipts.findFirst({where:eq(quotePaymentReceipts.quoteId,f.q.id)}))?.amount,"100.00");
+  assert.equal((await db.query.tokuReconciliation.findFirst({where:eq(tokuReconciliation.key,"missing-webhook:invoices:in_list_only")}))?.state,"provider_replay_required");
+  assert.equal(await db.query.tokuTransactions.findFirst({where:eq(tokuTransactions.providerId,"in_list_only")}),undefined);
 });
 test("linked Toku refund reserves upstream policy budget and only verified reversal settles both ledgers",async()=>{
   const f=await quotedFixture(),id="trs_"+randomUUID(),event={eventId:"wheve_"+randomUUID()};

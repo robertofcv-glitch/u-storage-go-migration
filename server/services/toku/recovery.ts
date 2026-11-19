@@ -13,7 +13,17 @@ export async function apiRecoveryReady() {
     select position('toku_api_recovery:' in pg_get_functiondef(p.oid)) > 0
     from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname='public' and p.proname='guard_quote_receipt' and p.pronargs=0
-  ), false) as ready`);
+  ), false)
+  and exists(select 1 from pg_trigger t
+    where t.tgrelid=to_regclass('public.quote_payment_receipts')
+      and t.tgfoid=to_regprocedure('public.guard_quote_receipt()')
+      and not t.tgisinternal and t.tgenabled in ('O','A') and t.tgtype=31)
+  and exists(select 1 from pg_trigger t
+    where t.tgrelid=to_regclass('public.toku_reconciliation')
+      and t.tgname='toku_api_recovery_immutable'
+      and t.tgfoid=to_regprocedure('public.guard_toku_api_recovery()')
+      and t.tgenabled in ('O','A') and t.tgtype=31)
+  as ready`);
   return result.rows[0]?.ready === true;
 }
 

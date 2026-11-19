@@ -19,9 +19,16 @@ test("synthetic signed-in payment tabs/create/detail, disabled CFDI and public d
   await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
   const browser=await chromium.launch({executablePath:execFileSync("which",["chromium"],{encoding:"utf8"}).trim(),args:["--no-sandbox"]});
   const page=await browser.newPage();page.setDefaultTimeout(15000);
+  // Cold isolated Vite dependency optimization has a separate startup budget.
+  // Keep every interaction/assertion at 15s; do not weaken behavior checks.
+  page.setDefaultNavigationTimeout(60_000);
   const base="http://127.0.0.1:"+(server.address() as any).port;
   let status="simulation_pending", created:any=null, external=0, registration:any=null, canPay=false;
   const errors:string[]=[];
+  const pendingRequests=new Set<string>();
+  page.on("request",request=>pendingRequests.add(new URL(request.url()).pathname));
+  page.on("requestfinished",request=>pendingRequests.delete(new URL(request.url()).pathname));
+  page.on("requestfailed",request=>pendingRequests.delete(new URL(request.url()).pathname));
   const link=()=>({id:"synthetic-link",customerName:"Synthetic customer",customerEmail:"synthetic@example.test",concept:"Synthetic move",amount:"100.00",currency:"MXN",
     status:"simulation_pending",dryRun:true,expiresAt:"2026-12-20T18:00:00Z",createdAt:"2026-10-15T18:00:00Z",delivery:"copy",deliveryStatus:"suppressed",fiscal:{}});
   page.on("pageerror",e=>errors.push(e.message));
@@ -106,5 +113,12 @@ test("synthetic signed-in payment tabs/create/detail, disabled CFDI and public d
     assert.equal(await page.locator('script[src*="toku-embedded"]').count(),0);
     assert.equal(external,0,"No third-party script or Toku transport");
     assert.deepEqual(errors,[]);
+  }catch(error){
+    console.error("Synthetic Toku browser failure",{
+      pendingPaths:[...pendingRequests],pageErrors:errors,
+      readyState:await page.evaluate(()=>document.readyState).catch(()=>"unavailable"),
+      visibleText:(await page.locator("body").innerText().catch(()=>"unavailable")).slice(0,500),
+    });
+    throw error;
   }finally{await browser.close();await vite.close();await new Promise<void>(resolve=>server.close(()=>resolve()));await rm(directory,{recursive:true,force:true});}
 });

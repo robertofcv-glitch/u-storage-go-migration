@@ -300,6 +300,34 @@ not an invented IP check behind Replit's proxy.
   blocked unless the separately approved database evidence guard supports it.
   Reconciliation's 48-hour overlap is not a historical backfill; no backfill is
   authorized by this preparation.
+
+### Prepared API-recovery guard
+
+`migrations/0089_toku_api_recovery_guard.sql` is prepared for a **separately
+approved target installation**. It has only been exercised against disposable
+synthetic databases; it is not installed by application startup or a build hook.
+No managed development, restored-source or production database is modified by
+the isolated test suite.
+
+The update extends only the existing Toku-evidence branch of
+`guard_quote_receipt()`, preserving the installed human-finance authority,
+receipt immutability, timing, historical-payment and duplicate/excess-funds
+checks. A recovery receipt needs a matching persisted transaction and a
+`transaction_recovery` record with the exact provider/customer/account/session,
+amount, currency, fee and effective timestamp. The recovery record is separately
+protected against editing, reopening or deletion; it is not a signed event.
+
+The installer is atomic, has bounded lock/statement timeouts, is repeat-safe,
+and rejects an unrecognized existing provider guard rather than overwriting
+it. Recovery readiness also requires both receipt enforcement and recovery
+evidence protection to be present and enabled. Publishing application code
+alone does **not** install the changed function or new trigger.
+
+For a later release: obtain explicit approval for the named database target
+and manual guard installation, verify these protections on that target, then
+obtain the separate live-call/activation approval. This preparation is not
+permission to perform any of those actions. Keep owner-operated SQL steps out
+of the normal payment workflow.
 * **Refunds:** active super-admin + Payments permission + explicit customer,
   amount, reason and remaining-balance confirmation. Linked quotes additionally
   require an approved cancellation/policy ID with unused refundable amount.
