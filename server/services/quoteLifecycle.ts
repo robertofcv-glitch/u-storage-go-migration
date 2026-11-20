@@ -194,6 +194,7 @@ export async function quoteCommand(input: {
   quoteId: string; actorId: string; expectedVersion: number; key: string;
   command: "transition" | "assign" | "claim_review" | "close_lost" | "reopen" | "cancel_paid" | "followup"; toStage?: CommercialStage; ownerId?: string | null; reason: string; authorizationId?: string;
   reasonCode?: string;
+  offerRevisionId?: string;
   channel?: "email" | "phone" | "sms" | "whatsapp"; evidenceReference?: string;
 }, activeRole?: string | null) {
   const fingerprint = createHash("sha256").update(JSON.stringify(input)).digest("hex");
@@ -227,6 +228,9 @@ export async function quoteCommand(input: {
       where: eq(users.id, result.followUpOwnerId), columns: { id: true, fullName: true, email: true },
     }) } : result;
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
+    // Replays still require the booking capability, not merely quote access.
+    if (input.command === "transition" && input.toStage === "confirmed")
+      await (await import("./quoteFinance")).requireFinanceAuthority(input.actorId, "verify", tx);
     const previous = await tx.query.quoteBusinessActions.findFirst({ where: and(
       eq(quoteBusinessActions.quoteId, input.quoteId), eq(quoteBusinessActions.key, input.key),
     ) });
@@ -244,6 +248,7 @@ export async function quoteCommand(input: {
     if (quote.commercialVersion !== input.expectedVersion) throw conflict();
     await setAuditActor(tx, input.actorId, input.reason);
     let result: any;
+    let service: { id: string; serviceNumber: string | null } | undefined;
     if (input.command === "close_lost") {
       if (!(MANUAL_LOSS_REASONS as readonly string[]).includes(input.reasonCode || "") ||
           !input.reason?.trim() || input.reason.trim().length > 2000)
@@ -360,11 +365,19 @@ export async function quoteCommand(input: {
       if (!input.toStage) throw new QuoteLifecycleError("Target stage is required", 400);
       if (classifyHistoricalQuote(quote, await commercialEvidence(tx, quote)).stage === "submitted_new" && input.toStage === "under_review")
         throw new QuoteLifecycleError("Use claim-to-review to take responsibility and begin review atomically");
-       if (["lost", "cancelled", "confirmed", "completed"].includes(input.toStage)) throw new QuoteLifecycleError("Use the structured service completion, closure or payment verification workflow");
-      result = await applyCommercialStage(tx, quote, input.toStage, input.actorId, input.reason);
+      if (input.toStage === "confirmed") {
+        const { confirmBookingTx } = await import("./quoteFinance");
+        const booking = await confirmBookingTx(tx, quote, input.actorId, input.offerRevisionId, input.reason);
+        result = booking.quote;
+        service = booking.service;
+      } else {
+        if (["lost", "cancelled", "completed"].includes(input.toStage)) throw new QuoteLifecycleError("Use the structured service completion, closure or payment verification workflow");
+        result = await applyCommercialStage(tx, quote, input.toStage, input.actorId, input.reason);
+      }
     }
     // Store only safe action results, never a customer/contact/payment-link snapshot.
-    const response = { id: result.id, commercialStage: result.commercialStage, commercialVersion: result.commercialVersion, followUpOwnerId: result.followUpOwnerId };
+    const response = { id: result.id, commercialStage: result.commercialStage, commercialVersion: result.commercialVersion, followUpOwnerId: result.followUpOwnerId,
+      ...(service ? { service } : {}) };
     await tx.insert(quoteBusinessActions).values({ quoteId: quote.id, key: input.key, fingerprint, result: response });
     return withOwner(response);
   });

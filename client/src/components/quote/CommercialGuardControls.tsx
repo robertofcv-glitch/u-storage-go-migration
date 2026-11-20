@@ -15,6 +15,8 @@ import { hasPlatformManagement, PLATFORM_MANAGEMENT_PERMISSIONS } from "@shared/
 import { CommercialActionGuidance, CommercialFieldError } from "./CommercialActionGuidance";
 
 type State = {
+  offerRevisionId?: string | null;
+  service?: { id: string; serviceNumber: string | null } | null;
   completion?: { serviceId: string; completedAt: string; actorId: string; evidenceReference: string } | null;
   stage: CommercialState; version: number; ambiguous: boolean;
   /** Team work-queue placement shared with Sales; display only. */
@@ -43,6 +45,8 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
   const [attempt, setAttempt] = useState<{ signature: string; key: string } | null>(null);
   const [pendingTransition, setPendingTransition] = useState<CommercialStage | null>(null);
   const [transitionOpenedVersion, setTransitionOpenedVersion] = useState<number | null>(null);
+  const [transitionOfferId, setTransitionOfferId] = useState<string | null>(null);
+  const [createdService, setCreatedService] = useState<State["service"]>(null);
   const [transitionReason, setTransitionReason] = useState("");
   const transitionTriggerRef = useRef<HTMLButtonElement>(null);
   const commandLock = useRef(false);
@@ -57,7 +61,7 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
     queryKey: ["/api/admin/quotes/eligible-owners"],
   });
   const command = useMutation({
-    mutationFn: async (action: { command: string; toStage?: string; ownerId?: string | null; channel?: string; evidenceReference?: string; reason?: string }) => {
+    mutationFn: async (action: { command: string; toStage?: string; offerRevisionId?: string; ownerId?: string | null; channel?: string; evidenceReference?: string; reason?: string }) => {
       const body = { ...action, expectedVersion: state.data!.version, reason: action.reason ?? reason.trim() };
       const signature = JSON.stringify(body);
       const key = attempt?.signature === signature ? attempt.key : crypto.randomUUID();
@@ -72,6 +76,7 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
       return r.json();
     },
     onSuccess: async (_result, variables) => {
+      if (_result.service) setCreatedService(_result.service);
       setAttempt(null); setReason("");
       if (variables.command === "transition") setTransitionReason("");
       await Promise.all([
@@ -84,6 +89,10 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
         cache.invalidateQueries({ queryKey: ['admin-quotes'] }),
         cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/review-workspace`] }),
         cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] }),
+        cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/finance`] }),
+        cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/sent-followup`] }),
+        cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/paid-handoff`] }),
+        cache.invalidateQueries({ predicate: query => String(query.queryKey[0]).startsWith("/api/admin/services") }),
       ]);
     },
     onError: async () => {
@@ -93,7 +102,7 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
     },
   });
   const submitCommand = (
-    action: { command: string; toStage?: string; ownerId?: string | null; channel?: string; evidenceReference?: string; reason?: string },
+    action: { command: string; toStage?: string; offerRevisionId?: string; ownerId?: string | null; channel?: string; evidenceReference?: string; reason?: string },
     onSuccess?: () => void,
   ) => {
     if (commandLock.current || command.isPending) return;
@@ -106,9 +115,13 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
   const name = (id: string | null) => owners.data?.teamMembers.find(u => u.id === id)?.fullName || id || "—";
   const navigate = (tab: "offers" | "details" | "activity") => window.dispatchEvent(new CustomEvent("quote-workspace-navigate", { detail: { tab } }));
   const blockedCopy = (reason: string) => lang !== "es" ? reason
+    : reason.includes("Separate finance") ? "Se requiere autoridad financiera vigente para confirmar la reserva."
+    : reason.includes("Only a sent") ? "Solo se puede programar una oferta enviada con evidencia vigente."
+    : reason.includes("Payment window") ? "Falta la vigencia de pago o existe una cancelación pendiente."
+    : reason.includes("expired") ? "La oferta venció; el pago tardío requiere conciliación financiera."
     : reason.includes("Historical") ? "Concilia la evidencia histórica antes de cambiar la etapa."
     : reason.includes("delivery evidence") ? "Falta evidencia de entrega exitosa de la oferta vigente."
-    : reason.includes("100%") ? "Falta pago verificado del 100% del total final en la moneda cotizada."
+    : reason.includes("100%") ? "Se requiere pago verificado del 100% en la moneda cotizada, aceptación comercial y ningún fondo pendiente de conciliación."
     : reason.includes("Submit the draft") ? "Envía el borrador antes de entrar al embudo comercial."
     : reason.includes("reopening") || reason.includes("reopen") ? "Usa la reapertura controlada para invalidar la oferta anterior y conservar las obligaciones."
     : reason.includes("structured") ? "Registra un motivo estructurado de cierre."
@@ -119,15 +132,17 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
   const notSent = displayStage === "sent" && data.advancedWithoutSending === true;
   const manualTransitions = data.transitions.filter(t => t.toStage !== data.stage && t.toStage !== displayStage && t.toStage !== "submitted_new"
     && !(data.stage === "submitted_new" && t.toStage === "under_review")
-    && !["confirmed", "closed_won", "lost", "closed_lost", "cancelled", "canceled"].includes(t.toStage));
-  const transitionAction = manualTransitions.length > 0 ? <section aria-label={lang === "es" ? "Acciones manuales de etapa" : "Manual stage actions"} data-testid="manual-stage-action">
+    && !["closed_won", "lost", "closed_lost", "cancelled", "canceled"].includes(t.toStage));
+  const transitionBlocker = data.transitions.find(item => item.toStage === pendingTransition)?.blockedReason;
+  const linkedService = createdService || data.service;
+  const transitionAction = canManageQuotes && manualTransitions.length > 0 ? <section aria-label={lang === "es" ? "Acciones manuales de etapa" : "Manual stage actions"} data-testid="manual-stage-action">
     <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-[#4e2069]/15 bg-[#fffdfa] p-3 sm:flex-row sm:items-end">
       <div className="flex min-w-0 flex-wrap gap-2">{manualTransitions.map(item => <div key={item.toStage} className="flex min-w-0 flex-col items-start gap-1">
-        <Button variant="outline" disabled={state.isFetching || state.isError || !!item.blockedReason || command.isPending}
-          onClick={event => { transitionTriggerRef.current = event.currentTarget; setTransitionReason(""); command.reset(); setPendingTransition(item.toStage); setTransitionOpenedVersion(data.version); }}>
+        <Button variant="outline" disabled={state.isFetching || state.isError || (!!item.blockedReason && item.toStage !== "confirmed") || command.isPending}
+          onClick={event => { transitionTriggerRef.current = event.currentTarget; setTransitionReason(""); command.reset(); setPendingTransition(item.toStage); setTransitionOpenedVersion(data.version); setTransitionOfferId(data.offerRevisionId || null); }}>
           {COMMERCIAL_LABELS[item.toStage][lang]}
         </Button>
-        {item.blockedReason && <span className="max-w-64 text-xs text-muted-foreground">{blockedCopy(item.blockedReason)} <Button variant="link" className="h-auto whitespace-normal p-0 text-xs" onClick={() => navigate(item.toStage === "under_review" ? "details" : "offers")}>{lang === "es" ? "Ver acción requerida" : "View required action"}</Button></span>}
+        {item.blockedReason && <span className="max-w-64 text-xs text-muted-foreground">{blockedCopy(item.blockedReason)} {item.toStage !== "confirmed" && <Button variant="link" className="h-auto whitespace-normal p-0 text-xs" onClick={() => navigate(item.toStage === "under_review" ? "details" : "offers")}>{lang === "es" ? "Ver acción requerida" : "View required action"}</Button>}</span>}
       </div>)}</div>
     </div>
   </section> : null;
@@ -135,6 +150,10 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
     {actionSlot && createPortal(transitionAction, actionSlot)}
     <CardHeader><CardTitle data-testid="commercial-guard-stage">{COMMERCIAL_LABELS[displayStage][lang]}{notSent ? (lang === "es" ? " · sin enviar" : " · not sent") : ""}</CardTitle></CardHeader>
     <CardContent className="space-y-4">
+      {linkedService && data.stage === "confirmed" && <section role="status" data-testid="stage-linked-service" className="rounded-lg border p-3 text-sm">
+        <p>{lang === "es" ? "Reserva confirmada. El servicio conserva el acuerdo original; la asignación y la cita se gestionan por separado." : "Booking confirmed. The service retains the original agreement; assignment and appointment are managed separately."}</p>
+        <a className="underline" href={`/admin/dashboard/services/${linkedService.id}`}>{lang === "es" ? "Abrir servicio" : "Open service"} · {linkedService.serviceNumber || "—"}</a>
+      </section>}
       {canManageQuotes && ["submitted_new", "under_review", "sent"].includes(data.stage) && <section className="rounded-xl border border-[#9a4c49]/20 bg-[#fff8f6] p-3">
         <p className="mb-2 text-sm text-[#6f3838]">{lang === "es"
           ? "Si esta oportunidad no continuará, registra una categoría y una explicación. El cierre verifica pagos, compromisos y la versión vigente."
@@ -199,8 +218,8 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
           {data.ambiguous && <li><Button variant="link" className="h-auto p-0" onClick={() => navigate("activity")}>{lang === "es" ? "Revisar historial" : "Review history"}</Button></li>}
         </ul>}
         <p className="text-xs text-muted-foreground">{lang === "es"
-          ? "Confirmación, pérdida y cancelación se gestionan desde el flujo financiero para conservar evidencia y conciliación."
-          : "Confirmation, lost outcomes, and cancellation are managed through Finance so evidence and reconciliation remain intact."}</p>
+          ? "Programada confirma la reserva y crea su servicio con las salvaguardas financieras existentes. La cancelación conserva su flujo de conciliación."
+          : "Booked confirms the booking and creates its service under existing financial safeguards. Cancellation retains its reconciliation workflow."}</p>
          {!actionSlot && transitionAction}
         {["sent", "lost"].includes(data.stage) && <Button variant="outline"
           disabled={!!data.reopenBlockedReason || !reason.trim() || command.isPending} onClick={() => submitCommand({ command: "reopen" })}>
@@ -227,6 +246,10 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
           <DialogHeader><DialogTitle>{lang === "es" ? "Confirmar cambio de etapa" : "Confirm stage change"}</DialogTitle>
             <DialogDescription>{pendingTransition && `${COMMERCIAL_LABELS[displayStage][lang]} → ${COMMERCIAL_LABELS[pendingTransition][lang]}. ${lang === "es" ? "Se aplicará la acción existente con la versión comercial verificada." : "The existing action will run against the verified commercial version."}`}</DialogDescription>
           </DialogHeader>
+          {pendingTransition === "confirmed" && <div className="space-y-2 text-sm" data-testid="booking-stage-eligibility">
+            <p>{lang === "es" ? "Se creará un único servicio numerado con el acuerdo aceptado. No exige Mover ni cita finalizados y no registra pagos, aceptación ni nuevos envíos." : "Creates one numbered service from the accepted agreement. A finalized Mover assignment or appointment is not required. It does not record payments, acceptance or new offer deliveries."}</p>
+            <p role="status">{transitionBlocker ? blockedCopy(transitionBlocker) : (lang === "es" ? "Se cumplen las condiciones financieras y de aceptación vigentes." : "Current financial and acceptance requirements are met.")}</p>
+          </div>}
           <label className="block text-sm font-medium">{lang === "es" ? "Motivo de avance (obligatorio)" : "Transition reason (required)"}
             <Textarea id={`commercial-transition-reason-${quoteId}`} aria-invalid={!transitionReason.trim()} aria-describedby={`commercial-transition-reason-error-${quoteId}`} className="mt-2" value={transitionReason} onChange={event => { setTransitionReason(event.target.value); command.reset(); }} maxLength={2000} disabled={command.isPending} />
           </label>
@@ -235,14 +258,14 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
             !transitionReason.trim() && { message: lang === "es" ? "Falta el motivo del cambio." : "The transition reason is required.", fieldId: `commercial-transition-reason-${quoteId}` },
             (command.isPending || state.isFetching) && { message: lang === "es" ? "Operación pendiente." : "Operation pending." },
           ]} />
-          {transitionOpenedVersion !== null && data.version !== transitionOpenedVersion && <p role="alert" className="text-sm text-amber-900">{lang === "es" ? "La etapa o versión cambió desde que abriste esta confirmación. Cierra y verifica de nuevo antes de continuar." : "The stage or version changed after this confirmation opened. Close and verify again before continuing."}</p>}
+          {transitionOpenedVersion !== null && (data.version !== transitionOpenedVersion || pendingTransition === "confirmed" && transitionOfferId !== data.offerRevisionId) && <p role="alert" className="text-sm text-amber-900">{lang === "es" ? "La etapa o versión cambió desde que abriste esta confirmación. Cierra y verifica de nuevo antes de continuar." : "The stage or version changed after this confirmation opened. Close and verify again before continuing."}</p>}
           {command.error && <p role="alert" className="text-sm text-destructive">{(command.error as Error & { code?: string }).code === "SERVICE_OPERATION_FAILED" || command.error.message === "Service operation failed"
             ? (lang === "es" ? "No se pudo completar la operación. Reintenta; si continúa, contacta soporte." : "The operation could not be completed. Retry; if it continues, contact support.")
             : command.error.message}
             {(command.error as Error & { supportReference?: string }).supportReference && <span className="block text-xs">{lang === "es" ? "Referencia de soporte" : "Support reference"}: {(command.error as Error & { supportReference?: string }).supportReference}</span>}
           </p>}
           <DialogFooter><Button variant="outline" disabled={command.isPending} onClick={() => { setPendingTransition(null); setTransitionOpenedVersion(null); }}>{lang === "es" ? "Cancelar" : "Cancel"}</Button>
-            <Button data-testid="confirm-commercial-transition" disabled={!pendingTransition || !transitionReason.trim() || command.isPending || state.isFetching || state.isError || transitionOpenedVersion !== data.version || !data.transitions.some(item => item.toStage === pendingTransition && !item.blockedReason)} onClick={() => pendingTransition && submitCommand({ command: "transition", toStage: pendingTransition, reason: transitionReason.trim() }, () => { setPendingTransition(null); setTransitionOpenedVersion(null); })}>
+            <Button data-testid="confirm-commercial-transition" disabled={!pendingTransition || !transitionReason.trim() || command.isPending || state.isFetching || state.isError || transitionOpenedVersion !== data.version || pendingTransition === "confirmed" && (!transitionOfferId || transitionOfferId !== data.offerRevisionId) || !data.transitions.some(item => item.toStage === pendingTransition && !item.blockedReason)} onClick={() => pendingTransition && submitCommand({ command: "transition", toStage: pendingTransition, ...(pendingTransition === "confirmed" ? { offerRevisionId: transitionOfferId! } : {}), reason: transitionReason.trim() }, () => { setPendingTransition(null); setTransitionOpenedVersion(null); })}>
               {command.isPending ? (lang === "es" ? "Guardando…" : "Saving…") : (lang === "es" ? "Confirmar cambio" : "Confirm change")}
             </Button></DialogFooter>
         </DialogContent>

@@ -180,6 +180,23 @@ export async function confirmQuoteFromLedger(tx: any, q: any, actorId: string, o
 async function current(tx: any, q: any) {
   return tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.quoteId, q.id), eq(quoteOfferRevisions.version, q.priceProposalVersion)) });
 }
+/** Both manual entry points run this contract inside the shared quote lock.
+ * It never verifies money, supplies acceptance, or sends a second confirmation. */
+export async function confirmBookingTx(tx: any, q: any, actorId: string, offerRevisionId: string | undefined, reason: string) {
+  await requireFinanceAuthority(actorId, "verify", tx);
+  if (!reason?.trim() || reason.trim().length > 2000) fail("A confirmation reason is required", 400);
+  const offer = await current(tx, q);
+  if (!offer || offerRevisionId !== offer.id) fail("The offer changed; refresh before confirming this booking");
+  const blocker = await confirmationBlocker(tx, q);
+  if (blocker) fail(blocker);
+  const was = q.commercialStage === "confirmed";
+  const service = await confirmQuoteFromLedger(tx, q, actorId, "manual_command");
+  if (!service) fail("Booking service linkage could not be verified");
+  const saved = await tx.query.quotes.findFirst({ where: eq(quotes.id, q.id) });
+  if (!was) await event(tx, q.id, "booking.confirmation_commanded", actorId, reason.trim());
+  return { confirmed: saved?.commercialStage === "confirmed", alreadyConfirmed: was,
+    service: { id: service.id, serviceNumber: service.serviceNumber }, quote: saved };
+}
 async function eligibleReceipt(tx: any, q: any, r: any, now: Date) {
   const o = await current(tx, q);
   const w = o ? await paymentWindow(tx, q.id, o.id) : null;
@@ -366,17 +383,8 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
         guided: !!b.settlement, reconcile: b.action === "reconcile", ...b.settlement });
     }
     if (b.action === "confirm_booking") {
-      const offer = await current(tx, q);
-      if (!offer || b.offerRevisionId !== offer.id) fail("The offer changed; refresh before confirming this booking");
-      const blocker = await confirmationBlocker(tx, q);
-      if (blocker) fail(blocker);
-      const was = q.commercialStage === "confirmed";
-      const service = await confirmQuoteFromLedger(tx, q, actorId, "manual_command");
-      if (!service) fail("Booking service linkage could not be verified");
-      const saved = await tx.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
-      if (!was) await event(tx, quoteId, "booking.confirmation_commanded", actorId, b.reason);
-      return { confirmed: saved?.commercialStage === "confirmed", alreadyConfirmed: was,
-        service: { id: service.id, serviceNumber: service.serviceNumber } };
+      const { quote: _quote, ...result } = await confirmBookingTx(tx, q, actorId, b.offerRevisionId, b.reason);
+      return result;
     }
     if (b.action === "followup") {
       const o = await current(tx, q);

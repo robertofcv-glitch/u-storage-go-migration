@@ -161,6 +161,67 @@ test("concurrent explicit confirmation returns one numbered unscheduled move and
   assert.equal((await db.select().from(serviceTimelineEvents).where(and(eq(serviceTimelineEvents.serviceId, identity.id),
     eq(serviceTimelineEvents.type, "service.booking_created")))).length, 1);
 });
+test("manual Programada stage command creates exactly one numbered unassigned unscheduled service and replays atomically", async () => {
+  const f = await fixture({ snapshot: { agreedServiceStart: null, serviceTimezone: null,
+    inventory: [{ itemName: "Stage accepted cabinet", quantity: 2 }], details: { originAccess: "Accepted stage scope" } } });
+  await f.verifyOnly(await f.receive());
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const input = { quoteId: q.id, actorId: f.admin.id, command: "transition" as const, toStage: "confirmed" as const,
+    expectedVersion: q.commercialVersion, offerRevisionId: f.offer.id, key: randomUUID(), reason: "Manually close as Programada" };
+  const beforeDecisions = await db.query.quoteCustomerDecisions.findMany({ where: eq(quoteCustomerDecisions.quoteId, q.id) });
+  const results = await Promise.all(Array.from({ length: 5 }, () => quoteCommand(input)));
+  assert.ok(results.every(r => r.commercialStage === "confirmed"));
+  assert.equal(new Set(results.map(r => r.service!.id)).size, 1);
+  assert.deepEqual(await quoteCommand(input), results[0]);
+  const linked = (await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }))!;
+  assert.match(linked.serviceNumber!, /^USG-\d{6,}$/);
+  assert.equal(linked.assignmentId, null);
+  assert.equal((linked.snapshot as any).serviceStart, null);
+  assert.deepEqual((linked.snapshot as any).commercialTerms.snapshot, f.offer.snapshot);
+  assert.deepEqual((linked.snapshot as any).inventory, (f.offer.snapshot as any).inventory);
+  assert.ok((await listOperationalServices({ search: linked.serviceNumber! })).some(row => row.id === linked.id));
+  assert.equal((await db.query.serviceConfirmations.findMany({ where: eq(serviceConfirmations.serviceId, linked.id) })).length, 1);
+  assert.equal((await db.query.serviceTimelineEvents.findMany({ where: and(eq(serviceTimelineEvents.serviceId, linked.id),
+    eq(serviceTimelineEvents.type, "service.paid_handoff")) })).length, 1);
+  assert.equal((await db.query.quoteCustomerDecisions.findMany({ where: eq(quoteCustomerDecisions.quoteId, q.id) })).length, beforeDecisions.length);
+  await assert.rejects(quoteCommand({ ...input, actorId: f.operator.id }), (e: any) => e.status === 403);
+  await assert.rejects(quoteCommand({ ...input, actorId: f.customer.id }), (e: any) => e.status === 403);
+});
+
+test("manual Programada rejects stale versions, offers, missing payment, acceptance and authority without creating services", async () => {
+  for (const scenario of ["version", "offer", "payment", "acceptance", "authority", "reason", "delivery"] as const) {
+    const f = await fixture({ ack: scenario !== "acceptance", unsent: scenario === "delivery" });
+    if (!["payment", "delivery"].includes(scenario)) await f.verifyOnly(await f.receive());
+    const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+    await assert.rejects(quoteCommand({ quoteId: q.id, actorId: scenario === "authority" ? f.operator.id : f.admin.id,
+      command: "transition", toStage: "confirmed", expectedVersion: q.commercialVersion + (scenario === "version" ? 1 : 0),
+      offerRevisionId: scenario === "offer" ? randomUUID() : f.offer.id, key: randomUUID(),
+      reason: scenario === "reason" ? "" : "Must preserve booking guards" }),
+      scenario === "version" ? /Quote changed/ : scenario === "offer" ? /offer changed/ : scenario === "authority" ? /authority/ :
+        scenario === "reason" ? /reason/ : scenario === "delivery" ? /sent offer/ : /100%/);
+    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))?.commercialStage, q.commercialStage);
+    assert.equal((await getPaidHandoff(q.id)).service, null);
+  }
+});
+
+test("manual Programada rolls back every booking write on service failure and retries with the same identity", async () => {
+  const f = await fixture();
+  await f.verifyOnly(await f.receive());
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const input = { quoteId: q.id, actorId: f.admin.id, command: "transition" as const, toStage: "confirmed" as const,
+    expectedVersion: q.commercialVersion, offerRevisionId: f.offer.id, key: randomUUID(), reason: "Stage rollback test" };
+  await pool.query("ALTER TABLE operational_services DISABLE TRIGGER operational_service_number_guard");
+  try { await assert.rejects(quoteCommand(input), /approved installation/); }
+  finally { await pool.query("ALTER TABLE operational_services ENABLE TRIGGER operational_service_number_guard"); }
+  const unchanged = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.equal(unchanged.commercialStage, "sent"); assert.equal(unchanged.commercialVersion, q.commercialVersion);
+  assert.equal(unchanged.commercialConfirmedAt, null);
+  assert.equal((await getPaidHandoff(q.id)).service, null);
+  assert.equal((await getPaidHandoff(q.id)).confirmation, null);
+  assert.equal((await db.query.quoteFinanceEvents.findMany({ where: and(eq(quoteFinanceEvents.quoteId, q.id),
+    eq(quoteFinanceEvents.type, "payment.confirmed")) })).length, 0);
+  assert.equal((await quoteCommand(input)).commercialStage, "confirmed");
+});
 let serial = 0;
 async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHours?: number; disclosedExtraHours?: number; snapshot?: any; weight?: number; unsent?: boolean; hostedUrl?: string } = {}) {
   await db.execute(sql`insert into platform_role_modules(role_id,module_key)

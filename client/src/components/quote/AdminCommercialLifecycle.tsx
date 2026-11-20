@@ -930,7 +930,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
           </CardContent>
         </Card>}
         {workspaceConflict && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Otra revisión cambió los datos. Tus cambios siguen aquí, pero no pueden sobrescribirla. Descarta tus cambios para cargar los datos actuales.", "Another revision changed the data. Your edits are retained but cannot overwrite it. Discard your changes to load the current data.")}<Button variant="outline" size="sm" className="ml-2" onClick={resetWorkspaceDraft}>{t(lang, "Descartar cambios", "Discard changes")}</Button></div>}
-        {commercialStage !== "sent" && (commercialStage !== "under_review" || quote?.workflowMode !== "dispatch") && <CommercialGuardControls key={`guard:${quoteId}`} quoteId={quoteId} lang={lang} />}
+        {(commercialStage !== "under_review" || quote?.workflowMode !== "dispatch") && <CommercialGuardControls key={`guard:${quoteId}`} quoteId={quoteId} lang={lang} />}
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" &&
           <ReviewCallSummary quoteId={quoteId} lang={lang} editable={offerAllowed && !service.data?.id} />}
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <GuidedReviewSteps lang={lang} steps={guidedReviewSteps} resetKey={quoteId}>

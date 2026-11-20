@@ -46,3 +46,15 @@ from current contact, operational assignment and approved amendments.
 **How to apply:** Freeze new agreement references before acceptance; retain
 explicit legacy gaps and require separate target-specific approval for optional
 historical assignment. Programada proves booking, not an appointment or fleet.
+
+Keep manual Programada closure in the normal administrator stage-changing
+interaction, not a separate service-creation or Finance-only journey.
+
+**Why:** The owner explicitly requested the same stage-moving interaction used
+elsewhere, while retaining existing financial eligibility rather than changing
+payment policy.
+
+**How to apply:** Any alternate stage-control experience must still create and
+link the operational service through the authoritative booking contract. Never
+substitute display-only placement or require finalized dispatch as a booking
+prerequisite.

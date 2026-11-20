@@ -33,6 +33,7 @@ test("manual commercial transitions and offer delivery require confirmation and 
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const transitionBodies: Array<Record<string, unknown>> = [];
   const sendRequests: string[] = [];
+  let reconcileRequests = 0;
   let transitionFail = true;
   let legacyGenericFail = false;
   let staleTransition = false;
@@ -40,11 +41,37 @@ test("manual commercial transitions and offer delivery require confirmation and 
   let permissionBlocked = false;
   let sendFail = true;
   let legacyGenericDeliveryFail = false;
+  let bookingMode = false;
+  let bookingBlocker: string | null = null;
+  let bookingCreated = false;
+  let bookingFail = false;
+  let bookingOffer = "booking-offer-1";
+  let staleBookingOffer = false;
+  // Optional workspace failures must not prevent the real Enviada parent from
+  // mounting its independent, authoritative stage control.
+  await context.route("**/api/**", route => route.fulfill({ status: 503, json: { message: "Synthetic optional workspace unavailable" } }));
   await context.route("**/api/admin/quotes/eligible-owners", route => route.fulfill({ json: { teamMembers: [] } }));
+  await context.route("**/api/admin/services**", route => route.fulfill({ json: {
+    services: bookingCreated ? [{ id: "service-stage-1", serviceNumber: "USG-000692" }] : [],
+  } }));
   await context.route("**/api/admin/quotes/guard-fixture/commercial", async route => {
     if (route.request().method() === "POST") {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       transitionBodies.push(body);
+      if (bookingMode) {
+        assert.equal(body.toStage, "confirmed");
+        assert.equal(body.offerRevisionId, "booking-offer-1");
+        if (staleBookingOffer) {
+          staleBookingOffer = false; bookingOffer = "booking-offer-2";
+          return route.fulfill({ status: 409, json: { message: "The offer changed; refresh before confirming this booking" } });
+        }
+        if (bookingFail) {
+          bookingFail = false;
+          return route.fulfill({ status: 503, json: { message: "Service numbering schema requires approved installation before confirmation" } });
+        }
+        bookingCreated = true;
+        return route.fulfill({ json: { commercialStage: "confirmed", service: { id: "service-stage-1", serviceNumber: "USG-000692" } } });
+      }
       if (transitionFail) {
         transitionFail = false;
         return route.fulfill({ status: 500, json: { code: "SERVICE_OPERATION_FAILED", message: "secret database text", supportReference: "safe-ref-421" } });
@@ -61,6 +88,13 @@ test("manual commercial transitions and offer delivery require confirmation and 
       }
       return route.fulfill({ json: { ok: true } });
     }
+    if (bookingMode) return route.fulfill({ json: {
+      stage: bookingCreated ? "confirmed" : "sent", version: commercialVersion + (bookingCreated ? 1 : 0),
+      offerRevisionId: bookingOffer,
+      service: bookingCreated ? { id: "service-stage-1", serviceNumber: "USG-000692" } : null,
+      ambiguous: false, ownerId: null, creatorId: null, ownerAtSendId: null, ownerAtConfirmationId: null,
+      transitions: [{ toStage: "confirmed", blockedReason: bookingBlocker }], audit: [],
+    } });
     return route.fulfill({ json: {
       stage: "under_review", version: commercialVersion, ambiguous: false, creatorId: null, ownerId: "owner-1",
       ownerAtSendId: null, ownerAtConfirmationId: null, transitions: [{ toStage: "sent", blockedReason: permissionBlocked ? "Permission changed" : null }],
@@ -79,6 +113,14 @@ test("manual commercial transitions and offer delivery require confirmation and 
     }
     await new Promise(resolve => setTimeout(resolve, 180));
     return route.fulfill({ json: { ok: true } });
+  });
+  await context.route("**/api/admin/quotes/guard-fixture/final-offers/offer-421/email-preview", route => route.fulfill({
+    json: { recipient: "client@example.test", recipientName: "Synthetic stage customer", language: "es",
+      subject: "Synthetic quote", html: "<p>Synthetic quote preview</p>", version: 3 },
+  }));
+  await context.route("**/api/admin/quotes/guard-fixture/final-offers/offer-421/reconcile", route => {
+    reconcileRequests++;
+    return route.fulfill({ json: { state: "accepted" } });
   });
   const page = await context.newPage();
   // A fresh isolated Vite cache can take longer than an action assertion.
@@ -125,6 +167,54 @@ test("manual commercial transitions and offer delivery require confirmation and 
     assert.equal(await confirm.isDisabled(), true, "a refreshed version or permission blocker disables stale confirmation");
     assert.equal(transitionBodies.length, 3, "a stale action is not automatically replayed");
 
+    bookingMode = true;
+    bookingBlocker = "Verified payment must cover 100% of the final total without unresolved funds, with commercial acceptance";
+    await page.goto(`${base}?booking=1&lang=es`, { waitUntil: "domcontentloaded" });
+    await page.getByTestId("stage-service-cache").getByText("No linked service · 0").waitFor();
+    const bookingButton = page.getByRole("button", { name: "Cerrada – Programada", exact: true });
+    await bookingButton.click();
+    await dialog.getByTestId("booking-stage-eligibility").getByText(/aceptación comercial/).waitFor();
+    await dialog.getByLabel("Motivo de avance (obligatorio)").fill("Confirmación manual de la reserva");
+    assert.equal(await confirm.isDisabled(), true, "financial blockers are explained in the normal stage dialog");
+    assert.equal(transitionBodies.length, 3, "opening a blocked booking cannot create a service");
+    await dialog.getByRole("button", { name: "Cancelar", exact: true }).click();
+    bookingBlocker = "Separate finance or sales-supervisor authority is required";
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await bookingButton.click();
+    await dialog.getByTestId("booking-stage-eligibility").getByText(/autoridad financiera/).waitFor();
+    assert.equal(await confirm.isDisabled(), true);
+    await dialog.getByRole("button", { name: "Cancelar", exact: true }).click();
+    bookingBlocker = null;
+    staleBookingOffer = true;
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await bookingButton.click();
+    await dialog.getByLabel("Motivo de avance (obligatorio)").fill("Confirmación manual de la reserva");
+    await confirm.click();
+    await dialog.getByText(/La etapa o versión cambió/).waitFor();
+    assert.equal(await confirm.isDisabled(), true, "changed offer identity blocks confirmation even if the stage version did not change");
+    assert.equal(await page.getByTestId("stage-linked-service").count(), 0);
+    bookingOffer = "booking-offer-1";
+    bookingFail = true;
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await bookingButton.click();
+    await dialog.getByText(/No exige Mover ni cita/).waitFor();
+    assert.equal(await confirm.isDisabled(), true, "booking requires an explicit reason");
+    await dialog.getByLabel("Motivo de avance (obligatorio)").fill("Confirmación manual de la reserva");
+    await confirm.evaluate(el => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
+    await dialog.getByText(/Service numbering schema/).waitFor();
+    assert.equal(await page.getByTestId("stage-linked-service").count(), 0, "failed creation never renders booking success");
+    const failedBooking = transitionBodies.at(-1)!;
+    await confirm.click();
+    await dialog.waitFor({ state: "detached" });
+    await page.getByTestId("commercial-guard-stage").getByText("Cerrada – Programada", { exact: true }).waitFor();
+    const serviceLink = page.getByTestId("stage-linked-service").getByRole("link", { name: /USG-000692/ });
+    await serviceLink.waitFor();
+    await page.getByTestId("stage-service-cache").getByText("USG-000692 · 1").waitFor();
+    assert.equal(await serviceLink.getAttribute("href"), "/admin/dashboard/services/service-stage-1");
+    assert.equal(transitionBodies.at(-1)!.key, failedBooking.key, "service creation retry keeps its action identity");
+    assert.equal(transitionBodies.length, 6, "one stale attempt, one failed booking and one retry; duplicate clicks are ignored");
+    bookingMode = false;
+
     await page.setViewportSize({ width: 320, height: 740 });
     await page.goto(`${base}?delivery=1&dirty=1`, { waitUntil: "domcontentloaded" });
     assert.equal(await page.getByRole("button", { name: "Send email" }).isDisabled(), true,
@@ -144,18 +234,19 @@ test("manual commercial transitions and offer delivery require confirmation and 
     await send.click();
     const confirmSend = page.getByTestId("confirm-offer-send");
     await confirmSend.click();
-    await sendDialog.getByText(/Technical outcome is unconfirmed/).waitFor();
-    await sendDialog.getByText("send-ref-421").waitFor();
+    await sendDialog.getByText("The outcome could not be confirmed. Check send status; no new email will be started.").waitFor();
     const forwardedDeliveryError = page.getByTestId("forwarded-action-error");
-    await forwardedDeliveryError.getByText("The operation could not be completed. Retry; if it continues, contact support.").waitFor();
-    await forwardedDeliveryError.getByText("Support reference: send-ref-421").waitFor();
+    await forwardedDeliveryError.getByText("The outcome could not be confirmed. Check send status; no new email will be started.").waitFor();
     assert.equal(await forwardedDeliveryError.getByText("secret provider response").count(), 0, "parent alert receives safe copy, not raw provider text");
     assert.equal(await sendDialog.getByText("secret provider response").count(), 0);
-    assert.equal(await confirmSend.isEnabled(), true, "delivery failure stays recoverable");
-    await confirmSend.click({ force: true });
-    assert.equal(sendRequests.length, 2, "rapid duplicate confirmation cannot issue a second pending request");
-    await page.getByTestId("offer-send-confirmation").waitFor({ state: "detached" });
-    assert.equal(sendRequests.length, 2);
+    assert.equal(await confirmSend.isDisabled(), true, "merged delivery protections block another send after an uncertain outcome");
+    await confirmSend.evaluate(el => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
+    assert.equal(sendRequests.length, 1, "uncertain sends cannot be repeated");
+    await sendDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Check send status", exact: true }).click();
+    await forwardedDeliveryError.waitFor({ state: "detached" });
+    assert.equal(reconcileRequests, 1, "checking the existing delivery recovers accepted evidence");
+    assert.equal(sendRequests.length, 1, "recovery does not send again");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "mobile dialogs do not create horizontal overflow");
     legacyGenericFail = true;
     permissionBlocked = false;
@@ -186,9 +277,10 @@ test("manual commercial transitions and offer delivery require confirmation and 
     await page.getByRole("button", { name: "Enviar correo" }).click();
     const legacyDeliveryDialog = page.getByTestId("offer-send-confirmation");
     await page.getByTestId("confirm-offer-send").click();
-    await legacyDeliveryDialog.getByText("Resultado técnico no confirmado. Revisa la evidencia antes de reintentar esta revisión.").waitFor();
+    await legacyDeliveryDialog.getByText("No se pudo confirmar el resultado. Verifica el envío; no se iniciará otro correo.").waitFor();
     const legacyExternal = page.getByTestId("forwarded-action-error");
-    await legacyExternal.getByText("No se pudo completar la operación. Reintenta; si continúa, contacta soporte.").waitFor();
+    await legacyExternal.getByText("No se pudo confirmar el resultado. Verifica el envío; no se iniciará otro correo.").waitFor();
+    assert.equal(await page.getByTestId("confirm-offer-send").isDisabled(), true, "legacy 500 responses also require checking the existing send");
     assert.equal(await legacyExternal.getByText("Service operation failed", { exact: true }).count(), 0,
       "legacy generic send failure is localized in the parent alert as well as the confirmation");
     assert.deepEqual(runtimeErrors, []);

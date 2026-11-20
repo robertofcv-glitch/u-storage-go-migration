@@ -17,7 +17,7 @@ import { COMMERCIAL_STAGES, classifyHistoricalQuote, transitionBlockedReason } f
 import { administrativeWorkStage, administrativelyAdvanced } from "@shared/quoteAdministrativeProgression";
 import { quotes, quoteAuditEvents, quoteCancellationAuthorizations, quoteServiceCompletions, quoteActivityLog, quoteFinanceEvents } from "@shared/schema";
 import { MANUAL_LOSS_REASONS, LOST_REASONS } from "@shared/quoteFinance";
-import { financeCommand, getQuoteFinance } from "./services/quoteFinance";
+import { financeCommand, getQuoteFinance, confirmationBlocker, requireFinanceAuthority } from "./services/quoteFinance";
 import { getSentQuoteFollowup, sentFollowupCommand } from "./services/sentQuoteFollowup";
 import { additionalChargeCommand, manualPaymentRequest } from "./services/quoteAdditionalCharges";
 import { quoteIntakeAvailability } from "./services/quoteIntakeAvailability";
@@ -157,7 +157,16 @@ export function registerServiceOperationsRouter() {
          where: and(eq(quoteFinanceEvents.quoteId, quote.id), eq(quoteFinanceEvents.type, "quote.lost")),
          orderBy: desc(quoteFinanceEvents.createdAt),
        }) : null;
-       res.json({ ...classification, ...placement(classification.stage), completion, lossClosure: closure ? {
+        let bookingBlockedReason = await confirmationBlocker(db, quote);
+        try { await requireFinanceAuthority(getActiveUserId(req)!, "verify"); }
+        catch (error) {
+          if (!(error instanceof QuoteLifecycleError) || error.status !== 403) throw error;
+          bookingBlockedReason = error.message;
+        }
+        res.json({ ...classification, ...placement(classification.stage), completion,
+          offerRevisionId: evidence.offer?.id || null,
+          service: evidence.service ? { id: evidence.service.id, serviceNumber: evidence.service.serviceNumber } : null,
+          lossClosure: closure ? {
          ...(closure.metadata as Record<string, unknown>), actorId: closure.actorId, createdAt: closure.createdAt,
        } : priorClosure && (LOST_REASONS as readonly string[]).includes(priorClosure.reason) ? {
          reasonCode: priorClosure.reason, explanation: (priorClosure.data as any)?.notes || "",
@@ -166,7 +175,8 @@ export function registerServiceOperationsRouter() {
        } : null, version: quote.commercialVersion, ownerId: quote.followUpOwnerId, owner,
         creatorId: quote.createdByAdminId, ownerAtSendId: quote.ownerAtSendId, ownerAtConfirmationId: quote.ownerAtConfirmationId,
         fullyPaid: evidence.fullyPaid,
-        transitions: COMMERCIAL_STAGES.map(toStage => ({ toStage, blockedReason: transitionBlockedReason(classification.stage, toStage, { ...evidence, reason: "reason_required_on_submit" }) })),
+         transitions: COMMERCIAL_STAGES.map(toStage => ({ toStage, blockedReason: toStage === "confirmed"
+           ? bookingBlockedReason : transitionBlockedReason(classification.stage, toStage, { ...evidence, reason: "reason_required_on_submit" }) })),
         safeguards: {
           currentSend: evidence.currentSend,
           fullyPaid: evidence.fullyPaid,
@@ -192,6 +202,7 @@ export function registerServiceOperationsRouter() {
         expectedVersion: z.number().int().nonnegative(), key: z.string().min(8).max(150),
         toStage: z.enum(COMMERCIAL_STAGES).optional(), ownerId: z.string().min(1).nullable().optional(),
         authorizationId: z.string().min(1).optional(),
+        offerRevisionId: id.optional(),
         reasonCode: z.enum(MANUAL_LOSS_REASONS).optional(),
         channel: z.enum(["email", "phone", "sms", "whatsapp"]).optional(),
         evidenceReference: z.string().trim().min(1).max(2000).optional(),
@@ -209,13 +220,17 @@ export function registerServiceOperationsRouter() {
         note: z.string().max(2000).optional(),
         expectedVersion: z.number().int().nonnegative(),
         key: z.string().min(8).max(150),
+        offerRevisionId: id.optional(),
       }).parse(req.body);
       const aliases: Record<string, typeof COMMERCIAL_STAGES[number]> = { closed_won: "confirmed", closed_lost: "lost" };
       const target = aliases[body.toStage] || body.toStage;
       const toStage = z.enum(COMMERCIAL_STAGES).parse(target);
+       if (toStage === "confirmed" && !(body.reason || body.note)?.trim())
+         throw new QuoteLifecycleError("A confirmation reason is required", 400);
       res.json(await quoteCommand({ quoteId: req.params.quoteId, command: "transition", toStage,
         reason: body.reason || body.note || "manual_stage_change", actorId: getActiveUserId(req)!,
-        expectedVersion: body.expectedVersion, key: body.key }));
+        expectedVersion: body.expectedVersion, key: body.key, offerRevisionId: body.offerRevisionId },
+        (req as any).platformAdminAccess?.activePlatformRole));
     } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/reopen-inventory-revision", ...admin, async (req, res) => {

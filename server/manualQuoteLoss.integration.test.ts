@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { clerkClient } from "@clerk/express";
 import { eq } from "drizzle-orm";
 import { db, pool } from "./db";
-import { freshLaunchState, quotes, quoteActivityLog } from "@shared/schema";
+import { freshLaunchState, quotes, quoteActivityLog, operationalServices } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 
@@ -45,6 +45,18 @@ test("manual loss API requires auth, category, explanation and version; returns 
     const [q] = await db.insert(quotes).values({ fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
       homeSize: "studio", serviceMode: "general_point_to_point", isPartial: false }).returning();
     const path = `/api/admin/quotes/${q.id}/commercial`;
+    const booking = { command: "transition", toStage: "confirmed", expectedVersion: q.commercialVersion,
+      key: "synthetic-booking-no-evidence", reason: "No payment or sent offer exists" };
+    assert.equal((await request(path, booking, "customer")).status, 403);
+    const blockedBooking = await request(path, booking);
+    assert.equal(blockedBooking.status, 409);
+    assert.match((await blockedBooking.json()).message, /offer changed/);
+    const stageRead = await ok(await request(path));
+    assert.match(stageRead.transitions.find((item: any) => item.toStage === "confirmed").blockedReason, /sent offer/);
+    assert.equal(stageRead.service, null);
+    assert.equal((await request(`/api/admin/quotes/${q.id}/transition`, {
+      toStage: "closed_won", expectedVersion: q.commercialVersion, key: "synthetic-booking-no-reason",
+    })).status, 400, "the compatibility stage route cannot synthesize a booking reason");
     const body = { command: "close_lost", reasonCode: "price_declined", reason: "Customer specified a lower budget for this request",
       expectedVersion: q.commercialVersion, key: "synthetic-manual-loss-once" };
     assert.equal((await request(path, body, "")).status, 401);
@@ -54,6 +66,8 @@ test("manual loss API requires auth, category, explanation and version; returns 
     assert.equal((await request(path, { ...body, expectedVersion: 900 })).status, 409);
     const first = await ok(await request(path, body));
     assert.equal(first.commercialStage, "lost");
+    assert.equal(await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }), undefined,
+      "Perdida never creates a service");
     assert.deepEqual(await ok(await request(path, body)), first);
     const closed = await ok(await request(path));
     assert.equal(closed.stage, "lost");
