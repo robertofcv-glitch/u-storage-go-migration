@@ -3,10 +3,10 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { and, eq, desc, inArray } from "drizzle-orm";
 import { db } from "./db";
-import { quotes, quoteFinalOfferStates, quoteOfferRevisions, quoteActivityLog } from "@shared/schema";
+import { quotes, quoteFinalOfferStates, quoteOfferRevisions, quoteActivityLog, tokuLinks } from "@shared/schema";
 import { requireAdmin, requireAdminPermission, requirePlatformPermission, requireClient, getActiveUserId } from "./authMiddleware";
 import { FinalOfferError, lockFinalQuote, finalReviewContext, finalOfferRows, saveFinalReview, prepareFinalOffer, sendFinalOffer, reconcileFinalOffer, assertFinalOfferCurrent, assertFinalOfferContact, finalOfferMessage, finalOfferSubject, guidedStandardDefaults, currentGuidedPriceEvidence, guidedOfferCurrent } from "./services/finalOffers";
-import { setAuditActor } from "./services/quoteLifecycle";
+import { setAuditActor, quoteReopeningReadiness } from "./services/quoteLifecycle";
 import { paymentWindow } from "./services/quoteFinance";
 import { quoteCancellations, quotePriceAdjustments } from "@shared/schema";
 import { reviewEstimateHistory, requestedAgreementSchedule } from "@shared/reviewPreparation";
@@ -83,6 +83,17 @@ export function registerFinalOfferRouter() {
     catch (e) { if (!sendQuoteBudgetError(res, e)) errors(res, e); }
   });
   r.use(["/admin/quotes/:quoteId/final-review", "/admin/quotes/:quoteId/final-offers"], privateHeaders, tokuCsrf);
+  r.get("/admin/quotes/:quoteId/reopening-readiness", privateHeaders, ...admin, async (req, res) => {
+    try {
+      res.json(await db.transaction(async tx => {
+        const q = await lockFinalQuote(tx, req.params.quoteId);
+        return quoteReopeningReadiness(tx, q);
+      }));
+    } catch (e) {
+      if (e instanceof FinalOfferError) return errors(res, e);
+      res.status(503).json({ message: "No se pudieron verificar los requisitos. Reintenta; no se modificó la cotización." });
+    }
+  });
   r.get("/admin/quotes/:quoteId/final-review", ...admin, async (req, res) => {
     try {
       const q = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
@@ -236,13 +247,19 @@ export function registerFinalOfferRouter() {
   });
   r.post("/admin/quotes/:quoteId/final-offers/:offerId/deactivate", ...admin, async (req, res) => {
     try {
-      const b = z.object({ evidence: z.string().trim().min(20).max(4000) }).strict().parse(req.body);
+      const b = z.object({ evidence: z.string().trim().min(20).max(4000),
+        expectedVersion: z.number().int().nonnegative().optional() }).strict().parse(req.body);
       await db.transaction(async tx => {
         const q = await lockFinalQuote(tx, req.params.quoteId);
+        if (b.expectedVersion !== undefined && q.commercialVersion !== b.expectedVersion)
+          throw new FinalOfferError("La cotización cambió. Actualiza los requisitos antes de registrar evidencia.");
         const o = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.id, req.params.offerId), eq(quoteOfferRevisions.quoteId, q.id)) });
         const s = o && await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) });
-        if (!s || !o?.paymentRequest?.hostedUrl) throw new FinalOfferError("External hosted payment request not found", 404);
+        const managed = o && await tx.query.tokuLinks.findFirst({ where: eq(tokuLinks.offerRevisionId, o.id) });
+        if (!s || !(o?.paymentRequest?.hostedUrl || s.paymentBinding?.paymentRequest?.hostedUrl) || managed || s.supersededAt)
+          throw new FinalOfferError("No hay un enlace externo vigente para conciliar.", 409);
         if (["sending", "review"].includes(s.deliveryState)) throw new FinalOfferError("Reconcile unresolved delivery first");
+        if (s.deactivationEvidence === b.evidence) return;
         await setAuditActor(tx, getActiveUserId(req)!, "external_link_reconciled");
         await tx.update(quoteFinalOfferStates).set({ deactivationEvidence: b.evidence, updatedAt: new Date() }).where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
         await tx.insert(quoteActivityLog).values({ quoteId: q.id, actorId: getActiveUserId(req)!, actorType: "admin",

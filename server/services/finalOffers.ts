@@ -37,6 +37,7 @@ import { finalOfferPresentation, finalOfferRecipient, type RecipientBinding } fr
 import { visualFinalOfferEmail } from "./visualFinalOfferEmail";
 import { visualFinalOfferEmailV6 } from "./visualFinalOfferEmailV6";
 import { prepareRouteImage, routeImagesEnabled, type OfferRouteImage } from "./finalOfferRouteImage";
+import type { ReopenHold } from "@shared/quoteReopening";
 
 export class FinalOfferError extends Error {
   constructor(message: string, public status = 409, public fields?: string[]) { super(message); }
@@ -467,28 +468,47 @@ export async function saveReviewCall(quoteId: string, input: unknown, actorId: s
   });
 }
 /** Shared by every controlled reopening path. Never move received money to another revision. */
-export async function supersedeFinalOffers(tx: any, q: any) {
-  const e = await commercialEvidence(tx, q);
-  if (e.hasFundsOrUncertainty || e.service) fail("Financial or service obligations require reconciliation before reissue");
+export async function finalOfferRetirementHolds(tx: any, q: any): Promise<ReopenHold[]> {
+  const holds: ReopenHold[] = [];
   // Read authoritative stored links, never the customer-safe read projection:
   // that projection deliberately hides URLs when readiness is unavailable.
   const rows = await tx.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, q.id));
   for (const o of rows) {
     const state = await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) });
     if (state?.supersededAt) continue;
-    if (["sending", "review"].includes(state?.deliveryState)) fail("Unresolved send requires provider reconciliation before revision");
+    const hold = (code: ReopenHold["code"], canReconcile?: boolean) => holds.push({ code, offerId: o.id, version: o.version, canReconcile });
+    const unresolved = ["sending", "review"].includes(state?.deliveryState);
+    if (unresolved) hold("delivery");
     const paymentRequest = state?.paymentBinding?.paymentRequest || o.paymentRequest;
     const managed = await tx.query.tokuLinks.findFirst({ where: eq(tokuLinks.offerRevisionId, o.id) });
     if (managed && !managed.dryRun && managed.expiresAt > new Date() && managed.providerState !== "EXPIRED") {
       const op = await tx.query.tokuOperations.findFirst({ where: and(eq(tokuOperations.linkId, managed.id), eq(tokuOperations.kind, "create")) });
       if (managed.providerSessionId || !op || op.attempts > 0 || !["approval_required", "pending"].includes(op.state))
-        fail("Finance must expire/reconcile the managed payment operation before revision");
+        hold("managed");
       // The quote lock makes any later worker eligibility check reject this
       // superseded revision. No provider claim has existed on this branch.
     }
     if (!managed && (paymentRequest?.hostedUrl || o.paymentRequest?.hostedUrl) && !state?.deactivationEvidence)
-      fail("Verify external link deactivation or record explicit manual reconciliation before revision");
-    if (o.snapshot && !state) fail("Frozen offer retirement evidence is missing; reconcile before revision");
+      hold("external", !!state && !unresolved);
+    if (o.snapshot && !state) hold("evidence");
+  }
+  return holds;
+}
+export async function supersedeFinalOffers(tx: any, q: any) {
+  const e = await commercialEvidence(tx, q);
+  if (e.hasFundsOrUncertainty || e.service) fail("Financial or service obligations require reconciliation before reissue");
+  const holds = await finalOfferRetirementHolds(tx, q);
+  const messages = {
+    delivery: "Unresolved send requires provider reconciliation before revision",
+    managed: "Finance must expire/reconcile the managed payment operation before revision",
+    external: "Verify external link deactivation or record explicit manual reconciliation before revision",
+    evidence: "Frozen offer retirement evidence is missing; reconcile before revision",
+  };
+  if (holds.length) fail(messages[holds[0].code as keyof typeof messages]);
+  const rows = await tx.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, q.id));
+  for (const o of rows) {
+    const state = await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) });
+    if (state?.supersededAt) continue;
     if (state) await tx.update(quoteFinalOfferStates).set({ supersededAt: new Date(), updatedAt: new Date() })
       .where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
   }

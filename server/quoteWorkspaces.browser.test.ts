@@ -86,6 +86,10 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     });
     if (detailsMatrixOnly && p.endsWith("/final-review/call"))
       return route.fulfill({ status: 409, json: { message: "Synthetic concurrent revision" } });
+    if (p.endsWith("/reopening-readiness")) return route.fulfill({ json: {
+      version: 1, offerRevisionId: "offer-fixture", ready: stage !== "confirmed",
+      holds: stage === "confirmed" ? [{ code: "service" }] : [],
+    } });
     if (p.endsWith("/commercial")) {
       if (commercialDelayMs) await new Promise(resolve => setTimeout(resolve, commercialDelayMs));
       if (deny) return route.fulfill({ status: 403, json: { message: "Forbidden" } });

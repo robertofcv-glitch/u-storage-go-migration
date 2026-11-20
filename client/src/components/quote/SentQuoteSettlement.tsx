@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatAmount } from "@shared/numberPresentation";
+import { QuoteReopeningDialog } from "./QuoteReopeningDialog";
 
 type Lang = "es" | "en";
 export type SettlementData = {
@@ -55,9 +56,10 @@ const post = async (path: string, body: Record<string, unknown>) => {
 };
 
 /** A compact payment status and the two explicit outcomes available from Enviada. */
-export function SentQuoteSettlement({ quoteId, lang, data, refresh }: {
+export function SentQuoteSettlement({ quoteId, lang, data, refresh, onOpenFinance }: {
   quoteId: string; lang: Lang; data: SettlementData; refresh: () => Promise<unknown>;
   sendVerified?: boolean; historical?: boolean;
+  onOpenFinance?: () => void;
 }) {
   const [reopenOpen, setReopenOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -69,7 +71,7 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh }: {
   const [scheduleStale, setScheduleStale] = useState(false);
   const commercialPath = `/api/admin/quotes/${quoteId}/commercial`;
   const commercial = useQuery<CommercialRead>({
-    queryKey: [commercialPath], enabled: reopenOpen || scheduleOpen,
+     queryKey: [commercialPath], enabled: scheduleOpen,
     queryFn: async () => {
       const response = await fetch(commercialPath, { credentials: "include", cache: "no-store" });
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Could not verify the commercial stage.");
@@ -133,29 +135,6 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh }: {
       }
     },
   });
-  const reopen = useMutation({
-    mutationFn: () => {
-      if (!commercial.data) throw new Error(tx(lang, "No se pudo verificar la cotización.", "Could not verify the quote."));
-      const signature = `reopen:${commercial.data.version}`;
-      const key = keys.current[signature] || (keys.current[signature] = crypto.randomUUID());
-      return post(commercialPath, {
-        command: "reopen", expectedVersion: commercial.data.version, key,
-        reason: "Commercial follow-up: price or payment-link revision requested.",
-      });
-    },
-    onSuccess: async () => {
-      setError("");
-      setReopenOpen(false);
-      keys.current = {};
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: [commercialPath] }),
-        queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
-        queryClient.invalidateQueries({ queryKey: ["/api/admin/quotes"] }),
-        refresh(),
-      ]);
-    },
-    onError: cause => setError((cause as Error).message),
-  });
   const statusCopy = paymentLabels[paymentState] || paymentLabels.unknown;
   const currentAmount = offer ? money(offer.amount, offer.currency) : "—";
   return <section className="space-y-3 rounded-xl border border-[#4e2069]/20 bg-white p-4" data-testid="sent-settlement" aria-label={tx(lang, "Estado de pago", "Payment status")}>
@@ -176,7 +155,7 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh }: {
     }}>
       <CheckCircle2 className="mr-2 h-4 w-4" />{tx(lang, "Programar servicio", "Schedule service")}
     </Button>}
-    {error && (schedule.isError || reopen.isError) && <p role="alert" className="rounded-md border border-[#e6b4ac] bg-[#fff3f0] p-2 text-sm text-[#8e352c]">{error}</p>}
+    {error && schedule.isError && <p role="alert" className="rounded-md border border-[#e6b4ac] bg-[#fff3f0] p-2 text-sm text-[#8e352c]">{error}</p>}
     <Dialog open={scheduleOpen} onOpenChange={open => { if (!schedule.isPending) setScheduleOpen(open); }}>
       <DialogContent>
         <DialogHeader><DialogTitle>{tx(lang, "Programar servicio", "Schedule service")}</DialogTitle>
@@ -200,17 +179,6 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh }: {
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    <Dialog open={reopenOpen} onOpenChange={open => { if (!reopen.isPending) setReopenOpen(open); }}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>{tx(lang, "Volver a revisión", "Return to review")}</DialogTitle>
-          <DialogDescription>{tx(lang, "La misma cotización volverá a revisión para cambiar el precio o el enlace de pago. Se conserva su historial y nada se reenvía hasta que prepares y emitas la nueva versión.", "This quote returns to review so you can change its price or payment link. Its history is preserved; nothing is resent until you prepare and issue the new version.")}</DialogDescription></DialogHeader>
-        {commercial.isFetching && <div role="status" className="h-8 animate-pulse rounded bg-[#f7f1f8]" />}
-        {commercial.isError && <div className="space-y-2 text-sm"><p role="alert">{(commercial.error as Error).message}</p><Button variant="outline" onClick={() => commercial.refetch()}>{tx(lang, "Reintentar", "Retry")}</Button></div>}
-        {error && reopen.isError && <p role="alert" className="text-sm text-[#8e352c]">{error}</p>}
-        <DialogFooter><Button variant="outline" disabled={reopen.isPending} onClick={() => setReopenOpen(false)}>{tx(lang, "Cancelar", "Cancel")}</Button>
-          <Button disabled={!commercial.data || commercial.isFetching || reopen.isPending} onClick={() => { setError(""); reopen.mutate(); }}>{reopen.isPending ? tx(lang, "Guardando…", "Saving…") : tx(lang, "Confirmar regreso", "Confirm return")}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    {reopenOpen && <QuoteReopeningDialog key={quoteId} quoteId={quoteId} lang={lang} refresh={refresh} onOpenFinance={onOpenFinance} onClose={() => setReopenOpen(false)} />}
   </section>;
 }

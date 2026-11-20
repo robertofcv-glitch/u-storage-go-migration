@@ -20,7 +20,10 @@ import { quotes, users, userRoles, adminPermissions, quoteOfferRevisions, quoteF
   serviceConfirmations, serviceTimelineEvents, assignmentVehicles, assignmentCrews, crewAssignmentReservations, partnerCrews, vehicleAvailabilityWindows, crewAvailabilityWindows, quoteIntakeAttachments, quoteServiceCompletions, serviceFeedbackRequests, servicePreparations, SERVICE_CHECKLIST_KEYS } from "@shared/schema";
 import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
 import { financeCommand, getQuoteFinance, expireQuotePayments, confirmQuoteFromLedger } from "./quoteFinance";
-import { commercialEvidence, quoteCommand, applyCommercialStage, setAuditActor } from "./quoteLifecycle";
+import { commercialEvidence, quoteCommand, applyCommercialStage, setAuditActor, quoteReopeningReadiness } from "./quoteLifecycle";
+import express from "express";
+import { registerFinalOfferRouter } from "../finalOfferRouter";
+import { tokuLinks, quoteActivityLog } from "@shared/schema";
 import { finalReviewContext } from "./finalOffers";
 import { recordCustomerDecision, transitionService, updateCollection, listOperationalServices } from "./serviceOperations";
 import { proposeAssignment, respondToAssignment } from "./dispatchService";
@@ -278,6 +281,155 @@ async function fixture(options: { expired?: boolean; ack?: boolean; serviceInHou
   };
   return { q, offer, command, receive, verify, verifyOnly, admin, customer, operator, deadline, start };
 }
+
+test("return readiness exposes every stored external link, including unsent revisions; evidence then return retains frozen history", async () => {
+  const f = await fixture({ unsent: true, hostedUrl: "https://external.example.test/first" });
+  const [older] = await db.insert(quoteOfferRevisions).values({ quoteId: f.q.id, version: 0,
+    amount: f.offer.amount, currency: f.offer.currency, sentBy: f.admin.id,
+    snapshot: f.offer.snapshot, paymentRequest: { hostedUrl: "https://external.example.test/older" } }).returning();
+  await db.insert(quoteFinalOfferStates).values({ quoteId: f.q.id, offerRevisionId: older.id,
+    deliveryState: "prepared", sendKey: randomUUID(), pdfEs: "older-frozen-pdf", pdfEn: "older-frozen-pdf-en" });
+  await advanceQuoteWithoutSending(f.q.id, f.admin.id, { key: randomUUID(), action: "advance", acknowledgeNoSend: true });
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const readiness = () => quoteReopeningReadiness(db, q);
+  const beforeStates = await db.query.quoteFinalOfferStates.findMany({ where: eq(quoteFinalOfferStates.quoteId, q.id) });
+  const beforeOffers = await db.query.quoteOfferRevisions.findMany({ where: eq(quoteOfferRevisions.quoteId, q.id) });
+  const command = { quoteId: q.id, actorId: f.admin.id, command: "reopen" as const, expectedVersion: q.commercialVersion,
+    offerRevisionId: f.offer.id, key: randomUUID(), reason: "Synthetic return after real offline reconciliation evidence" };
+  const initial = await readiness();
+  assert.equal(initial.ready, false);
+  assert.deepEqual(new Set(initial.holds.filter(h => h.code === "external").map(h => h.offerId)), new Set([f.offer.id, older.id]));
+  assert.ok(initial.holds.every(h => h.canReconcile));
+  await assert.rejects(quoteCommand(command), /Verify external link/);
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { (req as any).clerkLocalUserId = req.get("x-fixture-user"); next(); });
+  app.use("/api", registerFinalOfferRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  const call = (suffix: string, body?: any, actor = f.admin.id) => fetch(`${base}/api/admin/quotes/${q.id}/${suffix}`, {
+    method: body ? "POST" : "GET", headers: { "x-fixture-user": actor, Origin: base, "Content-Type": "application/json" },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  try {
+    const evidence = { evidence: "Synthetic provider statement: previous link deactivated, reference OFFLINE-001.", expectedVersion: q.commercialVersion };
+    assert.equal((await call("reopening-readiness", undefined, f.customer.id)).status, 403);
+    assert.equal((await call(`final-offers/${older.id}/deactivate`, evidence, f.customer.id)).status, 403);
+    assert.equal((await call(`final-offers/${older.id}/deactivate`, { ...evidence, evidence: "short" })).status, 400);
+    assert.equal((await call(`final-offers/${older.id}/deactivate`, { ...evidence, expectedVersion: q.commercialVersion - 1 })).status, 409);
+    const read = await call("reopening-readiness");
+    assert.equal(read.status, 200);
+    assert.equal((await read.json()).holds.length, 2);
+    assert.deepEqual(await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }), q, "readiness never modifies the quote");
+    assert.deepEqual(await db.query.quoteFinalOfferStates.findMany({ where: eq(quoteFinalOfferStates.quoteId, q.id) }), beforeStates);
+    await pool.query("ALTER TABLE quote_payment_receipts RENAME TO reopening_hidden_receipts");
+    try {
+      const unavailable = await call("reopening-readiness");
+      assert.equal(unavailable.status, 503);
+      assert.equal((await unavailable.json()).ready, undefined, "missing evidence is never readiness");
+    } finally { await pool.query("ALTER TABLE reopening_hidden_receipts RENAME TO quote_payment_receipts"); }
+    for (const offer of [f.offer, older]) {
+      const response = await call(`final-offers/${offer.id}/deactivate`, evidence);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { recorded: true, providerEnforced: false });
+      assert.equal((await call(`final-offers/${offer.id}/deactivate`, evidence)).status, 200, "same evidence is repeat-safe");
+    }
+    assert.equal((await readiness()).ready, true);
+    assert.equal((await db.query.quoteActivityLog.findMany({ where: and(eq(quoteActivityLog.quoteId, q.id),
+      eq(quoteActivityLog.actionType, "quote.external_link_manual_reconciliation")) })).length, 2);
+    await assert.rejects(quoteCommand({ ...command, offerRevisionId: older.id }), /Quote changed/);
+    await assert.rejects(quoteCommand({ ...command, expectedOfferRevisionId: null }), /Quote changed/);
+    const results = await Promise.all([quoteCommand(command), quoteCommand(command), quoteCommand(command)]);
+    assert.ok(results.every(r => r.commercialStage === "under_review"));
+    assert.deepEqual(results[0], results[1]);
+    await assert.rejects(quoteCommand({ ...command, key: randomUUID() }), /Quote changed/);
+    const saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+    assert.equal(saved.quoteNumber, q.quoteNumber);
+    assert.equal(saved.priceProposalVersion, q.priceProposalVersion + 1);
+    assert.deepEqual(await db.query.quoteOfferRevisions.findMany({ where: eq(quoteOfferRevisions.quoteId, q.id) }), beforeOffers);
+    for (const before of beforeStates) {
+      const after = (await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, before.offerRevisionId) }))!;
+      assert.ok(after.supersededAt);
+      assert.equal(after.pdfEs, before.pdfEs); assert.equal(after.pdfEn, before.pdfEn);
+      assert.equal(after.deliveryState, "prepared", "return never fabricates sending");
+    }
+    assert.equal((await db.query.quoteCustomerDecisions.findMany({ where: eq(quoteCustomerDecisions.quoteId, q.id) })).length, 0);
+    assert.equal((await db.query.quoteActivityLog.findMany({ where: and(eq(quoteActivityLog.quoteId, q.id),
+      eq(quoteActivityLog.actionType, "commercial.reopened")) })).length, 1);
+    assert.equal((await call(`final-offers/${older.id}/deactivate`, evidence)).status, 409, "cannot write stale retired offer evidence");
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test("return readiness and command preserve no-link, unresolved delivery, funds, booking and unavailable-evidence safeguards", async () => {
+  for (const scenario of ["direct", "delivery", "receipt", "paid", "booking", "unavailable"] as const) {
+    const f = await fixture();
+    if (scenario === "delivery") await db.update(quoteFinalOfferStates).set({ deliveryState: "review" })
+      .where(eq(quoteFinalOfferStates.offerRevisionId, f.offer.id));
+    if (["receipt", "paid", "booking"].includes(scenario)) {
+      const receipt = await f.receive();
+      if (scenario !== "receipt") await f.verifyOnly(receipt);
+      if (scenario === "booking") await f.command({ action: "confirm_booking", reason: "Synthetic protected booking" });
+    }
+    const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+    const run = () => quoteCommand({ quoteId: q.id, actorId: f.admin.id, command: "reopen", key: randomUUID(),
+      expectedVersion: q.commercialVersion, reason: "Synthetic readiness parity check" });
+    if (scenario === "unavailable") {
+      await pool.query("ALTER TABLE quote_payment_receipts RENAME TO reopening_hidden_receipts");
+      try { await assert.rejects(quoteReopeningReadiness(db, q)); await assert.rejects(run()); }
+      finally { await pool.query("ALTER TABLE reopening_hidden_receipts RENAME TO quote_payment_receipts"); }
+    } else {
+      const readiness = await quoteReopeningReadiness(db, q);
+      assert.equal(readiness.ready, scenario === "direct", scenario);
+      if (scenario === "direct") assert.equal((await run()).commercialStage, "under_review");
+      else {
+        assert.ok(readiness.holds.some(h => h.code === (scenario === "delivery" ? "delivery" : scenario === "booking" ? "service" : "funds")));
+        await assert.rejects(run());
+        assert.equal((await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, f.offer.id) }))!.supersededAt, null);
+      }
+    }
+  }
+});
+
+test("managed payment holds cannot be cleared with external-link evidence", async () => {
+  const f = await fixture({ hostedUrl: "https://managed.example.test/synthetic" });
+  await db.insert(tokuLinks).values({
+    key: randomUUID(), token: randomUUID(), tokenHash: randomUUID(), payloadHash: "synthetic",
+    customerName: "Synthetic", customerEmail: "synthetic@example.test", customerPhone: "+525555555555",
+    concept: "Synthetic", amount: f.offer.amount, creatorId: f.admin.id, quoteId: f.q.id, offerRevisionId: f.offer.id,
+    dryRun: false, methods: ["card"], delivery: "none", wantsFactura: false, publicoGeneral: true, fiscal: {},
+    expiresAt: new Date(Date.now() + 86400_000), providerSessionId: `synthetic-${randomUUID()}`,
+  });
+  const readiness = await quoteReopeningReadiness(db, f.q);
+  assert.equal(readiness.ready, false);
+  assert.ok(readiness.holds.some(h => h.code === "managed" && h.offerId === f.offer.id));
+  assert.equal(readiness.holds.some(h => h.code === "external"), false);
+  await assert.rejects(quoteCommand({ quoteId: f.q.id, actorId: f.admin.id, command: "reopen", key: randomUUID(),
+    expectedVersion: f.q.commercialVersion, reason: "Cannot fake provider cancellation" }), /managed payment/);
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { (req as any).clerkLocalUserId = f.admin.id; next(); });
+  app.use("/api", registerFinalOfferRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  try {
+    const result = await fetch(`${base}/api/admin/quotes/${f.q.id}/final-offers/${f.offer.id}/deactivate`, {
+      method: "POST", headers: { Origin: base, "Content-Type": "application/json" },
+      body: JSON.stringify({ evidence: "Manual text cannot retire a managed provider operation.", expectedVersion: f.q.commercialVersion }),
+    });
+    assert.equal(result.status, 409);
+    assert.equal((await db.query.quoteFinalOfferStates.findFirst({
+      where: eq(quoteFinalOfferStates.offerRevisionId, f.offer.id),
+    }))!.deactivationEvidence, null);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
 
 test("guided exact external payment verifies once, records no customer click, and requires explicit booking", async () => {
   const f = await fixture({ ack: false });

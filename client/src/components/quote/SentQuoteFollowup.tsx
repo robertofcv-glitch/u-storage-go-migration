@@ -201,7 +201,7 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
     </div></CardHeader>
     <CardContent className="space-y-4 p-4 sm:p-5">
       {!financeReady && <div role="note" className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><span>{tx(lang, "El estado de pago no está disponible.", "Payment status is unavailable.")}</span><Button size="sm" variant="outline" onClick={() => finance.refetch()}>{tx(lang, "Reintentar", "Retry")}</Button></div>}
-      <SentQuoteSettlement quoteId={quoteId} lang={lang} data={data} refresh={refresh} sendVerified={!historical && data.sendEvidence?.currentSend === true} historical={historical} />
+      <SentQuoteSettlement quoteId={quoteId} lang={lang} data={data} refresh={refresh} onOpenFinance={onOpenFinance} sendVerified={!historical && data.sendEvidence?.currentSend === true} historical={historical} />
       <div className="flex flex-wrap gap-2">
         <Button data-testid="mark-paid-open" disabled={!canMarkPaid || finance.isFetching || data.paymentState === "confirmed"} onClick={() => { setError(""); setEvidence(""); setDateInput(""); setOpenedOfferId(offer?.id || ""); setSelectedReceiptId(waitingReceipts[0]?.id || ""); setDialog("payment"); }}>
           <CheckCircle2 className="mr-2 h-4 w-4" />{waitingReceipts.length ? tx(lang, "Verificar pago", "Verify payment") : tx(lang, "Marcar como pagada", "Mark as paid")}

@@ -10,9 +10,40 @@ import { commercialReadSchemaReady } from "./quoteReadSchema";
 import { MANUAL_LOSS_REASONS } from "@shared/quoteFinance";
 import { administrativelyAdvanced, administrativeWorkStage } from "@shared/quoteAdministrativeProgression";
 import { manualLossCapability } from "../manualLossGuardInstall";
+import type { ReopenReadiness, ReopenHold } from "@shared/quoteReopening";
+
+export async function quoteReopeningReadiness(tx: any, quote: any): Promise<ReopenReadiness> {
+  await requireCommercialCommandSetup(tx);
+  const e = await commercialEvidence(tx, quote);
+  const stage = classifyHistoricalQuote(quote, e).stage;
+  const holds: ReopenHold[] = [];
+  if (!["sent", "lost"].includes(stage) && !administrativelyAdvanced(quote)) holds.push({ code: "stage" });
+  if (e.hasFundsOrUncertainty) holds.push({ code: "funds" });
+  if (e.service || quote.commercialConfirmedAt || e.hasOutcomeEvidence) holds.push({ code: "service" });
+  holds.push(...await (await import("./finalOffers")).finalOfferRetirementHolds(tx, quote));
+  if (await (await import("./quoteSourcing")).sourcingRetirementBlocked(tx, quote)) holds.push({ code: "sourcing" });
+  return { version: quote.commercialVersion, offerRevisionId: e.offer?.id || null, ready: holds.length === 0, holds };
+}
 
 export class QuoteLifecycleError extends Error {
   constructor(message: string, public status = 409, public details?: Record<string, unknown>) { super(message); }
+}
+
+async function requireCommercialCommandSetup(tx: any) {
+  const setup = await tx.execute(sql`SELECT
+    to_regclass('public.quote_business_actions') IS NOT NULL
+    AND to_regclass('public.quote_audit_events') IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM (VALUES ('guard_quote_commercial'), ('quote_durable_audit')) required(name)
+      WHERE NOT EXISTS (
+        SELECT 1 FROM pg_trigger t WHERE t.tgrelid=to_regclass('public.quotes')
+          AND t.tgname=required.name AND t.tgenabled='O' AND NOT t.tgisinternal
+      )
+    ) AS ready`);
+  if (setup.rows[0]?.ready !== true)
+    throw new QuoteLifecycleError("Review setup is incomplete. No changes were saved.", 503, {
+      code: "COMMERCIAL_REVIEW_SETUP_REQUIRED",
+    });
 }
 
 /** Shared read-only projection; never mutate or reconcile historical records. */
@@ -196,6 +227,7 @@ export async function quoteCommand(input: {
   command: "transition" | "assign" | "claim_review" | "close_lost" | "reopen" | "cancel_paid" | "followup"; toStage?: CommercialStage; ownerId?: string | null; reason: string; authorizationId?: string;
   reasonCode?: string;
   offerRevisionId?: string;
+  expectedOfferRevisionId?: string | null;
   acknowledgeWarnings?: boolean;
   channel?: "email" | "phone" | "sms" | "whatsapp"; evidenceReference?: string;
 }, activeRole?: string | null) {
@@ -211,20 +243,7 @@ export async function quoteCommand(input: {
       if (!actor?.isActive || !access.activePlatformRole || !(access.effectivePermissions.includes("*") ||
         (access.effectivePermissions.includes("module:quotes") && access.effectivePermissions.includes("action:quotes:manage"))))
         throw new QuoteLifecycleError("Active quote-management capability is required", 403);
-      const setup = await tx.execute(sql`SELECT
-        to_regclass('public.quote_business_actions') IS NOT NULL
-        AND to_regclass('public.quote_audit_events') IS NOT NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM (VALUES ('guard_quote_commercial'), ('quote_durable_audit')) required(name)
-          WHERE NOT EXISTS (
-            SELECT 1 FROM pg_trigger t WHERE t.tgrelid=to_regclass('public.quotes')
-              AND t.tgname=required.name AND t.tgenabled='O' AND NOT t.tgisinternal
-          )
-        ) AS ready`);
-      if (setup.rows[0]?.ready !== true)
-        throw new QuoteLifecycleError("Review setup is incomplete. No changes were saved.", 503, {
-          code: "COMMERCIAL_REVIEW_SETUP_REQUIRED",
-        });
+      await requireCommercialCommandSetup(tx);
     }
     const withOwner = async (result: any) => input.command === "claim_review" ? { ...result, owner: await tx.query.users.findFirst({
       where: eq(users.id, result.followUpOwnerId), columns: { id: true, fullName: true, email: true },
@@ -341,6 +360,8 @@ export async function quoteCommand(input: {
       }
     } else if (input.command === "reopen") {
       const e = await commercialEvidence(tx, quote);
+      if (input.offerRevisionId && input.offerRevisionId !== e.offer?.id) throw conflict();
+      if (input.expectedOfferRevisionId !== undefined && input.expectedOfferRevisionId !== (e.offer?.id || null)) throw conflict();
       const stage = classifyHistoricalQuote(quote, e).stage;
       if (!["sent", "lost"].includes(stage) && !administrativelyAdvanced(quote)) throw new QuoteLifecycleError("Only unpaid sent or lost opportunities may be reopened; cancelled paid obligations cannot reopen");
       if (e.hasFundsOrUncertainty || e.service || quote.commercialConfirmedAt || e.hasOutcomeEvidence) throw new QuoteLifecycleError("Financial or operational obligations must be resolved before reopening");

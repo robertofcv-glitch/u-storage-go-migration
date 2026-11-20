@@ -373,13 +373,18 @@ export async function cancelDirect(quoteId: string, input: unknown, actorId: str
 /** Under the commercial quote lock, after funds and offer retirement checks.
  * Uses the same one-way retirement as cancel/fallback. Never erases bid packets,
  * accepted partner terms or operational reservations, and never sends notices. */
-export async function retireUnacceptedSourcingForLoss(tx: any, q: any, actorId: string | null, reason: "loss" | "requote" = "loss") {
+export async function sourcingRetirementBlocked(tx: any, q: any) {
   const commitments = await tx.select().from(sourcingCommitments).where(and(
     eq(sourcingCommitments.quoteId, q.id), eq(sourcingCommitments.current, true)));
   const assignments = await tx.select().from(dispatchAssignments).where(and(
     eq(dispatchAssignments.quoteId, q.id), inArray(dispatchAssignments.status, ["proposed", "accepted"])));
-  if (commitments.some((c: any) => c.status === "accepted") || assignments.length)
+  return commitments.some((c: any) => c.status === "accepted") || assignments.length > 0;
+}
+export async function retireUnacceptedSourcingForLoss(tx: any, q: any, actorId: string | null, reason: "loss" | "requote" = "loss") {
+  if (await sourcingRetirementBlocked(tx, q))
     fail(`Accepted sourcing or live assignments require Operations reconciliation before ${reason === "requote" ? "returning to review" : "Lost"}`);
+  const commitments = await tx.select().from(sourcingCommitments).where(and(
+    eq(sourcingCommitments.quoteId, q.id), eq(sourcingCommitments.current, true)));
   const rounds = await tx.select().from(sourcingRounds).where(and(eq(sourcingRounds.quoteId, q.id), eq(sourcingRounds.current, true)));
   for (const c of commitments) await tx.update(sourcingCommitments).set({
     current: false, ...(c.status === "pending" ? { status: "cancelled" } : {}),

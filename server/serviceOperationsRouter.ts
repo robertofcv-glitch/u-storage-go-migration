@@ -200,6 +200,7 @@ export function registerServiceOperationsRouter() {
         toStage: z.enum(COMMERCIAL_STAGES).optional(), ownerId: z.string().min(1).nullable().optional(),
         authorizationId: z.string().min(1).optional(),
         offerRevisionId: id.optional(),
+        expectedOfferRevisionId: id.nullable().optional(),
         acknowledgeWarnings: z.boolean().optional(),
         reasonCode: z.enum(MANUAL_LOSS_REASONS).optional(),
         channel: z.enum(["email", "phone", "sms", "whatsapp"]).optional(),

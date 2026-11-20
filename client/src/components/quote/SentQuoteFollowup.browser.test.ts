@@ -9,6 +9,7 @@ import express from "express";
 import { createServer as createHttpServer } from "node:http";
 import { chromium } from "playwright";
 import { projectSentFollowup, sentFollowupSections, type SentFollowupSection } from "../../../../shared/sentFollowupRead";
+import type { ReopenHold } from "../../../../shared/quoteReopening";
 
 test("simple Enviada supports optional payment evidence, warning-based outcomes and safe reminder previews", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "sent-followup-browser-"));
@@ -34,12 +35,28 @@ test("simple Enviada supports optional payment evidence, warning-based outcomes 
   let historical = false, canVerify = true, coreStatus = 200, version = 6, missingOffer = false;
   let structured = false, commercialVersion = 42, previewVersionOffset = 0;
   const failures = new Set<SentFollowupSection>();
-  await context.route("**/api/admin/quotes/sent-followup-fixture/*", async route => {
+  let reopenHolds: ReopenHold[] = [], readinessStatus = 200, reopenConflict = false;
+  const reconciliations: any[] = [];
+  await context.route("**/api/admin/quotes/sent-followup-fixture/**", async route => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/reopening-readiness")) return route.fulfill({ status: readinessStatus,
+      json: readinessStatus === 200 ? { version: commercialVersion, offerRevisionId: "offer-revision-fixture",
+        ready: reopenHolds.length === 0, holds: reopenHolds } : { message: "Raw English unavailable evidence" } });
+    if (url.pathname.endsWith("/deactivate")) {
+      const body = route.request().postDataJSON(); reconciliations.push({ ...body, path: url.pathname });
+      await new Promise(resolve => setTimeout(resolve, 100));
+      reopenHolds = reopenHolds.filter(hold => !url.pathname.includes(`/${hold.offerId}/`));
+      return route.fulfill({ json: { recorded: true, providerEnforced: false } });
+    }
     const isFinance = url.pathname.endsWith("/finance"), isCommercial = url.pathname.endsWith("/commercial");
     if (isCommercial) {
       if (route.request().method() === "POST") {
-        const body = route.request().postDataJSON(); commercialActions.push(body); commercialVersion++;
+        const body = route.request().postDataJSON(); commercialActions.push(body);
+        if (body.command === "reopen" && reopenConflict) {
+          commercialVersion++; reopenConflict = false;
+          return route.fulfill({ status: 409, json: { message: "Verify external link deactivation or record explicit manual reconciliation before revision" } });
+        }
+        commercialVersion++;
         return route.fulfill({ json: { id: "sent-followup-fixture", commercialStage: historical ? "under_review" : "sent",
           workQueueStage: body.command === "reopen" ? "under_review" : body.command === "close_lost" ? "lost" : "confirmed",
           commercialVersion, service: body.command === "transition" ? { id: "service-fixture", serviceNumber: "S-001" } : undefined } });
@@ -177,6 +194,59 @@ test("simple Enviada supports optional payment evidence, warning-based outcomes 
     await page.getByRole("button", { name: "Confirmar regreso", exact: true }).click();
     await page.getByRole("dialog").waitFor({ state: "hidden" });
     assert.equal(commercialActions.at(-1).command, "reopen");
+
+    // The reported dead end: unsent prepared and older outstanding revisions
+    // can both record real evidence without leaving Enviada.
+    reopenHolds = [1, 2].map(version => ({ code: "external", offerId: `external-${version}`, version, canReconcile: true }));
+    await page.getByTestId("reopen-quote").click();
+    let returnDialog = page.getByTestId("reopening-dialog");
+    await returnDialog.getByText("Oferta v2", { exact: true }).waitFor();
+    assert.equal(await returnDialog.getByRole("button", { name: "Confirmar regreso", exact: true }).isDisabled(), true);
+    assert.match(await returnDialog.innerText(), /La plataforma no lo desactiva automáticamente/);
+    for (const version of [1, 2]) {
+      const field = page.locator(`#external-link-reconciliation-evidenceexternal-${version}`);
+      await field.fill("too short");
+      const save = field.locator("..").getByRole("button", { name: "Registrar conciliación", exact: true });
+      assert.equal(await save.isDisabled(), true);
+      await field.fill(`Proveedor verificó desactivación, referencia sintética ${version}.`);
+      await save.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
+      await field.waitFor({ state: "hidden" });
+    }
+    assert.equal(reconciliations.length, 2, "repeat clicks cannot duplicate evidence writes");
+    assert.equal(reconciliations[0].expectedVersion, commercialVersion);
+    assert.equal(await returnDialog.getByRole("button", { name: "Confirmar regreso", exact: true }).isEnabled(), true);
+    reopenConflict = true;
+    await returnDialog.getByRole("button", { name: "Confirmar regreso", exact: true }).click();
+    await returnDialog.getByText("La versión cambió.", { exact: false }).waitFor();
+    assert.doesNotMatch(await returnDialog.innerText(), /Verify external link/);
+    assert.equal(await returnDialog.getByRole("button", { name: "Confirmar regreso", exact: true }).isDisabled(), true);
+    await returnDialog.getByRole("button", { name: "Actualizar requisitos", exact: true }).click();
+    const beforeReturn = commercialActions.length;
+    await returnDialog.getByRole("button", { name: "Confirmar regreso", exact: true }).evaluate(button => {
+      (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click();
+    });
+    await returnDialog.waitFor({ state: "hidden" });
+    assert.equal(commercialActions.length, beforeReturn + 1);
+    assert.equal(commercialActions.at(-1).offerRevisionId, "offer-revision-fixture");
+
+    reopenHolds = [{ code: "managed", version: 3 }, { code: "delivery", version: 4 }, { code: "funds" }, { code: "service" }];
+    await page.getByTestId("reopen-quote").click();
+    returnDialog = page.getByTestId("reopening-dialog");
+    await returnDialog.getByText(/Finanzas debe vencer/).waitFor();
+    assert.equal(await returnDialog.getByTestId("external-link-reconciliation").count(), 0);
+    assert.equal(await returnDialog.getByRole("button", { name: "Confirmar regreso", exact: true }).isDisabled(), true);
+    await returnDialog.getByRole("button", { name: "Ofertas y pagos", exact: true }).click();
+    assert.equal(await page.evaluate(() => document.body.dataset.financeOpened), "true");
+    readinessStatus = 503;
+    await page.getByTestId("reopen-quote").click();
+    returnDialog = page.getByTestId("reopening-dialog");
+    await returnDialog.getByText(/No se pudieron verificar los requisitos/).waitFor();
+    assert.equal(await returnDialog.getByRole("button", { name: "Confirmar regreso", exact: true }).isDisabled(), true);
+    assert.doesNotMatch(await returnDialog.innerText(), /Raw English/);
+    readinessStatus = 200; reopenHolds = [];
+    await returnDialog.getByRole("button", { name: "Actualizar requisitos", exact: true }).click();
+    await returnDialog.getByRole("button", { name: "Confirmar regreso", exact: true }).click();
+    await returnDialog.waitFor({ state: "hidden" });
 
     await page.getByTestId("close-lost-sent-followup-fixture").click();
     await page.getByRole("button", { name: "Confirmar pérdida", exact: true }).click();
