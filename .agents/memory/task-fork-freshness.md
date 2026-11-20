@@ -39,3 +39,11 @@ fields. Retry handling alone could not unblock saving.
 release readiness. Keep loopback preview, task-local, main development and
 production evidence separate; only the reviewed Publish diff establishes what
 managed production will receive.
+
+## Inherited uncommitted changes
+
+A task fork can also start with another piece of work's uncommitted edits already in the working tree. Completing the task commits everything, so unrelated code is reviewed (and rejected) as part of the task.
+
+**Why:** a documentation-only task was rejected because inherited payment code and a migration were swept into its completion commit.
+
+**How to apply:** run `git status` before the first edit; before completing, compare the diff against the base and restore files the task did not touch to the base version (the main project keeps its own copy).

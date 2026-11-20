@@ -12,6 +12,11 @@ milestones. Commercial confirmation and operational execution are independent.
 Keep the existing quote-linked service ID, assignments, reservations, immutable
 commercial snapshot and append-only timeline. Never create a second CX service.
 
+A proposed five-stage journey with subordinate moving-day steps, and the owner
+decisions it depends on, is drafted in
+[the service stage approval package](service-stage-approval-package.md). It is
+**not approved** and does not change anything in this contract.
+
 ## Canonical stages and commands
 
 Confirmado → En preparación → Listo para servicio → En camino → En curso →

@@ -123,14 +123,6 @@ async function settlementContractReady(tx: any) {
   return result.rows[0]?.ready === true;
 }
 
-async function manualPaymentContractReady(tx: any) {
-  if (!await settlementContractReady(tx)) return false;
-  const result = await tx.execute(sql`select
-    to_regprocedure('quote_manual_payment_attested(quotes,quote_offer_revisions,quote_payment_receipts)') is not null
-    and position('quote_manual_payment_attested' in coalesce(pg_get_functiondef(to_regprocedure('guard_quote_receipt()')), '')) > 0 as ready`);
-  return result.rows[0]?.ready === true;
-}
-
 async function historicalTerms(tx: any, q: any, o: any) {
   if (!administrativeUnsent(q) || !explicitInstant(o?.snapshot?.agreedServiceStart) || !await settlementContractReady(tx)) return false;
   const result = await tx.execute(sql`select quote_historical_payment_terms(q,o) as eligible
@@ -210,7 +202,7 @@ export async function confirmBookingTx(tx: any, q: any, actorId: string, offerRe
   return { confirmed: saved?.commercialStage === "confirmed", alreadyConfirmed: was,
     service: { id: service.id, serviceNumber: service.serviceNumber }, quote: saved };
 }
-async function eligibleReceipt(tx: any, q: any, r: any, now: Date, manualAttestation = false) {
+async function eligibleReceipt(tx: any, q: any, r: any, now: Date) {
   const o = await current(tx, q);
   const w = o ? await paymentWindow(tx, q.id, o.id) : null;
   const state = o ? await tx.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }) : null;
@@ -220,13 +212,7 @@ async function eligibleReceipt(tx: any, q: any, r: any, now: Date, manualAttesta
   if (await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, q.id) })) return "cancellation_pending";
   if (!historical && (!w || !state?.acceptedAt)) return "missing_send_or_timing";
   if (r.currency !== o.currency) return "wrong_currency";
-  if (!historical && (r.effectiveAt < w.sentAt || r.effectiveAt >= w.expiresAt || now >= w.expiresAt)) {
-    const attested = manualAttestation && (await tx.execute(sql`select quote_manual_payment_attested(q,o,r) as eligible
-      from quotes q join quote_offer_revisions o on o.quote_id=q.id
-      join quote_payment_receipts r on r.quote_id=q.id and r.offer_revision_id=o.id
-      where q.id=${q.id} and o.id=${o.id} and r.id=${r.id}`)).rows[0]?.eligible === true;
-    if (!attested) return "late_payment";
-  }
+  if (!historical && (r.effectiveAt < w.sentAt || r.effectiveAt >= w.expiresAt || now >= w.expiresAt)) return "late_payment";
   if (r.effectiveAt > now) return "future_effective_time";
   const totals = await receiptTotals(tx, q, o);
   const other = totals.receipts.filter((x: any) => x.id !== r.id && x.currency === o.currency && x.offerRevisionId === o.id && x.status === "verified");
@@ -239,7 +225,6 @@ async function eligibleReceipt(tx: any, q: any, r: any, now: Date, manualAttesta
 async function verifyExternalReceipt(tx: any, q: any, r: any, actorId: string, now: Date, opts: {
   reason: string; evidenceReference: string; reconcile: boolean;
   guided: boolean; historicalTermsEvidence?: string;
-  manualAttestation?: boolean;
 }) {
   if (!externalReceipt(r)) fail("Toku settlement requires authenticated provider evidence; human override is disabled");
   if (r.status === "verified") return r;
@@ -247,7 +232,7 @@ async function verifyExternalReceipt(tx: any, q: any, r: any, actorId: string, n
   const historical = await historicalTerms(tx, q, offer);
   if (administrativeUnsent(q) && (!historical || !opts.historicalTermsEvidence))
     fail("Documenta el acuerdo histórico exacto de la revisión vigente antes de verificar el pago.");
-  const exception = await eligibleReceipt(tx, q, r, now, opts.manualAttestation);
+  const exception = await eligibleReceipt(tx, q, r, now);
   const duplicate = await tx.select({ id: quotePaymentReceipts.id }).from(quotePaymentReceipts)
     .where(and(eq(quotePaymentReceipts.quoteId, q.id), eq(quotePaymentReceipts.reference, r.reference)));
   const blocked = duplicate.length > 1 ? "duplicate_reference" : exception;
@@ -296,17 +281,12 @@ async function markPaidTx(tx: any, q: any, actorId: string,
   }
   const offer = await current(tx, q);
   if (!offer || offer.id !== input.offerRevisionId) fail("La cotización cambió. Actualiza antes de confirmar el pago.");
-  if (!await manualPaymentContractReady(tx))
-    fail("Falta instalar la actualización de validación de pagos en esta base de datos. No se guardó ningún pago; reintentar no instala la actualización.", 503);
-  if (input.effectiveAt && input.effectiveAt > now)
-    fail("La fecha del pago no puede estar en el futuro. Puedes registrar pagos de fechas anteriores.", 400);
+  if (!await settlementContractReady(tx)) fail("La confirmación de pagos no está disponible. Reintenta o revisa Ofertas y pagos.", 503);
   if (q.commercialStage !== "sent" && !administrativeUnsent(q)) fail("Confirma el pago desde Enviada al cliente.");
   const totals = await receiptTotals(tx, q, offer);
   let receipt = input.receiptId ? totals.receipts.find((r: any) => r.id === input.receiptId) : null;
   if (input.receiptId && (!receipt || receipt.offerRevisionId !== offer.id || !externalReceipt(receipt)))
     fail("El comprobante no corresponde a esta revisión o requiere confirmación del proveedor.");
-  if (receipt && input.effectiveAt && receipt.effectiveAt.getTime() !== input.effectiveAt.getTime())
-    fail("El comprobante existente conserva su fecha original; no se puede cambiar al verificarlo.", 400);
   if (receipt?.status === "verified") return receipt;
   if (!receipt && totals.receipts.length) {
     const paid = totals.valid.find((r: any) => r.offerRevisionId === offer.id && r.amount === offer.amount);
@@ -332,12 +312,10 @@ async function markPaidTx(tx: any, q: any, actorId: string,
     input.key, attestation, { requestFingerprint: signature, receiptId: receipt.id,
       offerRevisionId: offer.id, amount: offer.amount, currency: offer.currency,
       agreedServiceStart: (offer.snapshot as any)?.agreedServiceStart || null,
-      effectiveAt: receipt.effectiveAt.toISOString(), recordedAt: now.toISOString(),
-      historicalDateAcknowledged: historicalCatchup.enabled,
       supportingEvidenceProvided: !!input.evidenceReference });
   return verifyExternalReceipt(tx, q, receipt, actorId, now, {
     reason: "Explicit administrator payment confirmation", evidenceReference: supportingEvidence,
-    reconcile: false, guided: true, manualAttestation: true,
+    reconcile: false, guided: true,
     ...(administrativeUnsent(q) ? { historicalTermsEvidence: attestation } : {}),
   });
 }

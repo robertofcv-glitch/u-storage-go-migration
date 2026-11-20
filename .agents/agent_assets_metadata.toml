@@ -336,3 +336,17 @@ mtime_ms = 1794802394219
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/783fcb27-7b54-47bd-9d3d-876895b063c1/a04588cf-becf-4621-bac8-03245dc2c447"
 storage_version_token = "1794802712855811"
 content_type = "text/html"
+
+[[outputs]]
+id = "J1SOClSU3PiAHYqzfvaQj"
+uri = "file://docs/service-stage-approval-package.md"
+type = "text"
+title = "Servicios: stages and task plans for approval"
+description = "Proposed five-stage journey, moving-day steps, screen reuse, twelve owner decisions, eight task drafts and the acceptance matrix. Awaiting owner approval; nothing was built."
+logical_id = "66fbae0d-9f4f-4180-9675-dcff515c3af6"
+content_hash = "sha256:72f1547dea9cb37b966b98668c0058833b3ecc555a5125d0dc141dd3ade5bd7a"
+size = 38775
+mtime_ms = 1795143434865
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/66fbae0d-9f4f-4180-9675-dcff515c3af6/e00d4896-87a9-42ea-ac28-f48c0023cc02"
+storage_version_token = "1795143463438692"
+content_type = "text/markdown"

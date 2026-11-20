@@ -87,8 +87,6 @@ try {
   await verification.query("COMMIT");
   await verification.query(await readFile("migrations/0084_service_first_allocation.sql", "utf8"));
   await verification.query(await readFile("migrations/0086_sent_quote_settlement.sql", "utf8"));
-  // Approved historical payment dates, only on this verified local target.
-  await verification.query(await readFile("migrations/0090_manual_payment_dates.sql", "utf8"));
   // Private, marker-verified loopback preparation only; not app startup DDL.
   await verification.query(await readFile("migrations/0087_marketing_campaign_links.sql", "utf8"));
   await verification.end();

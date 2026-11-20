@@ -23,12 +23,3 @@ obligations and duplicate-service protection. Optional supporting documents are
 not a prerequisite for an explicit, audited administrator payment attestation.
 This is not permission to activate providers, modify production schemas, erase
 financial obligations or relax unrelated operational commands.
-
-Explicit manual payment confirmations during historical catch-up may use payment
-dates before quotation creation or sending. Keep the actual payment timestamp
-separate from when the administrator records/verifies it; existing receipt dates
-remain immutable. Provider confirmations and ordinary receipt verification do not
-inherit the manual catch-up exception.
-
-**Why:** The owner explicitly requested backdated payment inputs for historical
-records, while retaining existing permissions and duplicate-payment protection.
