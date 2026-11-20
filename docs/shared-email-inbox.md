@@ -1,5 +1,14 @@
 # Dedicated email inbox: setup and approval gates
 
+Quotation send-to-self tests distinguish proven pre-dispatch blocks from provider
+rejection and uncertain acceptance. A delivery-storage error after the Gmail call
+must not be relabeled as a safe pre-dispatch permission block. Retain the same
+intent and use read-only reconciliation of the exact message and nested transport
+acceptance; missing evidence is not retry authorization. The UI shows an opaque
+support reference for failures and lost responses. See
+`docs/quote-email-verification.md` for the published evidence limits and the
+query-free, approval-gated owner check.
+
 ## Email-first unified operational inbox
 
 **Atención al cliente → Bandeja unificada** (`/admin/dashboard/inbox`) is the

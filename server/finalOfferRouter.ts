@@ -31,7 +31,7 @@ import { savedRouteIdentity } from "@shared/reviewDrivingRoute";
 import { lookupReviewDrivingRoute } from "./services/reviewDrivingRoute";
 import { distanceFailureStatus } from "./services/distanceService";
 import rateLimit from "express-rate-limit";
-import { finalOfferTestReadiness, sendFinalOfferTest, quoteTestPreviewHash } from "./services/finalOfferTests";
+import { finalOfferTestReadiness, sendFinalOfferTest, quoteTestPreviewHash, quoteTestFailure } from "./services/finalOfferTests";
 import { publicFinalOfferSnapshot } from "@shared/finalOfferPresentation";
 
 const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")] as any;
@@ -233,7 +233,12 @@ export function registerFinalOfferRouter() {
   r.get("/admin/quotes/:quoteId/final-offers/:offerId/test-readiness", ...admin, async (req, res) => {
     try { res.json(await finalOfferTestReadiness(req.params.quoteId, req.params.offerId, {
       id: getActiveUserId(req)!, verifiedEmail: (req as any).clerkVerifiedEmail, role: (req as any).session?.activePlatformRole,
-    })); } catch (e) { errors(res, e); }
+    })); } catch (e) {
+      if (e instanceof FinalOfferError || e instanceof z.ZodError) return errors(res, e);
+      const failure = quoteTestFailure(e);
+      res.status(503).json({ code: "QUOTE_TEST_STATUS_UNAVAILABLE", supportReference: failure.supportReference,
+        message: "No se pudo consultar el estado de la prueba. No repitas el envío; contacta soporte con la referencia." });
+    }
   });
   r.post("/admin/quotes/:quoteId/final-offers/:offerId/test-send", ...admin, async (req, res) => {
     try {

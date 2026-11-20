@@ -5,7 +5,7 @@ import { pool as businessPool } from "../db";
 import { inboxPool as pool, sharedMailboxKey, assertInboxProviderActivationAllowed } from "./supportInboxStore";
 import { assertOutboundAllowed } from "../migrationSafety";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME, newConversationInput, replyInput, emailAddress } from "@shared/emailInbox";
-import { durableDelivery, fingerprint, classifyProviderCall } from "./durableDelivery";
+import { durableDelivery, fingerprint, classifyProviderCall, BeforeProviderDispatch, markBeforeProviderDispatch } from "./durableDelivery";
 import { buildMime, safeMailText, validateAttachments, type StoredAttachment } from "./supportInboxMime";
 import { gmailProvider, InboxError, verifyBoundProvider, type GmailProvider, type Mailbox } from "./supportGmailProvider";
 import { mailboxTransaction, requireMailbox, ticketForMailbox, auditInbox, messageDto, ensureSharedMailbox, inboxEnvironment, mailboxKey } from "./supportInboxRepository";
@@ -107,12 +107,15 @@ async function insertIntent(client: PoolClient, mailbox: Mailbox, intent: string
 }
 async function dispatchIntent(id: string, payload: SendPayload, provider: GmailProvider, authorize?: (ticket: any) => void,
   authorizeRecipients?: (to: string[], cc: string[]) => Promise<void>) {
+  let durableStarted = false;
+  let retainedAttempt = false;
   try {
     return await mailboxTransaction(async (client, mailbox) => {
       requireMailbox(mailbox);
       const { rows: [message] } = await client.query("SELECT * FROM support_email_messages WHERE id=$1 FOR UPDATE", [id]);
       if (!message || message.mailbox_id !== sharedMailboxKey || message.dispatch_environment !== inboxEnvironment())
         throw new InboxError("NOT_FOUND", "Email intent not found in this dispatch environment", 404);
+       retainedAttempt = ["accepted", "sending", "review", "cancelled"].includes(message.state);
       const ticket = await ticketForMailbox(client, mailbox, message.ticket_id);
       authorize?.(ticket);
       // Already accepted identities return evidence even if a staff member took
@@ -140,13 +143,15 @@ async function dispatchIntent(id: string, payload: SendPayload, provider: GmailP
         references: message.references, attachments: message.attachments, environment: message.source_environment });
       // Stable intent exists before the provider attempt. The durable transport
       // records ambiguous acceptance independently of this transaction.
-      const accepted = await durableDelivery("gmail", message.intent_key, { hash: message.payload_hash },
+       durableStarted = true;
+       const accepted = await durableDelivery("gmail", message.intent_key, { hash: message.payload_hash },
         () => classifyProviderCall(async () => {
           const result = await provider.send(raw, ticket.provider_thread_id ?? undefined);
           if (!result.id || !result.threadId) throw new Error("Gmail acceptance identifiers missing");
           return JSON.stringify(result);
         })).catch(error => {
-          if (["25006", "42501"].includes((error as { code?: string })?.code ?? ""))
+           if (error instanceof BeforeProviderDispatch &&
+               ["25006", "42501"].includes((error.cause as { code?: string })?.code ?? ""))
             throw new InboxError("EMAIL_DELIVERY_STORAGE_RESTRICTED",
               "El registro de entregas de correo tiene restricciones de escritura. Revisa ese permiso por separado; no cambies Gmail ni desactives las protecciones de la base de negocio.", 423);
           throw error;
@@ -162,10 +167,12 @@ async function dispatchIntent(id: string, payload: SendPayload, provider: GmailP
   } catch (error) {
     // An authorization failure must not mutate another context's intent.
     if (error instanceof InboxError && ["NOT_FOUND", "INBOX_SCOPE_DENIED"].includes(error.code)) throw error;
-    const { rows: [intent] } = await pool.query("SELECT intent_key FROM support_email_messages WHERE id=$1", [id]);
-    const { rows: [operation] } = await businessPool.query("SELECT state FROM delivery_operations WHERE key=$1", [intent?.intent_key ?? ""]);
+    let evidenceUnavailable = false;
+    const unavailable = () => { evidenceUnavailable = true; return { rows: [] }; };
+    const { rows: [intent] } = await pool.query("SELECT intent_key FROM support_email_messages WHERE id=$1", [id]).catch(unavailable);
+    const { rows: [operation] } = await businessPool.query("SELECT state FROM delivery_operations WHERE key=$1", [intent?.intent_key ?? ""]).catch(unavailable);
     // Preserve acceptance/local-write-failed as review, never a fresh intent.
-    const state = operation?.state === "accepted" || operation?.state === "review" || operation?.state === "sending" ? "review" :
+    const state = evidenceUnavailable || operation?.state === "accepted" || operation?.state === "review" || operation?.state === "sending" ? "review" :
       error instanceof InboxError && ["HUMAN_TAKEOVER", "TRANSACTIONAL_POLICY_PAUSED", "SEND_REVIEW_REQUIRED"].includes(error.code) ? "cancelled" : "failed";
     await pool.query("UPDATE support_email_messages SET state=$2 WHERE id=$1 AND state NOT IN ('accepted','cancelled')", [id, state]).catch(() => {});
     if (error instanceof InboxError && ["CONNECTION_CHANGED", "WRONG_MAILBOX", "PROVIDER_PERMISSION"].includes(error.code)) {
@@ -173,6 +180,8 @@ async function dispatchIntent(id: string, payload: SendPayload, provider: GmailP
         FROM support_email_messages m WHERE m.id=$1 AND b.id=$3 AND b.generation=m.generation AND m.dispatch_environment=$4`,
         [id, error.code, mailboxKey(), inboxEnvironment()]).catch(() => {});
     }
+    if (!durableStarted && retainedAttempt) throw error;
+    if (!durableStarted) throw markBeforeProviderDispatch(error);
     throw error;
   }
 }
@@ -256,6 +265,6 @@ export async function sendAutomatedSupportEmail(
     allowedToSend(mailbox);
     controlledRecipients(mailbox, [to], []);
     return insertIntent(client, mailbox, intent, hash, payload);
-  });
+  }).catch(error => { throw markBeforeProviderDispatch(error); });
   return dispatchIntent(message.id, payload, provider);
 }

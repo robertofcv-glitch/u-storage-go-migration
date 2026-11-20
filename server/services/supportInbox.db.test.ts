@@ -349,6 +349,50 @@ test("business delivery-storage restrictions remain a separate blocker and never
     }
   });
 });
+test("accepted Gmail send followed by permission failure stays uncertain, not a pre-dispatch restriction", async () => {
+  await withExistingProductionSender(async provider => {
+    await pool.query(`CREATE FUNCTION fixture_late_permission() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.state='accepted' THEN RAISE EXCEPTION 'private fixture' USING ERRCODE='42501'; END IF; RETURN NEW; END $$;
+      CREATE TRIGGER fixture_late_permission BEFORE UPDATE ON delivery_operations FOR EACH ROW EXECUTE FUNCTION fixture_late_permission()`);
+    try {
+      await assert.rejects(sendAutomatedSupportEmail(customer, "Prueba tardía", "Prueba tardía", undefined,
+        "late-delivery-storage", { policy: "transactional" }, provider), (error: any) => {
+        assert.notEqual(error.code, "EMAIL_DELIVERY_STORAGE_RESTRICTED");
+        assert.equal(error.code, "42501");
+        return true;
+      });
+      assert.equal(provider.sends.length, 1, "provider accepted before persistence failed");
+      assert.equal((await pool.query("SELECT state FROM delivery_operations WHERE provider='gmail'")).rows[0].state, "review");
+      await assert.rejects(sendAutomatedSupportEmail(customer, "Prueba tardía", "Prueba tardía", undefined,
+        "late-delivery-storage", { policy: "transactional" }, provider));
+      assert.equal(provider.sends.length, 1, "uncertainty must not redispatch");
+    } finally {
+      await pool.query("DROP TRIGGER fixture_late_permission ON delivery_operations; DROP FUNCTION fixture_late_permission()");
+    }
+  });
+});
+test("mailbox authorization failure is pre-dispatch but a Gmail send rejection is definitive", async () => {
+  const { isBeforeProviderDispatch, DefinitiveRejection } = await import("./durableDelivery");
+  await withExistingProductionSender(async provider => {
+    provider.profile = async () => { throw new InboxError("PROVIDER_PERMISSION", "private authorization", 403); };
+    await assert.rejects(sendAutomatedSupportEmail(customer, "Autorización", "Autorización", undefined,
+      "test-profile-permission", { policy: "transactional" }, provider), error => {
+      assert.equal(isBeforeProviderDispatch(error), true);
+      return true;
+    });
+    assert.equal(provider.sends.length, 0);
+  });
+  await withExistingProductionSender(async provider => {
+    provider.sendError = new InboxError("PROVIDER_PERMISSION", "private rejection", 403);
+    await assert.rejects(sendAutomatedSupportEmail(customer, "Rechazo", "Rechazo", undefined,
+      "test-provider-rejected", { policy: "transactional" }, provider), error => {
+      assert.ok(error instanceof DefinitiveRejection);
+      assert.equal(isBeforeProviderDispatch(error), false);
+      return true;
+    });
+    assert.equal(provider.sends.length, 1);
+  });
+});
 async function importedTicket(p: FakeGmail) {
   await syncSupportInbox(p);
   return (await pool.query("SELECT * FROM support_tickets ORDER BY updated_at LIMIT 1")).rows[0];

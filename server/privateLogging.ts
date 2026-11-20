@@ -16,7 +16,7 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
   "server.stopping" | "server.stopped" | "auth.proxy_failed" | "database.pool_idle_error" |
   "blog.action_failed" | "blog.view_count_failed" | "website.collection_failed" |
   "pricing.configuration_write_failed" | "quote.contact_failed" |
-  "lead_report.failed" |
+  "lead_report.failed" | "quote.test_failed" |
   "clara.stage" |
    "quote.budget_rejected" | "quote.budget_unavailable" | "quote.budget_readiness" | "quote.budget_rollback_failed" |
   "admin.database_view_audit_unavailable" | "company.creation_failed" | "partner.document_operation_failed" |
@@ -160,6 +160,9 @@ export function logEvent(event: Event, metadata: {
     record.reportDependencies = [...new Set(metadata.reportDependencies)].filter(value => allowed.has(value));
   }
   if (metadata.result && ["ready", "not-ready", "started", "completed", "failed", "blocked"].includes(metadata.result)) record.result = metadata.result;
+  if (event === "quote.test_failed" && ["blocked", "failed", "review"].includes(metadata.result || "")) record.result = metadata.result;
+  if (event === "quote.test_failed" && ["storage", "mailbox", "pre-dispatch", "provider-rejected", "uncertain"].includes(metadata.failureClass || ""))
+    record.failureClass = metadata.failureClass;
   if (metadata.result && (((event === "platform.role_guard_install" || event === "quote.manual_loss_install") && metadata.result === "installed") ||
       ((event === "platform.capture_grant" || event === "platform.commercial_grant") && ["granted", "already-applied", "already-present", "role-absent", "role-inactive"].includes(metadata.result))))
     record.result = metadata.result;

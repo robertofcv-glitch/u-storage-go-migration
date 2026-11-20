@@ -26,7 +26,7 @@ import { recalculateReviewedQuoteEstimate, reopenQuoteForInventoryRevision, reco
 import { commercialEvidence } from "./quoteLifecycle";
 import { finalOfferInput, REVIEW_KEYS } from "@shared/finalOffer";
 import { priceDateDraft } from "@shared/reviewPreparation";
-import { DeliveryNeedsReview } from "./durableDelivery";
+import { DeliveryNeedsReview, BeforeProviderDispatch } from "./durableDelivery";
 import { DefinitiveRejection } from "./durableDelivery";
 import { reconcileFinalOffer } from "./finalOffers";
 import express from "express";
@@ -43,7 +43,7 @@ import { chooseManualSourcing, confirmManualSourcing, currentManualSourcing, man
 import { manualSourcingCommands, dispatchAssignments, sourcingCommitments, sourcingRounds } from "@shared/schema";
 import { renderFinalOfferPreview } from "./finalOffers";
 import { finalOfferPdf } from "../finalOfferPdf";
-import { finalOfferTestReadiness, sendFinalOfferTest, quoteTestPayload } from "./finalOfferTests";
+import { finalOfferTestReadiness, sendFinalOfferTest, quoteTestPayload, quoteTestFailure } from "./finalOfferTests";
 import { sendAutomatedSupportEmail } from "./supportInboxSend";
 import { SUPPORT_MAILBOX, SUPPORT_SENDER_NAME } from "@shared/emailInbox";
 import { simpleParser } from "mailparser";
@@ -515,6 +515,26 @@ for (const historical of [false, true]) test(`send-to-self preserves the exact S
     assert.equal(readiness.ready, true, "customer is not the controlled recipient, but administrator is");
     assert.equal(readiness.recipient, actor.verifiedEmail);
     const command = { intent: readiness.intent, payloadHash: readiness.payloadHash };
+    await pool.query("ALTER TABLE delivery_operations RENAME TO fixture_unavailable_delivery_operations");
+    try {
+      const unavailable = await sendFinalOfferTest(q.id, o.id, actor, command, transport);
+      assert.equal(unavailable.state, "review", "unreadable prior evidence never proves a prior attempt unsent");
+      assert.equal(calls, 0);
+    } finally {
+      await pool.query("ALTER TABLE fixture_unavailable_delivery_operations RENAME TO delivery_operations");
+    }
+    await pool.query(`CREATE FUNCTION fixture_test_intent_denied() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.provider='quote-email-test' THEN RAISE EXCEPTION 'private fixture' USING ERRCODE='42501'; END IF; RETURN NEW; END $$;
+      CREATE TRIGGER fixture_test_intent_denied BEFORE INSERT ON delivery_operations FOR EACH ROW EXECUTE FUNCTION fixture_test_intent_denied()`);
+    try {
+      const blocked = await sendFinalOfferTest(q.id, o.id, actor, command, transport);
+      assert.equal(blocked.state, "blocked");
+      assert.match((blocked as any).reason, /registro de entregas/);
+      assert.match((blocked as any).supportReference, /^[a-f0-9-]{36}$/);
+      assert.equal(calls, 0, "outer storage failure never reaches Gmail");
+    } finally {
+      await pool.query("DROP TRIGGER fixture_test_intent_denied ON delivery_operations; DROP FUNCTION fixture_test_intent_denied()");
+    }
     const results = await Promise.all([1, 2, 3].map(() => sendFinalOfferTest(q.id, o.id, actor, command, transport)));
     assert.ok(results.every(r => r.state === "accepted"));
     assert.equal(calls, 1);
@@ -539,6 +559,10 @@ for (const historical of [false, true]) test(`send-to-self preserves the exact S
     assert.deepEqual(await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }), originalState);
     assert.equal((await db.select().from(quoteCustomerDecisions).where(eq(quoteCustomerDecisions.quoteId, q.id))).length, 0);
     await pool.query("UPDATE delivery_operations SET state='review' WHERE key=$1", [readiness.intent]);
+    await pool.query("UPDATE support_email_messages SET state='pending' WHERE template_key='quote_pdf_test'");
+    assert.equal((await finalOfferTestReadiness(q.id, o.id, actor)).outcome?.state, "accepted",
+      "nested committed Gmail acceptance resolves rolled-back support writes");
+    await pool.query("UPDATE support_email_messages SET state='accepted' WHERE template_key='quote_pdf_test'");
     assert.equal((await finalOfferTestReadiness(q.id, o.id, actor)).outcome?.state, "accepted",
       "exact retained inbox acceptance resolves a lost local result without another provider call");
     assert.equal((await sendFinalOfferTest(q.id, o.id, actor, command, transport)).state, "accepted");
@@ -567,6 +591,11 @@ for (const historical of [false, true]) test(`send-to-self preserves the exact S
     const uncertain = await finalOfferTestReadiness(q.id, o.id, actor);
     assert.equal(uncertain.ready, false);
     assert.equal(uncertain.outcome?.state, "review");
+    await pool.query("UPDATE delivery_operations SET payload_hash=$2 WHERE key=$1", [uncertain.intent, "0".repeat(64)]);
+    const retainedIdentity = await finalOfferTestReadiness(q.id, o.id, actor);
+    assert.equal(retainedIdentity.intent, uncertain.intent);
+    assert.equal(retainedIdentity.payloadHash, "0".repeat(64), "unknown outcomes retain the saved hash, not newly rendered content");
+    await pool.query("UPDATE delivery_operations SET payload_hash=$2 WHERE key=$1", [uncertain.intent, uncertain.payloadHash]);
     assert.equal((await sendFinalOfferTest(q.id, o.id, actor,
       { intent: uncertain.intent, payloadHash: uncertain.payloadHash }, transport)).state, "review");
     await assert.rejects(sendFinalOfferTest(q.id, o.id, actor,
@@ -601,6 +630,16 @@ for (const historical of [false, true]) test(`send-to-self preserves the exact S
     await pool.query("DELETE FROM support_mailboxes WHERE connection_id='quote-test-fixture'");
     if (oldMode === undefined) delete process.env.SUPPORT_INBOX_STORE_MODE; else process.env.SUPPORT_INBOX_STORE_MODE = oldMode;
   }
+});
+
+test("test classification requires dispatch-boundary proof, not a storage status alone", () => {
+  const restricted = Object.assign(new Error("private SQL and recipient must not escape"), { code: "42501" });
+  assert.equal(quoteTestFailure(restricted).state, "review", "post-acceptance permission failure is uncertain");
+  const blocked = quoteTestFailure(new BeforeProviderDispatch(restricted));
+  assert.equal(blocked.state, "blocked");
+  assert.match(blocked.reason, /registro de entregas/);
+  assert.doesNotMatch(blocked.reason, /private SQL/);
+  assert.equal(quoteTestFailure(new DefinitiveRejection("private provider response", 403)).state, "failed");
 });
 
 test("test API denies unverified, unauthorized, CSRF, recipient overrides and stale reviewed payloads without dispatch", async () => {

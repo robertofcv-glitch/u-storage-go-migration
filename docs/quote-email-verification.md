@@ -1,5 +1,96 @@
 # Quote email verification
 
+## Published unconfirmed test investigation — 2026-11-20
+
+**Classification: genuinely uncertain on the available published evidence.**
+Read-only production evidence retained four `quote-email-test` attempts in
+`review`, without outer provider acceptance IDs. The latest was updated at
+2026-11-20 22:31:48 UTC, matching the latest logged test-send request. The
+30-day log investigation found four test-send and ten readiness responses, all
+HTTP 200; HTTP 200 is not Gmail acceptance. The latest send request reference was
+`528461ba-84fa-473d-942b-106a0a0ef9ec`. No matching internal test message or nested
+Gmail operation was found in the read-only production join. Missing records are
+**not** proof Gmail was never called. The exact owner attempt, recipient and
+underlying exception cannot be identified from the historical logs. There was
+no authenticated published owner session. Preview isolation does not explain
+this published incident.
+
+Demonstrated failure mechanisms repaired with isolated fixtures:
+
+- Failure saving the outer test intent cannot reach Gmail. It now returns a
+  blocked-before-dispatch explanation and support reference, not a generic
+  unknown send. Mailbox authorization/identity failures before dispatch are
+  likewise distinguished from actual provider rejection.
+- The old storage-restriction translation also caught permission errors
+  **after** a provider call. Only a proven pre-dispatch storage error now earns
+  that explanation. Acceptance followed by failed local persistence stays
+  uncertain and cannot be retried automatically.
+- Status reads reconcile exact retained support-message evidence **and** the
+  matching nested durable Gmail acceptance. If both are unavailable, the
+  original unresolved intent and payload hash remain locked. Reads never resend.
+- Safe structured failure events retain an opaque attempt reference, outcome
+  and allowlisted database/provider classification, never recipient, content,
+  PDF, raw exception or credentials. Lost HTTP responses display the reference
+  issued with readiness.
+
+### Owner verification after the normal merge and republish
+
+No queries or mailbox reconnection are required.
+
+1. On **https://u-storage-go.com.mx**, sign in with your permitted, verified
+   administrator account. Open the affected quotation and the same prepared
+   revision under **Enviar cotización**.
+2. If the old attempt is pending or uncertain, use **Actualizar estado de
+   prueba** only. Reloading or refreshing does not send another email. If it
+   stays uncertain, copy its support reference and the approximate attempt
+   time; do not create another quotation or change the mailbox to retry it.
+3. Before any new live test, separately approve the published target above,
+   the administrator email displayed under **Enviar prueba a**, and the action
+   **send one quotation test email**. No such approval or live send occurred
+   during this investigation.
+4. Once approved and eligible, use **Revisar correo**, review the Spanish
+   message and attached PDF, then click **Enviarme prueba** once. Do not click
+   **Enviar correo**, which is the distinct customer-send action.
+5. A blocked result means dispatch did not start on that attempt. Follow its
+   Communication/session guidance or share the storage explanation and support
+   reference; do not widen database permissions. A provider rejection is a
+   definitive failure. A pending/uncertain result requires status refresh,
+   not **Preparar otra prueba**. A resolved result permits a deliberate repeat
+   only through a separate preparation and explicit send.
+6. **Prueba aceptada por el proveedor** means provider acceptance only. Check
+   your actual inbox (and spam folder) separately for `[PRUEBA]`, From and
+   Reply-To **hola-go@u-storagelogistics.com**, and the exact reviewed Spanish
+   PDF. Report inbox receipt separately. The customer's delivery state,
+   quotation stage and payment state must remain unchanged.
+
+These changes do not retroactively classify the four historical uncertain
+attempts as failed or unsent, install permissions, reconnect/activate Gmail,
+synchronize inboxes, replay queues or change frozen documents.
+
+### Isolated validation result
+
+`npm run check` passed. The bounded disposable-database/browser run returned
+150 passing tests and five failing managed-payment checks:
+
+| File | Passed | Failed |
+| --- | ---: | ---: |
+| `server/services/finalOffers.db.test.ts` | 78 | 5 |
+| `server/services/supportInbox.db.test.ts` | 37 | 0 |
+| `server/services/releaseReliability.db.test.ts` | 13 | 0 |
+| `server/finalOfferDelivery.browser.test.ts` | 1 | 0 |
+| `server/privateLogging.test.ts` | 21 | 0 |
+
+The five remaining checks concern managed payment request/binding/recovery and
+the payment-bound customer-send fixture; their repair is already tracked
+separately as **Restore the five failing managed-payment checks**. Payment code,
+readiness and expectations were not weakened for this email fix.
+
+The restarted preview served its public landing page. Its existing role-guard
+and manual-loss prerequisite warnings remain outside this task. The real
+signed-in workspace was not visually verified; quotation interactions were
+verified through the isolated Chromium harness at mobile and desktop sizes.
+None of these results proves live Gmail acceptance or inbox receipt.
+
 ## Final quotation handoff verification — 2026-11-17
 
 **Evidence boundary:** the checks below use disposable data, synthetic identities

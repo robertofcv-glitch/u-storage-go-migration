@@ -9,7 +9,9 @@ import { FinalOfferError, assertFinalOfferCurrent, assertFinalOfferContact, lock
 import { outgoingOffer, outgoingPdf, paymentReadiness } from "./finalOfferPayments";
 import { mailboxStatus } from "./supportMailboxControl";
 import { sendAutomatedSupportEmail } from "./supportInboxSend";
-import { fingerprint, DefinitiveRejection } from "./durableDelivery";
+import { fingerprint, DefinitiveRejection, isBeforeProviderDispatch } from "./durableDelivery";
+import { randomUUID } from "node:crypto";
+import { logEvent, safeErrorMetadata } from "../privateLogging";
 import { inboxEnvironment } from "./supportInboxRepository";
 import { inboxPool, sharedMailboxKey } from "./supportInboxStore";
 
@@ -23,7 +25,31 @@ const actorPrefix = (actor: TestActor) => `quote-test:${inboxEnvironment()}:${fi
 const prefixFor = (actor: TestActor, offerId: string) => `${actorPrefix(actor)}${fingerprint(offerId)}:`;
 const blockedCodes = new Set(["OUTBOUND_PAUSED", "CONTROLLED_TEST_ONLY", "TRANSACTIONAL_POLICY_PAUSED",
   "MAILBOX_REQUIRED", "MAILBOX_NOT_CONFIGURED", "HISTORICAL_SOURCE_DENIED", "PRELAUNCH_PAUSED", "SHARED_STORE_REQUIRED",
-  "PRODUCTION_ONLY_PAUSED", "OLD_INTENT_DENIED", "CONNECTION_CHANGED", "WRONG_MAILBOX", "PROVIDER_PERMISSION"]);
+  "PRODUCTION_ONLY_PAUSED", "OLD_INTENT_DENIED", "CONNECTION_CHANGED", "WRONG_MAILBOX", "PROVIDER_PERMISSION",
+  "EMAIL_DELIVERY_STORAGE_RESTRICTED"]);
+
+export function quoteTestFailure(error: unknown, beforeDispatch = false, reference: string = randomUUID()) {
+  const code = safeErrorMetadata(error).code;
+  const blocked = beforeDispatch || isBeforeProviderDispatch(error) || blockedCodes.has((error as any)?.code);
+  const state = blocked ? "blocked" : error instanceof DefinitiveRejection ? "failed" : "review";
+  const reason = state === "blocked"
+    ? ["25006", "42501", "42P01", "42703"].includes(String(code)) || (error as any)?.code === "EMAIL_DELIVERY_STORAGE_RESTRICTED"
+      ? "Prueba bloqueada antes del envío: el registro de entregas no está disponible o no permite guardar. Contacta soporte con la referencia; no reconectes Gmail ni cambies permisos generales."
+      : "Prueba bloqueada antes del envío. Revisa tu sesión y la configuración de Comunicación; comparte la referencia con soporte."
+    : state === "failed"
+      ? "El proveedor rechazó la prueba. Revisa Comunicación y comparte la referencia con soporte."
+      : "El resultado requiere verificación. Actualiza el estado de esta misma prueba; no repitas el envío.";
+  const failureClass = ["25006", "42501", "42P01", "42703"].includes(String(code)) ||
+    (error as any)?.code === "EMAIL_DELIVERY_STORAGE_RESTRICTED" ? "storage" :
+    blockedCodes.has((error as any)?.code) ? "mailbox" : state === "blocked" ? "pre-dispatch" :
+    state === "failed" ? "provider-rejected" : "uncertain";
+  logEvent("quote.test_failed", { error, supportReference: reference, result: state, failureClass }, "error");
+  return { state, reason, supportReference: reference };
+}
+const testReference = (key: string) => {
+  const hash = fingerprint(key);
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
+};
 
 async function recipientFor(tx: any, actor: TestActor) {
   const access = await getPlatformAdminAccess(actor.id, actor.role);
@@ -84,7 +110,8 @@ function outcome(row: any) {
   const state = row.state === "sending"
     ? new Date(row.lease_until).getTime() > Date.now() ? "pending" : "review"
     : row.state;
-  return { state, ...(row.state === "blocked" ? { reason: row.provider_id } : {}) };
+  return { state, supportReference: testReference(row.key),
+    ...(row.state === "blocked" ? { reason: "Prueba bloqueada antes del envío. Revisa Comunicación o contacta soporte con la referencia." } : {}) };
 }
 async function retainedOutcome(row: any, payload: ReturnType<typeof quoteTestPayload>) {
   const current = outcome(row);
@@ -94,12 +121,25 @@ async function retainedOutcome(row: any, payload: ReturnType<typeof quoteTestPay
   try {
     const { rows } = await inboxPool.query(`SELECT * FROM support_email_messages
       WHERE mailbox_id=$1 AND dispatch_environment=$2 AND intent_key LIKE $3
-      AND template_key='quote_pdf_test' AND state='accepted'`,
+      AND template_key='quote_pdf_test'`,
       [sharedMailboxKey, inboxEnvironment(), `%:${fingerprint(row.key)}`]);
-    const exact = rows.some(m => JSON.stringify(m.to_addresses) === JSON.stringify([payload.recipient]) &&
+    const expectedHash = fingerprint([payload.recipient, payload.subject, payload.html, payload.attachment, payload.context]);
+    const exact = rows.filter(m => m.payload_hash === expectedHash &&
+      JSON.stringify(m.to_addresses) === JSON.stringify([payload.recipient]) &&
       !m.cc_addresses?.length && m.subject === payload.subject && m.body === payload.context.plainText &&
       m.attachments?.some((a: any) => a.mimeType === "application/pdf" && a.data === payload.attachment.data));
-    return exact ? { state: "accepted" } : current;
+    for (const message of exact) {
+      if (message.state === "accepted") return { state: "accepted", supportReference: testReference(row.key) };
+      // A committed nested transport acceptance survives a rolled-back inbox transaction.
+      const operation = (await pool.query(`SELECT provider_id FROM delivery_operations
+        WHERE key=$1 AND provider='gmail' AND payload_hash=$2 AND state='accepted'`,
+        [message.intent_key, fingerprint({ hash: message.payload_hash })])).rows[0];
+      if (operation?.provider_id) {
+        const accepted = JSON.parse(operation.provider_id);
+        if (accepted.id && accepted.threadId) return { state: "accepted", supportReference: testReference(row.key) };
+      }
+    }
+    return current;
   } catch { return current; } // Missing inbox evidence never unlocks a duplicate.
 }
 async function latest(actor: TestActor, offerId: string) {
@@ -125,8 +165,9 @@ export async function finalOfferTestReadiness(quoteId: string, offerId: string, 
       const unresolved = previous && ["pending", "review"].includes(previous.state);
       const sequence = row ? Number(row.key.split(":").at(-1)) + (unresolved ? 0 : 1) : 1;
       const reason = await policy(prepared.payload.recipient);
+      const intent = `${prefixFor(actor, offerId)}${sequence}`;
       return { ready: !reason && !unresolved, recipient: prepared.payload.recipient, recipientName: prepared.recipientName, reason,
-        intent: `${prefixFor(actor, offerId)}${sequence}`, payloadHash: prepared.payloadHash, outcome: previous };
+        intent, supportReference: testReference(intent), payloadHash: unresolved ? row.payload_hash : prepared.payloadHash, outcome: previous };
     });
   } catch (error) {
     if (!(error instanceof FinalOfferError)) throw error;
@@ -137,7 +178,10 @@ export async function finalOfferTestReadiness(quoteId: string, offerId: string, 
 export async function sendFinalOfferTest(quoteId: string, offerId: string, actor: TestActor, input: unknown,
   transport: typeof sendAutomatedSupportEmail = sendAutomatedSupportEmail) {
   const body = quoteTestInput.parse(input);
-  return db.transaction(async tx => {
+  let dispatchStarted = false;
+  let priorExcluded = false;
+  const reference = testReference(body.intent);
+  try { return await db.transaction(async tx => {
     const prepared = await reviewed(tx, quoteId, offerId, actor);
     if (body.payloadHash !== prepared.payloadHash)
       throw new FinalOfferError("El correo o PDF revisado cambió. Abre la vista previa actual antes de probar.");
@@ -149,6 +193,7 @@ export async function sendFinalOfferTest(quoteId: string, offerId: string, actor
       if (existing.payload_hash !== body.payloadHash) throw new FinalOfferError("La prueba corresponde a otro contenido; no se reenviará.");
       return (await retainedOutcome(existing, prepared.payload))!; // Evidence only; never redispatch.
     }
+    priorExcluded = true;
     const last = await latest(actor, offerId);
     if (last && ["pending", "review"].includes((await retainedOutcome(last, prepared.payload))!.state))
       throw new FinalOfferError("Hay una prueba pendiente o incierta. Revisa la evidencia del buzón; no la repitas.");
@@ -159,7 +204,10 @@ export async function sendFinalOfferTest(quoteId: string, offerId: string, actor
       WHERE provider=$1 AND key LIKE $2 AND updated_at>now()-interval '1 hour'`, [provider, `${actorPrefix(actor)}%`]);
     if (count.rows[0].n >= 5) throw new FinalOfferError("Límite de cinco pruebas por hora. Espera antes de repetir.", 429);
     const reason = await policy(prepared.payload.recipient);
-    if (reason) return { state: "blocked", reason };
+    if (reason) {
+      logEvent("quote.test_failed", { supportReference: reference, result: "blocked", failureClass: "mailbox" }, "warn");
+      return { state: "blocked", reason, supportReference: reference };
+    }
     // A separate durable record survives transaction failure, reloads and mailbox-generation changes.
     // No quote-linked support ticket: these messages are not customer activity or delivery evidence.
     const inserted = await pool.query(`INSERT INTO delivery_operations(key,provider,payload_hash,state,attempts,lease_until)
@@ -168,16 +216,22 @@ export async function sendFinalOfferTest(quoteId: string, offerId: string, actor
     if (!inserted.rowCount) return { state: "pending" };
     const p = prepared.payload;
     try {
+      dispatchStarted = true;
       const evidence = await transport(p.recipient, p.subject, p.html, p.attachment, body.intent, p.context);
       if (evidence.state !== "accepted" || !evidence.id) throw new Error("Acceptance unconfirmed");
       await pool.query("UPDATE delivery_operations SET state='accepted',provider_id=$2,updated_at=now() WHERE key=$1",
         [body.intent, evidence.id]);
-      return { state: "accepted" };
+      return { state: "accepted", supportReference: reference };
     } catch (error: any) {
-      const state = blockedCodes.has(error.code) ? "blocked" : error instanceof DefinitiveRejection ? "failed" : "review";
+      const failure = quoteTestFailure(error, false, reference);
+      const { state } = failure;
       await pool.query("UPDATE delivery_operations SET state=$2,provider_id=$3,updated_at=now() WHERE key=$1",
         [body.intent, state, state === "blocked" ? error.code : null]);
-      return { state, ...(state === "blocked" ? { reason: "El buzón bloqueó la prueba. Revisa Comunicación antes de repetir." } : {}) };
+      return failure;
     }
-  });
+  }); } catch (error) {
+    if (error instanceof FinalOfferError || error instanceof z.ZodError) throw error;
+    // Failure to read a prior attempt is not proof that the prior send never ran.
+    return quoteTestFailure(error, priorExcluded && !dispatchStarted, reference);
+  }
 }

@@ -40,7 +40,7 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
   const [sendAccepted, setSendAccepted] = useState(false);
   const [sendConfirmationOpen, setSendConfirmationOpen] = useState(false);
     const [emailPreview, setEmailPreview] = useState<{ html: string; subject: string; recipient: string; recipientName?: string; version: number; language: "es"; paymentLinkPending: boolean; testPayloadHash?: string; attachment?: { filename: string; url: string; sha256: string } } | null>(null);
-   type TestReadiness = { ready: boolean; recipient: string; recipientName?: string; reason: string; intent: string; payloadHash: string; outcome: { state: "accepted" | "blocked" | "failed" | "review" | "pending" } | null };
+   type TestReadiness = { ready: boolean; recipient: string; recipientName?: string; reason: string; intent: string; payloadHash: string; supportReference?: string; outcome: { state: "accepted" | "blocked" | "failed" | "review" | "pending"; reason?: string; supportReference?: string } | null };
   const [testReadiness, setTestReadiness] = useState<TestReadiness | null>(null);
   const [testBusy, setTestBusy] = useState(false);
   const [testUncertain, setTestUncertain] = useState(false);
@@ -254,10 +254,10 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
     try {
       const result = await call("test-send", { intent, payloadHash });
       if (testGeneration.current !== generation) return;
-      setTestReadiness(previous => previous ? { ...previous, outcome: { state: result.state } } : previous);
+      setTestReadiness(previous => previous ? { ...previous, outcome: result } : previous);
       setTestUncertain(["review", "pending"].includes(result.state));
       setRepeatPrepared(false);
-      setTestMessage(testStateText(result.state, es));
+      setTestMessage("");
     } catch (error) {
       if (testGeneration.current !== generation) return;
       const status = (error as Error & { status?: number }).status;
@@ -269,8 +269,10 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       }
       // Preserve the exact intent and hash; only a status read may resolve uncertainty.
       setTestUncertain(true);
-      setTestMessage(es ? "No se pudo confirmar el resultado. Actualiza el estado; no se iniciará otra prueba." :
-        "The outcome could not be confirmed. Refresh status; no new test will be started.");
+      const reference = (error as any)?.supportReference || testReadiness.supportReference;
+      setTestMessage((es ? "No se pudo confirmar el resultado. Actualiza el estado; no se iniciará otra prueba." :
+        "The outcome could not be confirmed. Refresh status; no new test will be started.") +
+        (reference ? ` · ${es ? "Referencia de soporte" : "Support reference"}: ${reference}` : ""));
     } finally {
       if (testGeneration.current === generation) {
         setTestBusy(false);
@@ -295,7 +297,10 @@ export function FinalOfferDelivery({ quoteId, offer, lang, canPrepare, delivery,
       : "This test is sent only to the internal destination shown. It does not contact the customer or change the offer delivery status."}</p>
     {testReadiness?.reason && <p className="text-xs text-amber-900">{testReadiness.reason}</p>}
     {previewTestChanged && <p role="alert" className="text-xs">{es ? "El correo cambió. Cierra y vuelve a revisar la vista previa antes de probar." : "The email changed. Close and review the preview again before testing."}</p>}
-    {testReadiness?.outcome && <p role="status" className="text-xs">{testStateText(testReadiness.outcome.state, es)}</p>}
+    {testReadiness?.outcome && <p role="status" className="text-xs">{testStateText(testReadiness.outcome.state, es)}
+      {testReadiness.outcome.reason ? ` · ${testReadiness.outcome.reason}` : ""}
+      {testReadiness.outcome.supportReference ? ` · ${es ? "Referencia de soporte" : "Support reference"}: ${testReadiness.outcome.supportReference}` : ""}
+    </p>}
     {testMessage && <p role={testUncertain ? "alert" : "status"} className="text-xs">{testMessage}</p>}
     <div className="flex flex-wrap gap-2">
       {testUncertain || (!testReadiness && !!testMessage) ? <Button size="sm" variant="outline" disabled={testBusy} onClick={() => void refreshTestStatus()}>

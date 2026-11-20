@@ -49,9 +49,10 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
         const url = new URL(route.request().url());
         if (url.pathname.endsWith("/test-readiness")) {
           readinessReads++;
-          if (testSends === 1 && readinessReads >= 3) testOutcome = "accepted";
+          if (testSends === 1 && readinessReads >= 4) testOutcome = "accepted";
           return route.fulfill({ json: { ready: true, recipient: "qa-inbox@example.test", recipientName: "Administrador de pruebas", reason: "",
             intent: `test-intent-${Math.max(1, readinessReads)}`, payloadHash: "payload-hash-v3",
+            supportReference: "12345678-1234-1234-1234-123456789abc",
             outcome: testOutcome ? { state: testOutcome } : null } });
         }
         if (url.pathname.endsWith("/test-send")) {
@@ -66,7 +67,8 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
           }
           if (testSends === 3) {
             testOutcome = "blocked";
-            return route.fulfill({ status: 423, json: { message: "Mailbox policy blocks this test" } });
+            return route.fulfill({ json: { state: "blocked", reason: "Delivery storage blocks this test",
+              supportReference: "12345678-1234-1234-1234-123456789abc" } });
           }
           testOutcome = "accepted";
           return route.fulfill({ json: { state: "accepted" } });
@@ -178,12 +180,16 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       await testButton.dblclick();
       await page.getByRole("alert").filter({ hasText: lang === "es" ? "no se pudo confirmar" : "could not be confirmed" }).waitFor();
       assert.equal(testSends, 1, "duplicate clicks must not create a second test send");
+      await page.getByText("12345678-1234-1234-1234-123456789abc", { exact: false }).first().waitFor();
       assert.equal(await page.getByRole("button", { name: testButtonName, exact: true }).count(), 0,
         "uncertain test outcome replaces send action with status refresh");
       const refreshTest = page.getByRole("button", { name: lang === "es" ? "Actualizar estado de prueba" : "Refresh test status" }).first();
       await refreshTest.click();
       await page.getByText(lang === "es" ? "Prueba pendiente" : "Test pending", { exact: false }).first().waitFor();
       assert.equal(await page.getByRole("button", { name: testButtonName, exact: true }).count(), 0);
+      await go();
+      await page.getByText(lang === "es" ? "Prueba pendiente" : "Test pending", { exact: false }).first().waitFor();
+      assert.equal(testSends, 1, "reloading a pending attempt only reads status");
       await refreshTest.click();
       await page.getByText(lang === "es" ? "Prueba aceptada" : "Test accepted", { exact: false }).first().waitFor();
       offer.emailReady = false;
@@ -224,7 +230,8 @@ test("final-offer orchestration shows honest approval, binding, send, ambiguity 
       assert.equal(previews, 2); assert.equal(sends, 0, "reviewing actual rendered HTML never sends");
       await emailDialog.getByRole("button", { name: lang === "es" ? "Preparar otra prueba" : "Prepare another test" }).click();
       await emailDialog.getByRole("button", { name: testButtonName, exact: true }).click();
-      await emailDialog.getByText("Mailbox policy blocks this test", { exact: true }).waitFor();
+      await emailDialog.getByText("Delivery storage blocks this test", { exact: false }).waitFor();
+      await emailDialog.getByText("12345678-1234-1234-1234-123456789abc", { exact: false }).waitFor();
       await emailDialog.getByRole("status").filter({ hasText: lang === "es" ? "Prueba bloqueada" : "Test blocked" }).waitFor();
       assert.equal(testSends, 3, "explicit policy blocks are not presented as uncertain delivery");
       const email = page.frameLocator("iframe");

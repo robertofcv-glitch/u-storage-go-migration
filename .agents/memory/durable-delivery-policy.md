@@ -19,6 +19,17 @@ a reviewed unique External ID, and bind release approval to exact payloads.
 Credentials, new creation dates and successful synthetic transports are not
 release authorization. Retain durable operation/callback evidence on rollback.
 
+Classify storage failures by the dispatch boundary, not SQLSTATE alone. An
+unreadable prior attempt is not evidence that it never sent.
+
+**Why:** Permission errors can happen both before provider dispatch and after
+provider acceptance. Treating both as safely blocked can authorize duplicate
+messages, while treating both as unknown hides actionable storage blockers.
+
+**How to apply:** Require affirmative pre-dispatch evidence before reporting a
+safe block. Preserve existing error types for shared callers, and reconcile
+exact nested durable acceptance when the outer message transaction rolled back.
+
 Internal quotation samples must retain source-cutoff policy without becoming
 customer activity or commercial delivery evidence.
 

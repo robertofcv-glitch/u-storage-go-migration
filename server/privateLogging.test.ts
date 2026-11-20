@@ -18,6 +18,20 @@ const sensitive = {
   customer: { email: privateValues[3], name: privateValues[4], address: privateValues[5] },
 };
 
+test("quotation test diagnostics retain safe outcome and reference without private error contents", () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    logEvent("quote.test_failed", { result: "review", supportReference: "12345678-1234-1234-1234-123456789abc",
+      error: Object.assign(new Error(privateValues.join(" ")), { code: "42501", ...sensitive }) }, "error");
+    const event = JSON.parse(lines[0]);
+    assert.equal(event.result, "review");
+    assert.equal(event.code, "42501");
+    assert.equal(event.supportReference, "12345678-1234-1234-1234-123456789abc");
+    assertPrivate(lines);
+  } finally { restore(); }
+});
+
 test("manual-loss startup diagnostics retain authored repair categories without SQL or customer data", () => {
   const lines: string[] = [];
   const restore = installPrivateConsole(line => lines.push(line));
