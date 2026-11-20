@@ -166,11 +166,13 @@ test("simple Enviada supports optional payment evidence, warning-based outcomes 
     historical = true;
     await page.goto(`${base}?lang=es&unsent=true`, { waitUntil: "domcontentloaded" });
     await page.getByTestId("mark-paid-open").click();
+    assert.equal(await page.getByLabel(/Fecha del pago \(opcional\)/).isDisabled(), true, "existing evidence retains its original timestamp");
+    await selectPlatformOption(page.getByRole("combobox", { name: "Comprobante pendiente", exact: true }), "");
     await page.getByLabel(/Fecha del pago \(opcional\)/).fill("2025-01-02T10:30");
     await page.getByLabel("Comprobante o referencia (opcional)", { exact: true }).fill("bank-statement-reference");
     await page.getByTestId("mark-paid-submit").click();
     await page.getByRole("dialog").waitFor({ state: "hidden" });
-    assert.equal(financeActions.at(-1).receiptId, "receipt-fixture");
+    assert.equal(financeActions.at(-1).receiptId, undefined);
     assert.equal(financeActions.at(-1).evidenceReference, "bank-statement-reference");
     assert.equal(financeActions.at(-1).effectiveAt, "2025-01-02T16:30:00.000Z");
     await page.getByTestId("reopen-quote").click();

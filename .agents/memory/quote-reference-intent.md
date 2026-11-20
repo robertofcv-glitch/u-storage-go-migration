@@ -5,7 +5,8 @@ description: Product boundary between the complete opportunity record and its op
 
 Todos los detalles is the complete reference record, not a second commercial
 workflow. Keep the four workspaces and Espacio de etapa as the default.
-Operational approvals and sending belong to stage; financial operations belong
+Operational approvals, progression and sending belong to stage, not a second
+action panel above the tabs; owner administration stays in details. Financial operations belong
 to Ofertas y pagos; timeline and historical PDFs belong to Actividad e historial.
 Preserve unique authorized editing, intake files and legacy bid management in
 contextual entries until an existing equivalent destination is verified.

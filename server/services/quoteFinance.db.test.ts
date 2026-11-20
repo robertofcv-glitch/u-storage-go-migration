@@ -41,6 +41,7 @@ test.before(async () => {
     await db.execute(sql.raw(await readFile(`migrations/${f}`, "utf8")));
   await installSyntheticAllocationGuards();
   await db.execute(sql.raw(await readFile("migrations/0086_sent_quote_settlement.sql", "utf8")));
+  await db.execute(sql.raw(await readFile("migrations/0090_manual_payment_dates.sql", "utf8")));
 });
 test.after(async () => { await pool.end(); });
 
@@ -316,6 +317,94 @@ test("simple mark-paid accepts optional evidence and records one truthful admini
   assert.equal((await getPaidHandoff(f.q.id)).service, null, "payment does not implicitly book");
   assert.equal((await f.command({ ...input, key: randomUUID() })).id, first.id, "a fresh click does not duplicate a fully paid ledger");
   await assert.rejects(f.command({ ...input, evidenceReference: "changed payload" }), /key reused/);
+});
+
+test("explicit historical payments preserve dates before quote creation and sending, including expired and unsent quotes", async () => {
+  historicalCatchup.enabled = true;
+  try {
+    for (const options of [{}, { expired: true }, { unsent: true }]) {
+      const f = await fixture(options);
+      if (options.unsent) await advanceQuoteWithoutSending(f.q.id, f.admin.id,
+        { key: randomUUID(), action: "advance", acknowledgeNoSend: true });
+      const effectiveAt = new Date(Date.now() - 45 * 86400_000);
+      const before = Date.now();
+      const input = { action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id, effectiveAt: effectiveAt.toISOString() };
+      const [paid, replay] = await Promise.all([f.command(input), f.command(input)]);
+      assert.equal(paid.status, "verified");
+      assert.equal(replay.id, paid.id);
+      assert.equal(paid.effectiveAt.toISOString(), effectiveAt.toISOString());
+      assert.ok(paid.verifiedAt.getTime() >= before);
+      assert.ok(paid.effectiveAt < f.q.createdAt, "payment predates this captured quote");
+      const attestation = await db.query.quoteFinanceEvents.findFirst({ where: and(
+        eq(quoteFinanceEvents.quoteId, f.q.id), eq(quoteFinanceEvents.type, "payment.manual_attestation")) });
+      assert.equal((attestation?.data as any).effectiveAt, effectiveAt.toISOString());
+      assert.equal((attestation?.data as any).historicalDateAcknowledged, true);
+      assert.equal((attestation?.data as any).supportingEvidenceProvided, false);
+      assert.ok(new Date((attestation?.data as any).recordedAt).getTime() >= before);
+      assert.equal((await getPaidHandoff(f.q.id)).service, null);
+      if (options.unsent) assert.equal((await getSentQuoteFollowup(f.q.id, f.admin.id)).sendEvidence.currentSend, false);
+    }
+  } finally { historicalCatchup.enabled = false; }
+});
+
+test("historical date relaxation requires exact manual attestation and does not change legacy or provider verification", async () => {
+  historicalCatchup.enabled = true;
+  try {
+    const f = await fixture();
+    const old = new Date(Date.now() - 30 * 86400_000).toISOString();
+    const receipt = await f.receive({ effectiveAt: old });
+    assert.equal((await f.verifyOnly(receipt)).status, "reconciliation", "ordinary verification retains timing protection");
+    // Direct verification still cannot bypass the installed database guard.
+    await assert.rejects(db.transaction(async tx => {
+      await setAuditActor(tx, f.admin.id);
+      await tx.update(quotePaymentReceipts).set({ status: "verified", verifiedAt: new Date(), verifiedBy: f.admin.id })
+        .where(eq(quotePaymentReceipts.id, receipt.id));
+    }), (error: any) => /Receipt needs reconciliation/.test(error.cause?.message || error.message));
+    const verified = await f.command({ action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id,
+      receiptId: receipt.id, effectiveAt: old });
+    assert.equal(verified.status, "verified");
+    assert.equal(verified.id, receipt.id);
+    assert.equal(verified.effectiveAt.toISOString(), old);
+    const provider = await fixture();
+    const declaration = await provider.receive({ source: "toku_declaration", reference: "toku:historical", effectiveAt: old });
+    await assert.rejects(provider.command({ action: "mark_paid", key: randomUUID(), offerRevisionId: provider.offer.id,
+      receiptId: declaration.id }), /proveedor/);
+    const future = await fixture();
+    await assert.rejects(future.command({ action: "mark_paid", key: randomUUID(), offerRevisionId: future.offer.id,
+      effectiveAt: new Date(Date.now() + 86400_000).toISOString() }), /futuro/);
+    assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, future.q.id))).length, 0);
+  } finally { historicalCatchup.enabled = false; }
+});
+
+test("turning historical catch-up off restores timing checks for manual payment confirmation", async () => {
+  const f = await fixture();
+  const paid = await f.command({ action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id,
+    effectiveAt: new Date(Date.now() - 30 * 86400_000).toISOString() });
+  assert.equal(paid.status, "reconciliation");
+  assert.equal(paid.exception, "late_payment");
+});
+
+test("payment-date repair upgrades old guard definitions atomically and can be reapplied without changing receipts", async () => {
+  const base = await readFile("migrations/0020_quote_finance.sql", "utf8");
+  const oldGuard = base.match(/CREATE OR REPLACE FUNCTION guard_quote_receipt\(\)[\s\S]*?END \$\$;/)![0];
+  const original = (await pool.query("SELECT pg_get_functiondef('guard_quote_receipt()'::regprocedure) AS body")).rows[0].body;
+  const f = await fixture();
+  try {
+    await pool.query(oldGuard);
+    // Model the deployed prerequisite: current-role authority with old timing,
+    // not the obsolete legacy admin_permissions authorization definition.
+    await db.execute(sql.raw(await readFile("migrations/0077_current_platform_role_guards.sql", "utf8")));
+    await assert.rejects(f.command({ action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id }),
+      (error: any) => error.status === 503 && /Falta instalar/.test(error.message));
+    assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, f.q.id))).length, 0);
+    for (let pass = 0; pass < 2; pass++) {
+      await db.transaction(async tx => {
+        await tx.execute(sql.raw(await readFile("migrations/0086_sent_quote_settlement.sql", "utf8")));
+        await tx.execute(sql.raw(await readFile("migrations/0090_manual_payment_dates.sql", "utf8")));
+      });
+    }
+    assert.equal((await f.command({ action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id })).status, "verified");
+  } finally { await pool.query(original); }
 });
 
 test("simple mark-paid verifies an existing pending receipt without recapturing its amount or evidence", async () => {

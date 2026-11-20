@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, RotateCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -45,7 +45,12 @@ const tones: Record<string, string> = {
 };
 const post = async (path: string, body: Record<string, unknown>) => {
   const response = await fetch(path, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || `Request failed (${response.status})`);
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null);
+    throw Object.assign(new Error(problem?.message || `Request failed (${response.status})`), {
+      status: response.status, code: problem?.code,
+    });
+  }
   return response.json();
 };
 
@@ -59,6 +64,9 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh }: {
   const [error, setError] = useState("");
   const queryClient = useQueryClient();
   const keys = useRef<Record<string, string>>({});
+  const commandLock = useRef(false);
+  const [scheduleIdentity, setScheduleIdentity] = useState<{ version: number; offerId: string | null } | null>(null);
+  const [scheduleStale, setScheduleStale] = useState(false);
   const commercialPath = `/api/admin/quotes/${quoteId}/commercial`;
   const commercial = useQuery<CommercialRead>({
     queryKey: [commercialPath], enabled: reopenOpen || scheduleOpen,
@@ -73,17 +81,31 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh }: {
   const confirmation = data.finance.confirmation;
   const canAdminAdvance = (data.canOperate ?? data.finance.canOperate) === true
     && confirmation?.confirmed !== true;
+  useEffect(() => {
+    if (scheduleOpen && !scheduleIdentity && commercial.data) {
+      setScheduleIdentity({ version: commercial.data.version, offerId: commercial.data.offerRevisionId || offer?.id || null });
+    }
+  }, [scheduleOpen, scheduleIdentity, commercial.data, offer?.id]);
+  const scheduleChanged = scheduleStale || (!!scheduleIdentity && !!commercial.data &&
+    (scheduleIdentity.version !== commercial.data.version ||
+      scheduleIdentity.offerId !== (commercial.data.offerRevisionId || offer?.id || null)));
+  const actionError = (cause: unknown) => {
+    const problem = cause as Error & { code?: string };
+    return problem.code === "SERVICE_OPERATION_FAILED" || problem.message === "Service operation failed"
+      ? tx(lang, "No se pudo completar la operación. Reintenta; si continúa, contacta soporte.", "The operation could not be completed. Retry; if it continues, contact support.")
+      : problem.message;
+  };
   const schedule = useMutation({
     mutationFn: () => {
-      if (!commercial.data) throw new Error(tx(lang, "No se pudo verificar la cotización.", "Could not verify the quote."));
-      const signature = `transition-confirmed:${commercial.data.version}`;
+      if (!commercial.data || !scheduleIdentity || scheduleChanged) throw new Error(tx(lang, "La cotización cambió. Cierra y revisa de nuevo.", "The quote changed. Close and review it again."));
+      const signature = `transition-confirmed:${scheduleIdentity.version}:${scheduleIdentity.offerId}`;
       const key = keys.current[signature] || (keys.current[signature] = crypto.randomUUID());
       return post(commercialPath, {
         command: "transition",
         toStage: "confirmed",
-        expectedVersion: commercial.data.version,
+        expectedVersion: scheduleIdentity.version,
         key,
-        ...(commercial.data.offerRevisionId || offer?.id ? { offerRevisionId: commercial.data.offerRevisionId || offer?.id } : {}),
+        ...(scheduleIdentity.offerId ? { offerRevisionId: scheduleIdentity.offerId } : {}),
         acknowledgeWarnings: true,
         reason: "Administrator explicitly advanced the quote from Enviada.",
       });
@@ -96,10 +118,20 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh }: {
         queryClient.invalidateQueries({ queryKey: [commercialPath] }),
         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
         queryClient.invalidateQueries({ queryKey: ["/api/admin/quotes"] }),
+         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/history`] }),
+         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/activity-log`] }),
+         queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/paid-handoff`] }),
+         queryClient.invalidateQueries({ predicate: query => String(query.queryKey[0]).startsWith("/api/admin/services") }),
         refresh(),
       ]);
     },
-    onError: cause => setError((cause as Error).message),
+    onError: async cause => {
+      setError(actionError(cause));
+      if ((cause as Error & { status?: number }).status === 409) {
+        setScheduleStale(true);
+        await queryClient.invalidateQueries({ queryKey: [commercialPath] });
+      }
+    },
   });
   const reopen = useMutation({
     mutationFn: () => {
@@ -139,7 +171,9 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh }: {
     {data.finance.canOperate !== false && <Button data-testid="reopen-quote" variant="outline" onClick={() => { setError(""); setReopenOpen(true); }}>
       <RotateCcw className="mr-2 h-4 w-4" />{tx(lang, "Volver a revisión", "Return to review")}
     </Button>}
-    {canAdminAdvance && <Button data-testid="program-service" onClick={() => { setError(""); setScheduleOpen(true); }}>
+    {canAdminAdvance && <Button data-testid="program-service" onClick={() => {
+      setError(""); setScheduleIdentity(null); setScheduleStale(false); setScheduleOpen(true);
+    }}>
       <CheckCircle2 className="mr-2 h-4 w-4" />{tx(lang, "Programar servicio", "Schedule service")}
     </Button>}
     {error && (schedule.isError || reopen.isError) && <p role="alert" className="rounded-md border border-[#e6b4ac] bg-[#fff3f0] p-2 text-sm text-[#8e352c]">{error}</p>}
@@ -151,13 +185,18 @@ export function SentQuoteSettlement({ quoteId, lang, data, refresh }: {
           {commercial.isFetching && <div role="status" className="h-8 animate-pulse rounded bg-[#f7f1f8]" />}
           {commercial.isError && <div className="space-y-2 text-sm"><p role="alert">{(commercial.error as Error).message}</p><Button variant="outline" onClick={() => commercial.refetch()}>{tx(lang, "Reintentar", "Retry")}</Button></div>}
           {commercial.data && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{tx(lang, "La cotización avanzará aunque falten evidencias de pago, aceptación o envío. Esas evidencias conservarán su estado actual.", "The quote can advance even if payment, acceptance, or send evidence is missing. Those records will retain their current status.")}</p>}
+           {scheduleChanged && <p role="alert" className="text-sm text-amber-950">{tx(lang, "La etapa o la oferta cambió. Cierra y vuelve a abrir esta confirmación para revisar la versión actual.", "The stage or offer changed. Close and reopen this confirmation to review the current version.")}</p>}
           {!!commercial.data?.transitions?.find(transition => transition.toStage === "confirmed")?.blockedReason && <p className="text-sm text-amber-950">{tx(lang,
             "Hay requisitos pendientes de envío, pago o preparación. Puedes avanzar; quedarán registrados como advertencias.",
             "Sending, payment or preparation requirements remain outstanding. You can advance; the warnings will be recorded.")}</p>}
           {error && schedule.isError && <p role="alert" className="text-sm text-[#8e352c]">{error}</p>}
         </div>
         <DialogFooter><Button variant="outline" disabled={schedule.isPending} onClick={() => setScheduleOpen(false)}>{tx(lang, "Cancelar", "Cancel")}</Button>
-          <Button disabled={!canAdminAdvance || !commercial.data || commercial.isFetching || schedule.isPending} onClick={() => { setError(""); schedule.mutate(); }}>{schedule.isPending ? tx(lang, "Programando…", "Scheduling…") : tx(lang, "Confirmar Programada", "Confirm Scheduled")}</Button>
+           <Button disabled={!canAdminAdvance || !commercial.data || !scheduleIdentity || scheduleChanged || commercial.isFetching || schedule.isPending} onClick={() => {
+             if (commandLock.current || scheduleChanged) return;
+             commandLock.current = true; setError("");
+             schedule.mutate(undefined, { onSettled: () => { commandLock.current = false; } });
+           }}>{schedule.isPending ? tx(lang, "Programando…", "Scheduling…") : tx(lang, "Confirmar Programada", "Confirm Scheduled")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

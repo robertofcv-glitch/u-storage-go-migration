@@ -5,7 +5,6 @@ import { CommercialGuardControls } from "@/components/quote/CommercialGuardContr
 import { AdminCommercialLifecycle } from "@/components/quote/AdminCommercialLifecycle";
 import { FinalOfferDelivery } from "@/components/quote/FinalOfferDelivery";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
-import { CommercialActionSlotMount, CommercialActionSlotProvider } from "@/components/quote/CommercialActionSlot";
 import "@/index.css";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: {
@@ -43,9 +42,8 @@ function Fixture() {
     <FinalQuoteReview quoteId="guard-fixture" lang={lang} canPrepare />
   </QueryClientProvider>;
   return <QueryClientProvider client={queryClient}>
-    <CommercialActionSlotProvider><main className="min-h-[100dvh] p-4">
+    <main className="min-h-[100dvh] p-4">
       <div data-testid="fixture-summary">Lifecycle summary</div>
-      <div className="mb-4"><CommercialActionSlotMount /></div>
       {params.has("delivery")
         ? <FinalOfferDelivery quoteId="guard-fixture" offer={offer} lang={lang} canPrepare={canPrepare} delivery={{ email: { ready: true, reason: "ready" }, whatsapp: { ready: false, reason: "not_enabled" } }} refresh={async () => undefined} onError={setActionError} />
         : params.has("booking") ? <AdminCommercialLifecycle quoteId="guard-fixture" lang={lang}
@@ -53,7 +51,7 @@ function Fixture() {
         : <CommercialGuardControls quoteId="guard-fixture" lang={lang} />}
       {actionError && <p data-testid="forwarded-action-error" role="alert">{actionError}</p>}
       {params.has("booking") && <ServiceCacheProbe />}
-    </main></CommercialActionSlotProvider>
+    </main>
   </QueryClientProvider>;
 }
 createRoot(document.getElementById("root")!).render(<Fixture />);

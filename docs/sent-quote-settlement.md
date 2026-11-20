@@ -8,6 +8,29 @@ Enviada displays the current revision, payment status, recent activity, and the 
 
 ## Deployment boundary
 
+### Historical manual-payment dates
+
+The separately approved development repair adds
+`migrations/0090_manual_payment_dates.sql` after `0086`. With historical
+catch-up enabled, the explicit **Marcar como pagada** command accepts past
+payment timestamps, including timestamps before quote creation or sending and
+timestamps outside an expired offer window. It records the entered `effectiveAt`
+separately from the current `recordedAt` and verification time. Supporting
+documents remain optional. An existing receipt keeps its immutable original date.
+
+The database independently requires an exact, same-actor manual attestation for
+that receipt, current offer, full amount, currency and payment timestamp. It does
+not relax ordinary receipt verification or Toku/provider evidence. Future dates,
+permissions, cancellations, superseded offers, duplicate references and excess
+funds remain protected. Turning historical catch-up off stops creating the
+historical-date acknowledgement needed for this timing exception.
+
+Missing settlement/date functions produce a setup-specific error with no payment
+write; retrying does not install anything. This repair is tested and prepared
+only in isolated/local development. There is no production startup installer,
+payment backfill or provider activation. Production function installation needs
+separate approval; normal Publish does not transfer these functions or triggers.
+
 `migrations/0086_sent_quote_settlement.sql` updates the installed finance guards without backfilling historical records. It is exercised with guard-backed isolated PostgreSQL and is installed by the marker-verified local launch rehearsal. There is no production startup DDL. A separately approved database installation is required before using guided verification on another target. An older target still supports its existing record-only/legacy Finance paths; the new guided verification fails closed. Ordinary Publish does not install PostgreSQL functions.
 
 ## Advisory section reads

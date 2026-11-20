@@ -90,6 +90,12 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
       if (commercialDelayMs) await new Promise(resolve => setTimeout(resolve, commercialDelayMs));
       if (deny) return route.fulfill({ status: 403, json: { message: "Forbidden" } });
       if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        if (body.command === "reopen" && placement === "advanced") {
+          progressionCommands.push(body);
+          placement = null;
+          return route.fulfill({ json: { id: "workspace-fixture", commercialStage: "under_review", commercialVersion: 2 } });
+        }
         commands++;
         if (conflict) return route.fulfill({ status: 409, json: { message: "Quote changed; reload before retrying", currentOwner: { id: "admin-fixture", fullName: "Owner fixture" }, commercialVersion: 1, commercialStage: stage } });
         stage = "under_review";
@@ -147,8 +153,9 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
        } : {}),
         offers: detailEvidence && ["sent", "confirmed", "needs_review", "completed", "cancelled"].includes(stage) ? [{
          id: "sent-record", version: 2, amount: "9876.00", currency: "MXN", acceptedAt: "2030-01-01T12:00:00Z",
-         snapshot: { agreedServiceStart: "2030-07-16T06:30:00.000Z", serviceTimezone: "America/Tijuana", sourcingCommitmentId: "original-mover" },
-       }] : [],
+          snapshot: { agreedServiceStart: "2030-07-16T06:30:00.000Z", serviceTimezone: "America/Tijuana", sourcingCommitmentId: "original-mover" },
+        }] : preparedArtifact ? [{ id: "offer-fixture", version: 1, amount: "10000.00", currency: "MXN",
+          deliveryState: stage === "sent" ? "sent" : "prepared", snapshot: {} }] : [],
      } });
      if (p.endsWith("/sourcing")) return route.fulfill({ json: detailEvidence ? {
        route: "direct", history: [{ id: "original-mover", status: "accepted", packet: { partner: { companyName: "Original commercial Mover" } } }],
@@ -246,6 +253,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     }), "guidance wraps fully without clipping or empty control space");
   };
   const checkLifecycle = async (lang: "en" | "es", expected: CommercialState | null) => {
+    assert.equal(await page.getByTestId("commercial-stage-actions").count(), 0,
+      "stage actions are no longer mounted in a separate panel above the workspace tabs");
     if (expected) await page.getByTestId("quote-lifecycle-status").getByText(COMMERCIAL_LABELS[expected][lang], { exact: true }).waitFor();
     const tracker = page.getByTestId("quote-lifecycle-tracker");
     const summary = page.getByLabel(lang === "es" ? "Resumen permanente de cotización" : "Persistent quote summary");
@@ -283,6 +292,15 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
            await tabs.getByRole("tab").nth(1).click();
            const record = page.getByTestId("quote-detail-record");
            await record.waitFor();
+           assert.equal(await page.getByTestId("commercial-stage-actions").count(), 0,
+             "no separate stage-action panel appears above the tabs");
+           const ownerAdministration = record.getByTestId("commercial-owner-administration");
+           await ownerAdministration.waitFor();
+           assert.equal(await ownerAdministration.getByTestId("manual-stage-action").count(), 0,
+             "owner administration preserves assignment without duplicating workflow transitions");
+           assert.equal(await ownerAdministration.getByRole("button", {
+             name: lang === "es" ? "Asignar / quitar" : "Assign / unassign", exact: true,
+           }).count(), 1, "authorized owner assignment remains available in the reference record");
            if (lang === "es" && stage === "under_review") {
              await mkdir("generated-artifacts", { recursive: true });
              await record.scrollIntoViewIfNeeded();
@@ -392,6 +410,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
          await page.locator('nav[role="tablist"]').getByRole("tab").nth(0).getByText("Enviada al cliente · sin enviar", { exact: true }).waitFor();
          // The focused workspace replaces the two duplicate stage panels.
          assert.equal(await page.getByTestId("commercial-guard-stage").count(), 0);
+         assert.equal(await page.getByRole("button", { name: "Cerrada – Realizada", exact: true }).count(), 0,
+           "a future completion action is absent from Enviada");
          assert.equal(await page.getByTestId("manual-stage-action").getByRole("button", { name: "Enviada al cliente", exact: true }).count(), 0,
            "no blocked transition to the stage the quote is already shown in");
          const followup = page.getByTestId("sent-quote-followup");
@@ -402,29 +422,36 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
          assert.equal(await page.getByText("Contactar cliente y preparar oferta final", { exact: false }).count(), 0);
          // A prepared, unsent offer PDF is never labelled as sent, even if a
          // stale send flag is present in the follow-up read.
-         await followup.getByText("Documentos y revisiones", { exact: true }).click();
-         await followup.getByRole("link", { name: "Documento preparado", exact: true }).waitFor();
-         assert.equal(await followup.getByRole("link", { name: "Documento enviado", exact: true }).count(), 0);
+         assert.equal(await followup.getByText("Documentos y revisiones", { exact: true }).count(), 0,
+           "document history is not duplicated in the payment workspace");
+         await page.getByRole("tab", { name: "Todos los detalles", exact: true }).click();
+         const deliveryRecord = page.locator('[data-record-section="delivery"]');
+         await deliveryRecord.locator("summary").click();
+         await deliveryRecord.getByText("Avanzada sin enviar", { exact: true }).waitFor();
+         await deliveryRecord.getByText("Versión 1 · Preparado · no acredita envío", { exact: true }).waitFor();
+         assert.equal(await deliveryRecord.getByText("Evidencia de envío registrada", { exact: true }).count(), 0);
+         await page.locator('nav[role="tablist"]').getByRole("tab").nth(0).click();
        }
-       const card = page.getByTestId("quote-administrative-advance");
-       await page.getByText("Avance administrativo", { exact: true }).click();
-       await card.getByRole("heading", { name: "Avanzada sin enviar", exact: true }).waitFor();
-       await card.getByRole("button", { name: "Volver a revisión", exact: true }).click();
-       await page.getByRole("dialog").getByRole("button", { name: "Confirmar avance", exact: true }).click();
+        await page.getByTestId("sent-quote-followup").getByRole("button", { name: "Volver a revisión", exact: true }).click();
+        await page.getByRole("dialog").getByRole("button", { name: "Confirmar regreso", exact: true }).click();
        // No reload: the lifecycle, next action and workspace refresh together.
        await summary.getByTestId("quote-lifecycle-status").getByText(COMMERCIAL_LABELS.under_review.es, { exact: true }).waitFor();
-       assert.equal(progressionCommands.at(-1)?.action, "reopen");
-       assert.equal(progressionCommands.at(-1)?.acknowledgeNoSend, true);
+        assert.equal(progressionCommands.at(-1)?.command, "reopen");
+        assert.equal(progressionCommands.at(-1)?.expectedVersion, 1, "the consolidated action uses the verified commercial version");
        assert.equal(await page.getByTestId("quote-lifecycle-not-sent").count(), 0);
        await checkGuidance("es", guidanceByStage.under_review.es);
        await page.getByTestId("sent-quote-followup").waitFor({ state: "detached" });
        // A real stored send with current send evidence keeps the sent label.
        stage = "sent"; placement = null;
        await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=es`);
-       await page.getByTestId("sent-quote-followup").getByText("Documentos y revisiones", { exact: true }).click();
-       await page.getByTestId("sent-quote-followup").getByRole("link", { name: "Documento enviado", exact: true }).waitFor();
+        await page.getByTestId("sent-quote-followup").getByRole("heading", { name: "Pago y seguimiento", exact: true }).waitFor();
        assert.equal(await page.getByTestId("commercial-guard-stage").count(), 0);
        assert.equal(await page.getByTestId("quote-lifecycle-not-sent").count(), 0);
+        await page.getByRole("tab", { name: "Todos los detalles", exact: true }).click();
+        const sentDocument = page.locator('[data-record-section="delivery"]');
+        await sentDocument.locator("summary").click();
+        await sentDocument.getByText("Evidencia de envío registrada", { exact: true }).waitFor();
+        await sentDocument.getByText("Versión 1 · Enviado", { exact: true }).waitFor();
        // Really emailed, awaiting manual confirmation: stays En revisión.
        placement = "manual";
        await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=es`);

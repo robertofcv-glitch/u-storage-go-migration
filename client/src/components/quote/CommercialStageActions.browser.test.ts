@@ -54,6 +54,11 @@ test("manual commercial transitions and offer delivery require confirmation and 
   await context.route("**/api/admin/services**", route => route.fulfill({ json: {
     services: bookingCreated ? [{ id: "service-stage-1", serviceNumber: "USG-000692" }] : [],
   } }));
+  await context.route("**/api/admin/quotes/guard-fixture/sent-followup", route => route.fulfill({ json: {
+    canOperate: true, quoteNumber: "Q-421", paymentState: "pending", reminders: [],
+    finance: { offer: { id: bookingOffer, amount: "4000", currency: "MXN", version: 1 },
+      canOperate: true, canVerify: false, receipts: [], confirmation: { confirmed: false, eligible: false } },
+  } }));
   await context.route("**/api/admin/quotes/guard-fixture/commercial", async route => {
     if (route.request().method() === "POST") {
       const body = route.request().postDataJSON() as Record<string, unknown>;
@@ -93,7 +98,8 @@ test("manual commercial transitions and offer delivery require confirmation and 
       offerRevisionId: bookingOffer,
       service: bookingCreated ? { id: "service-stage-1", serviceNumber: "USG-000692" } : null,
       ambiguous: false, ownerId: null, creatorId: null, ownerAtSendId: null, ownerAtConfirmationId: null,
-      transitions: [{ toStage: "confirmed", blockedReason: bookingBlocker }], audit: [],
+      transitions: [{ toStage: "confirmed", blockedReason: bookingBlocker },
+        { toStage: "completed", blockedReason: bookingCreated ? null : "Service must be completed" }], audit: [],
     } });
     return route.fulfill({ json: {
       stage: "under_review", version: commercialVersion, ambiguous: false, creatorId: null, ownerId: "owner-1",
@@ -171,48 +177,55 @@ test("manual commercial transitions and offer delivery require confirmation and 
     bookingBlocker = "Verified payment must cover 100% of the final total without unresolved funds, with commercial acceptance";
     await page.goto(`${base}?booking=1&lang=es`, { waitUntil: "domcontentloaded" });
     await page.getByTestId("stage-service-cache").getByText("No linked service · 0").waitFor();
-    const bookingButton = page.getByRole("button", { name: "Cerrada – Programada", exact: true });
+    const bookingButton = page.getByRole("button", { name: "Programar servicio", exact: true });
+    await bookingButton.waitFor();
+    assert.equal(await bookingButton.count(), 1, "Enviada has exactly one scheduling action");
+    assert.equal(await page.getByTestId("commercial-guard-controls").count(), 0, "the legacy stage card does not duplicate Enviada");
+    assert.equal(await page.getByTestId("manual-stage-action").count(), 0, "manual header transitions are not duplicated");
+    assert.equal(await page.getByRole("button", { name: "Cerrada – Realizada", exact: true }).count(), 0, "future completion is absent in Enviada");
+    const bookingDialog = page.getByRole("dialog", { name: "Programar servicio", exact: true });
+    const confirmBooking = bookingDialog.getByRole("button", { name: "Confirmar Programada", exact: true });
     await bookingButton.click();
-    await dialog.getByTestId("booking-stage-eligibility").getByText(/Pago o aceptación pendientes/).waitFor();
-    assert.equal(await confirm.isEnabled(), true, "missing financial evidence is a warning, not a progression limit");
+    await bookingDialog.getByText(/Puedes avanzar; quedarán registrados como advertencias/).waitFor();
+    await confirmBooking.waitFor();
+    assert.equal(await confirmBooking.isEnabled(), true, "missing financial evidence is a warning, not a progression limit");
     assert.equal(transitionBodies.length, 3, "opening a blocked booking cannot create a service");
-    await dialog.getByRole("button", { name: "Cancelar", exact: true }).click();
+    await bookingDialog.getByRole("button", { name: "Cancelar", exact: true }).click();
     bookingBlocker = "Separate finance or sales-supervisor authority is required";
     await page.reload({ waitUntil: "domcontentloaded" });
     await bookingButton.click();
-    await dialog.getByTestId("booking-stage-eligibility").getByText(/verificación financiera/).waitFor();
-    assert.equal(await confirm.isEnabled(), true, "financial verification authority is not required for administrative progression");
-    await dialog.getByRole("button", { name: "Cancelar", exact: true }).click();
+    await bookingDialog.getByText(/Puedes avanzar; quedarán registrados como advertencias/).waitFor();
+    assert.equal(await confirmBooking.isEnabled(), true, "financial verification authority is not required for administrative progression");
+    await bookingDialog.getByRole("button", { name: "Cancelar", exact: true }).click();
     bookingBlocker = null;
     staleBookingOffer = true;
     await page.reload({ waitUntil: "domcontentloaded" });
     await bookingButton.click();
-    await dialog.getByLabel("Nota de avance (opcional)").fill("Confirmación manual de la reserva");
-    await confirm.click();
-    await dialog.getByText(/La etapa o versión cambió/).waitFor();
-    assert.equal(await confirm.isDisabled(), true, "changed offer identity blocks confirmation even if the stage version did not change");
+    await confirmBooking.click();
+    await bookingDialog.getByText(/The offer changed; refresh before confirming this booking/).waitFor();
+    assert.equal(await confirmBooking.isDisabled(), true, "changed offer identity blocks confirmation even if the stage version did not change");
     assert.equal(await page.getByTestId("stage-linked-service").count(), 0);
     bookingOffer = "booking-offer-1";
     bookingFail = true;
     await page.reload({ waitUntil: "domcontentloaded" });
     await bookingButton.click();
-    await dialog.getByText(/No registra pagos, aceptación/).waitFor();
-    assert.equal(await confirm.isEnabled(), true, "scheduling does not require an optional note");
-    await dialog.getByLabel("Nota de avance (opcional)").fill("Confirmación manual de la reserva");
-    await confirm.evaluate(el => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
-    await dialog.getByText(/Service numbering schema/).waitFor();
+    await bookingDialog.getByText(/Avanzar no acredita pago, aceptación ni envío/).waitFor();
+    assert.equal(await confirmBooking.isEnabled(), true, "scheduling does not require a note");
+    await confirmBooking.evaluate(el => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
+    await bookingDialog.getByText(/Service numbering schema/).waitFor();
     assert.equal(await page.getByTestId("stage-linked-service").count(), 0, "failed creation never renders booking success");
     const failedBooking = transitionBodies.at(-1)!;
-    await confirm.click();
-    await dialog.waitFor({ state: "detached" });
+    await confirmBooking.click();
+    await bookingDialog.waitFor({ state: "detached" });
     await page.getByTestId("commercial-guard-stage").getByText("Cerrada – Programada", { exact: true }).waitFor();
     const serviceLink = page.getByTestId("stage-linked-service").getByRole("link", { name: /USG-000692/ });
     await serviceLink.waitFor();
     await page.getByTestId("stage-service-cache").getByText("USG-000692 · 1").waitFor();
     assert.equal(await serviceLink.getAttribute("href"), "/admin/dashboard/services/service-stage-1");
     assert.equal(transitionBodies.at(-1)!.key, failedBooking.key, "service creation retry keeps its action identity");
-    assert.equal(transitionBodies.at(-1)!.acknowledgeWarnings, true, "header uses the same explicit advisory command as Enviada");
+    assert.equal(transitionBodies.at(-1)!.acknowledgeWarnings, true, "the sole Enviada action retains explicit warning acknowledgment");
     assert.equal(transitionBodies.length, 6, "one stale attempt, one failed booking and one retry; duplicate clicks are ignored");
+    assert.equal(await page.getByRole("button", { name: "Cerrada – Realizada", exact: true }).count(), 1, "completion belongs to the confirmed stage");
     bookingMode = false;
 
     await page.setViewportSize({ width: 320, height: 740 });

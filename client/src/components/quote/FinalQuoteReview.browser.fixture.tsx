@@ -11,7 +11,6 @@ import type { GuidedStepId } from "./GuidedReviewSteps";
 import { ReviewCallSummary } from "./ReviewCallSummary";
 import type { ReviewInventorySource } from "@shared/reviewInventorySummary";
 import "@/index.css";
-import { CommercialActionSlotProvider, CommercialActionSlotMount } from "./CommercialActionSlot";
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
@@ -43,8 +42,7 @@ export function FinalQuoteReviewBrowserFixture() {
   const [serialized, setSerialized] = useState("");
   const [calendarAddress, setCalendarAddress] = useState("Calle Primera 100, Tijuana, Baja California, México");
   const [calendarPlaceId, setCalendarPlaceId] = useState("");
-  return <QueryClientProvider client={client}><CommercialActionSlotProvider>
-    <CommercialActionSlotMount />
+  return <QueryClientProvider client={client}>
     <main className="mx-auto max-w-5xl p-4">
       {params.has("refreshReview") && <button onClick={() => {
         void client.invalidateQueries({ queryKey: ["/api/admin/quotes/review-draft-fixture/final-review"] });
@@ -75,7 +73,7 @@ export function FinalQuoteReviewBrowserFixture() {
         <MoveDatePreferences originAddress={calendarAddress} originPlaceId={calendarPlaceId} availabilityStart={day} availabilityEnd={end} preferredDates={[]} blockedDates={[]} onAvailabilityStartChange={setDay} onAvailabilityEndChange={setEnd} onPreferredDatesChange={() => {}} onBlockedDatesChange={() => {}} isSpanish={lang === "es"} primaryColor="#4e2069" />
       </section>}
     </main>
-  </CommercialActionSlotProvider></QueryClientProvider>;
+  </QueryClientProvider>;
 }
 
 createRoot(document.getElementById("root")!).render(<FinalQuoteReviewBrowserFixture />);

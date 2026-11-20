@@ -24,6 +24,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { InventoryEditor } from "@/components/quote/InventoryEditor";
 import { ReviewInventoryConversation } from "@/components/quote/ReviewInventoryConversation";
 import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
+import { CommercialActionSlotMount, CommercialActionSlotProvider } from "@/components/quote/CommercialActionSlot";
+import { NuevaReviewAction } from "@/components/quote/NuevaReviewAction";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
@@ -56,8 +58,10 @@ import { QuoteDetailRecord, type DetailContent } from "./QuoteDetailRecord";
 
 type Props = {
   quoteId: string;
+  reference?: string;
   quote?: {
     id?: string;
+    quoteNumber?: string | null;
     createdByAdminId?: string | null;
     commercialStage?: string | null; isPartial?: boolean | null; quoteOrigin?: string | null;
     commercialClosedReason?: string | null;
@@ -180,7 +184,7 @@ function PaidHandoffSummary({ data, lang, onService, onRetry, retrying, retryErr
   </section>;
 }
 
-export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory = [], activeTab = "stage", onNavigate, detailsContent }: Props) {
+export function AdminCommercialLifecycle({ quoteId, reference, quote, lang, statusHistory = [], activeTab = "stage", onNavigate, detailsContent }: Props) {
   const savedEndpoints = reviewRouteEndpoints(quote || {});
   const { user, sessionData } = useAuth();
   const principal = sessionData?.isImpersonated ? sessionData.operatorAccess : user;
@@ -823,7 +827,10 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
     <>
       <CoverageRecoveryDialog open={coverageRecoveryOpen} onOpenChange={setCoverageRecoveryOpen} code={coverageFailure?.code} evidence={coverageFailure}
         onChangeAddress={()=>{setCoverageRecoveryOpen(false);setWorkspaceEditorMode("all");setWorkspaceOpen(true);requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-testid="review-from-address"]')?.focus());}} />
+        <CommercialActionSlotProvider>
         <section id="quote-workspace-stage" role="tabpanel" aria-label={t(lang, "Espacio de etapa", "Stage workspace")} hidden={activeTab !== "stage"} className="min-w-0 space-y-4 [&_div]:min-w-0 [&_button]:min-w-0 [&_button]:max-w-full [&_button]:whitespace-normal [&_input]:min-w-0 [&_textarea]:min-w-0">
+        <CommercialActionSlotMount />
+        {commercial.isSuccess && commercialStage === "submitted_new" && <NuevaReviewAction key={quoteId} quoteId={quoteId} lang={lang} />}
         {commercialStage !== "sent" && (commercialStage !== "under_review" || quote?.workflowMode !== "dispatch") && <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
           <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -928,7 +935,7 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
           </CardContent>
         </Card>}
         {workspaceConflict && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Otra revisión cambió los datos. Tus cambios siguen aquí, pero no pueden sobrescribirla. Descarta tus cambios para cargar los datos actuales.", "Another revision changed the data. Your edits are retained but cannot overwrite it. Discard your changes to load the current data.")}<Button variant="outline" size="sm" className="ml-2" onClick={resetWorkspaceDraft}>{t(lang, "Descartar cambios", "Discard changes")}</Button></div>}
-        {(commercialStage !== "under_review" || quote?.workflowMode !== "dispatch") && <CommercialGuardControls key={`guard:${quoteId}`} quoteId={quoteId} lang={lang} />}
+        {commercialStage !== "sent" && (commercialStage !== "under_review" || quote?.workflowMode !== "dispatch") && <CommercialGuardControls key={`guard:${quoteId}`} quoteId={quoteId} lang={lang} mode="stage" />}
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" &&
           <ReviewCallSummary quoteId={quoteId} lang={lang} editable={offerAllowed && !service.data?.id} />}
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <GuidedReviewSteps lang={lang} steps={guidedReviewSteps} resetKey={quoteId}>
@@ -1005,12 +1012,16 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         </>}
         {["confirmed", "completed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
       </section>
+        </CommercialActionSlotProvider>
 
       {activeTab === "details" && <QuoteDetailRecord
         quoteId={quoteId}
         quote={quote}
         lang={lang}
-        content={detailsContent}
+        content={{ ...detailsContent, customer: <>
+          {detailsContent?.customer}
+          <CommercialGuardControls key={`owner-admin:${quoteId}`} quoteId={quoteId} lang={lang} mode="details" reference={reference || quote?.quoteNumber || quoteId} />
+        </> }}
         onNavigate={onNavigate}
         editors={editorsContent}
         files={filesContent}

@@ -42,8 +42,6 @@ import { useWorkflowStatuses } from "@/hooks/useWorkflowStatuses";
 import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
 import { getStorageMoveContext } from "@shared/storageMoveContext";
 import { AdminCommercialLifecycle } from "@/components/quote/AdminCommercialLifecycle";
-import { NuevaReviewAction } from "@/components/quote/NuevaReviewAction";
-import { CommercialActionSlotMount, CommercialActionSlotProvider } from "@/components/quote/CommercialActionSlot";
 import { quoteStageForRecord, QUOTE_STAGE } from "@shared/workflowStages";
 import { quoteDeadlineOverdue, quotePendingAction, quoteWorkspaceStage } from "@shared/quoteWorkspace";
 import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
@@ -1209,7 +1207,7 @@ function ManagedQuoteDetails() {
                 {lang === "es" ? "Continuar solicitud" : "Continue request"}
               </Button>
             )}
-            {<Button variant="outline" size="sm" onClick={() => { setQuoteWorkspaceTab("stage"); setTimeout(() => document.querySelector('[data-testid="commercial-guard-controls"]')?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); }} data-testid="button-record-follow-up">
+            {<Button variant="outline" size="sm" onClick={() => { setQuoteWorkspaceTab("activity"); setTimeout(() => document.querySelector("#quote-workspace-activity")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); }} data-testid="button-record-follow-up">
               <Clock className="h-4 w-4 mr-2" />
               {lang === 'es' ? 'Registrar contacto' : 'Record contact'}
             </Button>}
@@ -1253,12 +1251,6 @@ function ManagedQuoteDetails() {
               ? (lang === "es" ? "Esperar la verificación de la etapa comercial" : "Wait for commercial stage verification")
               : pendingQuoteAction}
         />
-        <CommercialActionSlotProvider>
-          <div className="w-full min-w-0 space-y-3" data-testid="commercial-stage-actions">
-            <CommercialActionSlotMount />
-            {commercialStateVerified && commercialStage === "submitted_new" && <NuevaReviewAction key={quote.id} quoteId={quote.id} lang={lang} />}
-          </div>
-
         <nav aria-label={lang === 'es' ? 'Espacios de trabajo de cotización' : 'Quote workspaces'} className="grid scroll-mt-[260px] grid-cols-2 gap-2 rounded-xl border border-[#4e2069]/10 bg-[#f7f1f8] p-1.5 sm:grid-cols-4" role="tablist">
           {([
             ["stage", lang === 'es' ? "Espacio de etapa" : "Stage workspace"],
@@ -1289,6 +1281,7 @@ function ManagedQuoteDetails() {
           key={quote.id}
           quoteId={quote.id}
           quote={quote}
+          reference={quote.quoteNumber || quote.id.slice(0, 8)}
           lang={lang}
           onSendPdf={handleSendPdf}
           sendingPdf={sendingPdf}
@@ -1297,7 +1290,6 @@ function ManagedQuoteDetails() {
           onNavigate={setQuoteWorkspaceTab}
           detailsContent={detailsContent}
         />
-        </CommercialActionSlotProvider>
         <div
           id="quote-workspace-activity"
           role="tabpanel"
