@@ -210,7 +210,8 @@ type QuoteStep4DecisionInput = Pick<Quote,
   | "storageAvailabilityCheckedAt"
 >;
 type QuoteCreateInput = InsertQuote & { addOnIds?: string[]; addOnQuantities?: import("@shared/ancillaryServices").AncillaryQuantities } & import("@shared/schema").ExistingStorageMetadata & QuoteEndpointSelection & Partial<QuoteStep4DecisionInput> &
-  Partial<Pick<Quote, "createdByAdminId" | "actingEmployeeId" | "followUpOwnerId">>;
+  Partial<Pick<Quote, "createdByAdminId" | "actingEmployeeId" | "followUpOwnerId">> &
+  { finalReview?: { endpointIdentities: Record<string, unknown> } };
 type QuoteUpdateInput = Partial<Quote> & { addOnIds?: string[]; addOnQuantities?: import("@shared/ancillaryServices").AncillaryQuantities } & QuoteEndpointSelection;
 function legacyBiddingReadOnly(): void {
   throw Object.assign(new Error("Historical bidding is read-only. Use the reviewed, versioned sourcing round commands."), { status: 409 });

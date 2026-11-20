@@ -29,6 +29,7 @@ import { checkCoverage, type CoverageResult } from "@/components/coverage/covera
 import { CoverageRecoveryDialog } from "@/components/coverage/CoverageRecoveryDialog";
 import { CoverageCommercialContact } from "@/components/coverage/CoverageCommercialContact";
 import { restoreQuoteEndpoints } from "@shared/quoteEndpointSelection";
+import { restoredAddressPlaceId, selectedPlaceId } from "@shared/quoteAddressSelection";
 import { inventoryEstimateCopy, validSubmissionInventory } from "@shared/quoteSubmission";
 import { storageRentalIntentForQuote } from "@shared/storageRentalIntent";
 import { positiveStorageMeasurement } from "@shared/existingStorageAssessment";
@@ -394,8 +395,11 @@ export function QuoteWizard({
   );
   const activeStorageValues = useRef({ existingArea, existingHeight, originArea, originHeight, storageContractStatus, moveOutSizeOptedIn });
   activeStorageValues.current = { existingArea, existingHeight, originArea, originHeight, storageContractStatus, moveOutSizeOptedIn };
-  const [originPlaceId, setOriginPlaceId] = useState<string | undefined>(initialFromPlaceId || undefined);
-  const [destinationPlaceId, setDestinationPlaceId] = useState<string | undefined>(initialToPlaceId || undefined);
+  const [originPlaceId, setOriginPlaceId] = useState<string | undefined>(() => initialDraftData
+    ? restoredAddressPlaceId(initialDraftData, "from") : selectedPlaceId(initialFromPlaceId));
+  const [destinationPlaceId, setDestinationPlaceId] = useState<string | undefined>(() => initialDraftData
+    ? restoredAddressPlaceId(initialDraftData, "to") : selectedPlaceId(initialToPlaceId));
+  const [addressSelectionAttempted, setAddressSelectionAttempted] = useState(false);
   const [coverageRecoveryOpen, setCoverageRecoveryOpen] = useState(false);
   const [coverageFailureCode, setCoverageFailureCode] = useState<string | undefined>();
   const [coverageEvidence, setCoverageEvidence] = useState<CoverageResult | null>(null);
@@ -782,6 +786,8 @@ export function QuoteWizard({
       });
     }
     const restoredEndpoints = restoreQuoteEndpoints<UStorageBranch>(initialDraftData);
+    setOriginPlaceId(restoredAddressPlaceId(initialDraftData, "from"));
+    setDestinationPlaceId(restoredAddressPlaceId(initialDraftData, "to"));
     setEligibilitySelection(restoredEndpoints.selection);
     setSelectedBranches(restoredEndpoints.branches);
     setStorageContractStatus(initialDraftData.storageContractStatus || null);
@@ -921,6 +927,7 @@ export function QuoteWizard({
       values, latestInventory.current, activeStorageValues.current,
       originArea, originHeight,
       selectedBranches, selectedStorageOption, normalizedAddOnQuantities,
+      originPlaceId, destinationPlaceId,
     ]);
   };
   const savePartialQuote = async (overrides: Record<string, any> = {}): Promise<boolean> => {
@@ -943,6 +950,8 @@ export function QuoteWizard({
           id: partialQuoteId,
           fromAddress: values.fromAddress,
           toAddress: values.toAddress,
+          fromPlaceId: selectedPlaceId(selectedBranches.from?.googlePlaceId || originPlaceId) ?? null,
+          toPlaceId: selectedPlaceId(selectedBranches.to?.googlePlaceId || destinationPlaceId) ?? null,
           moveDate: legacyMoveDate || values.date,
           moveAvailabilityStart: values.availabilityStart,
           moveAvailabilityEnd: values.availabilityEnd,
@@ -1028,7 +1037,9 @@ export function QuoteWizard({
         // Save browser-entered input before attempting the network write, so a
         // budget rejection followed by refresh cannot discard unsent inventory.
         if (submitBeforeAccess && !assistedMode)
-          sessionStorage.setItem(`ruku_quote_draft_${quoteSessionId}`, JSON.stringify({ ...requestBody, ...localMeasurementContext() }));
+          sessionStorage.setItem(`ruku_quote_draft_${quoteSessionId}`, JSON.stringify({ ...requestBody, ...localMeasurementContext(),
+            finalReview: { endpointIdentities: { fromAddress: requestBody.fromAddress, toAddress: requestBody.toAddress,
+              fromPlaceId: requestBody.fromPlaceId, toPlaceId: requestBody.toPlaceId } } }));
         const response = await send();
         const responseData = await response.json().catch(() => ({}));
         return { response, responseData };
@@ -1088,7 +1099,9 @@ export function QuoteWizard({
       }
       setPersistenceError(null);
       if (submitBeforeAccess && !assistedMode) {
-        sessionStorage.setItem(`ruku_quote_draft_${quoteSessionId}`, JSON.stringify({ ...requestBody, ...localMeasurementContext() }));
+        sessionStorage.setItem(`ruku_quote_draft_${quoteSessionId}`, JSON.stringify({ ...requestBody, ...localMeasurementContext(),
+          finalReview: { endpointIdentities: { fromAddress: requestBody.fromAddress, toAddress: requestBody.toAddress,
+            fromPlaceId: requestBody.fromPlaceId, toPlaceId: requestBody.toPlaceId } } }));
       }
       const savedQuote = data.quote || data.draft;
       if (typeof savedQuote?.storageExistingMeasurementsAvailable === "boolean") {
@@ -1159,6 +1172,20 @@ export function QuoteWizard({
         'blockedDates',
       ], { shouldFocus: true });
       if (!stillCurrent() || !isValid) return;
+
+      setAddressSelectionAttempted(true);
+      const missingFrom = !selectedBranches.from && !selectedPlaceId(originPlaceId);
+      const missingTo = !selectedBranches.to && !selectedPlaceId(destinationPlaceId);
+      if (missingFrom || missingTo) {
+        if (missingFrom) form.setError("fromAddress", { type: "selection", message: isSpanish
+          ? "Selecciona una dirección de Google o una sucursal oficial."
+          : "Select a Google address or an official branch." });
+        if (missingTo) form.setError("toAddress", { type: "selection", message: isSpanish
+          ? "Selecciona una dirección de Google o una sucursal oficial."
+          : "Select a Google address or an official branch." });
+        form.setFocus(missingFrom ? "fromAddress" : "toAddress");
+        return;
+      }
 
       // During restricted launch, a verified branch selection is the authority.
       setAddressValidating(true);
@@ -1347,7 +1374,11 @@ export function QuoteWizard({
               quoteSessionId,
               quoteId: partialQuoteId,
               fromAddress: form.getValues('fromAddress'),
-              toAddress: form.getValues('toAddress')
+              toAddress: form.getValues('toAddress'),
+              fromPlaceId: selectedPlaceId(selectedBranches.from?.googlePlaceId || originPlaceId) ?? null,
+              toPlaceId: selectedPlaceId(selectedBranches.to?.googlePlaceId || destinationPlaceId) ?? null,
+              fromBranchId: selectedBranches.from?.id ?? null,
+              toBranchId: selectedBranches.to?.id ?? null,
             })
           });
           const calcData = await calcRes.json().catch(() => null);
@@ -1963,6 +1994,7 @@ export function QuoteWizard({
                                 onChange={(v, placeId) => {
                                   field.onChange(v);
                                   setOriginPlaceId(placeId);
+                                  form.clearErrors("fromAddress");
                                   setCoverageFailureCode(undefined);
                                   setCoverageEvidence(null);
                                   if (!placeId) setFromLocation(null);
@@ -1990,6 +2022,13 @@ export function QuoteWizard({
                               />
                             </FormControl>
                             <FormMessage />
+                            <p className={addressSelectionAttempted && !selectedBranches.from && !originPlaceId ? "text-sm text-destructive" : "text-xs text-muted-foreground"}
+                              data-testid="from-address-selection" aria-live="polite">
+                              {selectedBranches.from || originPlaceId
+                                ? (isSpanish ? "Ubicación seleccionada." : "Location selected.")
+                                : (isSpanish ? "Selecciona una sugerencia de Google o una sucursal oficial; escribir no confirma la ubicación."
+                                  : "Select a Google suggestion or an official branch; typing does not confirm the location.")}
+                            </p>
                           </FormItem>
                         )}
                       />
@@ -2016,6 +2055,7 @@ export function QuoteWizard({
                                 onChange={(v, placeId) => {
                                   field.onChange(v);
                                   setDestinationPlaceId(placeId);
+                                  form.clearErrors("toAddress");
                                   setCoverageFailureCode(undefined);
                                   setCoverageEvidence(null);
                                   if (!placeId) setToLocation(null);
@@ -2043,6 +2083,13 @@ export function QuoteWizard({
                               />
                             </FormControl>
                             <FormMessage />
+                            <p className={addressSelectionAttempted && !selectedBranches.to && !destinationPlaceId ? "text-sm text-destructive" : "text-xs text-muted-foreground"}
+                              data-testid="to-address-selection" aria-live="polite">
+                              {selectedBranches.to || destinationPlaceId
+                                ? (isSpanish ? "Ubicación seleccionada." : "Location selected.")
+                                : (isSpanish ? "Selecciona una sugerencia de Google o una sucursal oficial; escribir no confirma la ubicación."
+                                  : "Select a Google suggestion or an official branch; typing does not confirm the location.")}
+                            </p>
                           </FormItem>
                         )}
                       />

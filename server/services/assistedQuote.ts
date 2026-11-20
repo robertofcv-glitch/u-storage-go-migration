@@ -12,6 +12,8 @@ export const assistedQuoteDraftSchema = z.object({
   confirmNewLead: z.boolean().optional(),
   fromAddress: z.string().trim().max(500).optional(),
   toAddress: z.string().trim().max(500).optional(),
+  fromPlaceId: z.string().max(300).nullable().optional(),
+  toPlaceId: z.string().max(300).nullable().optional(),
   homeSize: z.string().trim().max(100).optional(),
   storageOption: z.string().trim().max(100).optional(),
   moveDate: z.union([z.string(), z.date()]).optional().nullable(),

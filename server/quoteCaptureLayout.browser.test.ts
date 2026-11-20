@@ -54,6 +54,8 @@ test("full assisted shell and public quote: responsive Clara and catalog states"
         const draft = { id: "layout-draft", quoteNumber: "RK-LAYOUT", quoteOrigin: "assisted", isPartial: true,
           contactName: "Synthetic customer", contactEmail: "layout@example.test", contactPhone: "5550000011",
           fromAddress: "Synthetic origin", toAddress: branch.address, homeSize: "medium",
+          finalReview: { endpointIdentities: { fromAddress: "Synthetic origin", toAddress: branch.address,
+            fromPlaceId: "fixture-selected-origin", toPlaceId: "fixture-selected-destination" } },
           moveAvailabilityStart: "2035-11-20", moveAvailabilityEnd: "2035-11-21",
           preferredMoveDates: ["2035-11-20"], blockedMoveDates: [],
           storageBranchId: branch.id, storageBranchSnapshot: branch, storageMoveType: "into_storage",

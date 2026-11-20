@@ -105,6 +105,7 @@
 - [Streaming latency alerts](streaming-latency-alerts.md) — open SSE responses count as request latency; keep streams a few seconds and reconnect.
 - [Commercial button wording](commercial-button-wording.md) — explicit actions, maximum three words; keep explanations outside buttons.
 - [Route address review](route-address-review-intent.md) — confirm saved addresses without re-entry or invented access prose; city and operational authority remain separate.
+- [Quotation address selection](quote-address-selection-intent.md) — owner requires Google selection in salesperson and public intake; official branches count, and editing retires only that endpoint.
 - [Metered read retries](metered-read-retry.md) — error-only queries can refetch on key switching; explicit failures preserve manual-retry authority.
 - [No-link quotation policy](no-link-quotation-policy.md) — quotation sending is independent of collection setup; real contract requirements and existing link holds remain mandatory.
 - [Manual assignment intent](manual-assignment-intent.md) — one offline-assignment note completes the subsection before price/date; exact-agreement authorization belongs later in preview.

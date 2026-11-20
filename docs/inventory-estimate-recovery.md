@@ -1,5 +1,125 @@
 # Inventory estimate incident and controlled recovery
 
+## November address-selection correction — owner-approved scope
+
+The owner explicitly narrowed completion to ensuring the entered location is
+a selected Google Maps address (or official U-Storage branch), in both
+salesperson and public quoting. The address-selection correction is complete
+within that scope. Do not plan or perform additional actual-routing checks,
+live provider probes, or production route-and-progression verification for
+this work. The earlier live-verification completion gate for this incident is retired.
+Historical evidence is retained for accuracy, not as unfinished work.
+
+This is separate from the October budget-admission incident below.
+
+Revision-filtered production investigation found:
+
+| Support reference | UTC response on 2026-11-20 | Result |
+| --- | --- | --- |
+| `4a5b077f-48a1-49ab-8817-d5799de6e594` | 22:04:18.447 | Estimate POST 502, 982 ms |
+| `d5c1a45a-3809-43d3-ab1d-aca4d20ffe5a` | 20:52:06.395 | Estimate POST 502, 803 ms |
+
+The newer request's warning at 22:04:18.440 has the same reference but no
+retained routing classification. Its serving revision was
+`1adac90b-867e-432a-9399-f2bfa0030810`, with build-record commit
+`5331c0aa93cb77f27ebb1a4817f726512ac6e347`, successfully deployed at
+21:14:37 UTC. There was no build in the newer incident window. The workspace
+bundle is not evidence of the serving release.
+
+Inspection of that source confirms Routes `computeRoutes`, the server-side
+`GOOGLE_PLACES_API_KEY`, address waypoints, the distance/duration field mask,
+and traffic-aware next-weekday 08:00 departure. It does **not** establish key
+restrictions, billing health, actual provider output, or the cause of either
+request. The service maps three different failure codes to this 502:
+`REQUEST_DENIED`, `INVALID_RESPONSE`, and `PROVIDER_UNAVAILABLE`.
+The old console warning's string classification was intentionally discarded
+by the private console boundary. It cannot be recovered from these logs.
+
+The owner additionally reported a typed address without selecting a Google
+suggestion. Inspection of the pre-correction implementation confirmed a
+selection-validation gap: the wizard recorded and cleared selected place IDs,
+but did not require them before progression, and estimate routing sent text
+rather than those IDs. Google can
+resolve some text-only waypoints; this observation alone does not identify the
+provider response that caused either historical 502.
+
+### Diagnostic preparation, not a routing repair
+
+`provider.routing_failed` now retains an allowlisted `routingCode`,
+`routingStage`, upstream HTTP `providerStatus` when received, elapsed
+milliseconds and existing safe error classifications. The async request
+context supplies the server-generated UUID shown in the client. All state
+about lookup progress is per call, including concurrent lookups.
+
+Stages distinguish input/configuration, transport, JSON decoding, provider
+rejection, metric validation and geometry validation. No provider body, raw
+error message/stack, addresses, inventory or credentials are logged. The
+deny-by-default console boundary is unchanged. Routing behavior, provider
+selection, quotas, authorization and traffic policy are unchanged by this
+diagnostic preparation.
+
+### Owner-approved address-selection correction
+
+The owner chose **both salesperson and public quoting**. Both flows now require
+a selected Google suggestion or official U-Storage branch for each endpoint
+before leaving Details. Typed text and inventory are retained. Editing one
+address clears only its confirmation; the other selection stays valid.
+Keyboard and pointer selection are supported by the existing autocomplete.
+
+Draft saves retain place IDs bound to the exact address text in the existing
+endpoint metadata. Legacy text-only drafts keep their contents but require
+selection before proceeding. An old ID without matching bound text is not
+treated as confirmation. No database schema change is needed.
+
+Current wizard estimate requests include both selection fields. The estimate
+route rejects missing/invalid explicit selections, resolves official branch
+identities from the server catalog, and uses place-ID waypoints in Google
+Routes. An explicitly missing selection never silently downgrades to text.
+The address-only API contract remains available for older internal callers;
+other distance-service consumers are not migrated by this bounded correction.
+Calculation reuse also fingerprints the resolved endpoint identities.
+
+This corrects the observed selection-validation gap and omitted place-ID
+request construction. It does **not** establish the exact historical provider
+response behind either 502. The owner removed that investigation and actual
+routing verification from the completion requirements; neither is a blocker or
+planned follow-up for this correction. No production/provider setting was
+changed, no live metered probe or customer replay was made, and no production
+routing recovery is claimed.
+
+### Current correction verification
+
+The latest runs of all four focused files passed:
+
+```sh
+flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs \
+  server/services/distanceService.test.ts \
+  client/src/lib/estimateRecovery.test.ts \
+  server/estimateRecovery.integration.test.ts \
+  server/estimateRecovery.browser.test.ts
+npm run check
+```
+
+The passing browser run covered English desktop public intake, Spanish mobile
+public intake, and Spanish salesperson-mode intake. It reproduced typed-only
+rejection, selection by keyboard/pointer, invalidation after editing, official
+branch acceptance, public saved-draft reload, and successful retained-inventory
+retry after each routing failure classification. Server integration verified
+public and assisted draft persistence, one-sided invalidation, reconfirmation,
+and canonical server-side branch routing. Concurrency and privacy checks
+retained distinct request references without logging provider/private contents.
+
+The browser fixture was corrected to reload only **after Contact actually saves
+the public draft**, and to preserve the existing staff-specific capacity copy.
+Neither the guest contact boundary nor the internal/public allowance policy was
+weakened to make these tests pass.
+
+Typecheck and the dropdown audit passed. The restarted local preview rendered
+the Spanish public quote form and new selection guidance without a page
+exception. Its existing role-guard/manual-loss readiness warnings were not
+changed as part of routing work. No real signed-in salesperson session,
+production routing result, or live Google probe was verified.
+
 ## Evidence and limits
 
 The production telemetry investigation confirmed the following on 2026-10-26

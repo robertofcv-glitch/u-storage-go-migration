@@ -127,6 +127,9 @@ test("real public, partner, embed and reservation pages restart on mobile/deskto
        await page.evaluate(({ id, branch, existingDestination }) => {
         sessionStorage.setItem(`ruku_quote_draft_${id}`, JSON.stringify({
           fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "medium",
+          finalReview: { endpointIdentities: { fromAddress: "Synthetic origin",
+            toAddress: existingDestination ? branch.address : "Synthetic destination",
+            fromPlaceId: "fixture-selected-origin", toPlaceId: "fixture-selected-destination" } },
           contactName: "Synthetic guest", contactEmail: "repeat@example.test", contactPhone: "5550000011",
           moveAvailabilityStart: "2035-11-20", moveAvailabilityEnd: "2035-11-20",
           preferredMoveDates: ["2035-11-20"], blockedMoveDates: [],
@@ -227,6 +230,11 @@ test("real public, partner, embed and reservation pages restart on mobile/deskto
           generalMovesEnabled: false, branchMovesEnabled: true, intoStorageEnabled: true, outOfStorageEnabled: true,
         } });
         if (p === "/api/coverage/check") return route.fulfill({ json: { ok: true, enabled: false, revision: 0 } });
+        if (p === "/api/places/autocomplete") return route.fulfill({ json: { suggestions: [{
+          placeId: "fixture-reservation-pickup", description: "Synthetic reservation pickup",
+          mainText: "Synthetic reservation pickup", secondaryText: "Synthetic city",
+        }] } });
+        if (p.startsWith("/api/places/details/")) return route.fulfill({ json: { lat: 19.4, lng: -99.1 } });
         if (p === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready: true } });
         if (p === "/api/clara/config") return route.fulfill({ json: { active: false } });
         if (p === "/api/inventory-categories") return route.fulfill({ json: [
@@ -259,6 +267,7 @@ test("real public, partner, embed and reservation pages restart on mobile/deskto
       await pendingBranch;
       await page.getByTestId("input-quote-from-address").fill("Synthetic reservation pickup");
       releaseBranch();
+       await page.getByTestId("suggestion-fixture-reservation-pickup").click();
       const destination = page.getByTestId("input-quote-to-address");
       await page.waitForFunction(() => (document.querySelector('[data-testid="input-quote-to-address"]') as HTMLInputElement)?.disabled);
       assert.equal(await destination.inputValue(), branch.address, "Date defaults and pickup edits do not discard destination hydration");

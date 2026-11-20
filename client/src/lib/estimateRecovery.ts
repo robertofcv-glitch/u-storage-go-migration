@@ -6,6 +6,7 @@ export type EstimateFailure = {
   reference?: string;
   addressReview?: boolean;
   safety?: boolean;
+  selectionRequired?: boolean;
 };
 
 /** HTTP status establishes access/allowance boundaries; authored codes identify
@@ -19,7 +20,7 @@ export function estimateFailure(status: number, data: any, headers: Headers, now
     : status === 503 && code === "QUOTE_BUDGET_UNAVAILABLE" ? "protection"
     : ["INVALID_ADDRESS", "NO_ROUTE", "NOT_CONFIGURED", "ROUTES_NOT_ENABLED",
       "KEY_RESTRICTED", "BILLING_DISABLED", "REQUEST_DENIED", "RATE_LIMITED",
-      "INVALID_RESPONSE", "TIMEOUT", "PROVIDER_UNAVAILABLE"].includes(code) ? "route"
+      "INVALID_RESPONSE", "TIMEOUT", "PROVIDER_UNAVAILABLE", "ESTIMATE_ADDRESS_SELECTION_REQUIRED"].includes(code) ? "route"
     : status === 413 ? "input" : "unavailable";
   // Retry-After is authoritative when present; accept delta-seconds and HTTP
   // dates. A valid body timestamp is the fallback, never invent a retry time.
@@ -30,7 +31,8 @@ export function estimateFailure(status: number, data: any, headers: Headers, now
   const at = Number.isFinite(headerAt) ? headerAt : bodyAt;
   const reference = headers.get("X-Request-ID") || data?.supportReference;
   return {
-    kind, safety, addressReview: kind === "route" && ["INVALID_ADDRESS", "NO_ROUTE"].includes(code),
+    kind, safety, selectionRequired: code === "ESTIMATE_ADDRESS_SELECTION_REQUIRED",
+    addressReview: kind === "route" && ["INVALID_ADDRESS", "NO_ROUTE", "ESTIMATE_ADDRESS_SELECTION_REQUIRED"].includes(code),
     retryAt: Number.isFinite(at) && Math.abs(at) <= 8.64e15 ? new Date(at).toISOString() : undefined,
     reference: typeof reference === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reference) ? reference : undefined,
   };
@@ -66,7 +68,10 @@ export function estimateFailureMessage(failure: EstimateFailure, es: boolean, in
       "No pudimos completar la estimación. Intenta de nuevo o contacta al equipo; no necesitas cambiar las direcciones.",
     ],
   };
-  const message = failure.kind === "route" && !failure.addressReview
+  const message = failure.selectionRequired
+    ? es ? "Vuelve a Detalles y selecciona ambas direcciones de Google o sucursales oficiales."
+      : "Return to Details and select both Google addresses or official branches."
+    : failure.kind === "route" && !failure.addressReview
     ? es ? "El servicio de rutas no está disponible temporalmente. Intenta más tarde; no usaremos una distancia estimada."
       : "Driving routes are temporarily unavailable. Try again later; we won't use a default distance."
     : messages[failure.kind][es ? 1 : 0];

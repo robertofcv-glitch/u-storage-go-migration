@@ -127,6 +127,7 @@ import { legacyMoveDateForPreferences, moveDatePreferencesSchema } from "@shared
 import { createUStorageAvailabilityAdapter, sanitizeUnitSnapshot, validateReservationHandoff, buildReservationUrl } from "./services/ustorageAvailabilityService";
 import { reportedStorageSizes } from "./services/ustorageReportedSizesService";
 import { normalizeEmail, normalizePhone, duplicateMatch, assistedQuoteDraftSchema } from "./services/assistedQuote";
+import { draftAddressReview, selectedPlaceId } from "../shared/quoteAddressSelection";
 import { assistedCustomerDto, eligibleAssistedCustomer, assistedStartFailure, AssistedStartError, startAssistedQuote, recoverAssistedQuoteStart } from "./services/assistedQuoteStart";
 import { AssistedDraftError, assistedDiscardActor, canAccessQuoteDraft, canContinueQuoteDraft, canAccessAssistedDraft, canDiscardAssistedDraft, assertAssistedDraftAccess, assertAssistedDiscardAccess, assertDraftOpen, discardAssistedDraft, discardedDraftIds, withActiveAssistedDraft, isContinuableSalesOrigin } from "./services/assistedDraftClosure";
 import { inspectAssistedDiscardCapability } from "./services/assistedDiscardReadiness";
@@ -2637,6 +2638,7 @@ export async function registerRoutes(
         const updateData: any = {
           fromAddress,
           toAddress,
+          finalReview: draftAddressReview(req.body, existingQuote),
           ...dateUpdateFields,
           homeSize,
           ...branchSelection,
@@ -2770,7 +2772,10 @@ export async function registerRoutes(
               if (quote?.estimatedDistanceKm) {
                 quoteDistanceKm = parseFloat(quote.estimatedDistanceKm.toString());
               } else if (quoteFromAddress && quoteToAddress) {
-                const distanceResult = await calculateDistance(quoteFromAddress, quoteToAddress);
+                const distanceResult = await calculateDistance(quoteFromAddress, quoteToAddress, {
+                  fromPlaceId: selectedPlaceId(req.body.fromPlaceId),
+                  toPlaceId: selectedPlaceId(req.body.toPlaceId),
+                });
                 if (distanceResult.success) {
                   quoteDistanceKm = distanceResult.distanceKm;
                   await storage.updateQuote(id, {
@@ -3014,6 +3019,7 @@ export async function registerRoutes(
         const newQuote = await storage.createQuote({
           userId,
           ...measurementMetadata,
+          finalReview: draftAddressReview(req.body),
           companyId: activeUserId ? (await clientWorkspace(req, true)).companyId : null,
           addOnIds: req.body.addOnIds,
           addOnQuantities: req.body.addOnQuantities,
@@ -3146,10 +3152,33 @@ export async function registerRoutes(
         routeFromAddress = fromAddress || routeQuote?.fromAddress;
         routeToAddress = toAddress || routeQuote?.toAddress;
       }
+      // The current quotation UI always supplies selection fields. Retain the
+      // address-only contract for older internal API callers, but never silently
+      // downgrade an explicitly unconfirmed or malformed selection to text.
+      const usesSelections = "fromPlaceId" in req.body || "toPlaceId" in req.body;
+      const routePlaceIds = { fromPlaceId: selectedPlaceId(req.body.fromPlaceId), toPlaceId: selectedPlaceId(req.body.toPlaceId) };
+      if (usesSelections) {
+        for (const side of ["from", "to"] as const) {
+          const branchId = req.body[`${side}BranchId`];
+          if (branchId != null) {
+            if (typeof branchId !== "string" || branchId.length > 100) return res.status(400).json({ code: "ESTIMATE_ADDRESS_SELECTION_REQUIRED" });
+            const branch = await storage.getUstorageBranch(branchId);
+            if (!branch || !branch.isActive || branch.catalogStatus !== "official" || !selectedPlaceId(branch.googlePlaceId))
+              return res.status(422).json({ code: "BRANCH_UNAVAILABLE" });
+            // Catalog authority, not caller text/IDs, identifies official branches.
+            routePlaceIds[`${side}PlaceId`] = selectedPlaceId(branch.googlePlaceId);
+            if (side === "from") routeFromAddress = branch.address;
+            else routeToAddress = branch.address;
+          } else if (!routePlaceIds[`${side}PlaceId`]) {
+            return res.status(400).json({ code: "ESTIMATE_ADDRESS_SELECTION_REQUIRED", fields: [`${side}Address`],
+              distanceKm: null, durationMinutes: null, distanceSource: "unavailable" });
+          }
+        }
+      }
       const pricing = await storage.getResolvedPricing(originCity || routeFromAddress, originCountry);
-      if (await reuseQuoteCalculation(req, res, pricing)) return;
+      if (await reuseQuoteCalculation(req, res, { pricing, routeFromAddress, routeToAddress, ...routePlaceIds })) return;
       {
-        const distanceResult = await calculateDistance(routeFromAddress, routeToAddress);
+        const distanceResult = await calculateDistance(routeFromAddress, routeToAddress, routePlaceIds);
         if (!distanceResult.success) {
           return res.status(distanceFailureStatus(distanceResult.code)).json({
             message: distanceResult.error,
@@ -4356,6 +4385,7 @@ export async function registerRoutes(
         "storageReservationStatus",
       ];
       const data: any = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key)));
+      data.finalReview = draftAddressReview(body, existing);
       if (body.moveDate !== undefined) data.moveDate = body.moveDate ? new Date(body.moveDate) : null;
       if (body.estimatedCost !== undefined) data.estimatedCost = body.estimatedCost?.toString() ?? null;
       if (body.estimatedCostHigh !== undefined) data.estimatedCostHigh = body.estimatedCostHigh?.toString() ?? null;

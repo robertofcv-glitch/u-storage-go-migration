@@ -1,6 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { estimateFailure, estimateFailureMessage, verifiedEstimate } from "./estimateRecovery";
+import { draftAddressReview, restoredAddressPlaceId } from "@shared/quoteAddressSelection";
+
+test("draft selections remain bound to exact addresses and never infer legacy confirmation", () => {
+  const input = { fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
+    fromPlaceId: "selected-origin", toPlaceId: "selected-destination" };
+  const quote = { ...input, finalReview: draftAddressReview(input) };
+  assert.equal(restoredAddressPlaceId(quote, "from"), input.fromPlaceId);
+  assert.equal(restoredAddressPlaceId(quote, "to"), input.toPlaceId);
+  const edited = { ...quote, fromAddress: "Edited origin", finalReview: draftAddressReview({ fromAddress: "Edited origin" }, quote) };
+  assert.equal(restoredAddressPlaceId(edited, "from"), undefined);
+  assert.equal(restoredAddressPlaceId(edited, "to"), input.toPlaceId);
+  const cleared = { ...quote, finalReview: draftAddressReview({ fromPlaceId: null }, quote) };
+  assert.equal(restoredAddressPlaceId(cleared, "from"), undefined);
+  assert.equal(restoredAddressPlaceId({ ...quote, fromAddress: "Changed without matching metadata" }, "from"), undefined);
+  assert.equal(restoredAddressPlaceId({ fromAddress: input.fromAddress }, "from"), undefined);
+  assert.equal(restoredAddressPlaceId({ finalReview: { endpointIdentities: { fromPlaceId: "unpaired" } } }, "from"), undefined);
+  assert.equal(restoredAddressPlaceId({ ...quote, finalReview: { endpointIdentities: { fromPlaceId: input.fromPlaceId } } }, "from"), undefined);
+  assert.equal(draftAddressReview({ fromPlaceId: "invalid id\nprivate" }, quote).endpointIdentities.fromPlaceId, null);
+  assert.equal(draftAddressReview({}, { ...quote, finalReview: { ...quote.finalReview, otherEvidence: { retained: true } } }).otherEvidence.retained, true);
+  assert.match(estimateFailureMessage(estimateFailure(400, { code: "ESTIMATE_ADDRESS_SELECTION_REQUIRED" }, new Headers()), true), /Detalles.*se conservan/);
+});
 
 test("estimate retry timing uses both Retry-After forms, then valid body metadata, without inventing a time", () => {
   const now = Date.parse("2026-10-26T16:00:00Z");

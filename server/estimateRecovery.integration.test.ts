@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { formatInTimeZone } from "date-fns-tz";
 import { registerRoutes } from "./routes";
 import { pool, db } from "./db";
-import { freshLaunchState, quotes, inventoryItems, countries, cities, truckTypes, cityTruckPricing } from "@shared/schema";
+import { freshLaunchState, quotes, inventoryItems, countries, cities, truckTypes, cityTruckPricing, ustorageBranches } from "@shared/schema";
 import { storage } from "./storage";
 import { installPrivateConsole, requestLogging } from "./privateLogging";
 import { inspectQuoteBudgetReadiness, ledgerTransaction } from "./services/quoteAbuseBudgets";
@@ -42,11 +42,14 @@ test("estimate admission fails closed, classifies infrastructure and recovers wi
   const initialInventory = await storage.getInventoryByQuote(quote.id);
   const lines: string[] = [], restore = installPrivateConsole(line => lines.push(line));
   let routeCalls = 0, providerStatus = 200, providerBody: any = { routes: [{ distanceMeters: 7341, duration: "1221.5s" }] };
+  let expectedDestinationPlace = "selected-destination";
   const localFetch = globalThis.fetch;
   const transport = mock.method(globalThis, "fetch", async (input: any, init: any) => {
     if (String(input) === "https://routes.googleapis.com/directions/v2:computeRoutes") {
       routeCalls++;
       const request = JSON.parse(init.body);
+       assert.deepEqual(request.origin, { placeId: "selected-origin" });
+       assert.deepEqual(request.destination, { placeId: expectedDestinationPlace });
       assert.equal(request.routingPreference, "TRAFFIC_AWARE");
       assert.equal(formatInTimeZone(new Date(request.departureTime), "America/Mexico_City", "HH:mm:ss"), "08:00:00");
       assert.ok(!["Sat", "Sun"].includes(formatInTimeZone(new Date(request.departureTime), "America/Mexico_City", "EEE")));
@@ -69,7 +72,8 @@ test("estimate admission fails closed, classifies infrastructure and recovers wi
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     const address = server.address(); assert.ok(address && typeof address !== "string");
     const input = { items: [{ name: "Synthetic chair", quantity: 2 }], quoteId: quote.id,
-      quoteSessionId: quote.quoteSessionId, fromAddress: quote.fromAddress, toAddress: quote.toAddress };
+       quoteSessionId: quote.quoteSessionId, fromAddress: quote.fromAddress, toAddress: quote.toAddress,
+       fromPlaceId: "selected-origin", toPlaceId: "selected-destination" };
     const send = async (body = input, language = "en", staff = false) => {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/quotes/calculate-estimate`, {
         method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie, "Accept-Language": language, "fixture-staff": String(staff) },
@@ -118,10 +122,41 @@ test("estimate admission fails closed, classifies infrastructure and recovers wi
     assert.equal(routeCalls, 0);
     process.env.SESSION_SECRET = secret;
 
+    for (const selection of [null, "", "typed address is not an ID"]) {
+      const invalid = await send({ ...input, fromPlaceId: selection } as any);
+      assert.equal(invalid.status, 400);
+      assert.equal((await invalid.json()).code, "ESTIMATE_ADDRESS_SELECTION_REQUIRED");
+      assert.equal(routeCalls, 0, "Explicitly missing selections must not fall back to address geocoding");
+    }
+
     const denied = await send({ ...input, quoteSessionId: "wrong-proof" });
     assert.equal(denied.status, 403);
     assert.equal((await denied.json()).code, "QUOTE_ACCESS_REQUIRED");
     assert.equal(routeCalls, 0);
+    // Reproduce the observed 502 family without claiming which caused the live
+    // incident. Every failure is correlated to the header shown by the client.
+    for (const [status, body, code, stage] of [
+      [403, { error: { message: "private upstream denial" } }, "REQUEST_DENIED", "provider-response"],
+      [200, { routes: [{ distanceMeters: 7341, duration: "bad" }] }, "INVALID_RESPONSE", "route-validation"],
+      [500, { error: { message: "private upstream outage" } }, "PROVIDER_UNAVAILABLE", "provider-response"],
+    ] as const) {
+      providerStatus = status; providerBody = body;
+      const failedRoute = await send();
+      assert.equal(failedRoute.status, 502);
+      const problem = await failedRoute.json();
+      assert.equal(problem.code, code);
+      assert.equal(problem.distanceKm, null);
+      assert.equal(problem.durationMinutes, null);
+      assert.equal(problem.estimatedCost, undefined);
+      const routing = lines.map(line => JSON.parse(line)).filter(e =>
+        e.event === "provider.routing_failed" && e.requestId === failedRoute.headers.get("x-request-id"));
+      assert.equal(routing.length, 1);
+      assert.equal(routing[0].routingCode, code);
+      assert.equal(routing[0].routingStage, stage);
+      assert.equal(routing[0].providerStatus, status);
+      assert.deepEqual(await storage.getInventoryByQuote(quote.id), initialInventory);
+    }
+    providerStatus = 200;
     providerBody = { routes: [] };
     const noRoute = await send();
     assert.equal(noRoute.status, 422);
@@ -178,8 +213,58 @@ test("estimate admission fails closed, classifies infrastructure and recovers wi
     assert.equal(unauthorized.status, 403, "internal scope does not replace record access");
     assert.equal(routeCalls, internalCalls);
     assert.deepEqual(await storage.getInventoryByQuote(quote.id), initialInventory);
+    const [branch] = await db.select().from(ustorageBranches).limit(1);
+    expectedDestinationPlace = branch.googlePlaceId!;
+    const branchEstimate = await send({ ...input, toAddress: "Synthetic incorrect branch text",
+      toPlaceId: "untrusted-branch-place", toBranchId: branch.id } as any, "en", true);
+    assert.equal(branchEstimate.status, 200, await branchEstimate.clone().text());
+    expectedDestinationPlace = "selected-destination";
+    const beforeMissingBranch = routeCalls;
+    const missingBranch = await send({ ...input, toBranchId: "nonexistent-synthetic-branch" } as any, "en", true);
+    assert.equal(missingBranch.status, 422);
+    assert.equal((await missingBranch.json()).code, "BRANCH_UNAVAILABLE");
+    assert.equal(routeCalls, beforeMissingBranch);
+    const writeDraft = (path: string, method: string, body: unknown) => localFetch(`http://127.0.0.1:${address.port}${path}`, {
+      method, headers: { "Content-Type": "application/json", "fixture-staff": "true" }, body: JSON.stringify(body),
+    });
+    const publicSaved = await writeDraft("/api/quotes/partial", "POST", {
+      id: quote.id, quoteSessionId: quote.quoteSessionId, fromAddress: quote.fromAddress, toAddress: quote.toAddress,
+      fromPlaceId: "selected-origin", toPlaceId: "selected-destination",
+      contactName: "Synthetic selected-address customer", contactPhone: "5551230011",
+    });
+    assert.equal(publicSaved.status, 200, await publicSaved.clone().text());
+    assert.equal((await storage.getQuote(quote.id))?.finalReview?.endpointIdentities.fromPlaceId, "selected-origin");
+    const publicEdited = await writeDraft("/api/quotes/partial", "POST", {
+      id: quote.id, quoteSessionId: quote.quoteSessionId, fromAddress: "Synthetic edited origin", toAddress: quote.toAddress,
+    });
+    assert.equal(publicEdited.status, 200, await publicEdited.clone().text());
+    const publicAfterEdit = await storage.getQuote(quote.id);
+    assert.equal(publicAfterEdit?.finalReview?.endpointIdentities.fromPlaceId, null);
+    assert.equal(publicAfterEdit?.finalReview?.endpointIdentities.toPlaceId, "selected-destination");
+
+    const assistedCreated = await writeDraft("/api/admin/assisted-quotes/drafts", "POST", {
+      customerName: "Synthetic selected-address lead", customerPhone: "5551230022",
+      fromAddress: quote.fromAddress, toAddress: quote.toAddress,
+      fromPlaceId: "selected-origin", toPlaceId: "selected-destination",
+    });
+    assert.equal(assistedCreated.status, 201, await assistedCreated.clone().text());
+    const assisted = (await assistedCreated.json()).quote;
+    assert.equal(assisted.finalReview.endpointIdentities.fromPlaceId, "selected-origin");
+    const assistedEdited = await writeDraft(`/api/admin/assisted-quotes/drafts/${assisted.id}`, "PATCH", {
+      fromAddress: "Synthetic assisted edited origin",
+    });
+    assert.equal(assistedEdited.status, 200, await assistedEdited.clone().text());
+    const assistedAfterEdit = (await assistedEdited.json()).quote;
+    assert.equal(assistedAfterEdit.finalReview.endpointIdentities.fromPlaceId, null);
+    assert.equal(assistedAfterEdit.finalReview.endpointIdentities.toPlaceId, "selected-destination");
+    const assistedReconfirmed = await writeDraft(`/api/admin/assisted-quotes/drafts/${assisted.id}`, "PATCH", {
+      fromPlaceId: "selected-reconfirmed-origin",
+    });
+    assert.equal(assistedReconfirmed.status, 200, await assistedReconfirmed.clone().text());
+    assert.equal((await storage.getQuote(assisted.id))?.finalReview?.endpointIdentities.fromPlaceId, "selected-reconfirmed-origin");
+    assert.deepEqual(await storage.getInventoryByQuote(quote.id), initialInventory);
     const all = lines.join("\n");
-    assert.doesNotMatch(all, /synthetic_estimate_signing|synthetic_route_key|wrong-proof|invalid-synthetic-config|Synthetic origin|Synthetic chair|SELECT |DELETE FROM |127\.0\.0\.1/);
+    assert.doesNotMatch(all, /private upstream|synthetic_estimate_signing|synthetic_route_key|wrong-proof|invalid-synthetic-config|Synthetic origin|Synthetic chair|SELECT |DELETE FROM |127\.0\.0\.1/);
     const events = lines.map(line => JSON.parse(line));
     assert.ok(events.some(e => e.stage === "budget-signing" && e.reason === "budget-signing-missing"));
     assert.ok(events.some(e => e.stage === "budget-configuration" && e.reason === "budget-configuration-invalid"));

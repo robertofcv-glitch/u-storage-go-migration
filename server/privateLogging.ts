@@ -8,6 +8,7 @@ import { budgetStages, budgetReasons } from "./services/quoteBudgetDiagnostics";
 import { fleetReadIdentifiers } from "./fleetReadContract";
 import { deletionGuardNames } from "./adminDeletion/policy";
 import { assistedWriteStages } from "./services/assistedWriteDiagnostics";
+import { routingFailureCodes, routingFailureStages } from "./services/routingDiagnostics";
 
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
@@ -26,7 +27,7 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
    "quote.notification_schema" | "quote.notification_failed" | "quote.read_schema" | "quote.list_failed" | "quote.read_failed" |
    "admin.deletion_schema" | "admin.deletion_failed" | "admin.history_retention_install" | "staff.access_failed" | "admin.invitation_failed" | "admin.invitation_phase" |
   "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
-  "provider.places_failed" | "provider.place_details_failed" | "worker.failed" | "worker.completed" | "outbound.retired" |
+   "provider.places_failed" | "provider.place_details_failed" | "provider.routing_failed" | "worker.failed" | "worker.completed" | "outbound.retired" |
   "platform.role_guard_install" | "platform.capture_grant" | "platform.commercial_grant" | "quote.manual_loss_install";
 const context = new AsyncLocalStorage<{ requestId: string }>();
 const levels: Level[] = ["log", "info", "warn", "error", "debug", "trace", "dir", "table",
@@ -112,11 +113,20 @@ export function logEvent(event: Event, metadata: {
   writeStage?: string;
   missingIdentifiers?: readonly string[];
   reportDependencies?: readonly string[];
+  routingCode?: string;
+  routingStage?: string;
+  providerStatus?: number;
 } = {}, level: "info" | "warn" | "error" = "info"): void {
   const record: Record<string, unknown> = { timestamp: new Date().toISOString(), event, level, ...safeErrorMetadata(metadata.error) };
   const requestId = context.getStore()?.requestId ?? metadata.requestId;
   if (requestId && /^[0-9a-f-]{36}$/.test(requestId)) record.requestId = requestId;
   if (metadata.supportReference && /^[0-9a-f-]{36}$/.test(metadata.supportReference)) record.supportReference = metadata.supportReference;
+  if (event === "provider.routing_failed") {
+    if (routingFailureCodes.has(metadata.routingCode as any)) record.routingCode = metadata.routingCode;
+    if (routingFailureStages.has(metadata.routingStage as any)) record.routingStage = metadata.routingStage;
+    if (Number.isInteger(metadata.providerStatus) && metadata.providerStatus! >= 100 && metadata.providerStatus! <= 599)
+      record.providerStatus = metadata.providerStatus;
+  }
   if (["lead_report.failed", "server.started"].includes(event) && metadata.databaseTargetReference &&
       /^[0-9a-f-]{36}$/.test(metadata.databaseTargetReference)) record.databaseTargetReference = metadata.databaseTargetReference;
   if (metadata.method && /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(metadata.method)) record.method = metadata.method;

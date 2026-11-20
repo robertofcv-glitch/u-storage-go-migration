@@ -5,6 +5,10 @@
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { TIMEZONE_CONFIG } from "../../shared/timezone";
 import type { RoutePoint } from "../../shared/reviewDrivingRoute";
+import { logEvent } from "../privateLogging";
+import type { DistanceErrorCode, RoutingFailureStage } from "./routingDiagnostics";
+import { selectedPlaceId } from "../../shared/quoteAddressSelection";
+export type { DistanceErrorCode } from "./routingDiagnostics";
 
 export const TRAFFIC_TIMEZONE = TIMEZONE_CONFIG.DEFAULT_TIMEZONE;
 
@@ -24,12 +28,6 @@ export function getDefaultTrafficDeparture(now = new Date()): string {
   }
   throw new Error("No future weekday traffic departure found");
 }
-
-export type DistanceErrorCode =
-  | "INVALID_ADDRESS" | "NOT_CONFIGURED" | "ROUTES_NOT_ENABLED"
-  | "KEY_RESTRICTED" | "BILLING_DISABLED" | "REQUEST_DENIED"
-  | "RATE_LIMITED" | "NO_ROUTE" | "INVALID_RESPONSE"
-  | "TIMEOUT" | "PROVIDER_UNAVAILABLE";
 
 export type DistanceResult =
   | { success: true; distanceKm: number; durationMinutes: number; departureTime: string; timeZone: typeof TRAFFIC_TIMEZONE }
@@ -64,6 +62,8 @@ export function decodeDrivingPath(encoded: unknown): RoutePoint[] | null {
 }
 
 interface DistanceOptions {
+  fromPlaceId?: string;
+  toPlaceId?: string;
   env?: NodeJS.ProcessEnv;
   fetcher?: typeof fetch;
   timeoutMs?: number;
@@ -85,8 +85,6 @@ const messages: Record<DistanceErrorCode, string> = {
 };
 
 function failure(code: DistanceErrorCode): DistanceResult {
-  // Only fixed safe metadata: no addresses, credentials, URLs or upstream bodies.
-  console.warn(`[DistanceService] ${code}`);
   return { success: false, distanceKm: null, durationMinutes: null, code, error: messages[code] };
 }
 
@@ -115,16 +113,32 @@ export async function calculateDrivingRoute(
 async function lookupDrivingRoute(
   fromAddress: string, toAddress: string, options: DistanceOptions, geometry: boolean,
 ): Promise<DistanceResult | DrivingRouteResult> {
+  // Per-call state, never shared between concurrent lookups. The request logger's
+  // async context supplies the same generated UUID shown in the browser.
+  const started = performance.now();
+  let stage: RoutingFailureStage = "input";
+  let providerStatus: number | undefined;
+  const fail = (code: DistanceErrorCode, error?: unknown) => {
+    logEvent("provider.routing_failed", {
+      routingCode: code, routingStage: stage, providerStatus,
+      durationMs: Math.round(performance.now() - started), error,
+    }, "warn");
+    return failure(code);
+  };
   if (typeof fromAddress !== "string" || !fromAddress.trim() ||
       typeof toAddress !== "string" || !toAddress.trim()) {
-    return failure("INVALID_ADDRESS");
+    return fail("INVALID_ADDRESS");
   }
+  if ((options.fromPlaceId !== undefined && !selectedPlaceId(options.fromPlaceId)) ||
+      (options.toPlaceId !== undefined && !selectedPlaceId(options.toPlaceId))) return fail("INVALID_ADDRESS");
+  stage = "configuration";
   const apiKey = (options.env ?? process.env).GOOGLE_PLACES_API_KEY;
-  if (!apiKey) return failure("NOT_CONFIGURED");
+  if (!apiKey) return fail("NOT_CONFIGURED");
 
   const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000);
   try {
     const departureTime = getDefaultTrafficDeparture(options.now?.() ?? new Date());
+    stage = "request";
     const response = await (options.fetcher ?? fetch)(
       "https://routes.googleapis.com/directions/v2:computeRoutes",
       {
@@ -135,8 +149,8 @@ async function lookupDrivingRoute(
           "X-Goog-FieldMask": `routes.distanceMeters,routes.duration${geometry ? ",routes.polyline.encodedPolyline" : ""}`,
         },
         body: JSON.stringify({
-          origin: { address: fromAddress.trim() },
-          destination: { address: toAddress.trim() },
+          origin: options.fromPlaceId ? { placeId: options.fromPlaceId } : { address: fromAddress.trim() },
+          destination: options.toPlaceId ? { placeId: options.toPlaceId } : { address: toAddress.trim() },
           travelMode: "DRIVE",
           routingPreference: "TRAFFIC_AWARE",
           departureTime,
@@ -147,31 +161,36 @@ async function lookupDrivingRoute(
         signal,
       },
     );
+    providerStatus = response.status;
+    stage = "response-decode";
     if (!response.ok) {
       const data = await response.json().catch(() => null);
+      stage = "provider-response";
       const reasons = Array.isArray(data?.error?.details)
         ? data.error.details.map((detail: { reason?: string }) => detail?.reason) : [];
-      if (reasons.includes("SERVICE_DISABLED")) return failure("ROUTES_NOT_ENABLED");
-      if (reasons.includes("API_KEY_SERVICE_BLOCKED")) return failure("KEY_RESTRICTED");
-      if (reasons.includes("BILLING_DISABLED")) return failure("BILLING_DISABLED");
-      if (response.status === 429) return failure("RATE_LIMITED");
-      if (response.status === 401 || response.status === 403) return failure("REQUEST_DENIED");
-      if (response.status === 400) return failure("INVALID_ADDRESS");
-      return failure("PROVIDER_UNAVAILABLE");
+      if (reasons.includes("SERVICE_DISABLED")) return fail("ROUTES_NOT_ENABLED");
+      if (reasons.includes("API_KEY_SERVICE_BLOCKED")) return fail("KEY_RESTRICTED");
+      if (reasons.includes("BILLING_DISABLED")) return fail("BILLING_DISABLED");
+      if (response.status === 429) return fail("RATE_LIMITED");
+      if (response.status === 401 || response.status === 403) return fail("REQUEST_DENIED");
+      if (response.status === 400) return fail("INVALID_ADDRESS");
+      return fail("PROVIDER_UNAVAILABLE");
     }
     const data = await response.json();
-    if (!Array.isArray(data?.routes)) return failure("INVALID_RESPONSE");
-    if (data.routes.length === 0) return failure("NO_ROUTE");
+    stage = "route-validation";
+    if (!Array.isArray(data?.routes)) return fail("INVALID_RESPONSE");
+    if (data.routes.length === 0) return fail("NO_ROUTE");
     const route = data.routes[0];
     const meters = route?.distanceMeters;
     const duration = typeof route?.duration === "string" && /^\d+(?:\.\d{1,9})?s$/.test(route.duration)
       ? Number(route.duration.slice(0, -1)) : NaN;
     if (typeof meters !== "number" || !Number.isFinite(meters) || meters < 0 ||
         !Number.isFinite(duration) || duration < 0) {
-      return failure("INVALID_RESPONSE");
+      return fail("INVALID_RESPONSE");
     }
+    stage = "geometry-validation";
     const path = geometry ? decodeDrivingPath(route?.polyline?.encodedPolyline) : null;
-    if (geometry && !path) return failure("INVALID_RESPONSE");
+    if (geometry && !path) return fail("INVALID_RESPONSE");
     return {
       success: true,
       distanceKm: Math.round(meters / 10) / 100,
@@ -181,7 +200,7 @@ async function lookupDrivingRoute(
       timeZone: TRAFFIC_TIMEZONE,
       ...(geometry ? { path: path! } : {}),
     };
-  } catch {
-    return failure(signal.aborted ? "TIMEOUT" : "PROVIDER_UNAVAILABLE");
+  } catch (error) {
+    return fail(signal.aborted ? "TIMEOUT" : "PROVIDER_UNAVAILABLE", error);
   }
 }

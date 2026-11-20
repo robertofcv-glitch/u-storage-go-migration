@@ -16,6 +16,7 @@ import { PLATFORM_ADMIN_ROLE_VALUES, hasPlatformPermission } from "@shared/platf
 import { quoteAuditContext } from "../quoteAuditContext";
 import { assistedWriteFailureStage, assistedWriteStage } from "./assistedWriteDiagnostics";
 import { commercialCustomerContact, commercialCustomerContacts } from "./customerCommercialContact";
+import { draftAddressReview } from "../../shared/quoteAddressSelection";
 
 export const eligibleAssistedCustomer = (user: User) => user.userType === "client" && user.isActive === true;
 export const assistedCustomerDto = (user: User) => ({
@@ -96,6 +97,7 @@ export async function startAssistedQuote(actorId: string, body: z.infer<typeof a
     fromAddress: body.fromAddress || "Pending", toAddress: body.toAddress || "Pending",
     homeSize: body.homeSize || "Pending", storageOption: body.storageOption || "none",
     fromBranchId: body.fromBranchId ?? null, toBranchId: body.toBranchId ?? null,
+    fromPlaceId: body.fromPlaceId ?? null, toPlaceId: body.toPlaceId ?? null,
     confirmNewLead: body.confirmNewLead === true,
   };
   const key = startKeyHash(actorId, body.startKey || randomUUID());
@@ -147,6 +149,7 @@ export async function startAssistedQuote(actorId: string, body: z.infer<typeof a
       actingEmployeeId: actorId, createdByAdminId: actorId, followUpOwnerId: actorId,
       quoteOrigin: "assisted", contactName: name, contactEmail: email, contactPhone: phone,
       isPartial: true, fromAddress: input.fromAddress, toAddress: input.toAddress,
+      finalReview: draftAddressReview(input),
       homeSize: input.homeSize, storageOption: input.storageOption,
       ...(body.fromBranchId !== undefined ? { fromBranchId: body.fromBranchId } : {}),
       ...(body.toBranchId !== undefined ? { toBranchId: body.toBranchId } : {}),
