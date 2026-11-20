@@ -2,6 +2,16 @@ import { COMMERCIAL_STAGES, commercialGroup, type CommercialStage, type Commerci
 import { administrativePlacement } from "./quoteAdministrativeProgression";
 
 export type SalesStage = CommercialStage | "needs_review" | "draft";
+export type SalesClosedGroup = "closed_success" | "closed_loss";
+export const SALES_CLOSED_GROUP_LABELS: Record<SalesClosedGroup, { es: string; en: string }> = {
+  closed_success: { es: "Cerradas – Programadas y realizadas", en: "Closed – Booked and performed" },
+  closed_loss: { es: "Cerradas – Perdidas y canceladas", en: "Closed – Lost and cancelled" },
+};
+export function salesClosedGroup(stage: SalesStage): SalesClosedGroup | null {
+  if (stage === "confirmed" || stage === "completed") return "closed_success";
+  if (stage === "lost" || stage === "cancelled") return "closed_loss";
+  return null;
+}
 export const SALES_STAGES: SalesStage[] = ["draft", ...COMMERCIAL_STAGES, "needs_review"];
 export const SALES_STAGE_COLORS: Record<SalesStage, string> = {
   draft: "#796089",
@@ -40,6 +50,12 @@ export function salesStage(q: SalesQuoteLike): SalesStage {
   if (state === "needs_review" && !(q.commercialEvidenceUnavailable &&
     !COMMERCIAL_STAGES.includes(q.commercialStage as CommercialStage))) return "needs_review";
   return "submitted_new";
+}
+
+/** An advisory placement is not proof of payment or service performance. */
+export function salesAdministrativeOutcome(q: SalesQuoteLike): boolean {
+  const placement = administrativePlacement(q);
+  return placement === "confirmed" || placement === "lost";
 }
 
 export function partitionSalesQuotes<T extends SalesQuoteLike>(quotes: T[], assistedDrafts: T[] = []): { drafts: T[]; submitted: T[] } {

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { formatQuantity } from "@shared/numberPresentation";
 import { COMMERCIAL_LABELS, type CommercialStage } from "@shared/quoteLifecycle";
 import { COMMERCIAL_GROUP_LABELS, commercialGroup } from "@shared/quoteLifecycle";
-import { SALES_STAGE_COLORS, salesStage, type SalesStage } from "@shared/quoteSalesWorkspace";
+import { SALES_STAGE_COLORS, salesStage, salesAdministrativeOutcome, type SalesStage } from "@shared/quoteSalesWorkspace";
 import { captureOrigin, identityLabel, numericValue, quoteAmount, LIST_PAGE_SIZE } from "@shared/quoteList";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Columns3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -233,8 +233,10 @@ export function QuoteTable<T extends SalesQuoteRow>({
                     </th>
                     <td className="px-3 py-2.5">
                       <Badge variant="outline" className="max-w-full border-0 px-2 py-1 text-[10px] font-semibold leading-tight" style={{ color: SALES_STAGE_COLORS[stage], backgroundColor: `${SALES_STAGE_COLORS[stage]}18` }}>
-                        {quote.advancedWithoutSending ? spanish ? "Avanzada sin enviar" : "Advanced without sending" : stageLabel(stage, spanish)}
+                        {stageLabel(stage, spanish)}
                       </Badge>
+                      {quote.advancedWithoutSending && <p className="mt-1 text-[11px] text-amber-900">{spanish ? "Avanzada sin enviar" : "Advanced without sending"}</p>}
+                      {salesAdministrativeOutcome(quote) && <p className="mt-1 text-[11px] text-amber-900">{spanish ? "Ubicación administrativa" : "Administrative placement"}</p>}
                       {commercialGroup(stage) === "closed" && <p className="mt-1 text-[10px] font-medium text-muted-foreground">{COMMERCIAL_GROUP_LABELS.closed[spanish ? "es" : "en"]}</p>}
                       {quote.commercialClassificationFallback && <p className="mt-1 max-w-52 text-[11px] text-muted-foreground">{label("New · historical classification, not a new submission.", "Nueva · clasificación histórica; no es una nueva solicitud.")}</p>}
                       {quote.commercialEvidenceUnavailable && <p className="mt-1 max-w-52 text-[11px] text-amber-900">{label("Evidence verification pending; existing obligations remain. Does not confirm payment.", "Verificación de evidencia pendiente; se conservan las obligaciones. No confirma pagos.")}</p>}

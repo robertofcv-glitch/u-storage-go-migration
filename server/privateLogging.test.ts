@@ -18,6 +18,20 @@ const sensitive = {
   customer: { email: privateValues[3], name: privateValues[4], address: privateValues[5] },
 };
 
+test("manual-loss startup diagnostics retain authored repair categories without SQL or customer data", () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    logEvent("quote.manual_loss_install", { result: "installed" });
+    logEvent("quote.manual_loss_install", { result: "failed",
+      error: Object.assign(new Error(privateValues.join(" ")), { code: "LOSS_INSTALL_GUARD_DRIFT", ...sensitive }) }, "warn");
+    const events = lines.map(line => JSON.parse(line));
+    assert.equal(events[0].result, "installed");
+    assert.equal(events[1].code, "LOSS_INSTALL_GUARD_DRIFT");
+    assertPrivate(lines);
+  } finally { restore(); }
+});
+
 test("shutdown and proxy diagnostics allow only authored stages and safe classifications", () => {
   const lines: string[] = [];
   const restore = installPrivateConsole(line => lines.push(line));

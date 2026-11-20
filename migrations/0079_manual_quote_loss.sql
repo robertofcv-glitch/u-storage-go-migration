@@ -1,4 +1,5 @@
--- Reviewed source migration only. No historical backfill or startup install.
+-- Reviewed manual-loss source. The bounded startup installer extracts only these
+-- two functions after verifying predecessor definitions. No historical backfill.
 -- The manual path uses existing quote-management authority, not a role grant.
 CREATE OR REPLACE FUNCTION guard_quote_closure_action() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE target text; actor text; cid text; w quote_offer_payment_windows; manual boolean;

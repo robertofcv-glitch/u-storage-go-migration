@@ -8,6 +8,7 @@ import { quotes, users, userRoles, quoteActivityLog, quoteBusinessActions, quote
   sourcingRounds, quoteInvitations, platformRoles } from "@shared/schema";
 import { quoteCommand } from "./quoteLifecycle";
 import { MANUAL_LOSS_REASONS } from "@shared/quoteFinance";
+import { ensureManualLossGuard } from "../manualLossGuardInstall";
 
 let legacyIds: string[] = [];
 before(async () => {
@@ -18,8 +19,9 @@ before(async () => {
   }))).returning()).map(q => q.id);
   for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
     "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql",
-    "0075_assisted_initial_owner.sql", "0077_current_platform_role_guards.sql", "0079_manual_quote_loss.sql"])
+    "0075_assisted_initial_owner.sql", "0077_current_platform_role_guards.sql"])
     await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
+  assert.equal(await ensureManualLossGuard(), "installed", "normal loss tests use the real startup repair, not an already-migrated fixture");
 });
 after(async () => { await pool.end(); });
 async function fixture(stage = "submitted_new", role = "ventas") {

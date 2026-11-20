@@ -1,6 +1,6 @@
 import { build as esbuild } from "esbuild";
 import { build as viteBuild } from "vite";
-import { rm, readFile, copyFile } from "fs/promises";
+import { rm, readFile, copyFile, mkdir } from "fs/promises";
 
 // server deps to bundle to reduce openat(2) syscalls
 // which helps cold start times
@@ -64,6 +64,9 @@ async function buildAll() {
   await copyFile("staff-signin-repair.sql", "dist/staff-signin-repair.sql");
   await copyFile("quote-saving-repair.sql", "dist/quote-saving-repair.sql");
   await copyFile("pre-quote-notifications.sql", "dist/pre-quote-notifications.sql");
+  await mkdir("dist/manual-loss", { recursive: true });
+  for (const file of ["0020_quote_finance.sql", "0079_manual_quote_loss.sql"])
+    await copyFile(`migrations/${file}`, `dist/manual-loss/${file}`);
 }
 
 buildAll().catch((err) => {

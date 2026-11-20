@@ -22,9 +22,12 @@ approval, or count confirmation and performance as two sales.
 
 Authorized staff should be able to mark any eligible open submitted opportunity
 Perdida, always prompted for a preset loss category and written explanation.
+Do not require additional follow-up records, documents, payment setup or sourcing
+entries to mark an opportunity lost; use the reason and what is already saved.
 
 **Why:** The owner explicitly requested loss closure from any open quote, rather
-than requiring progress through the ordinary review/sending steps.
+than requiring progress through the ordinary review/sending steps, and reiterated
+that losing an opportunity must not require registering anything additional.
 
 **How to apply:** Preserve authorization and authoritative financial/operational
 guards. Paid cancellations remain Cancelada, not Perdida; retain history and

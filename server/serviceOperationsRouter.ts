@@ -13,6 +13,7 @@ import {
   reopenQuoteForInventoryRevision,
 } from "./services/serviceOperations";
 import { commercialEvidence, commercialQuoteReadProjection, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
+import { manualLossCapability } from "./manualLossGuardInstall";
 import { COMMERCIAL_STAGES, classifyHistoricalQuote, transitionBlockedReason } from "@shared/quoteLifecycle";
 import { administrativeWorkStage, administrativelyAdvanced } from "@shared/quoteAdministrativeProgression";
 import { quotes, quoteAuditEvents, quoteCancellationAuthorizations, quoteServiceCompletions, quoteActivityLog, quoteFinanceEvents } from "@shared/schema";
@@ -125,6 +126,7 @@ export function registerServiceOperationsRouter() {
       if (!quote) return res.status(404).json({ message: "Quote not found" });
       const owner = quote.followUpOwnerId ? await db.query.users.findFirst({ where: eq(users.id, quote.followUpOwnerId),
         columns: { id: true, fullName: true, email: true } }) : null;
+      const lossSetup = await manualLossCapability(db);
       // `stage` stays the stored/evidence classification for guards and
       // finance. `workQueueStage` is the same team placement Sales uses.
       const placement = (stage: string) => ({ workQueueStage: administrativeWorkStage(stage, quote),
@@ -135,7 +137,7 @@ export function registerServiceOperationsRouter() {
         return res.json({
           ...projection, ...placement(projection.commercialState), commercialEvidenceUnavailable: true, stage: projection.commercialState, version: quote.commercialVersion,
           ownerId: quote.followUpOwnerId, owner, fullyPaid: null,
-          transitions: [], safeguards: { evidenceUnavailable: true }, audit: [],
+          transitions: [], safeguards: { evidenceUnavailable: true }, audit: [], lossSetup,
           intakeBlockedReason: null,
         });
       };
@@ -158,7 +160,7 @@ export function registerServiceOperationsRouter() {
          orderBy: desc(quoteFinanceEvents.createdAt),
        }) : null;
         let bookingBlockedReason = await confirmationBlocker(db, quote);
-        res.json({ ...classification, ...placement(classification.stage), completion,
+        res.json({ ...classification, ...placement(classification.stage), completion, lossSetup,
           offerRevisionId: evidence.offer?.id || null,
           service: evidence.service ? { id: evidence.service.id, serviceNumber: evidence.service.serviceNumber } : null,
           lossClosure: closure ? {

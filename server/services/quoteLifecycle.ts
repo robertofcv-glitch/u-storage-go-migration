@@ -9,6 +9,7 @@ import { COMMERCIAL_STAGES, classifyHistoricalQuote, hasFullVerifiedPayment, tra
 import { commercialReadSchemaReady } from "./quoteReadSchema";
 import { MANUAL_LOSS_REASONS } from "@shared/quoteFinance";
 import { administrativelyAdvanced, administrativeWorkStage } from "@shared/quoteAdministrativeProgression";
+import { manualLossCapability } from "../manualLossGuardInstall";
 
 export class QuoteLifecycleError extends Error {
   constructor(message: string, public status = 409, public details?: Record<string, unknown>) { super(message); }
@@ -260,12 +261,11 @@ export async function quoteCommand(input: {
           "Cierre administrativo; los pagos, enlaces y obligaciones existentes se conservan para revisión.", input.reasonCode);
         result = closed.quote;
       } else {
-      const ready = await tx.execute(sql`select to_regprocedure('quote_manual_loss_ready()') is not null as ready`);
-      if (ready.rows[0]?.ready !== true)
-        throw new QuoteLifecycleError("Loss closure setup is incomplete. No changes were saved.", 503);
-      const contract = await tx.execute(sql`select quote_manual_loss_ready() as ready`);
-      if (contract.rows[0]?.ready !== true)
-        throw new QuoteLifecycleError("Loss closure guards require repair. No changes were saved.", 503);
+       const capability = await manualLossCapability(tx);
+       if (!capability.ready)
+         throw new QuoteLifecycleError(capability.code === "LOSS_SETUP_REQUIRED"
+           ? "Loss closure setup is incomplete. No changes were saved."
+           : "Loss closure guards require repair. No changes were saved.", 503, { code: capability.code });
       await tx.execute(sql`select set_config('app.quote_manual_loss', ${quote.id}, true),
         set_config('app.quote_loss_explanation', ${input.reason.trim()}, true)`);
       const { closeLost } = await import("./quoteFinance");

@@ -164,6 +164,7 @@ import { initializePreQuoteNotifications } from "./services/preQuoteNotification
 import { initializeAdminDeletion } from "./adminDeletion/schema";
 import { ensureQuoteHistoryRetention } from "./adminDeletion/historyRetentionInstall";
 import { ensureCurrentRoleAuthority } from "./platformGuardInstall";
+import { ensureManualLossGuard } from "./manualLossGuardInstall";
 import { adoptSoleActivePlatformRole } from "./platformAccessPolicy";
 import { registerAdminDeletionRouter } from "./adminDeletion/router";
 import { registerStaffAccessRouter } from "./staffAccess";
@@ -367,6 +368,7 @@ export async function registerRoutes(
   // Owner-approved (2026-11-06): Publish alone installs the reviewed role guards
   // and the one-time Vendedor U-Storage capture grant. Failure stays fail-closed.
   if (process.env.NODE_ENV !== "test") await ensureCurrentRoleAuthority();
+  if (process.env.NODE_ENV !== "test") await ensureManualLossGuard();
   whenOutboundReleased(() => startPreQuoteNotificationWorker());
   app.use("/api", quotePersistenceAccess);
   app.use("/api", prospectIntakeContext);

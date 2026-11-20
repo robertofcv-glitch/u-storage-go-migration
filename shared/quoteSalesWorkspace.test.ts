@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { partitionSalesQuotes, salesStage, salesStageCounts, salesSummary, matchesSalesStage, SALES_STAGES } from "./quoteSalesWorkspace";
+import { partitionSalesQuotes, salesStage, salesStageCounts, salesSummary, matchesSalesStage, SALES_STAGES, salesClosedGroup, SALES_CLOSED_GROUP_LABELS, salesAdministrativeOutcome } from "./quoteSalesWorkspace";
 import { classifyHistoricalQuote } from "./quoteLifecycle";
 import { quoteWorkspaceStage } from "./quoteWorkspace";
 
@@ -92,4 +92,39 @@ test("current-state personal counts reconcile and paid cancellation is closed, n
     assert.deepEqual(new Set(list.map(q => q.id)), new Set(board.map(q => q.id)));
   }
   assert.deepEqual(salesSummary([]), { total: 0, active: 0, booked: 0, won: 0, closed: 0, review: 0 });
+});
+
+test("Sales closed outcome groups distinguish booked/performed from unpaid loss/cancellation without changing filters", () => {
+  const expected: Array<[string, "closed_success" | "closed_loss" | null]> = [
+    ["confirmed", "closed_success"], ["completed", "closed_success"],
+    ["lost", "closed_loss"], ["cancelled", "closed_loss"],
+    ["submitted_new", null], ["needs_review", null],
+  ];
+  for (const [stage, group] of expected) {
+    assert.equal(salesClosedGroup(stage as any), group);
+  }
+  assert.equal(SALES_CLOSED_GROUP_LABELS.closed_success.es, "Cerradas – Programadas y realizadas");
+  assert.equal(SALES_CLOSED_GROUP_LABELS.closed_loss.es, "Cerradas – Perdidas y canceladas");
+  const records = ["confirmed", "completed", "lost", "cancelled", "sent"].map(commercialState => ({ id: commercialState, commercialState }));
+  const closed = records.filter(record => matchesSalesStage(record, "closed"));
+  assert.deepEqual(closed.map(record => salesClosedGroup(salesStage(record))), [
+    "closed_success", "closed_success", "closed_loss", "closed_loss",
+  ]);
+  assert.deepEqual(records.filter(record => matchesSalesStage(record, "closed_won")).map(record => record.id), ["confirmed"]);
+  assert.deepEqual(records.filter(record => matchesSalesStage(record, "closed_lost")).map(record => record.id), ["lost"]);
+});
+
+test("advisory closed placement is labelled separately without changing stored evidence", () => {
+  for (const target of ["confirmed", "lost"]) {
+    const quote = { id: target, commercialStage: "sent", isPartial: false,
+      finalReview: { administrativeOutcome: { kind: "advanced_with_warnings",
+        actorId: "synthetic-operator", recordedAt: "2026-11-20T12:00:00Z", target } } };
+    const original = structuredClone(quote);
+    assert.equal(salesAdministrativeOutcome(quote), true);
+    assert.equal(salesStage(quote), target);
+    assert.equal(salesClosedGroup(salesStage(quote)), target === "confirmed" ? "closed_success" : "closed_loss");
+    assert.deepEqual(quote, original, "presentation cannot fabricate payment, service completion or reservations");
+    assert.equal(salesAdministrativeOutcome({ ...quote, commercialStage: "completed" }), false,
+      "authoritative performed outcomes supersede an old advisory placement");
+  }
 });

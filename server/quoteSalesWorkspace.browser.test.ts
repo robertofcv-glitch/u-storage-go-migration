@@ -7,7 +7,8 @@ import express from "express";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { chromium, type Route } from "playwright";
-import { COMMERCIAL_STAGES, COMMERCIAL_LABELS, COMMERCIAL_GROUP_LABELS } from "@shared/quoteLifecycle";
+import { COMMERCIAL_STAGES, COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
+import { SALES_CLOSED_GROUP_LABELS } from "@shared/quoteSalesWorkspace";
 import { commercialOutcomeReport } from "@shared/commercialOutcome";
 import { aggregateLeadGeneratorReport } from "./services/leadGeneratorReport";
 import { navigateSalesSection } from "./testSupport/salesNavigation";
@@ -165,6 +166,11 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
   const ids = async () => (await page.locator("[data-testid^=quote-row-]").evaluateAll(nodes =>
     nodes.map(node => node.getAttribute("data-testid")!.replace("quote-row-", "")))).sort();
   const select = async (label: string, option: string | RegExp) => {
+    const control = page.getByRole("combobox", { name: label, exact: true, includeHidden: true });
+    if (!await control.isVisible()) {
+      // Owner/creator/origin filters live in the existing compact disclosure.
+      await page.locator("details").filter({ has: control }).locator("summary").click();
+    }
     await page.getByRole("combobox", { name: label, exact: true }).click();
     await page.getByRole("option", { name: option }).click();
   };
@@ -183,7 +189,9 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       const canvas = await page.locator(".sales-workspace").boundingBox();
       const sidebar = width >= 1024 ? await page.locator("aside").boundingBox() : null;
       const sidebarEdge = sidebar ? sidebar.x + sidebar.width : 0;
-      const gutter = width < 768 ? 12 : 24;
+      // Quotes uses the existing compact work-surface gutters; the wider
+      // Sales overview deliberately retains its separate 24/12px spacing.
+      const gutter = width < 768 ? 10 : 16;
       assert.ok(canvas && Math.abs(canvas.x - sidebarEdge - gutter) <= 1 &&
         Math.abs(canvas.x + canvas.width - (width - gutter)) <= 1,
         `${width}/${lang} Sales edges align to the actual sidebar and viewport`);
@@ -200,8 +208,9 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
          return { left: bounds.left, right: bounds.right, width: bounds.width,
            mainLeft: main.left, mainRight: main.right, sidebarRight: sidebar.right, viewport: innerWidth };
        });
-       assert.ok(Math.abs(overviewGeometry.left - sidebarEdge - gutter) <= 1 &&
-         Math.abs(overviewGeometry.right - (width - gutter)) <= 1,
+       const overviewGutter = width < 768 ? 12 : 24;
+       assert.ok(Math.abs(overviewGeometry.left - sidebarEdge - overviewGutter) <= 1 &&
+         Math.abs(overviewGeometry.right - (width - overviewGutter)) <= 1,
          `${width}/${lang} overview fills visible area: ${JSON.stringify(overviewGeometry)}`);
       const disclosure = page.getByTestId("sales-attribution-details");
       await disclosure.locator("summary").focus();
@@ -240,7 +249,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       await select(es ? "Filtrar por etapa comercial" : "Filter by commercial stage", es ? /^Iniciada · 8$/ : /^Started · 8$/);
       assert.equal((await ids()).length, 8);
       assert.ok(!(await ids()).includes("submitted_new"), "Started filter excludes formal quotes");
-      await page.getByRole("button", { name: es ? "Volver a todas las cotizaciones" : "Back to all quotes" }).click();
+      await page.getByRole("button", { name: es ? "Limpiar filtros" : "Clear filters", exact: true }).click();
       assert.equal(await page.getByTestId("button-export-quote-operations").getAttribute("href"), "/api/admin/quotes/export.csv");
       await page.getByTestId("input-search-quotes").fill(es ? "Cerrada" : "Closed");
       await page.getByTestId("quote-row-confirmed").waitFor();
@@ -254,7 +263,8 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       assert.deepEqual(await ids(), all);
       for (const stage of ["submitted_new", "under_review", "sent"] as const)
         await page.getByRole("heading", { name: COMMERCIAL_LABELS[stage][lang], exact: true }).waitFor();
-      await page.getByRole("heading", { name: COMMERCIAL_GROUP_LABELS.closed[lang], exact: true }).waitFor();
+       await page.getByRole("heading", { name: SALES_CLOSED_GROUP_LABELS.closed_success[lang], exact: true }).waitFor();
+       await page.getByRole("heading", { name: SALES_CLOSED_GROUP_LABELS.closed_loss[lang], exact: true }).waitFor();
       for (const state of ["confirmed", "completed", "lost", "cancelled"] as const)
         assert.ok(await page.getByText(COMMERCIAL_LABELS[state][lang], { exact: true }).count(), "exact closed substatus stays visible on cards");
       await page.getByRole("heading", { name: COMMERCIAL_LABELS.needs_review[lang], exact: true }).waitFor();
@@ -322,7 +332,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       assert.deepEqual(await ids(), ["team"]);
       await page.getByRole("button", { name: es ? "Lista" : "List", exact: true }).click();
       assert.deepEqual(await ids(), ["team"]);
-      await page.getByRole("button", { name: es ? "Volver a todas las cotizaciones" : "Back to all quotes" }).click();
+      await page.getByRole("button", { name: es ? "Limpiar filtros" : "Clear filters", exact: true }).click();
       await select(es ? "Filtrar por responsable actual" : "Filter by current follow-up owner", es ? "A mi seguimiento" : "Assigned to me");
       assert.deepEqual(await ids(), ["legacy", "team"], "follow-up assignment differs from personal attribution");
        const beforeAssisted = [listReads, draftReads, capabilityReads, attributionReads, outcomeReads, metricsReads];

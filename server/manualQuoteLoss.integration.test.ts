@@ -9,6 +9,7 @@ import { db, pool } from "./db";
 import { freshLaunchState, quotes, quoteActivityLog, operationalServices } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
+import { ensureManualLossGuard } from "./manualLossGuardInstall";
 
 test("manual loss API requires auth, category, explanation and version; returns durable closure and replays once", { timeout: 120000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -64,6 +65,20 @@ test("manual loss API requires auth, category, explanation and version; returns 
     for (const patch of [{ reasonCode: "" }, { reason: "" }, { reasonCode: "invented" }])
       assert.equal((await request(path, { ...body, ...patch })).status, 400);
     assert.equal((await request(path, { ...body, expectedVersion: 900 })).status, 409);
+    await pool.query("DROP FUNCTION quote_manual_loss_ready()");
+    const missingSetup = await request(path, body);
+    assert.equal(missingSetup.status, 503);
+    assert.equal((await missingSetup.json()).code, "LOSS_SETUP_REQUIRED");
+    assert.deepEqual((await ok(await request(path))).lossSetup, { ready: false, code: "LOSS_SETUP_REQUIRED" });
+    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))?.commercialStage, "submitted_new");
+    assert.equal(await ensureManualLossGuard(), "installed");
+    await pool.query("ALTER TABLE quotes DISABLE TRIGGER guard_quote_closure_action");
+    const damagedGuard = await request(path, body);
+    assert.equal(damagedGuard.status, 503);
+    assert.equal((await damagedGuard.json()).code, "LOSS_GUARD_REPAIR_REQUIRED");
+    assert.deepEqual((await ok(await request(path))).lossSetup, { ready: false, code: "LOSS_GUARD_REPAIR_REQUIRED" });
+    assert.equal(await ensureManualLossGuard(), "installed");
+    assert.deepEqual((await ok(await request(path))).lossSetup, { ready: true });
     const first = await ok(await request(path, body));
     assert.equal(first.commercialStage, "lost");
     assert.equal(await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }), undefined,

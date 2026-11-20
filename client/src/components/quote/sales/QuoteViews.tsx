@@ -4,8 +4,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, MapPin, UserRound } from "luci
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { COMMERCIAL_LABELS, type CommercialStage } from "@shared/quoteLifecycle";
-import { COMMERCIAL_GROUP_LABELS, commercialGroup } from "@shared/quoteLifecycle";
-import { SALES_STAGE_COLORS, salesStage, type SalesStage } from "@shared/quoteSalesWorkspace";
+import { SALES_CLOSED_GROUP_LABELS, SALES_STAGE_COLORS, salesClosedGroup, salesStage, salesAdministrativeOutcome, type SalesClosedGroup, type SalesStage } from "@shared/quoteSalesWorkspace";
 import { QuoteTable, type QuoteTableState } from "./QuoteTable";
 
 export type SalesQuoteRow = {
@@ -21,6 +20,7 @@ export type SalesQuoteRow = {
   createdAt?: string | null;
   commercialStage?: string | null;
   commercialState?: string | null;
+  finalReview?: any;
   quoteOrigin?: string | null;
   commercialEvidenceUnavailable?: boolean;
   commercialClassificationFallback?: boolean;
@@ -100,6 +100,9 @@ function QuoteCard<T extends SalesQuoteRow>({
     >
       {quote.advancedWithoutSending && <Badge variant="outline" className="mb-2 border-amber-300 bg-amber-50 text-amber-900">
         {spanish ? "Avanzada sin enviar" : "Advanced without sending"}
+      </Badge>}
+      {salesAdministrativeOutcome(quote) && <Badge variant="outline" className="mb-2 max-w-full whitespace-normal border-amber-300 bg-amber-50 text-amber-900">
+        {spanish ? "Ubicación administrativa" : "Administrative placement"}
       </Badge>}
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-2 gap-y-2">
         <span className="min-w-0 max-w-full break-all font-mono text-[11px] font-semibold leading-5 text-[#4e2069]" title={identifier}>
@@ -216,11 +219,11 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
     });
   };
   const columns = useMemo(() => {
-    const stages = ["draft", "submitted_new", "under_review", "sent", "closed", "needs_review"] as const;
+    const stages = ["draft", "submitted_new", "under_review", "sent", "closed_success", "closed_loss", "needs_review"] as const;
     return stages.map(stage => ({
       stage,
-      quotes: quotes.filter(quote => stage === "closed"
-        ? commercialGroup(salesStage(quote)) === "closed"
+      quotes: quotes.filter(quote => stage === "closed_success" || stage === "closed_loss"
+        ? salesClosedGroup(salesStage(quote)) === stage
         : salesStage(quote) === stage),
     }));
   }, [quotes]);
@@ -260,7 +263,8 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
         <div className="sales-kanban-columns flex w-max min-w-full items-stretch gap-3 px-0.5 pb-1">
           {columns.map(({ stage, quotes: rows }) => (
             (() => {
-              const color = stage === "closed" ? "#63576e" : SALES_STAGE_COLORS[stage as SalesStage];
+              const closed = stage === "closed_success" || stage === "closed_loss";
+              const color = closed ? (stage === "closed_success" ? "#157347" : "#63576e") : SALES_STAGE_COLORS[stage as SalesStage];
               return (
             <section
               key={stage}
@@ -269,7 +273,7 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
             >
               <header className="flex min-h-[62px] shrink-0 items-center justify-between gap-3 border-b border-[#4e2069]/10 border-t-[3px] bg-card px-3.5 py-2.5" style={{ borderTopColor: color }}>
                 <h3 id={`sales-column-${stage}`} className="min-w-0 break-words text-sm font-bold leading-snug text-[#24152e]">
-                  {stage === "closed" ? COMMERCIAL_GROUP_LABELS.closed[spanish ? "es" : "en"] : stageLabel(stage as SalesStage, spanish)}
+                  {closed ? SALES_CLOSED_GROUP_LABELS[stage as SalesClosedGroup][spanish ? "es" : "en"] : stageLabel(stage as SalesStage, spanish)}
                 </h3>
                 <span
                   className="shrink-0 rounded-full px-2 py-1 font-mono text-[11px] font-semibold tabular-nums"

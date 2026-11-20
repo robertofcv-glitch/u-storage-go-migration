@@ -335,11 +335,13 @@ async function cleanupOperations(tx: any, q: any, actorId: string) {
 }
 export async function closeLost(tx: any, q: any, actorId: string | null, reasonCode: string, notes: string, evidenceReference?: string) {
   const e = await commercialEvidence(tx, q);
-   if (e.hasFundsOrUncertainty || q.commercialConfirmedAt || e.service) fail("Paid, linked-service or uncertain funds cannot be Lost");
-  if (e.hasOutcomeEvidence) fail("Existing completion or cancellation evidence requires Finance / Operations reconciliation");
+    if (e.hasFundsOrUncertainty || q.commercialConfirmedAt || e.service)
+      throw new QuoteLifecycleError("Paid, linked-service or uncertain funds cannot be Lost", 409, { code: "LOSS_EXISTING_OBLIGATIONS" });
+   if (e.hasOutcomeEvidence)
+     throw new QuoteLifecycleError("Existing completion or cancellation evidence requires Finance / Operations reconciliation", 409, { code: "LOSS_EXISTING_OUTCOME" });
   const previousState = (await import("@shared/quoteLifecycle")).classifyHistoricalQuote(q, e).stage;
   if (!["submitted_new", "under_review", "sent"].includes(previousState))
-    fail("Only open submitted opportunities can be marked Lost");
+     throw new QuoteLifecycleError("Only open submitted opportunities can be marked Lost", 409, { code: "LOSS_NOT_ELIGIBLE" });
   if (reasonCode === "expired_offer_closed") {
     const w = e.offer ? await paymentWindow(tx, q.id, e.offer.id) : null;
     const attempts = w ? await tx.select().from(quoteFollowupAttempts).where(and(eq(quoteFollowupAttempts.offerRevisionId, w.offerRevisionId), sql`${quoteFollowupAttempts.createdAt} >= ${w.expiresAt}`)) : [];
