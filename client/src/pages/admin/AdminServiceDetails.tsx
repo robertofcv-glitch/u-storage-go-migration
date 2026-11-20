@@ -194,6 +194,7 @@ export default function AdminServiceDetails() {
       </div>
       <div className="flex items-center gap-2 self-end sm:self-auto">{hasPlatformPermission(permissions, "module:quotes") && <Button variant="outline" onClick={() => setLocation(originatingQuoteHref(service.quoteId || quote.id, workspace, quoteWorkspace))}>{lang === "es" ? "Ver cotización" : "View quote"}</Button>}<Badge className="bg-[#351d3d] px-3 py-1.5 text-white">{stageText}</Badge></div>
     </header>
+    {service.unavailable?.length ? <p role="status" data-testid="service-unavailable-facts" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{lang === "es" ? "Información no disponible en este entorno (no equivale a un historial vacío): " : "Information unavailable in this environment (not the same as an empty history): "}{service.unavailable.map((key: string) => ({ confirmation_evidence: lang === "es" ? "evidencia de confirmación al cliente" : "customer confirmation evidence", price_adjustments: lang === "es" ? "ajustes de precio" : "price adjustments" } as Record<string, string>)[key] || key).join(", ")}.</p> : null}
     {service.alerts?.length ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{service.alerts.join(" · ")}</div> : null}
      {(service as any).completion && <section className="break-words rounded-xl border bg-card p-4 text-sm">
        <h2 className="font-semibold">{lang === "es" ? "Cerrada — servicio realizado" : "Closed — service completed"}</h2>
@@ -226,7 +227,9 @@ export default function AdminServiceDetails() {
         {service.fulfillment?.[kind]?.filter((r: any) => r.status !== "released").map((r: any) => <p key={r.id}>{kind === "vehicleReservations" ? vehicles.find((v: any) => v.id === r.vehicleId)?.name || r.vehicleId : service.personnel?.find((p: any) => p.id === r.crewId)?.name || r.crewId} · {r.status} · {intervalLabel(r.startsAt, r.endsAt, accepted.timezone, lang)}</p>)}
       </div>)}
       <details><summary>{lang === "es" ? "Evidencia original de confirmación" : "Original confirmation evidence"}</summary>
-        <p>{service.fulfillment?.originalReservation?.status || (lang === "es" ? "Sin evidencia histórica" : "No historical evidence")}</p>
+        <p>{service.fulfillment?.originalReservation?.status || (service.fulfillment?.originalReservationAvailable === false
+          ? (lang === "es" ? "Evidencia no disponible en este entorno" : "Evidence unavailable in this environment")
+          : (lang === "es" ? "Sin evidencia histórica" : "No historical evidence"))}</p>
         <p>{lang === "es" ? "No cambia con la asignación actual." : "Does not change with current assignment."}</p>
       </details>
     </CardContent></Card>

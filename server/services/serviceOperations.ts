@@ -868,7 +868,13 @@ export async function getServiceDetail(serviceId: string) {
     .where(eq(assignmentCrews.assignmentId, assignment.id)) : [];
   const mover = assignment ? await db.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, assignment.moverProfileId),
     columns: { id: true, companyName: true } }) : null;
-  const confirmation = await db.query.serviceConfirmations.findFirst({ where: eq(serviceConfirmations.serviceId, serviceId) });
+  // Optional evidence stores: an absent installation is reported as unavailable
+  // rather than failing the service read or looking like an empty history.
+  const { serviceConfirmationReadReady, serviceAdjustmentReadReady } = await import("./serviceDetailReadSchema");
+  const [confirmationAvailable, adjustmentsAvailable] = await Promise.all([serviceConfirmationReadReady(), serviceAdjustmentReadReady()]);
+  const unavailable = [...(confirmationAvailable ? [] : ["confirmation_evidence"]), ...(adjustmentsAvailable ? [] : ["price_adjustments"])];
+  const confirmation = confirmationAvailable
+    ? await db.query.serviceConfirmations.findFirst({ where: eq(serviceConfirmations.serviceId, serviceId) }) : undefined;
   const currentReservation = await (await import("./paidServiceReservations")).currentPaidReservation(db, service);
   const vehicleReservations = assignment ? await db.select().from(assignmentReservations)
     .where(eq(assignmentReservations.assignmentId, assignment.id)) : [];
@@ -886,7 +892,7 @@ export async function getServiceDetail(serviceId: string) {
     commitment: sourcing ? { id: sourcing.id, moverProfileId: sourcing.moverProfileId, companyName: sourcingMover?.companyName || null, status: sourcing.status,
       startsAt: sourcing.startsAt, endsAt: sourcing.endsAt, timezone: sourcing.timezone, validUntil: sourcing.validUntil } : null,
     currentReservation, vehicleReservations, personnelReservations,
-    originalReservation: confirmation?.reservation || null,
+    originalReservation: confirmation?.reservation || null, originalReservationAvailable: confirmationAvailable,
   };
   let readiness = "incomplete";
   const paymentDeadline = collection?.deadline || null;
@@ -900,7 +906,9 @@ export async function getServiceDetail(serviceId: string) {
     return readinessReport(tx, service, quote);
   });
   const physicalCompletion = await db.query.servicePhysicalCompletions.findFirst({ where: eq(servicePhysicalCompletions.serviceId, serviceId) });
-  const amendments = await (await import("./quoteAdjustments")).getQuoteAdjustments(service.quoteId);
+  const amendments = adjustmentsAvailable
+    ? await (await import("./quoteAdjustments")).getQuoteAdjustments(service.quoteId)
+    : { items: [], ledger: null, reconciliationRequired: false, pending: null, unavailable: true };
   readiness = preparation.ready ? "ready" : "incomplete";
   if (!preparation.ready && !physicalCompletion) alerts.push("Current Operations and Customer Care approvals required");
   // A stale persisted readiness label never appears as a current green light.
@@ -925,10 +933,10 @@ export async function getServiceDetail(serviceId: string) {
     moveDate: (service.snapshot as any)?.moveDate || null,
   };
   return {
-    preparation, physicalCompletion, completion, amendments,
+    preparation, physicalCompletion, completion, amendments, unavailable,
     lifecycle: { ...serviceLifecycleForRecord({ ...service, stage: displayedStage }),
       operationsApproval: preparation.teams.operations.approval, cxApproval: preparation.teams.cx.approval },
-    service: { ...service, fulfillment, stage: displayedStage, lifecycle: serviceLifecycleForRecord({ ...service, stage: displayedStage }), ...queueFields, quote, customer, collection, checklist, assignment, mover, resources, personnel, readinessStatus: readiness, paymentDeadline, alerts },
+    service: { ...service, fulfillment, unavailable, stage: displayedStage, lifecycle: serviceLifecycleForRecord({ ...service, stage: displayedStage }), ...queueFields, quote, customer, collection, checklist, assignment, mover, resources, personnel, readinessStatus: readiness, paymentDeadline, alerts },
     quote, customer, collection, checklist, assignment, resources, readinessStatus: readiness, paymentDeadline, alerts, timeline, feedback, offerRevisions, customerDecisions,
   };
 }
