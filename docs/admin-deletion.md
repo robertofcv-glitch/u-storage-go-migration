@@ -1,3 +1,114 @@
+# Production-test opportunity cleanup
+
+This is a separate, quote-only mode in the existing permanent-cleanup dialog.
+Ordinary cleanup eligibility, account/company cleanup and impersonation denial
+are not relaxed. Only an active superadmin can preview or execute this mode.
+There is no automatic target, bulk endpoint or generic force-delete option.
+
+## Confirmation and retained evidence
+
+The signed preview binds the target, mode, current evidence and related-record
+counts. The operator must provide a reason, acknowledge irreversible production
+effects, attest that the target is a test with no real money/invoice/performed
+service, and type `ELIMINAR PRUEBA <folio> <id>`. Changing mode or evidence requires
+a fresh preview and confirmation. The final action is **Eliminar prueba**.
+
+| Evidence or relationship | Production-test policy |
+| --- | --- |
+| Generated manual mark-paid receipt and its exactly correlated attestation/verification events | Delete only after matching source, references, actor, amount, currency, revision and absence of external evidence. The owner's target-specific attestation is required; these records alone do not establish real payment. |
+| Any Toku transaction, including failed, pending or refunded transactions | Block, showing provider reference and status. A refund does not make a real transaction disposable. |
+| Other receipts, refunds, price adjustments, additional charges, tax documents or unknown finance events/references | Block for review; never silently erase. |
+| Active or uncertain provider bindings, operations, recovery, orphan transaction events or reconciliation | Block. An unused, unclaimed link is not itself a transaction; retain its correlation. |
+| Test offer state/revisions, windows, decisions, inventory/intake, sourcing bids/rounds/commitments and quote-owned attachments | Delete only the enumerated, exclusively owned relationships. Extra FK/soft-reference shapes and cross-opportunity links block. Stored binary files are not purged. |
+| Manual-only derived collections, suppressed never-attempted confirmations, preparations and unperformed service/dispatch records | Delete atomically. Started/performed services, completion/checklist evidence, collection events or unreviewed execution records block. |
+| Assignment vehicle/personnel reservations | Release only this target's reservations; retain resources and other jobs/reservations. |
+| Pending unclaimed CRM/prequote work and known never-claimed delivery intents | Remove owned queue work or retire exact local delivery keys in the cleanup transaction. Approved/claimed/uncertain work blocks. |
+| Support tickets/messages, delivery ledger and email logs | Retain. Pending/ambiguous associated outgoing work blocks. Ticket quote references remain as soft tombstone correlations; new delivery on a retired target is denied, and late provider IDs are retained in review. |
+| Users, companies, Mover assets/personnel, other opportunities, original activity/status history, identity/tombstone and cleanup audit | Retain unchanged. Original author/date/quote attribution survives. The cleanup audit itself cannot be updated or deleted through this mode. |
+
+The permanent operation records actor, reason, original folio, override mode,
+both attestations, evidence classification/digest and the per-relationship
+manifest/counts. History guards remain independent. A scoped transaction context
+can authorize only the reviewed manifest's exact keys; inserting a forged audit
+row or setting a session flag cannot bypass independent financial classification.
+No stages are reset to evade a guard.
+
+## Database contract and rollout boundary
+
+Source includes `0090_production_test_cleanup.sql` and the explicitly invoked
+`installProductionTestCleanup(client)` installer. They have been exercised only
+against disposable, isolated databases. **Neither the shared development nor
+production database received this new contract during implementation. No real
+opportunity was removed and no provider transaction was created.**
+
+The installer is atomic, advisory-locked, timeout-bounded and refuses drift. It
+requires the retained-history prerequisite, checks exact reviewed guard
+preimages, adds narrow exceptions and pins function definitions plus enabled
+trigger bindings in the `production-test-cleanup-v1` readiness contract.
+Only owned immutable-evidence triggers are rebound; ordinary activity/status and
+permanent cleanup-audit protections are not rebound to a deletable history guard.
+Service invalidation is skipped only for an exact service already authorized
+for removal, so releasing reservations cannot manufacture new execution evidence.
+Allocation-command receipts use a separately scoped immutable-guard clone;
+their ordinary UPDATE/DELETE protection remains, and personnel credential
+decisions keep the original unconditional immutable guard. Verification installs
+the real service-first allocation migration and creates a receipt through the
+allocation command before cleanup.
+
+Execution rechecks role, attestation, evidence and guard readiness under locks,
+then applies every delete/release/retirement and audit in one transaction.
+The rare destructive transaction takes short-lived write-conflicting locks on
+public tables, including soft-reference and provider-evidence stores. It fails
+on contention rather than waiting indefinitely; this can briefly contend with
+other writes and is not a bulk-cleanup mechanism.
+
+Retained quote identities prevent root recreation. Owned-table guards reject
+late finance/dispatch/delivery descendants, including soft references.
+Toku operations cannot activate for a removed quote. A late authenticated
+transaction is retained, marked `retired_opportunity_requires_review`, and routed
+to reconciliation without recreating receipts, finance or services.
+
+**A separate owner-approved database safeguard installation is still required.**
+This change deliberately does not add a new startup installation grant.
+Publishing alone does not install these SQL functions/triggers. Until the
+approved installation succeeds, the test mode shows a specific setup blocker
+and ordinary cleanup continues under its existing rules. No new ORM tables or
+columns are required for this trigger/function-only contract; existing managed
+schema parity does not substitute for installing it.
+
+The rollout order is: approve the exact target database and guard installation,
+perform the reviewed atomic installation without deleting records, verify
+readiness, then republish the merged app and test the dialog as a non-impersonating
+superadmin. An actual cleanup remains a separate exact-target action in that
+dialog. The owner is not expected to run SQL queries.
+
+## Focused verification
+
+`npm run test:production-test-cleanup` runs isolated real-guard deletion,
+finance, Toku and routed/browser regressions. `npm run check` checks types and
+the native-dropdown policy. Fixtures exercise current managed schema and the
+older cascade-history layout upgraded through the approved history installer.
+They cover manual-paid/sent tests, financial/invoice blockers, forged authority,
+stale previews, new/indirect references, shared-resource survival, rollback,
+concurrent writers, retained shared delivery history and late callbacks.
+No live provider is called. Browser evidence uses synthetic signed-in routes;
+it does not prove a real production session.
+
+Verification on 2026-11-20: all 11 focused files passed across the bounded batch
+and corrected-fixture reruns (187 reported tests), and `npm run check` passed.
+The broader `server/services/finalOffers.db.test.ts` and
+`server/services/serviceOperations.db.test.ts` runs respectively reported five
+managed-payment and twenty allocation-readiness failures. The same failures
+were reproduced from unchanged source with the same local font assets, so they
+were not bypassed or repaired by this cleanup feature.
+
+The workspace restarted and its public page rendered. Its existing history
+installer reported ready; its current-role installer and dependent manual-loss
+prerequisite reported failures. Those installers were not changed here. Treat
+those preview prerequisites separately from the new, not-yet-approved contract;
+do not claim the signed-in production journey or production safeguards were
+verified from this smoke check.
+
 # Superadmin cleanup controls
 
 **Retained-history transition:** see

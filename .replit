@@ -418,6 +418,17 @@ args = "flock -x .local/state/browser-validation.lock npm run test:toku-v1"
 [workflows.workflow.metadata]
 isValidation = true
 
+[[workflows.workflow]]
+name = "production-test-cleanup"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run test:production-test-cleanup"
+
+[workflows.workflow.metadata]
+isValidation = true
+
 [agent]
 mockupState = "FULLSTACK"
 integrations = ["javascript_database:1.0.0", "google-mail:1.0.0", "javascript_openai_ai_integrations:1.0.0"]

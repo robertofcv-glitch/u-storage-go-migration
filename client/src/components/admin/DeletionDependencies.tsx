@@ -14,11 +14,12 @@ export function DeletionDependencies({ dependencies, origin, es }: {
   const lang = es ? "es" : "en";
   const returnTo = deletionReturnPath(new URLSearchParams(window.location.search).get("cleanupReturn")) || origin;
   return <div className="min-w-0 space-y-4 [overflow-wrap:anywhere] [&_*]:min-w-0 [&_button]:h-auto [&_button]:whitespace-normal">
-    {(["block", "effects", "retain"] as const).map(group => {
+    {(["block", "effects", ...(dependencies.some(d => d.disposition === "release") ? ["release" as const] : []), "retain"] as const).map(group => {
       const entries = dependencies.filter(entry => group === "effects"
         ? entry.disposition === "delete" || entry.disposition === "unlink" : entry.disposition === group);
       const title = group === "block" ? (es ? "Debe resolverse primero" : "Must resolve first")
         : group === "effects" ? (es ? "Se eliminará o desvinculará" : "Will be deleted or unlinked")
+        : group === "release" ? (es ? "Se liberará" : "Will be released")
         : (es ? "Se conservará" : "Will remain");
       return <section key={group} className="space-y-2">
         <h3 className="text-sm font-semibold">{title}</h3>

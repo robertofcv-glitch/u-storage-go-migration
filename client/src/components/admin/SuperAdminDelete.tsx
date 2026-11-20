@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useCurrentIdentity, type CurrentIdentity } from "@/hooks/useAuth";
 import { refreshAfterDeletion } from "@/lib/adminDeletion";
-import type { DeletionKind, DeletionPreview } from "@shared/adminDeletion";
+import type { DeletionKind, DeletionMode, DeletionPreview } from "@shared/adminDeletion";
 import { DeletionDependencies } from "./DeletionDependencies";
 import { AccountIdentity } from "@/components/AccountIdentity";
 
@@ -24,7 +24,7 @@ type SuperAdminDeleteProps = {
 type Capabilities = { canDelete: boolean; reason: string };
 // Captured once at the explicit confirmation click: later field edits (which
 // the dialog also prevents while pending) can never change the submitted payload.
-type DeletionPayload = { previewToken: string; confirmation: string; reason: string };
+type DeletionPayload = { previewToken: string; confirmation: string; reason: string; mode?: DeletionMode; testNoRealMoney?: boolean; productionAcknowledged?: boolean };
 
 const previewKey = (kind: DeletionKind, id: string, scope: string) => ["admin-deletion-preview", kind, id, scope];
 const identityScope = (sessionId: string | null, data?: CurrentIdentity) => JSON.stringify([
@@ -56,6 +56,9 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
   const [open, setOpen] = useState(() => !compact && new URLSearchParams(window.location.search).get("deletionPreview") === id);
   const [confirmation, setConfirmation] = useState("");
   const [reason, setReason] = useState("");
+  const [mode, setMode] = useState<DeletionMode>("ordinary");
+  const [testNoRealMoney, setTestNoRealMoney] = useState(false);
+  const [productionAcknowledged, setProductionAcknowledged] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const submitting = useRef(false);
   const mounted = useRef(true);
@@ -72,15 +75,15 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
     retry: false,
   });
   const preview = useQuery<DeletionPreview>({
-    queryKey: previewKey(kind, id, scope),
+    queryKey: [...previewKey(kind, id, scope), mode],
     queryFn: async ({ signal }) => {
-      const response = await fetch(`/api/admin/deletions/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, { credentials: "include", signal });
+      const response = await fetch(`/api/admin/deletions/${encodeURIComponent(kind)}/${encodeURIComponent(id)}${mode === "ordinary" ? "" : "?mode=production_test"}`, { credentials: "include", signal });
       const data = await readJson<DeletionPreview>(response);
       if (data.kind !== kind || data.id !== id || !Array.isArray(data.blockers) ||
         !Array.isArray(data.linkedQuotes) || !Array.isArray(data.linkedCompanies) ||
          !Array.isArray(data.affected) || typeof data.confirmationText !== "string" || !data.confirmationText.trim() ||
         typeof data.canDelete !== "boolean" || typeof data.previewToken !== "string" ||
-        typeof data.retainedAudit !== "boolean") throw new Error("invalid-preview");
+        typeof data.retainedAudit !== "boolean" || (data.mode || "ordinary") !== mode) throw new Error("invalid-preview");
       return data;
     },
     enabled: open && capabilities.data?.canDelete === true,
@@ -90,7 +93,9 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
   useEffect(() => {
     setConfirmation("");
     setReason("");
-  }, [preview.dataUpdatedAt]);
+    setTestNoRealMoney(false);
+    setProductionAcknowledged(false);
+  }, [preview.dataUpdatedAt, mode]);
   const deletion = useMutation({
     mutationFn: async (payload: DeletionPayload) => {
       if (!payload.previewToken || !payload.confirmation.trim() || !payload.reason.trim()) {
@@ -149,6 +154,19 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
     const known: Record<string, [string, string]> = {
       QUOTE_HISTORY_RETENTION_NOT_READY: ["La protección que conserva el historial de la cotización todavía no está instalada en la base de datos.",
         "The safeguard that keeps this quote's history is not installed in the database yet."],
+      TEST_CLEANUP_GUARDS_NOT_READY: ["La protección de eliminación de pruebas requiere una instalación de base de datos aprobada. Republicar por sí solo no la instala.",
+        "Test cleanup requires an approved database safeguard installation. Republish alone does not install it."],
+      TEST_CLEANUP_SCHEMA_MISSING: ["Falta un registro de evidencia requerido en la base de datos.", "A required evidence store is missing from the database."],
+      TOKU_TRANSACTION_BLOCKS_DELETION: ["Hay una transacción Toku. No se puede eliminar, aunque esté reembolsada.", "A Toku transaction exists. Deletion is prohibited, even after a refund."],
+      PROVIDER_OUTCOME_REQUIRES_REVIEW: ["Hay un vínculo externo o una operación del proveedor que requiere revisión.", "An external link or provider operation requires review."],
+      PENDING_PROVIDER_EVIDENCE: ["Hay eventos o conciliaciones pendientes del proveedor; no se puede descartar movimiento de dinero.", "Pending provider events or reconciliation mean money movement cannot be ruled out."],
+      REAL_OR_UNCERTAIN_PAYMENT: ["Hay evidencia de pago real o sin aclarar; la atestación no la puede borrar.", "Real or uncertain payment evidence cannot be erased by attestation."],
+      UNREVIEWED_FINANCE_EVIDENCE: ["Hay evidencia financiera no reconocida como prueba manual.", "Financial evidence is not recognized as generated manual test evidence."],
+      EXTERNAL_PAYMENT_BINDING: ["Hay una referencia de cobro externo que requiere revisión; no se asume que esté sin usar.", "An external payment binding requires review; it is not assumed unused."],
+      UNREVIEWED_TEST_REFERENCE: ["Esta relación no tiene una política de eliminación aprobada.", "This relationship has no approved cleanup policy."],
+      TEST_OWNERSHIP_CONFLICT: ["El registro también hace referencia a otra oportunidad. Se conserva.", "The record also references another opportunity and must remain."],
+      REAL_SERVICE_EVIDENCE: ["Hay evidencia de preparación o ejecución real del servicio.", "Real service preparation or execution evidence exists."],
+      PERFORMED_OR_CANCELLED_SERVICE: ["Un servicio realizado o una cancelación requiere revisión, no eliminación de prueba.", "A performed service or cancellation requires review, not test deletion."],
       LINKED_QUOTES: ["Revisa las cotizaciones vinculadas; elimina por separado solo las elegibles. Conserva el historial protegido.", "Review linked quotes; separately delete only eligible ones. Retain protected history."],
       OWNED_COMPANIES: ["Primero elimina o reasigna las empresas de este usuario.", "Delete or reassign this user's companies first."],
       SELF_DELETION_DENIED: ["No puedes eliminar tu propia cuenta.", "You cannot delete your own account."],
@@ -197,7 +215,8 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
   };
   const canConfirm = !preview.isError && capabilities.isSuccess && !capabilities.isFetching && !!preview.data?.canDelete && !!preview.data.previewToken && !needsRefresh &&
     confirmation === preview.data.confirmationText && reason.trim().length >= 3 &&
-    reason.length <= 240 && !deletion.isPending && !preview.isFetching;
+    reason.length <= 240 && !deletion.isPending && !preview.isFetching &&
+    (mode === "ordinary" || (preview.data.mode === "production_test" && testNoRealMoney && productionAcknowledged));
   // Drafting the confirmation is independent of eligibility; only submission
   // depends on it. Fields lock solely while a confirmed request is in flight.
   const fieldsLocked = deletion.isPending;
@@ -208,7 +227,8 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
   const submit = () => {
     if (!canConfirm || submitting.current || !preview.data) return;
     submitting.current = true;
-    deletion.mutate({ previewToken: preview.data.previewToken, confirmation, reason: reason.trim() });
+    deletion.mutate({ previewToken: preview.data.previewToken, confirmation, reason: reason.trim(),
+      ...(mode === "production_test" ? { mode, testNoRealMoney, productionAcknowledged } : {}) });
   };
 
   return <>
@@ -238,6 +258,18 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
               : "This cannot be undone. Review linked records and affected data before continuing."}
           </DialogDescription>
         </DialogHeader>
+        {kind === "quotes" && <fieldset disabled={fieldsLocked} className="space-y-2 rounded-md border p-3 text-sm">
+          <legend className="px-1 font-medium">{es ? "Tipo de eliminación" : "Cleanup mode"}</legend>
+          <label className="flex items-start gap-2"><input type="radio" name={`cleanup-mode-${id}`} checked={mode === "ordinary"}
+            onChange={() => { setMode("ordinary"); setNeedsRefresh(false); deletion.reset(); }} />
+            {es ? "Eliminación ordinaria" : "Ordinary cleanup"}</label>
+          <label className="flex items-start gap-2"><input type="radio" name={`cleanup-mode-${id}`} checked={mode === "production_test"}
+            onChange={() => { setMode("production_test"); setNeedsRefresh(false); deletion.reset(); }} />
+            {es ? "Eliminar prueba de producción" : "Delete production test"}</label>
+          {mode === "production_test" && <p role="alert" className="text-destructive">{es
+            ? "Solo pruebas, nunca operaciones reales. Se eliminarán la oportunidad y sus registros de prueba exclusivamente propios. La actividad, el folio y la auditoría permanecerán. Un pago, reembolso, factura o servicio real impide eliminar."
+            : "Tests only, never real business. The opportunity and its exclusively owned test records will be permanently deleted. Activity, folio and audit remain. A real payment, refund, invoice or performed service blocks deletion."}</p>}
+        </fieldset>}
 
         {preview.isLoading ? (
           <div className="space-y-3 py-3" role="status">
@@ -275,7 +307,7 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
               <h3 className="text-sm font-semibold">{es ? "No se puede eliminar" : "Deletion blocked"}</h3>
               <ul className="space-y-1 text-sm text-destructive">
                 {preview.data.blockers.map((blocker, index) => <li key={`${blocker.code}-${index}`}>
-                  {translatedBlocker(blocker.code)}{blocker.count != null ? ` (${blocker.count})` : ""}
+                  {translatedBlocker(blocker.code)}{blocker.table ? ` · ${blocker.table}` : ""}{blocker.detail ? ` · ${blocker.detail}` : ""}{blocker.count != null ? ` (${blocker.count})` : ""}
                 </li>)}
               </ul>
             </section>}
@@ -339,6 +371,16 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
             </div>}
 
             <div className="space-y-2">
+              {mode === "production_test" && <fieldset disabled={fieldsLocked} className="space-y-3 rounded-md border border-destructive/40 p-3 text-sm">
+                <label className="flex items-start gap-2"><input type="checkbox" checked={productionAcknowledged}
+                  onChange={e => setProductionAcknowledged(e.target.checked)} />{es
+                  ? `Entiendo que eliminar ${preview.data.label} en producción es irreversible.`
+                  : `I understand deleting ${preview.data.label} in production is irreversible.`}</label>
+                <label className="flex items-start gap-2"><input type="checkbox" checked={testNoRealMoney}
+                  onChange={e => setTestNoRealMoney(e.target.checked)} />{es
+                  ? `Atestiguo que ${preview.data.label} es una prueba, sin dinero real recibido o reembolsado, factura fiscal ni servicio realizado.`
+                  : `I attest ${preview.data.label} is a test with no real money received or refunded, tax invoice or performed service.`}</label>
+              </fieldset>}
               <Label htmlFor={`delete-confirm-${kind}-${id}`}>{es
                 ? <>Escribe <span className="font-mono break-words">{preview.data.confirmationText}</span> para confirmar</>
                 : <>Type <span className="font-mono break-words">{preview.data.confirmationText}</span> to confirm</>}</Label>
@@ -365,7 +407,7 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
             aria-describedby={preview.data && !preview.data.canDelete ? blockedNoticeId : undefined}
             onClick={submit}
           >
-            <Trash2 className="mr-2 h-4 w-4" /><span className="min-w-0 [overflow-wrap:anywhere]">{deletion.isPending ? (es ? "Eliminando…" : "Deleting…") : (es ? "Eliminar definitivamente" : "Delete permanently")}</span>
+            <Trash2 className="mr-2 h-4 w-4" /><span className="min-w-0 [overflow-wrap:anywhere]">{deletion.isPending ? (es ? "Eliminando…" : "Deleting…") : mode === "production_test" ? (es ? "Eliminar prueba" : "Delete test") : (es ? "Eliminar definitivamente" : "Delete permanently")}</span>
           </Button>
         </DialogFooter>
       </DialogContent>

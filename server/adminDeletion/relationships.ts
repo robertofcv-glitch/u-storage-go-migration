@@ -52,6 +52,24 @@ const labels: Record<string, [string, string]> = {
   service_timeline_events: ["Historial del servicio", "Service timeline"],
   service_feedback_requests: ["Solicitudes de evaluación", "Service feedback requests"],
   quote_final_offer_states: ["Estado de oferta enviada", "Sent-offer state"],
+  quote_vehicle_selections: ["Selección de vehículos", "Vehicle selection"],
+  service_preparations: ["Preparación del servicio", "Service preparation"],
+  service_confirmations: ["Confirmación del servicio", "Service confirmation"],
+  service_allocations: ["Personal del servicio", "Service staffing"],
+  service_allocation_receipts: ["Comandos de personal", "Staffing command receipts"],
+  service_vehicle_requests: ["Solicitudes de vehículos", "Vehicle requests"],
+  sourcing_commitments: ["Asignación comercial del Mover", "Mover commercial commitment"],
+  sourcing_rounds: ["Rondas de propuestas", "Bidding rounds"],
+  sourcing_commands: ["Historial de asignación", "Sourcing command history"],
+  quote_followup_attempts: ["Seguimiento comercial", "Commercial follow-up"],
+  quote_reminder_intents: ["Recordatorios", "Reminders"],
+  toku_links: ["Vínculos Toku retenidos", "Retained Toku links"],
+  toku_operations: ["Operaciones Toku retenidas", "Retained Toku operations"],
+  toku_transactions: ["Transacciones Toku protegidas", "Protected Toku transactions"],
+  toku_refunds: ["Reembolsos Toku protegidos", "Protected Toku refunds"],
+  toku_billing_documents: ["Documentos fiscales Toku", "Toku tax documents"],
+  quote_business_actions: ["Comandos comerciales retenidos", "Retained commercial commands"],
+  quote_audit_events: ["Auditoría comercial retenida", "Retained commercial audit"],
   initial_admin_claims: ["Cuenta inicial protegida", "Protected initial account"],
   activity_logs: ["Historial de actividad", "Activity history"], email_logs: ["Historial de correo", "Email history"],
   marketing_page_views: ["Visitas de marketing", "Marketing visits"], conversations: ["Conversaciones", "Conversations"],
@@ -82,7 +100,8 @@ export function quoteReference(table: string, columns: Set<string>) {
   if (["service_checklist_items", "service_timeline_events"].includes(table) && columns.has(`${table}.service_id`))
     return `(SELECT s.quote_id FROM operational_services s WHERE s.id=${ident(table)}.service_id)`;
   if (table === "service_collection_events" && columns.has(`${table}.collection_id`))
-    return `(SELECT c.quote_id FROM service_collections c WHERE c.id=${ident(table)}.collection_id)`;
+    return `(SELECT s.quote_id FROM service_collections c JOIN operational_services s ON s.id=c.service_id
+      WHERE c.id=${ident(table)}.collection_id)`;
   if (["assignment_vehicles", "assignment_crews", "assignment_reservations", "crew_assignment_reservations"].includes(table)
     && columns.has(`${table}.assignment_id`))
     return `(SELECT a.quote_id FROM dispatch_assignments a WHERE a.id=${ident(table)}.assignment_id)`;

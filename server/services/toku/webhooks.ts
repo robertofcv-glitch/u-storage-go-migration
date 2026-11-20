@@ -157,6 +157,18 @@ export async function applyEventFacts(tx: any, event: any, facts: { kind: string
       failureReason: status === "failed" ? String(t.response_code || "unclassified").slice(0, 50) : null, effectiveAt, dryRun: false };
     const [transaction] = old ? await tx.update(tokuTransactions).set(values).where(eq(tokuTransactions.id, old.id)).returning()
       : await tx.insert(tokuTransactions).values(values).returning();
+    if (link.quoteId) {
+      // Keep independently authenticated provider facts, even for a retired
+      // opportunity. Never recreate its receipt, booking or outbound work.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + link.quoteId},0))`);
+      const live = await tx.query.quotes.findFirst({ where: eq(quotes.id, link.quoteId) });
+      if (!live) {
+        await tx.update(tokuTransactions).set({ reconciliation: "retired_opportunity_requires_review" })
+          .where(eq(tokuTransactions.id, transaction.id));
+        await discrepancy(tx, event.eventId, "retired_opportunity_requires_review", transaction.providerId);
+        return;
+      }
+    }
     if (status === "succeeded") {
       if (link.quoteId) await recordReceipt(tx, link, { ...transaction, verifiedFee: data.verifiedFee }, event);
       const nextStatus = minor(amount) >= minor(link.amount) ? "paid" : "partial";

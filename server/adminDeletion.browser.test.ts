@@ -113,10 +113,10 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
       assert.equal(await dialog.getByText(/Quote intake record.*1|Registro de captura de cotización.*1/).count(), 1);
       if (lang === "es") await page.screenshot({ path: path.join(tmpdir(), "quote-intake-deletion-es.png"), fullPage: true, animations: "disabled" });
       assert.equal(await confirmButton.isDisabled(), true);
-      await dialog.locator("input").fill("DELETE wrong quote");
+      await dialog.locator("input[id^='delete-confirm-']").fill("DELETE wrong quote");
       await dialog.locator("textarea").fill("Synthetic cleanup");
       assert.equal(await confirmButton.isDisabled(), true);
-      await dialog.locator("input").fill("DELETE TEST-QUOTE-001");
+      await dialog.locator("input[id^='delete-confirm-']").fill("DELETE TEST-QUOTE-001");
       await confirmButton.click();
       await page.getByTestId("deleted-kind").getByText("quotes", { exact: true }).waitFor();
       assert.equal(deletes.at(-1).confirmation, "DELETE TEST-QUOTE-001");
@@ -150,7 +150,7 @@ test("real deletion dialogs identify linked quotes, require confirmation, and fa
     await page.reload();
     await page.locator('[data-delete-kind="quotes"] button').click();
     const dialog = page.getByRole("dialog");
-    await dialog.locator("input").fill("DELETE TEST-QUOTE-001");
+    await dialog.locator("input[id^='delete-confirm-']").fill("DELETE TEST-QUOTE-001");
     await dialog.locator("textarea").fill("Synthetic cleanup");
     await confirmButton.click();
     await page.getByText("No se pudo eliminar. Actualiza la vista previa antes de intentarlo de nuevo.", { exact: true }).waitFor();

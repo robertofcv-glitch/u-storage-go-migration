@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { sql } from "drizzle-orm";
 import { db, pool } from "./db";
-import { AdminDeletionService } from "./adminDeletion/service";
+import { AdminDeletionService, type DeletionActor } from "./adminDeletion/service";
 import { initializeAdminDeletion } from "./adminDeletion/schema";
 import { referenceAction } from "./adminDeletion/policy";
 import { ensureQuoteHistoryRetention } from "./adminDeletion/historyRetentionInstall";
@@ -13,7 +13,7 @@ test("user-owned prospects use guarded cleanup without widening other deletion p
   process.env.MIGRATION_MODE = "true";
   await db.execute(sql`INSERT INTO users(id,email) VALUES('operator','operator@example.test'),('ordinary','ordinary@example.test')`);
   await db.execute(sql`INSERT INTO admin_permissions(user_id,is_super_admin) VALUES('operator',true)`);
-  await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES('operator','admin'),('ordinary','client')`);
+  await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES('operator','admin'),('operator','super_admin'),('ordinary','client')`);
   await initializeAdminDeletion();
   // Same installed history guards as a started application (automatic install).
   await db.execute(sql.raw(await readFile("migrations/0017_quote_commercial_foundation.sql", "utf8")));
@@ -25,7 +25,7 @@ test("user-owned prospects use guarded cleanup without widening other deletion p
     if (providerFailure) throw { status: 503 };
     await duringProvider?.();
   });
-  const actor = { id: "operator" };
+  const actor: DeletionActor = { id: "operator", activeRole: "super_admin" };
   const preview = (id: string, kind: "users" | "quotes" | "companies" = "users") => service.preview(actor, kind, id);
   const remove = (p: Awaited<ReturnType<typeof preview>>, as = actor) => service.remove(as, p.kind, p.id, {
     previewToken: p.previewToken, confirmation: p.confirmationText, reason: "Synthetic reviewed prospect cleanup",

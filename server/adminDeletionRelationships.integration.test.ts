@@ -24,10 +24,10 @@ test("dependency warnings follow actual reviewed ownership transfer, memberships
     VALUES ('synthetic-owner','owner','owner@example.test'),
       ('synthetic-replacement','replacement','replacement@example.test')`);
   await db.execute(sql`INSERT INTO admin_permissions(user_id,is_super_admin) VALUES('operator',true)`);
-  await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES('operator','admin')`);
+  await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES('operator','admin'),('operator','super_admin')`);
   await initializeAdminDeletion();
   const service = new AdminDeletionService(async () => { throw new Error("No provider call expected"); });
-  const actor = { id: "operator" };
+  const actor = { id: "operator", activeRole: "super_admin" };
   const preview = (kind: "users" | "companies" | "quotes", id: string) => service.preview(actor, kind, id);
   const remove = (p: Awaited<ReturnType<typeof preview>>) => service.remove(actor, p.kind, p.id, {
     confirmation: p.confirmationText, reason: "Synthetic reviewed dependency cleanup", previewToken: p.previewToken,

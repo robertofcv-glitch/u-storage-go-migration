@@ -18,7 +18,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
   const app = express(), server = createServer(app);
   process.env.SESSION_SECRET = "synthetic_routed_prospect_cleanup_secret";
   await db.execute(sql`INSERT INTO users(id,email) VALUES('sa','synthetic-operator@example.test')`);
-  await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES('sa','admin')`);
+  await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES('sa','admin'),('sa','super_admin')`);
   await db.execute(sql`INSERT INTO admin_permissions(user_id,is_super_admin) VALUES('sa',true)`);
   await initializeAdminDeletion();
   const deletionService = new AdminDeletionService(async () => { throw new Error("No real provider calls in routed fixture"); });
@@ -26,7 +26,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
   app.use(express.json());
   app.use("/api", (req, _res, next) => {
     (req as any).clerkLocalUserId = "sa";
-    (req as any).session = {};
+    (req as any).session = { activePlatformRole: "super_admin" };
     next();
   }, registerAdminDeletionRouter(deletionService));
   const { createServer: createVite } = await import("vite");
@@ -180,7 +180,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
   const dialog = () => page.getByRole("dialog");
   const confirm = () => dialog().getByRole("button", { name: /^(Delete permanently|Eliminar definitivamente)$/ });
   async function fill(id: string) {
-    await dialog().locator("input").fill(`DELETE ${id}`);
+    await dialog().locator("input[id^='delete-confirm-']").fill(`DELETE ${id}`);
     await dialog().locator("textarea").fill("Synthetic authorized cleanup");
   }
   try {
@@ -199,7 +199,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
       assert.equal(await dialog().getByText(/Unrecognized relationship|Relación no reconocida/).count(), 0);
       await dialog().getByRole("link", { name: new RegExp(`${prospectId}@example.test`) }).waitFor();
       assert.equal(await confirm().isDisabled(), true);
-      await dialog().locator("input").fill(`DELETE ${prospectId}@example.test`);
+      await dialog().locator("input[id^='delete-confirm-']").fill(`DELETE ${prospectId}@example.test`);
       await dialog().locator("textarea").fill("Synthetic prospect-only account cleanup");
       if (lang === "es") {
         await mkdir("generated-artifacts", { recursive: true });
@@ -244,7 +244,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     assert.match(await blockedNotice.innerText(), /actualizar la vista previa no lo resuelve/);
     assert.equal(await blockedNotice.locator('[data-blocker-kind="record-restrictions"]').count(), 0,
       "schema prerequisite is not presented as a related-record review");
-    const confirmField = dialog().locator("input"), reasonField = dialog().locator("textarea");
+    const confirmField = dialog().locator("input[id^='delete-confirm-']"), reasonField = dialog().locator("textarea");
     for (const control of [confirmField, reasonField]) {
       assert.equal(await control.isEnabled(), true);
       assert.notEqual(await control.evaluate(el => getComputedStyle(el).cursor), "not-allowed");
@@ -370,7 +370,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
       await fill("q");
       await confirm().click();
       await page.waitForURL(url => url.pathname === `/admin/dashboard/${kind}/${id}`);
-      await dialog().locator("input").waitFor();
+      await dialog().locator("input[id^='delete-confirm-']").waitFor();
       await dialog().getByTestId("deletion-blocked-reason").waitFor({ state: "hidden" });
       assert.equal(removed.has(id), false, "quote deletion never cascades");
       await fill(id);
@@ -394,8 +394,8 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     const readsBeforeReturn = reads.filter(p => p === "/api/admin/deletions/users/u").length;
     await page.getByRole("button", { name: "Return to record and refresh preview" }).click();
     await dialog().getByTestId("deletion-blocked-reason").locator('[data-blocker-kind="record-restrictions"]').waitFor();
-    assert.equal(await dialog().locator("input").isEnabled(), true, "blocked previews still accept drafting");
-    assert.equal(await dialog().locator("input").inputValue(), "");
+    assert.equal(await dialog().locator("input[id^='delete-confirm-']").isEnabled(), true, "blocked previews still accept drafting");
+    assert.equal(await dialog().locator("input[id^='delete-confirm-']").inputValue(), "");
     assert.equal(await dialog().locator("textarea").inputValue(), "");
     assert.ok(reads.filter(p => p === "/api/admin/deletions/users/u").length > readsBeforeReturn);
     assert.equal(removed.has("c"), false, "reviewing ownership never deletes the business");
@@ -409,7 +409,7 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     await fill("c");
     await confirm().click();
     await page.waitForURL(url => url.pathname === "/admin/dashboard/users/u");
-    await dialog().locator("input").waitFor();
+    await dialog().locator("input[id^='delete-confirm-']").waitFor();
     await dialog().getByTestId("deletion-blocked-reason").waitFor({ state: "hidden" });
     assert.equal(removed.has("u"), false);
     assert.equal(removed.has("c"), true);
@@ -525,8 +525,8 @@ test("canonical cleanup routes: explicit dependency deletion, fresh counts, reco
     impersonated = false; slowPreview = false;
     await page.evaluate(() => window.dispatchEvent(new Event("fixture-refresh-identity")));
     await action().click();
-    await dialog().locator("input").waitFor();
-    assert.equal(await dialog().locator("input").inputValue(), "");
+    await dialog().locator("input[id^='delete-confirm-']").waitFor();
+    assert.equal(await dialog().locator("input[id^='delete-confirm-']").inputValue(), "");
     assert.equal(await dialog().locator("textarea").inputValue(), "");
     await page.keyboard.press("Escape");
     for (const mode of ["ordinary", "impersonated", "schema"]) {

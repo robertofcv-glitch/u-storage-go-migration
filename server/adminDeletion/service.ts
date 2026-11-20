@@ -3,7 +3,7 @@ import { Pool, type PoolClient } from "pg";
 import { clerkClient } from "@clerk/express";
 import { getTableName } from "drizzle-orm";
 import { platformRoles as platformRoleDefinitions, platformRoleModules } from "@shared/schema";
-import type { DeletionKind, DeletionPreview } from "@shared/adminDeletion";
+import type { DeletionKind, DeletionMode, DeletionPreview } from "@shared/adminDeletion";
 import { pool as readPool } from "../db";
 import { getPlatformAdminAccess } from "../authMiddleware";
 import { buildDeletionPlan, applyDeletionPlan, deletionMetadata, lockDeletionTables, type DeletionPlan } from "./plan";
@@ -11,7 +11,7 @@ import { DeletionError, ident } from "./policy";
 import { deletionSchemaReady } from "./schema";
 
 export type DeletionActor = { id: string; activeRole?: string; impersonating?: boolean };
-type Token = { kind: DeletionKind; id: string; actor: string; digest: string; expires: number };
+type Token = { kind: DeletionKind; mode: DeletionMode; id: string; actor: string; digest: string; expires: number };
 type OperationDetails = { subjects: string[]; providerDeleted: string[]; finalDigest: string; affected: DeletionPreview["affected"] };
 const secret = () => {
   if (!process.env.SESSION_SECRET) throw new DeletionError("DELETION_NOT_READY", 503);
@@ -20,7 +20,7 @@ const secret = () => {
 function sign(value: string) { return createHmac("sha256", secret()).update(value).digest("base64url"); }
 function issueToken(actor: DeletionActor, plan: DeletionPlan) {
   const body = Buffer.from(JSON.stringify({ kind: plan.preview.kind, id: plan.preview.id,
-    actor: actor.id, digest: plan.digest, expires: Date.now() + 15 * 60_000 } satisfies Token)).toString("base64url");
+    actor: actor.id, mode: plan.preview.mode || "ordinary", digest: plan.digest, expires: Date.now() + 15 * 60_000 } satisfies Token)).toString("base64url");
   return `${body}.${sign(body)}`;
 }
 function verifyToken(value: string, actor: DeletionActor, kind: DeletionKind, id: string): Token {
@@ -102,7 +102,12 @@ export class AdminDeletionService {
       throw error;
     }
   }
-  private async lockedPlan(client: PoolClient, actor: DeletionActor, kind: DeletionKind, id: string) {
+  private async lockedPlan(client: PoolClient, actor: DeletionActor, kind: DeletionKind, id: string, mode: DeletionMode = "ordinary") {
+    if (mode === "production_test") {
+      const { testCleanupReady } = await import("./testCleanup");
+      if (!await testCleanupReady(client)) throw new DeletionError("TEST_CLEANUP_GUARDS_NOT_READY", 503);
+      await client.query("SELECT public.quote_test_cleanup_lock()");
+    }
     const metadata = await deletionMetadata(client);
     await lockDeletionTables(client, kind, metadata.edges, metadata.columns);
     const lockedMetadata = await deletionMetadata(client);
@@ -111,14 +116,15 @@ export class AdminDeletionService {
     if (JSON.stringify(metadata.edges) !== JSON.stringify(lockedMetadata.edges) ||
       JSON.stringify([...metadata.columns].sort()) !== JSON.stringify([...lockedMetadata.columns].sort()))
       throw new DeletionError("REFRESH_PREVIEW");
-    return buildDeletionPlan(client, kind, id, actor.id, lockedMetadata);
+    return buildDeletionPlan(client, kind, id, actor.id, lockedMetadata, mode);
   }
-  async preview(actor: DeletionActor, kind: DeletionKind, id: string): Promise<DeletionPreview> {
+  async preview(actor: DeletionActor, kind: DeletionKind, id: string, mode: DeletionMode = "ordinary"): Promise<DeletionPreview> {
     await this.requireActor(actor);
+    if (mode === "production_test" && kind !== "quotes") throw new DeletionError("INVALID_DELETION_MODE", 400);
     const client = await readPool.connect();
     try {
       await client.query("BEGIN READ ONLY ISOLATION LEVEL REPEATABLE READ");
-      const plan = await buildDeletionPlan(client, kind, id, actor.id);
+      const plan = await buildDeletionPlan(client, kind, id, actor.id, undefined, mode);
       await client.query("COMMIT");
       return { ...plan.preview, previewToken: issueToken(actor, plan) };
     } catch (error) {
@@ -127,9 +133,13 @@ export class AdminDeletionService {
     } finally { client.release(); }
   }
   async remove(actor: DeletionActor, kind: DeletionKind, id: string,
-    input: { previewToken: string; confirmation: string; reason: string }) {
+    input: { previewToken: string; confirmation: string; reason: string; mode?: DeletionMode; testNoRealMoney?: boolean; productionAcknowledged?: boolean }) {
     await this.requireActor(actor);
     const token = verifyToken(input.previewToken, actor, kind, id);
+    const mode = input.mode || "ordinary";
+    if ((token.mode || "ordinary") !== mode) throw new DeletionError("REFRESH_PREVIEW");
+    if (mode === "production_test" && (kind !== "quotes" || input.testNoRealMoney !== true || input.productionAcknowledged !== true))
+      throw new DeletionError("TEST_ATTESTATION_REQUIRED", 400);
     if (!input.reason.trim() || input.reason.length > 240) throw new DeletionError("REASON_REQUIRED", 400);
     const client = await this.getWriter().connect();
     let held = false;
@@ -143,10 +153,19 @@ export class AdminDeletionService {
         const { rows: [completed] } = await client.query(
           "SELECT id,state FROM admin_deletion_operations WHERE kind=$1 AND target_id=$2", [kind, id]);
         if (completed?.state === "completed") return { completed: true as const };
-        const plan = await this.lockedPlan(client, actor, kind, id);
+         const plan = await this.lockedPlan(client, actor, kind, id, mode);
         if (input.confirmation !== plan.preview.confirmationText) throw new DeletionError("CONFIRMATION_MISMATCH", 400);
         if (plan.digest !== token.digest) throw new DeletionError("REFRESH_PREVIEW");
         if (!plan.preview.canDelete) throw new DeletionError("DELETION_BLOCKED");
+         if (mode === "production_test") {
+           // SQL independently locks, classifies evidence and checks current
+           // superadmin authority; this is not a caller-controlled bypass flag.
+           await client.query("SELECT public.quote_test_cleanup_authorize($1,$2,$3,$4,$5,$6,$7)",
+             [randomUUID(), id, actor.id, input.reason.trim(), input.confirmation, plan.digest,
+               JSON.stringify({ testNoRealMoney: input.testNoRealMoney, productionAcknowledged: input.productionAcknowledged })]);
+           await applyDeletionPlan(client, plan);
+           return { completed: true as const };
+         }
         if (kind !== "users" || !plan.subjects.length) {
           const operationId = randomUUID();
           await client.query(`INSERT INTO admin_deletion_operations(id,kind,target_id,actor_id,state,reason,details)

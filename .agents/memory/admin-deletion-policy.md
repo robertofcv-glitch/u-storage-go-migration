@@ -59,3 +59,16 @@ allowing delayed provider events or old sessions to recreate deleted authority.
 
 **How to apply:** Check retained deletion evidence before provisioning identity
 events. Keep email-based linking and live provider deletion outside this permission.
+
+An explicit production-test attestation may cover a manually marked-paid test
+and its generated attestation receipt/events; those generated records alone are
+not evidence of actual money. Actual provider transactions, including refunded
+payments, are not disposable tests. Missing Toku receipts do not prove absence
+of payment, and pending/conflicting financial evidence requires review.
+
+**Why:** The owner explicitly distinguished manual test confirmation from real
+money and prohibited erasing genuine financial or performed-service evidence.
+
+**How to apply:** Keep ordinary cleanup unchanged. Future payment, service and
+delivery integrations must preserve this distinction, permanent attribution and
+late-result correlation; an example folio is never automatic deletion approval.

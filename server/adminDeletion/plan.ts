@@ -1,7 +1,8 @@
 import { accountIdentityLabel } from "@shared/accountIdentity";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
-import type { DeletionKind, DeletionPreview } from "@shared/adminDeletion";
+import type { DeletionKind, DeletionMode, DeletionPreview } from "@shared/adminDeletion";
+import { buildTestCleanupPlan } from "./testCleanup";
 import { DeletionError, ident, tableSql, referenceAction, financialQuoteTables, deletionDatabaseGuardName, type DeletionFailureStage } from "./policy";
 import { logEvent } from "../privateLogging";
 import { bilingual, describeRelationship, relationshipReason, quoteReference } from "./relationships";
@@ -69,11 +70,15 @@ export async function lockDeletionTables(client: PoolClient, kind: DeletionKind,
 }
 
 export async function buildDeletionPlan(client: PoolClient, kind: DeletionKind, id: string, actorId: string,
-  providedMetadata?: Awaited<ReturnType<typeof deletionMetadata>>): Promise<DeletionPlan> {
+  providedMetadata?: Awaited<ReturnType<typeof deletionMetadata>>, mode: DeletionMode = "ordinary"): Promise<DeletionPlan> {
   const table = rootTable[kind];
   const { rows: [root] } = await client.query(`SELECT * FROM public.${ident(table)} WHERE id=$1`, [id]);
   if (!root) throw new DeletionError("NOT_FOUND", 404);
   const { edges, columns } = providedMetadata || await deletionMetadata(client);
+  if (mode === "production_test") {
+    if (kind !== "quotes") throw new DeletionError("INVALID_DELETION_MODE", 400);
+    return buildTestCleanupPlan(client, root, columns);
+  }
   const blockers: DeletionPreview["blockers"] = [];
   const affected: DeletionPreview["affected"] = [];
   const deletes: Action[] = [], unlinks: Action[] = [];

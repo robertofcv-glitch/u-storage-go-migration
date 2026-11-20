@@ -29,7 +29,8 @@ function Fixture() {
     <main className="mx-auto max-w-3xl space-y-4 p-6">
       <h1 className="text-2xl font-bold">Synthetic admin deletion fixture</h1>
       {(["quotes", "users", "companies"] as const).map(kind =>
-        <section key={kind} data-delete-kind={kind}><SuperAdminDelete kind={kind} id={`synthetic-${kind}`}
+        <section key={kind} data-delete-kind={kind}><SuperAdminDelete kind={kind} id={kind === "quotes"
+          ? new URLSearchParams(location.search).get("quoteId") || "synthetic-quotes" : `synthetic-${kind}`}
           onDeleted={() => setDeleted(kind)} /></section>)}
       <p data-testid="deleted-kind">{deleted}</p><Toaster />
     </main>
