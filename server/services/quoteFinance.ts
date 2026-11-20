@@ -531,6 +531,40 @@ async function executeCancellation(tx: any, q: any, c: any, actorId: string) {
   for (const w of offers) await tx.update(quoteOfferPaymentWindows).set({ deactivationStatus: "disabled_external_reconciliation_required" }).where(eq(quoteOfferPaymentWindows.offerRevisionId, w.offerRevisionId));
   await event(tx, q.id, "payment_requests.disabled", actorId, "cancelled_external_deactivation_not_assumed", c.id);
 }
+/** Narrow Enviada ledger: no contact history, refunds, adjustments or operational reads.
+ * Confirmation is a separate advisory projection; commands still use the full guards. */
+export async function getSentQuoteFinance(q: any, o: any, actorId: string) {
+  const totals = await receiptTotals(db, q, o);
+  const w = o ? await paymentWindow(db, q.id, o.id) : null;
+  const state = o ? await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }) : null;
+  const reversals = await db.select().from(quoteFinanceEvents).where(and(eq(quoteFinanceEvents.quoteId, q.id),
+    inReversalTypes()));
+  const additionalFundsReviewRequired = await hasAdditionalFundsForReview(db, q.id);
+  const a = await getPlatformAdminAccess(actorId);
+  const user = await db.query.users.findFirst({ where: eq(users.id, actorId) });
+  const canVerify = user?.isActive === true && (a.activePlatformRole === "super_admin" && a.effectivePermissions.includes("*") ||
+    a.effectivePermissions.includes("capability:quotes:finance"));
+  return {
+    received: decimalMoney(totals.received), verified: decimalMoney(totals.verified), balance: decimalMoney(totals.balance),
+    receipts: totals.receipts.map((r: any) => ({ ...r,
+      providerManaged: /^toku[:_]/i.test(r.key) || r.source === "toku_declaration" || /^toku[:_]/i.test(r.reference) })),
+    exceptions: totals.receipts.filter((r: any) => r.exception),
+    providerReversals: reversals.length > 0, additionalFundsReviewRequired,
+    fundsUnallocated: totals.receipts.some((r: any) => r.status === "verified" && (r.offerRevisionId !== o?.id || r.currency !== o?.currency)),
+    // A legacy service collection is not an empty modern ledger. Do not infer unpaid money from it.
+    legacyEvidenceRequired: !!o && !o.snapshot,
+    payable: administrativeUnsent(q) ? false : undefined,
+    deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || o?.snapshot?.serviceTimezone || null,
+    paymentLinkIncluded: !!(state?.paymentBinding as any)?.paymentRequest?.hostedUrl || !!o?.paymentRequest?.hostedUrl,
+    canOperate: true, canVerify,
+  };
+}
+const inReversalTypes = () => sql`${quoteFinanceEvents.type} in ('toku.refunded','toku.chargeback','toku.chargeback_reversed')`;
+export async function getSentSettlementReadiness(q: any, o: any) {
+  return { guidedVerificationReady: await settlementContractReady(db),
+    historicalPaymentEligible: administrativeUnsent(q) && await historicalTerms(db, q, o) };
+}
+
 export async function getQuoteFinance(quoteId: string, actorId: string) {
   const q = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
   if (!q) fail("Quote not found", 404);

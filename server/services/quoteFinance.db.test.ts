@@ -44,6 +44,73 @@ test.before(async () => {
 });
 test.after(async () => { await pool.end(); });
 
+test("Enviada isolates optional histories and operational failures from the ledger and supports scoped retries", async () => {
+  const f = await fixture();
+  for (const [table, section] of [
+    ["quote_followup_attempts", "contacts"], ["quote_reminder_intents", "reminders"],
+    ["toku_links", "toku"], ["operational_services", "confirmation"],
+  ] as const) {
+    await pool.query(`ALTER TABLE ${table} RENAME TO sent_isolation_hidden`);
+    try {
+      const view = await getSentQuoteFollowup(f.q.id, f.admin.id);
+      assert.equal(view.sections[section]?.status, "unavailable", section);
+      assert.equal(view.sections.finance?.status, "available", "optional failures do not hide available ledger");
+      assert.equal(view.finance.offer.id, f.offer.id);
+      assert.equal(view.finance.verified, "0.00");
+      const failure = view.sections[section] as any;
+      assert.match(failure.supportReference, /^[0-9a-f-]{36}$/);
+      assert.equal(failure.errorClass, "setup");
+      assert.equal(failure.stage, `sent-${section}`);
+      assert.ok(!JSON.stringify(failure).includes(table), "response never exposes query details");
+      const retry = await getSentQuoteFollowup(f.q.id, f.admin.id, "finance");
+      assert.deepEqual(Object.keys(retry.sections), ["finance"], "retry does not read unrelated histories");
+    } finally { await pool.query(`ALTER TABLE sent_isolation_hidden RENAME TO ${table}`); }
+    assert.equal((await getSentQuoteFollowup(f.q.id, f.admin.id, section)).sections[section]?.status, "available");
+  }
+});
+
+test("Enviada ledger failures remain unverified while independent contact commands work", async () => {
+  const f = await fixture();
+  await pool.query("ALTER TABLE quote_payment_receipts RENAME TO sent_isolation_hidden");
+  try {
+    const view = await getSentQuoteFollowup(f.q.id, f.admin.id);
+    assert.equal(view.sections.finance?.status, "unavailable");
+    assert.equal(view.paymentState, "unknown");
+    assert.equal(view.finance.receipts, undefined);
+    assert.equal(view.finance.balance, undefined);
+    assert.equal(view.finance.verified, undefined);
+    assert.equal(view.finance.confirmation, undefined, "a separately successful snapshot cannot restore unverified financial authority");
+    assert.equal(view.finance.offer.id, f.offer.id);
+    assert.equal(view.sections.contacts?.status, "available");
+    await f.command({ action: "followup", key: randomUUID(), offerRevisionId: f.offer.id, channel: "phone",
+      outcome: "contacted", evidenceReference: "synthetic-call-during-ledger-outage" });
+    await assert.rejects(f.command({ action: "confirm_booking", reason: "Must not confirm unread funds" }));
+    await assert.rejects(queueSentReminder(f.q.id, { action: "reminder", key: randomUUID(),
+      offerRevisionId: f.offer.id, channel: "email" }, f.operator.id));
+  } finally { await pool.query("ALTER TABLE sent_isolation_hidden RENAME TO quote_payment_receipts"); }
+  const restored = await getSentQuoteFollowup(f.q.id, f.admin.id);
+  assert.equal(restored.sections.finance?.status, "available");
+  assert.equal(restored.finance.followups.length, 1);
+  assert.equal(restored.finance.verified, "0.00");
+  await assert.rejects(getSentQuoteFollowup(f.q.id, f.customer.id), (error: any) => error.status === 403);
+  await assert.rejects(getSentQuoteFollowup(randomUUID(), f.admin.id), (error: any) => error.status === 404);
+});
+
+test("older settlement capabilities are reported without blocking Enviada ledger reads or inventing eligibility", async () => {
+  const f = await fixture();
+  await pool.query("ALTER FUNCTION quote_historical_payment_terms(quotes,quote_offer_revisions) RENAME TO sent_hidden_terms");
+  try {
+    const view = await getSentQuoteFollowup(f.q.id, f.admin.id);
+    assert.equal(view.sections.readiness?.status, "available");
+    assert.equal(view.finance.guidedVerificationReady, false);
+    assert.equal(view.sections.finance?.status, "available");
+    assert.equal(view.finance.historicalPaymentEligible, false);
+    const receipt = await f.receive();
+    await assert.rejects(f.command({ action: "verify", receiptId: receipt.id, reason: "not installed",
+      evidenceReference: "synthetic-bank", settlement: {} }), /no está habilitada/);
+  } finally { await pool.query("ALTER FUNCTION sent_hidden_terms(quotes,quote_offer_revisions) RENAME TO quote_historical_payment_terms"); }
+});
+
 test("missing numbering guard aborts commercial confirmation and every required handoff record", async () => {
   const f = await fixture();
   await f.verifyOnly(await f.receive());

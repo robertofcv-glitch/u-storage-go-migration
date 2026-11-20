@@ -1,13 +1,14 @@
 import { selectPlatformOption, platformOptions } from "../../../../server/testSupport/platformSelect";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import express from "express";
 import { createServer as createHttpServer } from "node:http";
 import { chromium } from "playwright";
+import { projectSentFollowup, sentFollowupSections, type SentFollowupSection } from "../../../../shared/sentFollowupRead";
 
 test("sent quote follow-up exposes expired evidence capture, retry-safe handoff, and guarded actions", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "sent-followup-browser-"));
@@ -18,7 +19,8 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
     configFile: false,
     root: process.cwd(),
     cacheDir: path.join(directory, "vite-cache"),
-    plugins: [(await import("@vitejs/plugin-react")).default()],
+    plugins: [(await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
+    css: { postcss: { plugins: [] } },
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
     server: { middlewareMode: true, hmr: { server }, fs: { strict: false } },
     appType: "custom",
@@ -41,6 +43,11 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
   let historical = false;
   let canVerify = true;
   let guidedVerificationReady = true;
+  let structured = false;
+  let coreStatus = 200;
+  let currentVersion = 6;
+  const failures = new Set<SentFollowupSection>();
+  const sectionRequests: string[] = [];
   await context.route("**/api/admin/quotes/sent-followup-fixture/*", async route => {
     const url = new URL(route.request().url());
     const isFinance = url.pathname.endsWith("/finance");
@@ -82,7 +89,8 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
     }
     if (isFinance) return route.fulfill({ json: { receipts: receipt ? [{ id: "receipt-fixture", status: "pending" }] : [] } });
     if (!isSentFollowup) return route.fulfill({ status: 404, json: { message: "Unknown fixture endpoint" } });
-    return route.fulfill({ json: {
+    if (coreStatus !== 200) return route.fulfill({ status: coreStatus, json: { message: "Unavailable", supportReference: "core-support-fixture" } });
+    const payload = {
       quoteNumber: "Q-2048", paymentState: "partial",
       customerDashboardPath: "/dashboard/quotes/sent-followup-fixture",
       artifactPath: "/api/admin/quotes/sent-followup-fixture/final-offers/offer-revision-fixture/pdf",
@@ -91,7 +99,7 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
         { id: "offer-revision-v5", version: 5, amount: "17100.00", currency: "MXN", status: "superseded" },
       ],
       finance: {
-        offer: { id: "offer-revision-fixture", amount: "18425.50", currency: "MXN", version: 6, deadline: "2020-01-01T00:00:00.000Z" },
+        offer: { id: "offer-revision-fixture", amount: "18425.50", currency: "MXN", version: currentVersion, deadline: "2020-01-01T00:00:00.000Z" },
         deadline: "2020-01-01T00:00:00.000Z", timezone: "America/Mexico_City",
         received: "0", verified: "0", balance: "18425.50", payable: false, canOperate: true, canVerify, guidedVerificationReady,
         historicalUnsent: historical, historicalPaymentEligible: historical,
@@ -108,7 +116,28 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
       ],
       toku: { links: [], events: [], blocked: tokuBlocked },
       canOperate: true, canRecover: true, emailReady: false,
-    } });
+    };
+    if (!structured) return route.fulfill({ json: payload });
+    const section = url.searchParams.get("section") as SentFollowupSection | null;
+    sectionRequests.push(section || "all");
+    const values: Record<SentFollowupSection, unknown> = {
+      finance: { ...payload.finance, paymentState: payload.paymentState },
+      readiness: { guidedVerificationReady, historicalPaymentEligible: historical },
+      contacts: payload.finance.followups, reminders: payload.reminders,
+      delivery: { sendEvidence: payload.sendEvidence, acknowledgment: payload.acknowledgment },
+      provider: payload.lastProviderEvidence, toku: payload.toku, email: payload.emailReady,
+      revisions: payload.revisions, confirmation: payload.finance.confirmation,
+    };
+    const sections = Object.fromEntries((section ? [section] : sentFollowupSections).map(name => [name,
+      failures.has(name)
+        ? { status: "unavailable", supportReference: `safe-${name}-reference`, errorClass: "technical", stage: `sent-${name}` }
+        : { status: "available", data: values[name] }]));
+    return route.fulfill({ json: projectSentFollowup({
+      quoteNumber: payload.quoteNumber, offer: payload.finance.offer,
+      revisionId: payload.finance.offer.id, revisionVersion: payload.finance.offer.version,
+      historicalUnsent: historical, canOperate: true, artifactPath: payload.artifactPath,
+      customerDashboardPath: payload.customerDashboardPath, sections,
+    }) });
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
@@ -245,6 +274,90 @@ test("sent quote follow-up exposes expired evidence capture, retry-safe handoff,
       await receiptForm.waitFor({ state: "hidden" });
       assert.equal(financeActions.at(-1)?.reference, mode);
       assert.equal(financeActions.at(-1)?.verification, undefined);
+    }
+    // Optional reads fail independently. No readiness/provider failure hides the offer or contact action.
+    structured = true; historical = false; receipt = null; guidedVerificationReady = true;
+    for (const name of ["contacts", "provider", "toku", "revisions", "email", "readiness", "confirmation", "reminders", "delivery"] as const) failures.add(name);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.getByTestId("sent-unavailable-contacts").waitFor();
+    await page.getByText("18,425.50 MXN").first().waitFor();
+    await contactForm.waitFor();
+    await selectPlatformOption(contactForm.getByRole("combobox", { name: "Outcome", exact: true }), "contacted");
+    await contactForm.locator("input").fill("degraded-contact");
+    assert.equal(await page.getByRole("button", { name: "Record contact", exact: true }).isEnabled(), true);
+    const contactSaved = page.waitForResponse(response => response.url().endsWith("/finance") && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Record contact", exact: true }).click();
+    await contactSaved;
+    assert.equal(await page.getByRole("button", { name: "Record evidence", exact: true }).isEnabled(), true, "missing guided readiness does not block ordinary evidence capture");
+    assert.equal(await page.getByRole("button", { name: "Confirm booking", exact: true }).count(), 0);
+    // A deliberate retry requests only its section and preserves independent unavailable sections.
+    failures.delete("contacts");
+    const beforeRetry = sectionRequests.length;
+    await page.getByTestId("sent-unavailable-contacts").getByRole("button", { name: "Retry section" }).click();
+    await page.getByTestId("sent-unavailable-contacts").waitFor({ state: "detached" });
+    assert.deepEqual(sectionRequests.slice(beforeRetry), ["contacts"]);
+    assert.equal(await page.getByTestId("sent-unavailable-provider").count(), 1);
+    assert.ok(await page.getByText("safe-provider-reference", { exact: false }).count());
+    failures.delete("delivery");
+    await page.getByTestId("sent-unavailable-delivery").getByRole("button", { name: "Retry section" }).click();
+    await page.getByTestId("sent-unavailable-delivery").waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Send reminder", exact: true }).click();
+    await selectPlatformOption(page.getByRole("combobox", { name: "Channel", exact: true }).first(), "manual_whatsapp");
+    assert.equal(await page.getByRole("button", { name: "Preview message", exact: true }).isEnabled(), true,
+      "an unavailable reminder history does not block an otherwise supported read-only preview");
+    await page.getByRole("button", { name: "Preview message", exact: true }).click();
+    await page.getByTestId("sent-followup-preview").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Create share link", exact: true }).isDisabled(), true,
+      "sending still requires reminder history for duplicate protection");
+    await page.keyboard.press("Escape");
+    // Core ledger failures clear financial authority without hiding the saved agreement or contact work.
+    failures.clear(); failures.add("finance");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.getByTestId("sent-unavailable-finance").waitFor();
+    await mkdir("generated-artifacts", { recursive: true });
+    await page.screenshot({ path: "generated-artifacts/sent-followup-advisory.jpg" });
+    assert.equal(await page.getByTestId("sent-payment-state").innerText(), "Status unknown");
+    await page.getByText("18,425.50 MXN").first().waitFor();
+    assert.equal(await page.getByRole("button", { name: "Record evidence", exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Send reminder", exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Confirm booking", exact: true }).count(), 0);
+    await selectPlatformOption(contactForm.getByRole("combobox", { name: "Outcome", exact: true }), "contacted");
+    await contactForm.locator("input").fill("ledger-unavailable-contact");
+    assert.equal(await page.getByRole("button", { name: "Record contact", exact: true }).isEnabled(), true);
+    failures.clear();
+    await page.getByTestId("sent-unavailable-finance").getByRole("button", { name: "Retry section" }).click();
+    await page.getByTestId("sent-unavailable-finance").waitFor({ state: "detached" });
+    assert.equal(await page.getByRole("button", { name: "Confirm payment", exact: true }).isEnabled(), true);
+    // A retry for a changed revision must refresh the whole projection, never merge old dependent state.
+    failures.add("finance");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.getByTestId("sent-unavailable-finance").waitFor();
+    await selectPlatformOption(contactForm.getByRole("combobox", { name: "Outcome", exact: true }), "contacted");
+    await contactForm.locator("input").fill("old-revision-contact");
+    failures.clear(); currentVersion = 7;
+    const revisionRetryStart = sectionRequests.length;
+    await page.getByTestId("sent-unavailable-finance").getByRole("button", { name: "Retry section" }).click();
+    await page.getByTestId("sent-offer-reference").filter({ hasText: "v7" }).waitFor();
+    assert.deepEqual(sectionRequests.slice(revisionRetryStart), ["finance", "all"]);
+    assert.equal(await contactForm.locator("input").inputValue(), "", "revision change retires dependent draft state");
+    // Administrative placement never becomes delivery or payment authority through graceful degradation.
+    historical = true; failures.add("finance"); failures.add("delivery");
+    await page.goto(`${base}?lang=es&unsent=true`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("heading", { name: "Avanzada sin enviar" }).waitFor();
+    await page.getByTestId("sent-followup-not-sent").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Enviar recordatorio", exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Confirmar reserva", exact: true }).count(), 0);
+    await page.getByText("Pagos sin verificar.", { exact: false }).waitFor();
+    coreStatus = 403;
+    await page.getByTestId("sent-unavailable-finance").getByRole("button", { name: "Reintentar sección" }).click();
+    await page.getByText("No se pudo cargar la información de Enviada.", { exact: false }).waitFor();
+    assert.equal(await page.getByTestId("sent-quote-followup").count(), 0, "a forbidden retry removes previously cached authority");
+    for (const status of [401, 403, 404]) {
+      coreStatus = status;
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.getByText("No se pudo cargar la información de Enviada.", { exact: false }).waitFor();
+      assert.equal(await page.getByTestId("sent-quote-followup").count(), 0, "no cached financial or command authority survives core denial");
+      assert.equal(await page.getByRole("button", { name: "Enviar recordatorio", exact: true }).count(), 0);
     }
     assert.deepEqual(errors, []);
   } finally {

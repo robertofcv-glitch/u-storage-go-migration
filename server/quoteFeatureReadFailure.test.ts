@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import { installPrivateConsole } from "./privateLogging";
 import { quoteFeatureReadStages } from "./quoteReadContract";
+import { sentSectionFailure } from "./quoteFeatureReadFailure";
 
 test("only the guarded finance read opts into quote finance failure reporting", () => {
   assert.ok(quoteFeatureReadStages.includes("quote-finance"));
@@ -26,7 +27,7 @@ test("quote feature failures retain classifications, correlate references and ne
   const restore = installPrivateConsole(line => logs.push(line));
   try {
     for (const stage of quoteFeatureReadStages) {
-      for (const databaseCode of ["42P01", "42703", "42501", "25006", "ECONNRESET", undefined]) {
+      for (const databaseCode of ["42P01", "42703", "42883", "42501", "25006", "ECONNRESET", undefined]) {
         const res = {
           statusCode: 200, body: undefined as any, cache: "",
           status(value: number) { this.statusCode = value; return this; },
@@ -38,7 +39,7 @@ test("quote feature failures retain classifications, correlate references and ne
           parameters: ["private email@example.invalid"],
         } });
         quoteFeatureReadFailure(res as any, error, stage);
-        assert.equal(res.statusCode, ["42P01", "42703", "42501", "25006"].includes(databaseCode || "") ? 503 : 500);
+        assert.equal(res.statusCode, ["42P01", "42703", "42883", "42501", "25006"].includes(databaseCode || "") ? 503 : 500);
         assert.equal(res.cache, "no-store");
         assert.equal(res.body.quote, undefined);
         assert.equal(res.body.mine, undefined);
@@ -54,4 +55,17 @@ test("quote feature failures retain classifications, correlate references and ne
     assert.ok(!logs.join("\n").includes("private"));
     assert.equal(new Set(logs.map(line => JSON.parse(line).supportReference)).size, logs.length);
   } finally { restore(); }
+});
+
+test("sent section failures are classified and private but never swallow identity or permission failures", () => {
+  for (const status of [401, 403, 404]) {
+    const denied = Object.assign(new Error("authority"), { status });
+    assert.throws(() => sentSectionFailure(denied, "sent-finance"), error => error === denied);
+  }
+  const failure = sentSectionFailure(new Error("private query", { cause: { code: "42883", query: "private SQL" } }), "sent-readiness");
+  assert.equal(failure.status, "unavailable");
+  assert.equal("errorClass" in failure && failure.errorClass, "setup");
+  assert.ok(!JSON.stringify(failure).includes("private"));
+  const source = readFileSync(new URL("./serviceOperationsRouter.ts", import.meta.url), "utf8");
+  assert.match(source, /errors\(res, e, "quote-sent-followup"\)/);
 });

@@ -25,7 +25,9 @@ export const quoteReadDependencies = {
 export type QuoteReadStage = keyof typeof quoteReadDependencies;
 export const quoteFeatureReadStages = [
   "quote-sales-attribution", "quote-review-workspace", "quote-final-review", "quote-finance",
-  "quote-sourcing", "quote-sourcing-bidding",
+  "quote-sourcing", "quote-sourcing-bidding", "quote-sent-followup",
+  "sent-finance", "sent-contacts", "sent-reminders", "sent-delivery", "sent-provider",
+  "sent-toku", "sent-email", "sent-revisions", "sent-confirmation", "sent-readiness",
 ] as const;
 export type QuoteFeatureReadStage = typeof quoteFeatureReadStages[number];
 export const quoteReadStages = new Set<string>([...Object.keys(quoteReadDependencies), ...quoteFeatureReadStages]);

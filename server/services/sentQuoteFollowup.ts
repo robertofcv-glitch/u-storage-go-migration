@@ -5,7 +5,9 @@ import { z } from "zod";
 import { db } from "../db";
 import { quotes, quoteOfferRevisions, quoteReminderIntents, quoteFollowupAttempts, quoteFinalOfferStates, quoteCustomerDecisions, quoteActivityLog,
   quoteFinanceEvents, quoteCancellations, tokuLinks, tokuEvents, tokuTransactions } from "@shared/schema";
-import { administrativeUnsent, financeQuoteLock, getQuoteFinance, paymentWindow, receiptTotals, requireFinanceAuthority } from "./quoteFinance";
+import { administrativeUnsent, confirmationBlocker, financeQuoteLock, getSentQuoteFinance, getSentSettlementReadiness, paymentWindow, receiptTotals, requireFinanceAuthority } from "./quoteFinance";
+import { projectSentFollowup, sentFollowupSections, type SentFollowupRead, type SentFollowupSection } from "@shared/sentFollowupRead";
+import { sentSectionFailure } from "../quoteFeatureReadFailure";
 import { additionalChargeAuthority } from "./quoteAdditionalCharges";
 import { commercialEvidence, QuoteLifecycleError } from "./quoteLifecycle";
 import { fingerprint, DefinitiveRejection } from "./durableDelivery";
@@ -266,40 +268,70 @@ async function quoteTokuEvidence(quoteId: string) {
     .orderBy(desc(tokuEvents.receivedAt)).limit(100) : [];
   return { links, events };
 }
-export async function getSentQuoteFollowup(quoteId: string, actorId: string) {
+export async function getSentQuoteFollowup(quoteId: string, actorId: string, section?: SentFollowupSection) {
   await requireOperator(actorId);
-  // This is an informational snapshot. Every command rechecks under the quote lock.
-  const finance = await getQuoteFinance(quoteId, actorId);
-  const o = finance.offer;
-  const acknowledgment = o ? await db.query.quoteCustomerDecisions.findFirst({ where: and(
+  // Authorization and quote/revision identity remain mandatory, including on retries.
+  const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
+  if (!quote) fail("Quote not found", 404);
+  const o = await db.query.quoteOfferRevisions.findFirst({ where: and(
+    eq(quoteOfferRevisions.quoteId, quoteId), eq(quoteOfferRevisions.version, quote.priceProposalVersion)) });
+  const readers: Record<SentFollowupSection, () => Promise<any>> = {
+    finance: async () => {
+      const finance = await getSentQuoteFinance(quote, o, actorId);
+      return { ...finance, paymentState: finance.legacyEvidenceRequired ? "unknown" : paymentState({ ...finance, offer: o }) };
+    },
+    readiness: () => getSentSettlementReadiness(quote, o),
+    contacts: () => db.select().from(quoteFollowupAttempts).where(eq(quoteFollowupAttempts.quoteId, quoteId)).orderBy(desc(quoteFollowupAttempts.createdAt)),
+    reminders: async () => (await db.select().from(quoteReminderIntents).where(eq(quoteReminderIntents.quoteId, quoteId)).orderBy(desc(quoteReminderIntents.createdAt))).map(publicReminder),
+    delivery: async () => {
+      const acknowledgment = o ? await db.query.quoteCustomerDecisions.findFirst({ where: and(
     eq(quoteCustomerDecisions.offerRevisionId, o.id), eq(quoteCustomerDecisions.decision, "accepted"),
     sql`${quoteCustomerDecisions.actorId} = (select user_id from quotes where id=${quoteId})`) }) : null;
-  const state = o ? await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }) : null;
-  const provider = await db.query.quoteFinanceEvents.findFirst({ where: and(eq(quoteFinanceEvents.quoteId, quoteId),
-    inArray(quoteFinanceEvents.type, ["toku.webhook_receipt", "toku.refunded", "toku.chargeback", "toku.chargeback_reversed"])), orderBy: [desc(quoteFinanceEvents.createdAt)] });
-  const reminders = await db.select().from(quoteReminderIntents).where(eq(quoteReminderIntents.quoteId, quoteId)).orderBy(desc(quoteReminderIntents.createdAt));
-  const contactHistory = await db.select().from(quoteFollowupAttempts).where(eq(quoteFollowupAttempts.quoteId, quoteId)).orderBy(desc(quoteFollowupAttempts.createdAt));
-  const toku = await quoteTokuEvidence(quoteId);
-  const qEvidence = await db.transaction(async tx => commercialEvidence(tx, await financeQuoteLock(tx, quoteId)));
-  let emailReady = false;
-  try { const mailbox = await mailboxStatus(); emailReady = mailbox.sendReady && mailbox.transactionalPolicy === "allow"; } catch { /* unavailable, not verified */ }
-  const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
-  const revisions = await db.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, quoteId)).orderBy(desc(quoteOfferRevisions.version));
-  const revisionStates = revisions.length ? await db.select().from(quoteFinalOfferStates).where(inArray(quoteFinalOfferStates.offerRevisionId, revisions.map(r => r.id))) : [];
-  return { quoteNumber: quote?.quoteNumber || null, paymentState: paymentState(finance),
-    customerDashboardPath: "/dashboard/quotes/" + quoteId,
+      const state = o ? await db.query.quoteFinalOfferStates.findFirst({ where: eq(quoteFinalOfferStates.offerRevisionId, o.id) }) : null;
+      const evidence = await db.transaction(async tx => commercialEvidence(tx, await financeQuoteLock(tx, quoteId)));
+      return { acceptanceFromPayment: evidence.acceptanceFromPayment,
+        acknowledgment: acknowledgment ? { acceptedAt: acknowledgment.createdAt, offerRevisionId: o!.id } : null,
+        sendEvidence: { currentSend: evidence.currentSend, acceptedAt: state?.acceptedAt || null,
+          providerEvidence: state?.providerEvidence ? { ...state.providerEvidence as object, amount: o?.amount, currency: o?.currency } : null } };
+    },
+    provider: async () => {
+      const p = await db.query.quoteFinanceEvents.findFirst({ where: and(eq(quoteFinanceEvents.quoteId, quoteId),
+        inArray(quoteFinanceEvents.type, ["toku.webhook_receipt", "toku.refunded", "toku.chargeback", "toku.chargeback_reversed"])), orderBy: [desc(quoteFinanceEvents.createdAt)] });
+      return p ? { type: p.type, reason: p.reason, evidenceReference: p.evidenceReference, createdAt: p.createdAt } : null;
+    },
+    toku: async () => {
+      const toku = await quoteTokuEvidence(quoteId);
+      return { blocked: !!runtimeGate(), links: toku.links.map(l => ({ id: l.id, offerRevisionId: l.offerRevisionId, status: l.status, providerState: l.providerState })),
+        events: toku.events.map(e => ({ eventId: e.eventId, eventType: e.eventType, state: e.state, safeError: e.safeError, receivedAt: e.receivedAt })) };
+    },
+    email: async () => { const mailbox = await mailboxStatus(); return mailbox.sendReady && mailbox.transactionalPolicy === "allow"; },
+    confirmation: async () => {
+      const blocker = quote.commercialStage === "sent" ? await confirmationBlocker(db, quote) : "Only a sent offer can be confirmed";
+      return { confirmed: quote.commercialStage === "confirmed", eligible: quote.commercialStage === "sent" && !blocker, blocker };
+    },
+    revisions: async () => {
+      const revisions = await db.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, quoteId)).orderBy(desc(quoteOfferRevisions.version));
+      const states = revisions.length ? await db.select().from(quoteFinalOfferStates).where(inArray(quoteFinalOfferStates.offerRevisionId, revisions.map(r => r.id))) : [];
+      return revisions.map(r => { const st = states.find(x => x.offerRevisionId === r.id);
+        return { id: r.id, version: r.version, amount: r.amount, currency: r.currency, sentAt: st?.acceptedAt || null,
+          status: r.id === o?.id && !st?.supersededAt ? "current" : st?.supersededAt ? "superseded" : "not_current" }; });
+    },
+  };
+  const sections: SentFollowupRead["sections"] = {};
+  await Promise.all((section ? [section] : sentFollowupSections).map(async name => {
+    try { sections[name] = { status: "available", data: await readers[name]() }; }
+    catch (error) { sections[name] = sentSectionFailure(error, `sent-${name}`); }
+  }));
+  const latest = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId),
+    columns: { priceProposalVersion: true, commercialVersion: true } });
+  if (!latest) fail("Quote not found", 404);
+  if (latest.priceProposalVersion !== quote.priceProposalVersion || latest.commercialVersion !== quote.commercialVersion)
+    fail("La cotización cambió durante la consulta. Actualiza Enviada antes de continuar.");
+  return projectSentFollowup({ quoteNumber: quote.quoteNumber || null, offer: o || null,
+    revisionId: o?.id || null, revisionVersion: o?.version || null, historicalUnsent: administrativeUnsent(quote),
+    canOperate: true, customerDashboardPath: "/dashboard/quotes/" + quoteId,
     artifactPath: o ? `/api/admin/quotes/${quoteId}/final-offers/${o.id}/pdf` : null,
-    revisions: revisions.map(r => { const st = revisionStates.find(x => x.offerRevisionId === r.id);
-      return { id: r.id, version: r.version, amount: r.amount, currency: r.currency, sentAt: st?.acceptedAt || null,
-        status: r.id === o?.id && !st?.supersededAt ? "current" : st?.supersededAt ? "superseded" : "not_current" }; }),
-    finance: { ...finance, followups: contactHistory }, acceptanceFromPayment: qEvidence.acceptanceFromPayment,
-    acknowledgment: acknowledgment ? { acceptedAt: acknowledgment.createdAt, offerRevisionId: o!.id } : null,
-    sendEvidence: { currentSend: qEvidence.currentSend, acceptedAt: state?.acceptedAt || null,
-      providerEvidence: state?.providerEvidence ? { ...state.providerEvidence as object, amount: o?.amount, currency: o?.currency } : null },
-    lastProviderEvidence: provider ? { type: provider.type, reason: provider.reason, evidenceReference: provider.evidenceReference, createdAt: provider.createdAt } : null,
-    reminders: reminders.map(publicReminder), canOperate: finance.canOperate, canRecover: finance.canVerify,
-    emailReady, toku: { blocked: !!runtimeGate(), links: toku.links.map(l => ({ id: l.id, offerRevisionId: l.offerRevisionId, status: l.status, providerState: l.providerState })),
-      events: toku.events.map(e => ({ eventId: e.eventId, eventType: e.eventType, state: e.state, safeError: e.safeError, receivedAt: e.receivedAt })) } };
+    sections });
 }
 export async function sentFollowupCommand(quoteId: string, body: unknown, actorId: string) {
   const b = input.parse(body);

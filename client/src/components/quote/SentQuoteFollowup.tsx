@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { CommercialActionGuidance, CommercialFieldError } from "./CommercialActionGuidance";
 import { SentQuoteSettlement, type SettlementData } from "@/components/quote/SentQuoteSettlement";
 import { formatAppointment, resolveLocalTime, type Disambiguation } from "@shared/cityTime";
+import { projectSentFollowup, type SentFollowupRead, type SentFollowupSection } from "@shared/sentFollowupRead";
 
 type Lang = "es" | "en";
 type Reminder = {
@@ -31,6 +32,9 @@ type Finance = {
   historicalUnsent?: boolean; historicalPaymentEligible?: boolean; guidedVerificationReady?: boolean;
 };
 type FollowupData = SettlementData & {
+  sections?: SentFollowupRead["sections"];
+  revisionId?: string | null;
+  revisionVersion?: number | null;
   finance: Finance & SettlementData["finance"];
   acknowledgment: { acceptedAt: string; offerRevisionId: string } | null;
   sendEvidence: { currentSend: boolean; providerEvidence: {
@@ -125,7 +129,12 @@ const request = async (path: string, body?: Record<string, unknown>) => {
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || `Request failed (${response.status})`);
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null);
+    throw Object.assign(new Error(failure?.message || `Request failed (${response.status})`), {
+      status: response.status, supportReference: failure?.supportReference,
+    });
+  }
   return response.json();
 };
 const amountTotal = (rows: Array<{ amount?: string; currency?: string; status?: string }> | undefined, include: (row: { amount?: string; currency?: string; status?: string }) => boolean, currency: string) => {
@@ -162,10 +171,13 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
   const [storedEventReason, setStoredEventReason] = useState("");
   const [dispatching, setDispatching] = useState(false);
   const [error, setError] = useState("");
+  const [retrying, setRetrying] = useState<SentFollowupSection | null>(null);
   const attempt = useRef<Record<string, string>>({});
   const finance = useQuery<FollowupData>({
     queryKey: key, queryFn: () => request(path), enabled: !!quoteId,
-    refetchInterval: 15000, refetchIntervalInBackground: false,
+    retry: false, refetchOnWindowFocus: false,
+    refetchInterval: query => Object.values(query.state.data?.sections || {}).some(s => s?.status === "unavailable") ? false : 15000,
+    refetchIntervalInBackground: false,
   });
 
   useEffect(() => {
@@ -200,11 +212,13 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
     cache.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/timeline`] }),
   ]);
   const operation = useMutation({
+    onMutate: () => ({ identity: currentIdentity.current }),
     mutationFn: (payload: Record<string, unknown>) => request(
       ["receipt", "followup", "verify", "reconcile"].includes(String(payload.action)) ? financePath : path,
       payload,
     ),
-    onSuccess: async (result, variables) => {
+    onSuccess: async (result, variables, context) => {
+      if (context?.identity !== currentIdentity.current) return;
       setError("");
       if (["receipt", "verify", "reconcile"].includes(String(variables.action))) {
         setDialog(null);
@@ -218,22 +232,68 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
       }
       await refresh();
     },
-    onError: (cause) => setError((cause as Error).message),
+    onError: (cause, _variables, context) => {
+      if (context?.identity === currentIdentity.current) setError((cause as Error).message);
+    },
   });
   const ensureKey = (signature: string) => attempt.current[signature] || (attempt.current[signature] = crypto.randomUUID());
-  const data = finance.data;
+  // A failed refresh is not permission to keep presenting cached financial authority.
+  const data = finance.isError ? undefined : finance.data;
+  const sectionReady = (name: SentFollowupSection) => !!data && (!data.sections || data.sections[name]?.status === "available");
+  const financeReady = sectionReady("finance");
   const currentOffer = data?.finance?.offer;
   const historical = advancedWithoutSending || data?.finance.historicalUnsent === true;
-  const canVerify = data?.finance.canVerify === true && data?.finance.guidedVerificationReady === true;
+  const canVerify = financeReady && data?.finance.canVerify === true && data?.finance.guidedVerificationReady === true;
   const selectedReceiptId = canVerify ? receiptToVerify : "";
   useEffect(() => {
     if (!canVerify) setSelectedReceiptId("");
   }, [canVerify]);
-  const canRecord = !!currentOffer && (!historical || data?.finance.historicalPaymentEligible === true);
+  const canRecord = financeReady && !!currentOffer && (!historical || data?.finance.historicalPaymentEligible === true);
   const pendingExternal = data?.finance.receipts?.filter(row => row.offerRevisionId === currentOffer?.id && !row.providerManaged &&
     ["bank_transfer", "external_other"].includes(row.source || "") && row.status === "awaiting_validation") || [];
   const existingReceipt = pendingExternal.find(row => row.id === selectedReceiptId);
   const canOperate = data?.canOperate === true;
+  const identity = `${quoteId}:${currentOffer?.id}:${currentOffer?.version}:${historical}`;
+  const currentIdentity = useRef(identity);
+  currentIdentity.current = identity;
+  const previewDependenciesReady = financeReady && sectionReady("delivery");
+  const dependenciesReady = previewDependenciesReady && sectionReady("reminders");
+  const previewAuthority = useRef(previewDependenciesReady);
+  previewAuthority.current = previewDependenciesReady;
+  const previewEpoch = useRef(0);
+  useEffect(() => {
+    previewEpoch.current++;
+    setPreview(null); setPreviewLoading(false); setDialog(null);
+    setRetrying(null);
+    setSelectedReceiptId(""); setVerifyReason(""); setTermsEvidence(""); setPaymentOutcome("");
+    setReceipt({ source: "bank_transfer", amount: "", currency: "MXN", effectiveAt: "", reference: "", evidenceReference: "" });
+    setContact({ channel: "phone", outcome: "", evidenceReference: "" });
+    setRecoveryReason({}); setStoredEventId(""); setStoredEventReason("");
+    // Retain idempotency keys across a degraded read: an ambiguous command may have succeeded.
+  }, [identity, financeReady, dependenciesReady, previewDependenciesReady]);
+  const tokuReady = sectionReady("toku");
+  useEffect(() => {
+    if (!tokuReady) { setRecoveryReason({}); setStoredEventId(""); setStoredEventReason(""); }
+  }, [tokuReady]);
+  const retrySection = async (section: SentFollowupSection) => {
+    const captured = currentIdentity.current;
+    setRetrying(section);
+    try {
+      const result = await request(`${path}?section=${section}`) as SentFollowupRead;
+      if (currentIdentity.current !== captured) return;
+      const before = cache.getQueryData<FollowupData>(key);
+      if (!before || before.revisionId !== result.revisionId || before.revisionVersion !== result.revisionVersion) {
+        await finance.refetch();
+        return;
+      }
+      cache.setQueryData<FollowupData>(key, previous => {
+        return projectSentFollowup({ ...result, sections: { ...previous?.sections, ...result.sections } }) as FollowupData;
+      });
+    } catch (cause) {
+      // A core/authorization failure invalidates the complete projection, not only one section.
+      await finance.refetch();
+    } finally { if (currentIdentity.current === captured) setRetrying(null); }
+  };
   const currency = currentOffer?.currency || receipt.currency || "MXN";
   const frozenMove = currentOffer?.snapshot?.quote as { fromAddress?: string; toAddress?: string } | undefined;
   const displayedMove = [frozenMove?.fromAddress, frozenMove?.toAddress].filter(Boolean).join(" → ") || moveContext;
@@ -277,7 +337,7 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
     operation.mutate({ ...fields, key: ensureKey(signature) });
   };
   const sendReminder = async () => {
-    if (!currentOffer || !data?.canOperate || !previewIsCurrent || preview?.payload.blocked) return;
+    if (!currentOffer || !dependenciesReady || !data?.canOperate || !previewIsCurrent || preview?.payload.blocked) return;
     const queuedFields = { action: "reminder", offerRevisionId: currentOffer.id, channel, purpose, previewToken: preview?.payload.previewToken };
     const signature = JSON.stringify(queuedFields);
     const idempotencyKey = ensureKey(signature);
@@ -308,11 +368,14 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
     finally { setDispatching(false); }
   };
   const makePreview = async () => {
-    if (!currentOffer || !canOperate || finance.isFetching) return;
+    if (!currentOffer || !canOperate || !previewDependenciesReady || finance.isFetching) return;
+    const captured = currentIdentity.current;
+    const epoch = previewEpoch.current;
     setPreviewLoading(true);
     setError("");
     try {
       const payload = await request(path, { action: "preview", offerRevisionId: currentOffer.id, channel, purpose }) as ReminderPreview;
+      if (captured !== currentIdentity.current || epoch !== previewEpoch.current || !previewAuthority.current) return;
       if (payload.channel !== channel
         || (!payload.blocked && String(payload.offerVersion ?? "") !== String(currentOffer.version ?? ""))) {
         setPreview(null);
@@ -321,10 +384,12 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
       }
       setPreview({ payload, quoteId, revisionId: currentOffer.id, version: currentOffer.version ?? null, channel, purpose });
     } catch (cause) {
-      setError((cause as Error).message);
-      setPreview(null);
+      if (captured === currentIdentity.current && epoch === previewEpoch.current) {
+        setError((cause as Error).message);
+        setPreview(null);
+      }
     } finally {
-      setPreviewLoading(false);
+      if (captured === currentIdentity.current && epoch === previewEpoch.current) setPreviewLoading(false);
     }
   };
 
@@ -335,17 +400,22 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
       <div className="h-32 animate-pulse rounded-xl bg-[#f7f1f8]" />
     </CardContent>
   </Card>;
-  if (finance.isError || !data) return <Card className="border-[#e6b4ac] bg-[#fff8f6]">
+  if (finance.isError || !data) return <Card className="border-amber-200 bg-amber-50">
     <CardContent className="flex flex-wrap items-center justify-between gap-3 p-5">
-      <p role="alert" className="text-sm text-[#8e352c]">{tx(lang, "No se pudo verificar el seguimiento ni el estado financiero. No se muestra como impago o verificado.", "Follow-up and finance status could not be verified. It is not shown as unpaid or verified.")}</p>
+      <p role="note" className="text-sm">{tx(lang, "No se pudo cargar la información de Enviada. El estado financiero sigue sin verificar.", "Sent information could not be loaded. Finance remains unverified.")}
+        {(finance.error as Error & { supportReference?: string })?.supportReference && <> {tx(lang, "Referencia", "Reference")}: {(finance.error as Error & { supportReference?: string }).supportReference}</>}
+      </p>
+      {onOpenFinance && <Button variant="outline" onClick={onOpenFinance}>{tx(lang, "Ofertas y pagos", "Offers & payments")}</Button>}
       <Button variant="outline" onClick={() => finance.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{tx(lang, "Reintentar", "Retry")}</Button>
     </CardContent>
   </Card>;
   const providerEvents = data.toku?.events || [];
+  const noAcknowledgment = sectionReady("delivery") ? tx(lang, "Sin aceptación registrada", "No acknowledgment recorded") : tx(lang, "Aceptación sin verificar", "Acknowledgment unverified");
+  const noProviderEvidence = sectionReady("provider") ? tx(lang, "Sin evidencia reciente", "No recent evidence") : tx(lang, "Evidencia no disponible", "Evidence unavailable");
   const hasTokuEvidence = !!data.toku?.links?.length || !!providerEvents.length
     || !!data.finance.receipts?.some(row => row.providerManaged || row.source?.toLowerCase().startsWith("toku"));
   const fundsPresent = Number(data.finance.received || 0) > 0 || Number(data.finance.verified || 0) > 0 || !!data.finance.receipts?.length;
-  const canShareManualUrl = canOperate && !fundsPresent && !finance.isFetching;
+  const canShareManualUrl = canOperate && dependenciesReady && !fundsPresent && !finance.isFetching;
   const openManual = async (id: string) => {
     const tab = window.open("about:blank", "_blank");
     if (!tab) { setError(tx(lang, "Permite ventanas emergentes para abrir WhatsApp.", "Allow pop-ups to open WhatsApp.")); return; }
@@ -378,19 +448,39 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
       </div>
     </CardHeader>
     <CardContent className="space-y-5 p-4 sm:p-5">
-      {error && !dialog && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{error}</div>}
-      <SentQuoteSettlement key={quoteId} quoteId={quoteId} lang={lang} data={data} refresh={refresh}
+      <SentQuoteSettlement key={`${identity}:${financeReady}:${sectionReady("confirmation")}`} quoteId={quoteId} lang={lang} data={data} refresh={refresh}
         historical={historical} sendVerified={!historical && data.sendEvidence?.currentSend === true} />
+      {Object.entries(data.sections || {}).map(([name, section]) => section?.status === "unavailable" && <div
+        key={name} role="note" data-testid={`sent-unavailable-${name}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+        <p>{({
+          finance: tx(lang, "Pagos sin verificar. No se infieren saldos ni se habilitan recordatorios de pago.", "Payments unverified. Balances are not inferred and payment reminders remain unavailable."),
+          readiness: tx(lang, "No se pudo comprobar la verificación guiada. Esto no impide consultar ni registrar contactos.", "Guided verification readiness is unavailable. Viewing and recording contacts remain available."),
+          contacts: tx(lang, "Historial de contactos no disponible. Puedes registrar un contacto nuevo.", "Contact history unavailable. You can record a new contact."),
+          reminders: tx(lang, "Historial de recordatorios no disponible. Reintenta antes de preparar otro envío.", "Reminder history unavailable. Retry before preparing another send."),
+          delivery: tx(lang, "Envío y aceptación sin verificar. No se presume entrega.", "Sending and acceptance unverified. Delivery is not assumed."),
+          provider: tx(lang, "Última evidencia del proveedor no disponible.", "Latest provider evidence unavailable."),
+          toku: tx(lang, "Diagnóstico Toku no disponible. No impide el trabajo ajeno al proveedor.", "Toku diagnostics unavailable. Unrelated work remains available."),
+          email: tx(lang, "Disponibilidad de correo sin verificar. No impide consultar ni usar otros canales autorizados.", "Email readiness unverified. Viewing and other authorized channels remain available."),
+          revisions: tx(lang, "Historial de revisiones no disponible. Se conserva la oferta vigente.", "Revision history unavailable. The current offer remains visible."),
+          confirmation: tx(lang, "Reserva sin verificar. Reintenta antes de confirmar; puedes continuar con otras tareas.", "Booking eligibility unverified. Retry before confirming; other work remains available."),
+        } as Record<string, string>)[name]}<span className="block text-xs">{tx(lang, "Referencia", "Reference")}: {section.supportReference} · {section.stage} · {section.errorClass}</span></p>
+        <Button size="sm" variant="outline" disabled={!!retrying || finance.isFetching} onClick={() => retrySection(name as SentFollowupSection)}>{tx(lang, "Reintentar sección", "Retry section")}</Button>
+      </div>)}
+      {error && !dialog && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]">{error}</div>}
       <div className="flex flex-wrap gap-2">
         <Button disabled={!canOperate || !canRecord} onClick={() => {
           setOpenedRevision(currentOffer!.id); setSelectedReceiptId(canVerify ? pendingExternal[0]?.id || "" : "");
           setReceipt(current => ({ ...current, currency: currentOffer!.currency }));
           setError(""); setDialog("payment");
         }}>{canVerify ? tx(lang, "Confirmar pago", "Confirm payment") : tx(lang, "Registrar evidencia", "Record evidence")}</Button>
-        <Button variant="outline" disabled={!canOperate || !currentOffer} onClick={() => {
+        <Button variant="outline" disabled={!canOperate || !currentOffer || !previewDependenciesReady} onClick={() => {
           setPurpose(historical || expired || data.finance.paymentLinkIncluded === false ? "move" : "payment"); setPreview(null); setError(""); setDialog("reminder");
         }}>{tx(lang, "Enviar recordatorio", "Send reminder")}</Button>
       </div>
+      {!dependenciesReady && <p className="text-sm text-muted-foreground">{tx(lang, "Para enviar un recordatorio se necesitan pagos, evidencia de envío e historial de recordatorios verificados. Los contactos y la revisión de documentos siguen disponibles.", "Sending a reminder requires verified finance, send evidence and reminder history. Contacts and document review remain available.")}</p>}
+      {!financeReady && <p className="text-sm text-muted-foreground">{tx(lang, "Reintenta Pagos antes de registrar o verificar fondos.", "Retry Payments before recording or verifying funds.")}</p>}
+      {financeReady && sectionReady("readiness") && data.finance.canVerify && !data.finance.guidedVerificationReady &&
+        <p role="note" className="text-sm text-muted-foreground">{tx(lang, "La verificación guiada no está habilitada en esta base de datos. Puedes continuar consultando y, si la oferta fue enviada, registrar evidencia sin verificarla.", "Guided verification is not enabled in this database. Viewing remains available and a sent offer still supports recording unverified evidence.")}</p>}
       {paymentOutcome && <p role="status" className="text-sm">{paymentOutcome}</p>}
       {!canOperate && <p className="text-sm text-muted-foreground">{tx(lang, "Tu acceso no permite cambiar pagos ni enviar recordatorios.", "Your access does not allow payment changes or reminders.")}</p>}
       {!historical && canOperate && !currentOffer && <p className="text-sm text-muted-foreground">{tx(lang, "No se pudo identificar la revisión vigente. Revisa Ofertas y pagos.", "The current revision could not be identified. Review Offers & payments.")}</p>}
@@ -413,7 +503,7 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
         </PlatformSelect>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <div className="min-w-0 flex-1"><Label>{tx(lang, "Canal", "Channel")}</Label><PlatformSelect className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={channel} onChange={event => { setChannel(event.target.value as "email" | "manual_whatsapp"); setPreview(null); }}><option value="email" disabled={!data.emailReady}>Email</option><option value="manual_whatsapp">WhatsApp · {tx(lang, "compartir manualmente", "manual share")}</option></PlatformSelect></div>
-          <Button variant="outline" disabled={!canOperate || !currentOffer?.id || previewLoading || finance.isFetching} onClick={makePreview}>{previewLoading ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <FileText className="mr-2 h-4 w-4" />}{tx(lang, "Vista previa", "Preview message")}</Button>
+          <Button variant="outline" disabled={!canOperate || !previewDependenciesReady || !currentOffer?.id || previewLoading || finance.isFetching} onClick={makePreview}>{previewLoading ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <FileText className="mr-2 h-4 w-4" />}{tx(lang, "Vista previa", "Preview message")}</Button>
         </div>
         {!data.emailReady && channel === "email" && <p className="text-xs text-[#8e352c]">{tx(lang, "El correo no está disponible: falta una configuración de envío aprobada.", "Email is unavailable because an approved sending mailbox is not ready.")}</p>}
         {!canOperate && <p className="text-xs text-[#6d6075]">{tx(lang, "Operación no disponible; consulta permisos o estado de la cotización.", "Operation unavailable; check permissions or quote status.")}</p>}
@@ -429,7 +519,7 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
           {preview.payload.notice && <p className="text-xs text-[#6d6075]">{preview.payload.notice}</p>}
           <div className="flex flex-col gap-2 border-t border-[#e5dfe8] pt-3 sm:flex-row sm:items-center sm:justify-between">
             {channel === "manual_whatsapp" && <span className="text-xs text-amber-900">{tx(lang, "Enlace manual ≠ evidencia de envío", "Manual link ≠ proof of sending")}</span>}
-            <Button className="sm:ml-auto" disabled={!canOperate || !previewIsCurrent || !preview.payload.previewToken || operation.isPending || dispatching || (channel === "email" && !data.emailReady)} onClick={sendReminder}>
+            <Button className="sm:ml-auto" disabled={!canOperate || !dependenciesReady || !previewIsCurrent || !preview.payload.previewToken || operation.isPending || dispatching || (channel === "email" && !data.emailReady)} onClick={sendReminder}>
               {channel === "email" ? <Mail className="mr-2 h-4 w-4" /> : <MessageCircle className="mr-2 h-4 w-4" />}
                {channel === "email" ? tx(lang, "Enviar correo", "Send email") : tx(lang, "Crear enlace", "Create share link")}
             </Button>
@@ -442,12 +532,12 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
       </section>
       </DialogContent></Dialog>
 
-      {!!data.reminders.length && <details className="space-y-2 rounded-lg border p-3">
+      {!!data.reminders?.length && <details className="space-y-2 rounded-lg border p-3">
         <summary className="cursor-pointer text-sm font-medium">{tx(lang, "Recordatorios", "Reminders")} · {stateLabel(lang, data.reminders[0].status)}</summary>
         {data.reminders.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e5dfe8] bg-white p-3">
             <div className="min-w-0"><p className="break-all text-sm font-semibold text-[#351d3d]">{item.channel === "email" ? "Email" : "WhatsApp · manual"} <span className="font-mono text-xs font-normal text-[#6d6075]">· {item.offerRevisionId}</span></p><p className="mt-1 text-xs text-[#6d6075]">{date(item.createdAt)}{item.providerId ? ` · ${item.providerId}` : ""}{item.safeError ? ` · ${safeStatusMessage(lang, item.safeError)}` : ""}</p></div>
             <div className="flex flex-wrap items-center gap-2"><Badge variant="outline" className={statusTone(item.status)}>{stateLabel(lang, item.status)}</Badge>
-              {item.status === "queued" && <Button size="sm" variant="outline" disabled={!canOperate || operation.isPending || dispatching} onClick={() => dispatchQueued(item.id)}>{tx(lang, "Despachar", "Dispatch")}</Button>}
+              {item.status === "queued" && <Button size="sm" variant="outline" disabled={!canOperate || !dependenciesReady || operation.isPending || dispatching} onClick={() => dispatchQueued(item.id)}>{tx(lang, "Despachar", "Dispatch")}</Button>}
                {canShareManualUrl && item.status === "manual_share_only" && item.offerRevisionId === currentOffer?.id && <Button size="sm" variant="outline" onClick={() => void openManual(item.id)}>{tx(lang, "Abrir WhatsApp", "Open WhatsApp")}</Button>}
             </div>
             {item.channel === "manual_whatsapp" && <p className="w-full text-xs text-amber-900">{tx(lang, "Compartir manualmente no demuestra que el mensaje se envió, entregó o leyó.", "Manual sharing is not proof that the message was sent, delivered, or read.")}</p>}
@@ -523,8 +613,8 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
       <section className="space-y-2 rounded-xl border border-[#e5dfe8] bg-white p-4">
         <h3 className="font-semibold text-[#24152e]">{tx(lang, "Respuesta y evidencia del proveedor", "Acknowledgment & provider evidence")}</h3>
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="rounded-lg bg-[#fbf9f6] p-3 text-sm"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Aceptación", "Acknowledgment")}</p>{data.acknowledgment ? <p className="mt-1 text-[#351d3d]">{date(data.acknowledgment.acceptedAt)}<span className="mt-1 block break-all font-mono text-xs">{data.acknowledgment.offerRevisionId}</span></p> : <p className="mt-1 text-[#6d6075]">{tx(lang, "Sin aceptación registrada", "No acknowledgment recorded")}</p>}</div>
-          <div className="rounded-lg bg-[#fbf9f6] p-3 text-sm"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Última evidencia Toku", "Latest Toku evidence")}</p>{data.lastProviderEvidence ? <p className="mt-1 break-words text-[#351d3d]">{localizedStatus(lang, data.lastProviderEvidence.type)} · {safeStatusMessage(lang, data.lastProviderEvidence.reason)}<span className="mt-1 block text-xs">{data.lastProviderEvidence.evidenceReference || "—"} · {date(data.lastProviderEvidence.createdAt)}</span></p> : <p className="mt-1 text-[#6d6075]">{tx(lang, "Sin evidencia reciente", "No recent evidence")}</p>}</div>
+          <div className="rounded-lg bg-[#fbf9f6] p-3 text-sm"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Aceptación", "Acknowledgment")}</p>{data.acknowledgment ? <p className="mt-1 text-[#351d3d]">{date(data.acknowledgment.acceptedAt)}<span className="mt-1 block break-all font-mono text-xs">{data.acknowledgment.offerRevisionId}</span></p> : <p className="mt-1 text-[#6d6075]">{noAcknowledgment}</p>}</div>
+          <div className="rounded-lg bg-[#fbf9f6] p-3 text-sm"><p className="text-xs font-bold uppercase tracking-wide text-[#6d6075]">{tx(lang, "Última evidencia Toku", "Latest Toku evidence")}</p>{data.lastProviderEvidence ? <p className="mt-1 break-words text-[#351d3d]">{localizedStatus(lang, data.lastProviderEvidence.type)} · {safeStatusMessage(lang, data.lastProviderEvidence.reason)}<span className="mt-1 block text-xs">{data.lastProviderEvidence.evidenceReference || "—"} · {date(data.lastProviderEvidence.createdAt)}</span></p> : <p className="mt-1 text-[#6d6075]">{noProviderEvidence}</p>}</div>
         </div>
       </section>
 
@@ -565,13 +655,14 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
         </div>
         <CommercialActionGuidance lang={lang} blockers={[
           !canOperate && { message: tx(lang, "No tienes permiso vigente o la etapa no admite esta acción.", "Your current permissions or stage do not allow this action.") },
+          historical && { message: tx(lang, "Este registro requiere una oferta realmente enviada; el avance administrativo no acredita envío.", "This record requires an actually sent offer; administrative placement is not send evidence.") },
           !currentOffer?.id && { message: tx(lang, "Falta una revisión de oferta vigente.", "A current offer revision is required.") },
           !contact.outcome && { message: tx(lang, "Selecciona el resultado del contacto.", "Select the contact outcome."), fieldId: `followup-outcome-${quoteId}` },
           !contact.evidenceReference.trim() && { message: tx(lang, "Registra la evidencia del contacto.", "Record the contact evidence."), fieldId: `followup-evidence-${quoteId}` },
           operation.isPending && { message: tx(lang, "Guardado pendiente.", "Save pending.") },
         ]} />
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <Button variant="outline" disabled={!canOperate || !currentOffer?.id || !contact.outcome || !contact.evidenceReference.trim() || operation.isPending} onClick={() => {
+        <Button variant="outline" disabled={!canOperate || historical || !currentOffer?.id || !contact.outcome || !contact.evidenceReference.trim() || operation.isPending} onClick={() => {
           const fields = { action: "followup", offerRevisionId: currentOffer?.id, channel: contact.channel, outcome: contact.outcome, evidenceReference: contact.evidenceReference.trim() };
           const signature = JSON.stringify(fields);
           operation.mutate({ ...fields, key: ensureKey(signature) });

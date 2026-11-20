@@ -29,6 +29,7 @@ import { requireQuoteViewing } from "./quoteViewingAccess";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import type { QuoteFeatureReadStage } from "./quoteReadContract";
 import { logServiceOperationFailure, unexpectedServiceOperationFailure } from "./serviceOperationFailure";
+import { sentFollowupSections } from "@shared/sentFollowupRead";
 
 const admin = [requireAdmin, async (req: any, res: any, next: any) => {
   if (!req.path.startsWith("/admin/services")) {
@@ -103,7 +104,10 @@ export function registerServiceOperationsRouter() {
   });
   r.get("/admin/quotes/:quoteId/sent-followup", ...admin, async (req, res) => {
     res.set("Cache-Control", "no-store");
-    try { res.json(await getSentQuoteFollowup(req.params.quoteId, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+    try {
+      const section = z.enum(sentFollowupSections).optional().parse(req.query.section);
+      res.json(await getSentQuoteFollowup(req.params.quoteId, getActiveUserId(req)!, section));
+    } catch (e) { errors(res, e, "quote-sent-followup"); }
   });
   r.post("/admin/quotes/:quoteId/sent-followup", ...admin, async (req, res) => {
     try { res.json(await sentFollowupCommand(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
