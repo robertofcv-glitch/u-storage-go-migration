@@ -8,12 +8,14 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
 import { sortQuoteList } from "@shared/quoteList";
+import { originalQuotePresentation } from "./testSupport/quotePresentationParity";
 
 test("dynamic quote table: URL filters, global ordering, pages, board parity, authority and contained layout", { timeout: 150_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "quote-list-browser-"));
   const app = express(), server = createServer(app);
   const { createServer: createVite } = await import("vite");
   const vite = await createVite({
+    plugins: originalQuotePresentation(),
     cacheDir: path.join(directory, "vite-cache"),
     resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
     server: { middlewareMode: true, hmr: { server } }, appType: "custom",
@@ -71,6 +73,8 @@ test("dynamic quote table: URL filters, global ordering, pages, board parity, au
   };
   const ids = () => page.locator("[data-testid^=quote-row-]").evaluateAll(nodes => nodes.map(n => n.getAttribute("data-testid")!.replace("quote-row-", "")));
   const select = async (label: string, value: string) => {
+    if (!await page.getByRole("combobox", { name: label, exact: true }).isVisible())
+      await page.locator("summary").filter({ hasText: "More filters" }).click();
     await page.getByRole("combobox", { name: label, exact: true }).click();
     await page.getByRole("option", { name: value, exact: true }).click();
   };
@@ -90,7 +94,8 @@ test("dynamic quote table: URL filters, global ordering, pages, board parity, au
     assert.equal(new URL(page.url()).searchParams.get("view"), "list");
     assert.equal(await page.locator("tbody tr").count(), 25);
     assert.deepEqual(await ids(), sortQuoteList(rows, "createdAt", "desc").slice(0, 25).map(q => q.id));
-    await page.getByRole("button", { name: "Next page", exact: true }).click();
+    await page.getByRole("button", { name: "Next page", exact: true }).focus();
+    await page.keyboard.press("Enter");
     assert.equal(new URL(page.url()).searchParams.get("page"), "2");
     assert.deepEqual(await ids(), sortQuoteList(rows, "createdAt", "desc").slice(25, 50).map(q => q.id));
     await page.getByText("26–50", { exact: true }).waitFor();
@@ -137,7 +142,7 @@ test("dynamic quote table: URL filters, global ordering, pages, board parity, au
     assert.equal(new URL(page.url()).searchParams.get("origin"), "assisted");
     await page.goForward();
     assert.equal(new URL(page.url()).searchParams.has("origin"), false);
-    await page.getByRole("button", { name: "Back to all quotes", exact: true }).click();
+    await page.getByRole("button", { name: "Clear filters", exact: true }).first().click();
     assert.equal(new URL(page.url()).searchParams.get("view"), "list", "clear filters keeps explicit view");
     await nav("view=list&page=999");
     await page.waitForFunction(() => new URL(location.href).searchParams.get("page") === "3");

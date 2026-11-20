@@ -3,6 +3,7 @@ import {
   reconcileAdminWorkspaceLayout,
   type AdminWorkspaceLayoutItem,
   SHARED_SERVICE_ROUTE,
+  isServiceWorkspaceRoute,
 } from "@shared/adminWorkspaces";
 import { salesSectionForPage } from "@shared/sectionPermissions";
 
@@ -133,7 +134,7 @@ export function resolveWorkspaceKey<T extends WorkspaceLink>(
   selectedKey?: WorkspaceKey,
 ): WorkspaceKey | undefined {
   const path = location.split("?")[0];
-  if (path === SHARED_SERVICE_ROUTE || path.startsWith(`${SHARED_SERVICE_ROUTE}/`)) {
+  if (isServiceWorkspaceRoute(path)) {
     const requested = new URLSearchParams(location.split("?")[1] || "").get("workspace");
     const matching = groups.filter(group => group.links.some(link => link.href === SHARED_SERVICE_ROUTE));
     return matching.find(group => group.key === requested)?.key ?? matching[0]?.key;

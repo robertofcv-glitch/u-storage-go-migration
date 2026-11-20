@@ -12,12 +12,14 @@ import { SALES_CLOSED_GROUP_LABELS } from "@shared/quoteSalesWorkspace";
 import { commercialOutcomeReport } from "@shared/commercialOutcome";
 import { aggregateLeadGeneratorReport } from "./services/leadGeneratorReport";
 import { navigateSalesSection } from "./testSupport/salesNavigation";
+import { originalQuotePresentation } from "./testSupport/quotePresentationParity";
 
 test("sales landing: bilingual personal drilldowns, collection parity, read-only stages, drafts and explicit failures", { timeout: 240_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "quote-sales-browser-"));
   const app = express(), server = createServer(app);
   const { createServer: createVite } = await import("vite");
   const vite = await createVite({
+    plugins: originalQuotePresentation(),
     cacheDir: path.join(directory, "vite-cache"),
     resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
     server: { middlewareMode: true, hmr: { server } }, appType: "custom",
@@ -249,7 +251,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       await select(es ? "Filtrar por etapa comercial" : "Filter by commercial stage", es ? /^Iniciada · 8$/ : /^Started · 8$/);
       assert.equal((await ids()).length, 8);
       assert.ok(!(await ids()).includes("submitted_new"), "Started filter excludes formal quotes");
-      await page.getByRole("button", { name: es ? "Limpiar filtros" : "Clear filters", exact: true }).click();
+      await page.getByRole("button", { name: es ? "Limpiar filtros" : "Clear filters", exact: true }).first().click();
       assert.equal(await page.getByTestId("button-export-quote-operations").getAttribute("href"), "/api/admin/quotes/export.csv");
       await page.getByTestId("input-search-quotes").fill(es ? "Cerrada" : "Closed");
       await page.getByTestId("quote-row-confirmed").waitFor();
@@ -332,7 +334,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       assert.deepEqual(await ids(), ["team"]);
       await page.getByRole("button", { name: es ? "Lista" : "List", exact: true }).click();
       assert.deepEqual(await ids(), ["team"]);
-      await page.getByRole("button", { name: es ? "Limpiar filtros" : "Clear filters", exact: true }).click();
+      await page.getByRole("button", { name: es ? "Limpiar filtros" : "Clear filters", exact: true }).first().click();
       await select(es ? "Filtrar por responsable actual" : "Filter by current follow-up owner", es ? "A mi seguimiento" : "Assigned to me");
       assert.deepEqual(await ids(), ["legacy", "team"], "follow-up assignment differs from personal attribution");
        const beforeAssisted = [listReads, draftReads, capabilityReads, attributionReads, outcomeReads, metricsReads];

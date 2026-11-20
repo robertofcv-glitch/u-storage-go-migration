@@ -38,7 +38,7 @@ import { accountEmailErrorResponse } from "./accountEmail";
 import { clientWorkspace, clientWorkspaceGuard, workspaceRecords, workspaceContains } from "./clientWorkspace";
 import { partnerDocumentRouter } from "./partnerDocumentRouter";
 import { enforcePartnerSurface } from "./partnerTeamRouter";
-import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileAdminWorkspaceLayout, type AdminWorkspaceKey } from "@shared/adminWorkspaces";
+import { ADMIN_WORKSPACE_DEFINITIONS, DEFAULT_ADMIN_WORKSPACE_LAYOUT, reconcileAdminWorkspaceLayout, SHARED_SERVICE_DESTINATIONS, isSharedServiceDestination, type AdminWorkspaceKey } from "@shared/adminWorkspaces";
 import { insertQuoteSchema, insertInventoryItemSchema } from "@shared/schema";
 import { ancillaryCatalog, ancillaryReviewCatalog, ancillaryReviewContext, saveAncillaryConfiguration, resolveAncillarySelection, persistAncillaryLinks } from "./services/ancillaryServices";
 import { ancillaryReadiness } from "./services/ancillaryReadiness";
@@ -10451,11 +10451,14 @@ Return the response as JSON with this exact format:
     const allowedRoutes = new Set(DEFAULT_ADMIN_WORKSPACE_LAYOUT.map((item) => item.href));
     const allowedWorkspaces = new Set<string>(ADMIN_WORKSPACE_DEFINITIONS.map((workspace) => workspace.key));
     const submittedRoutes = new Set(layout.map((item: any) => String(item?.href || "")));
-    const serviceRows = layout.filter((item: any) => item?.href === "/admin/dashboard/services");
-    const serviceWorkspaces = new Set(serviceRows.map((item: any) => item.workspaceKey));
-    const valid = layout.length === allowedRoutes.size + serviceRows.length - 1
-      && serviceRows.length >= 1 && serviceRows.length <= 2
-      && serviceWorkspaces.size === serviceRows.length
+    const serviceRows = layout.filter((item: any) => isSharedServiceDestination(String(item?.href || "")));
+    const serviceIdentities = new Set(serviceRows.map((item: any) => `${item.workspaceKey}:${item.href}`));
+    const valid = layout.length === allowedRoutes.size + serviceRows.length - SHARED_SERVICE_DESTINATIONS.length
+      && SHARED_SERVICE_DESTINATIONS.every(href => {
+        const count = serviceRows.filter((item: any) => item.href === href).length;
+        return count >= 1 && count <= 2;
+      })
+      && serviceIdentities.size === serviceRows.length
       && serviceRows.every((item: any) => ["admin-operations", "admin-customer-care"].includes(item.workspaceKey))
       && submittedRoutes.size === allowedRoutes.size
       && [...allowedRoutes].every((route) => submittedRoutes.has(route))
@@ -10479,10 +10482,10 @@ Return the response as JSON with this exact format:
     );
     await db.transaction(async (tx) => {
       await tx.delete(adminWorkspaceSections);
-      // The route-keyed legacy table stores one service row. Reconciliation
+      // The route-keyed legacy table stores one row per destination. Reconciliation
       // materializes the required pinned CX membership on every read.
       await tx.insert(adminWorkspaceSections).values(normalized.filter(item =>
-        item.href !== "/admin/dashboard/services" || item.workspaceKey === "admin-operations"
+        !isSharedServiceDestination(item.href) || item.workspaceKey === "admin-operations"
       ).map((item) => ({
         ...item,
         updatedBy: getCallerUserId(req),

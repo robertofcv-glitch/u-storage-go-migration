@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { canContinueAssistedQuote } from "@shared/platformAdmin";
 import { hasPlatformManagement, PLATFORM_MANAGEMENT_PERMISSIONS } from "@shared/platformAdmin";
 import { useLocation, useSearch } from "wouter";
-import { Download, FileText, LayoutGrid, List, Search } from "lucide-react";
+import { Download, FileText, Search } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -33,6 +33,7 @@ import { QuoteViews, type SalesQuoteRow } from "@/components/quote/sales/QuoteVi
 import { BiddingReadNotice } from "@/components/quote/BiddingReadNotice";
 import { LossClosureControl } from "@/components/quote/LossClosureControl";
 import { captureOrigin, identityLabel, listPeople, matchesCreator, readQuoteListState, sortQuoteList, LIST_PAGE_SIZE, CAPTURE_ORIGINS, type ListSort } from "@shared/quoteList";
+import { WorkspaceViewToggle } from "@/components/services/WorkspacePresentation";
 
 type Quote = SalesQuoteRow & {
   id: string;
@@ -252,10 +253,7 @@ export default function AdminQuotes() {
               </details>
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-lg border bg-card p-0.5" role="group" aria-label={spanish ? "Cambiar presentación" : "Change presentation"}>
-                <Button type="button" size="sm" className="h-8 px-2" variant={view === "board" ? "default" : "ghost"} onClick={() => setView("board")} aria-pressed={view === "board"}><LayoutGrid className="mr-1.5 h-4 w-4" />Kanban</Button>
-                <Button type="button" size="sm" className="h-8 px-2" variant={view === "list" ? "default" : "ghost"} onClick={() => setView("list")} aria-pressed={view === "list"}><List className="mr-1.5 h-4 w-4" />{spanish ? "Lista" : "List"}</Button>
-              </div>
+              <WorkspaceViewToggle view={view} onChange={setView} lang={lang} />
               <Button variant="outline" size="sm" asChild className="h-8">
                 <a href="/api/admin/quotes/export.csv" data-testid="button-export-quote-operations" aria-label={spanish ? "Exportar todas las operaciones; incluye Iniciadas e ignora los filtros de esta página" : "Export all operations; includes Started quotes and ignores this page’s filters"}>
                   <Download className="mr-1.5 h-4 w-4" />{spanish ? "Exportar CSV" : "Export CSV"}

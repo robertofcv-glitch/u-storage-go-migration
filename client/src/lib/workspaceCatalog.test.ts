@@ -240,10 +240,10 @@ test("adds new sections to existing saved workspace layouts without discarding c
     .filter((item) => item.workspaceKey === "admin-operations")
     .map((item) => item.href);
 
-  assert.equal(operationsRoutes[0], "/admin/dashboard/services");
+  assert.equal(operationsRoutes[0], "/admin/dashboard/service-overview");
   assert.ok(operationsRoutes.includes("/admin/dashboard/payments"));
   assert.ok(operationsRoutes.includes("/admin/dashboard/quotes"));
-  assert.equal(new Set(reconciled.map((item) => item.href)).size, reconciled.length - 1);
+  assert.equal(new Set(reconciled.map((item) => item.href)).size, reconciled.length - 3);
 });
 
 test("shared Servicios memberships survive old and customized layouts without duplicating other routes", () => {
@@ -259,7 +259,7 @@ test("shared Servicios memberships survive old and customized layouts without du
   assert.equal(layout.find(row => row.href === "/admin/dashboard/payments")?.workspaceKey, "admin-growth");
   assert.deepEqual(reconcileAdminWorkspaceLayout(layout), layout);
   const groups = groupLinksByWorkspace(adminSidebarLinks, "admin", "en", layout);
-  for (const path of [href, href + "/same-service"]) {
+  for (const path of [href, href + "/same-service", "/admin/dashboard/service-overview", "/admin/dashboard/service-stages"]) {
     assert.equal(resolveWorkspaceKey(groups, path), "admin-operations");
     assert.equal(resolveWorkspaceKey(groups, path, "admin-customer-care"), "admin-operations", "unqualified direct links do not inherit a previous page's workspace");
     assert.equal(resolveWorkspaceKey(groups, path + "?workspace=admin-customer-care"), "admin-customer-care");

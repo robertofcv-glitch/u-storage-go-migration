@@ -147,10 +147,12 @@ test("paid handoff renders truthful payment, dual readiness, completion and reci
       await summary.getByRole("button", { name: new RegExp(lang === "es" ? "Abrir servicio operativo" : "Open operational service") }).click();
       await page.waitForURL("**/admin/dashboard/services/paid-service?workspace=admin-operations");
       await page.getByRole("heading", { name: /USG-000042/ }).waitFor();
+      await page.getByRole("tab", { name: lang === "es" ? "Todos los detalles" : "All details", exact: true }).click();
       await page.getByText("Frozen cabinet", { exact: false }).waitFor();
       assert.equal(await page.getByRole("link", { name: "access-evidence.pdf", exact: false }).getAttribute("href"),
         "/api/admin/quotes/handoff-quote/attachments/file/content");
       const spanish = lang === "es";
+      await page.getByRole("tab", { name: spanish ? "Espacio de etapa" : "Stage workspace", exact: true }).click();
       for (const team of ["operations", "cx"] as const) {
         const section = page.getByTestId(`preparation-${team}`);
         for (const item of PREPARATION_ITEMS[team]) {

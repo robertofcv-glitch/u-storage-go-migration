@@ -4,8 +4,10 @@ import { CalendarDays, ChevronLeft, ChevronRight, MapPin, UserRound } from "luci
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { COMMERCIAL_LABELS, type CommercialStage } from "@shared/quoteLifecycle";
+import { COMMERCIAL_GROUP_LABELS, commercialGroup } from "@shared/quoteLifecycle";
 import { SALES_CLOSED_GROUP_LABELS, SALES_STAGE_COLORS, salesClosedGroup, salesStage, salesAdministrativeOutcome, type SalesClosedGroup, type SalesStage } from "@shared/quoteSalesWorkspace";
 import { QuoteTable, type QuoteTableState } from "./QuoteTable";
+import { WorkspaceBoardShell, WorkspaceBoardColumn } from "@/components/services/WorkspacePresentation";
 
 export type SalesQuoteRow = {
   id: string;
@@ -233,9 +235,9 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
   }
 
   return (
-    <section
+    <WorkspaceBoardShell
       className="sales-kanban-workspace flex min-h-0 min-w-0 max-w-full flex-1 flex-col"
-      aria-label={spanish ? "Tablero Kanban de solo lectura" : "Read-only quote board"}
+      ariaLabel={spanish ? "Tablero Kanban de solo lectura" : "Read-only quote board"}
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-0.5">
         <p className="text-xs text-muted-foreground">
@@ -266,31 +268,14 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
               const closed = stage === "closed_success" || stage === "closed_loss";
               const color = closed ? (stage === "closed_success" ? "#157347" : "#63576e") : SALES_STAGE_COLORS[stage as SalesStage];
               return (
-            <section
+            <WorkspaceBoardColumn
               key={stage}
-              aria-labelledby={`sales-column-${stage}`}
-              className="sales-kanban-column flex w-[min(84vw,312px)] shrink-0 snap-start flex-col overflow-hidden rounded-xl border border-[#4e2069]/15 bg-[#f7f4f8] shadow-[0_2px_10px_rgba(36,21,46,0.035)] sm:w-[304px]"
+              id={`sales-column-${stage}`}
+              title={closed ? SALES_CLOSED_GROUP_LABELS[stage as SalesClosedGroup][spanish ? "es" : "en"] : stageLabel(stage as SalesStage, spanish)}
+              count={rows.length}
+              countLabel={`${rows.length} ${spanish ? "cotizaciones" : "quotes"}`}
+              color={color}
             >
-              <header className="flex min-h-[62px] shrink-0 items-center justify-between gap-3 border-b border-[#4e2069]/10 border-t-[3px] bg-card px-3.5 py-2.5" style={{ borderTopColor: color }}>
-                <h3 id={`sales-column-${stage}`} className="min-w-0 break-words text-sm font-bold leading-snug text-[#24152e]">
-                  {closed ? SALES_CLOSED_GROUP_LABELS[stage as SalesClosedGroup][spanish ? "es" : "en"] : stageLabel(stage as SalesStage, spanish)}
-                </h3>
-                <span
-                  className="shrink-0 rounded-full px-2 py-1 font-mono text-[11px] font-semibold tabular-nums"
-                  style={{ color, backgroundColor: `${color}18` }}
-                  aria-label={`${rows.length} ${spanish ? "cotizaciones" : "quotes"}`}
-                >
-                  {rows.length}
-                </span>
-              </header>
-              {/* Keep absolutely positioned accessibility labels inside this
-                  scroller; otherwise they can extend the document below the board. */}
-              <div
-                className="sales-kanban-cards relative flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-y-contain p-2.5 [&>*]:shrink-0"
-                tabIndex={0}
-                role="region"
-                aria-labelledby={`sales-column-${stage}`}
-              >
                 {rows.length
                   ? rows.map(quote => <QuoteCard key={quote.id} quote={quote} spanish={spanish} onOpen={onOpen} onDelete={onDelete} onLossClose={onLossClose} />)
                   : <div className="flex min-h-[164px] flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-[#4e2069]/20 bg-card/60 px-4 py-5 text-center">
@@ -298,13 +283,12 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
                     <p className="text-xs font-medium text-foreground">{emptyLabel}</p>
                     <p className="mt-1 text-[11px] text-muted-foreground">{spanish ? "Las nuevas oportunidades aparecerán aquí." : "New opportunities will appear here."}</p>
                   </div>}
-              </div>
-            </section>
+            </WorkspaceBoardColumn>
               );
             })()
           ))}
         </div>
       </div>
-    </section>
+    </WorkspaceBoardShell>
   );
 }

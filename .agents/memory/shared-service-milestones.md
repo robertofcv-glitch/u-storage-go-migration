@@ -38,3 +38,16 @@ Customer Care closure and timed warnings from that dependency.
 **How to apply:** Integrate commercial recognition with attributable immutable
 physical-performance evidence. Never restore legacy paid-service progression
 as a shortcut, and never use the execution operator as inferred salesperson credit.
+
+Organizing Servicios like Comercial does not require choosing a new lifecycle.
+The owner approved three independent destinations (Resumen, Servicios and Etapas
+del servicio), Lista/Kanban, four detail spaces and operative source-quote finances
+while explicitly retaining the current stages.
+
+**Why:** This confirmation superseded the earlier draft's requirement to decide
+a new cycle first. It did not approve the proposed five-stage redesign, timed
+alerts, new closing commands or other pending operational decisions.
+
+**How to apply:** Treat workspace composition and lifecycle approval separately.
+Keep the existing service, source quote and ledger identities; do not interpret
+local cosmetic stage labels as operational policy.

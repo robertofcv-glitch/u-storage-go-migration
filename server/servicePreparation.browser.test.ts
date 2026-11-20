@@ -15,9 +15,7 @@ test("real preparation controls support ES/EN dual approvals, explicit evidence,
   const directory = await mkdtemp(path.join(tmpdir(), "service-preparation-browser-"));
   const vite = await createVite({ configFile: false, root: path.resolve("client"), cacheDir: path.join(directory, "cache"),
     plugins: [react(), tailwindcss()], css: { postcss: { plugins: [] } },
-    optimizeDeps: { noDiscovery: true, include: ["react", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime",
-      "@tanstack/react-query", "@radix-ui/react-slot", "class-variance-authority", "clsx", "tailwind-merge",
-      "@radix-ui/react-select", "@radix-ui/react-popover", "@radix-ui/react-dialog", "cmdk", "react-i18next"] },
+    optimizeDeps: { entries: [path.resolve("server/testSupport/servicePreparationBrowser.tsx")] },
     resolve: { alias: { "@": path.resolve("client/src"), "@shared": path.resolve("shared") } },
     server: { middlewareMode: true, hmr: false }, appType: "custom" });
   const app = express();
@@ -102,5 +100,8 @@ test("real preparation controls support ES/EN dual approvals, explicit evidence,
     }
     assert.equal(attempts.filter(a => a.command === "perform").length, 2);
     assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error("Synthetic preparation errors", errors, await page.locator("body").innerText());
+    throw error;
   } finally { await browser.close(); await new Promise<void>(resolve => server.close(() => resolve())); await vite.close(); await rm(directory, { recursive: true, force: true }); }
 });

@@ -88,7 +88,7 @@ test("Servicios distinguishes a failed load from zero services and retries delib
     await page.getByTestId("tab-services").getByText("1", { exact: true }).waitFor();
     assert.ok(views.every(view => view === "all"));
     await page.getByText("Visible customer", { exact: true }).click();
-    await page.waitForURL("**/admin/dashboard/services/visible-service?workspace=admin-customer-care");
+    await page.waitForURL(url => url.pathname === "/admin/dashboard/services/visible-service" && url.searchParams.get("workspace") === "admin-customer-care");
     await page.getByRole("heading", { name: /USG-000007/ }).waitFor();
     await page.getByTestId("service-unavailable-facts").getByText(/evidencia de confirmación al cliente, ajustes de precio/).waitFor();
     await page.getByText("Atención al cliente · Servicios", { exact: true }).waitFor();

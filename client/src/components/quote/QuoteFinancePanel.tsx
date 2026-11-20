@@ -73,10 +73,10 @@ const isProviderManagedReceipt = (row: FinanceRow) => {
     || ["toku", "toku_declaration"].includes(String(value.source || "").toLowerCase());
 };
 
-export function QuoteFinancePanel({ quoteId, lang }: { quoteId: string; lang: Lang }) {
+export function QuoteFinancePanel({ quoteId, lang, contextKey }: { quoteId: string; lang: Lang; contextKey?: string }) {
   const queryClient = useQueryClient();
   langLocale = lang === "es" ? "es-MX" : "en-US";
-  const key = [`/api/admin/quotes/${quoteId}/finance`];
+  const key = contextKey ? [`/api/admin/quotes/${quoteId}/finance`, contextKey] : [`/api/admin/quotes/${quoteId}/finance`];
   const finance = useQuery<FinanceData>({ queryKey: key, queryFn: () => request(key[0]), enabled: !!quoteId });
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState({ amount: "", currency: "MXN", reference: "", evidenceReference: "", effectiveAt: "", transactionFee: "0", feeEvidence: "" });
@@ -102,7 +102,10 @@ export function QuoteFinancePanel({ quoteId, lang }: { quoteId: string; lang: La
   }, [quoteId]);
 
   const refresh = async () => Promise.all([
-    queryClient.invalidateQueries({ queryKey: key }),
+    queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/finance`] }),
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/quotes"] }),
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/quotes/my-sales-results"] }),
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/analytics/quote-funnel"] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/commercial`] }),
     queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/history`] }),

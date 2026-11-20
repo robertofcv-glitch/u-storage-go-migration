@@ -9,7 +9,7 @@ import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { freshLaunchState, users, userRoles, platformRoles, platformRoleModules, quotes, operationalServices, adminWorkspaceSections } from "@shared/schema";
 import { PLATFORM_CAPABILITIES as C } from "@shared/platformAdmin";
-import { DEFAULT_ADMIN_WORKSPACE_LAYOUT } from "@shared/adminWorkspaces";
+import { DEFAULT_ADMIN_WORKSPACE_LAYOUT, SHARED_SERVICE_DESTINATIONS } from "@shared/adminWorkspaces";
 
 test("shared services enforce real active-role requests and round-trip dual workspace layouts", { timeout: 120_000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -116,9 +116,15 @@ test("shared services enforce real active-role requests and round-trip dual work
     assert.equal(save.status, 200, await save.clone().text());
     const loaded = await (await request("cx", "/admin/workspace-layout")).json();
     assert.deepEqual(loaded.layout.filter((item: any) => item.href.endsWith("/services")).map((item: any) => item.workspaceKey), ["admin-operations", "admin-customer-care"]);
+    for (const href of SHARED_SERVICE_DESTINATIONS) {
+      assert.deepEqual(loaded.layout.filter((item: any) => item.href === href).map((item: any) => item.workspaceKey), ["admin-operations", "admin-customer-care"]);
+      assert.equal((await db.select().from(adminWorkspaceSections)).filter(item => item.href === href).length, 1, "each shared page has one persisted route identity");
+    }
     assert.equal(loaded.layout.find((item: any) => item.href.endsWith("/payments")).workspaceKey, "admin-growth");
     assert.equal((await db.select().from(adminWorkspaceSections)).filter(item => item.href.endsWith("/services")).length, 1);
     assert.equal((await request("root", "/admin/workspace-layout", "PUT", { layout: loaded.layout })).status, 200, "reconciled layouts can be saved again");
+    const wrongWorkspace = loaded.layout.map((item: any) => item.href === "/admin/dashboard/service-stages" ? { ...item, workspaceKey: "admin-system" } : item);
+    assert.equal((await request("root", "/admin/workspace-layout", "PUT", { layout: wrongWorkspace })).status, 400, "shared destinations stay in the authorized service contexts");
     assert.equal((await request("ops", "/admin/workspace-layout", "PUT", { layout })).status, 403);
     const duplicates = [...layout, layout.find(item => item.href.endsWith("/payments"))];
     assert.equal((await request("root", "/admin/workspace-layout", "PUT", { layout: duplicates })).status, 400);

@@ -361,11 +361,11 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
           workspaceLayout = layout;
         });
         identityPermissions = ["*"];
-        await page.goto(origin + "/admin/dashboard/services/shared-service?workspace=admin-customer-care");
+        await page.goto(origin + "/admin/dashboard/services/shared-service?workspace=admin-customer-care&space=activity");
         await page.getByText("Shared historical timeline", { exact: true }).waitFor();
         identityPermissions = [];
         await page.evaluate(() => (window as any).fixtureSession({ sessionId: "replacement-service-session" }));
-        await page.getByRole("alert").filter({ hasText: /Access denied/ }).waitFor();
+        await page.getByRole("alert").filter({ hasText: /Access changed/ }).waitFor();
         assert.equal(await page.getByText("Shared historical timeline", { exact: true }).count(), 0, "account change retires previous service data");
         await page.evaluate(() => (window as any).fixtureSession({ isSignedIn: false, sessionId: null }));
         await page.waitForURL(origin + "/");

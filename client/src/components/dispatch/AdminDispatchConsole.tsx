@@ -46,7 +46,7 @@ function isoRange(date: string, period: "morning" | "afternoon", timezone: strin
   return { startsAt: resolveClock(`${date}T${start}`, timezone).toISOString(), endsAt: resolveClock(`${date}T${end}`, timezone).toISOString() };
 }
 
-export function AdminDispatchConsole({ quoteId, quote, lang }: { quoteId: string; quote: { workflowMode?: string | null; workflowStatus?: string | null; requiredCount?: number; priceProposalAmount?: string | null; priceProposalCurrency?: string | null; priceProposalNote?: string | null; priceClientResponse?: string | null; priceClientChangeRequest?: string | null; suggestedPrice?: string | null }; lang: Lang }) {
+export function AdminDispatchConsole({ quoteId, quote, lang, embedded = false }: { quoteId: string; quote: { workflowMode?: string | null; workflowStatus?: string | null; requiredCount?: number; priceProposalAmount?: string | null; priceProposalCurrency?: string | null; priceProposalNote?: string | null; priceClientResponse?: string | null; priceClientChangeRequest?: string | null; suggestedPrice?: string | null }; lang: Lang; embedded?: boolean }) {
   const t = copy[lang];
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -142,12 +142,12 @@ export function AdminDispatchConsole({ quoteId, quote, lang }: { quoteId: string
   };
 
   return <section className="space-y-4" data-testid="dispatch-console">
-    <div className="rounded-xl border border-[#d9c8e4] bg-[linear-gradient(110deg,#24132f,#3d1e4a)] px-5 py-4 text-white shadow-sm">
+    {!embedded && <div className="rounded-xl border border-[#d9c8e4] bg-[linear-gradient(110deg,#24132f,#3d1e4a)] px-5 py-4 text-white shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#f6a36c]"><Truck className="h-4 w-4" />{t.dispatch}</div><h2 className="mt-1 text-xl font-semibold">{t.title}</h2><p className="text-sm text-white/70">{t.sub}</p></div>
         <Badge className="border border-white/20 bg-white/10 text-white">{statusLabels[quote.workflowStatus || ""]?.[lang] || quote.workflowStatus || t.dispatch}</Badge>
       </div>
-    </div>
+    </div>}
     <div>
       <Card className="border-[#eadfd5]">
         <CardHeader className="pb-3"><CardTitle className="flex items-center gap-2 text-base"><CalendarDays className="h-4 w-4 text-[#ef7521]" />{t.plan}</CardTitle><CardDescription>{t.window} — ISO boundaries are sent to the dispatch service.</CardDescription></CardHeader>

@@ -17,6 +17,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { SalesQuoteRow } from "./QuoteViews";
 
+import { WorkspaceTableShell, WorkspaceTableViewport } from "@/components/services/WorkspacePresentation";
+
 export type QuoteTableSortKey = "amount" | "volume" | "createdAt" | "moveDate";
 
 export type QuoteTableState = {
@@ -135,7 +137,7 @@ export function QuoteTable<T extends SalesQuoteRow>({
   const lastResult = tableState ? Math.min((page - 1) * pageSize + quotes.length, total) : quotes.length;
 
   return (
-      <section className="sales-quote-table-workspace flex min-h-0 min-w-0 w-full flex-1 flex-col" aria-label={label("Quote requests", "Solicitudes de cotización")}>
+      <WorkspaceTableShell className="sales-quote-table-workspace flex min-h-0 min-w-0 w-full flex-1 flex-col" ariaLabel={label("Quote requests", "Solicitudes de cotización")}>
       <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-[#756a7c]">
           {tableState?.totalVerified === false
@@ -183,13 +185,11 @@ export function QuoteTable<T extends SalesQuoteRow>({
       </div>
       <p className="mb-2 text-xs text-muted-foreground">{label("Customer quote amount, not internal cost. Amount sorting groups currencies alphabetically (unknown last), then sorts within each currency; no currency conversion.", "Importe cotizado al cliente, no costo interno. El orden por importe agrupa monedas alfabéticamente (sin moneda al final), luego ordena dentro de cada moneda; sin conversión.")}</p>
 
-      <div
-        className="sales-quote-table-scroll min-h-0 w-full min-w-0 flex-1 overflow-auto overscroll-contain rounded-lg border border-[#4e2069]/15 bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069] focus-visible:ring-offset-2"
-        role="region"
-        tabIndex={0}
-        aria-label={label("Quote table, scroll horizontally for all columns and vertically to browse requests", "Tabla de cotizaciones, desplácese horizontalmente para ver todas las columnas y verticalmente para recorrer solicitudes")}
+      <WorkspaceTableViewport
+        className="sales-quote-table-scroll"
+        ariaLabel={label("Quote table, scroll horizontally for all columns and vertically to browse requests", "Tabla de cotizaciones, desplácese horizontalmente para ver todas las columnas y verticalmente para recorrer solicitudes")}
+        tableClassName="w-full min-w-[1120px] border-separate border-spacing-0 text-left text-xs"
       >
-        <table className="w-full min-w-[1120px] border-separate border-spacing-0 text-left text-xs">
           <thead className="border-b border-[#4e2069]/15 bg-[#f7f4f8]">
             <tr>
               <th scope="col" className="sticky left-0 top-0 z-30 min-w-[210px] border-r border-[#4e2069]/10 bg-[#f7f4f8] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Customer", "Cliente")}</th>
@@ -292,8 +292,7 @@ export function QuoteTable<T extends SalesQuoteRow>({
               </td>
             </tr>}
           </tbody>
-        </table>
-      </div>
+      </WorkspaceTableViewport>
 
       <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pt-2.5">
         <p className="text-[11px] text-[#8c7d93]">
@@ -310,6 +309,6 @@ export function QuoteTable<T extends SalesQuoteRow>({
           </Button>
         </nav>}
       </footer>
-    </section>
+    </WorkspaceTableShell>
   );
 }

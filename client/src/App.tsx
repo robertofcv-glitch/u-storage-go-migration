@@ -105,6 +105,8 @@ const AdminAncillaryServices = lazy(() => import("@/pages/admin/AdminAncillarySe
 const AdminPartnerDocuments = lazy(() => import("@/pages/admin/AdminPartnerDocuments"));
 const TokuCheckout = lazy(() => import("@/pages/TokuCheckout"));
 const AdminServices = lazy(() => import("@/pages/admin/AdminServices"));
+const AdminServiceOverview = lazy(() => import("@/pages/admin/AdminServices").then(module => ({ default: module.AdminServiceOverview })));
+const AdminServiceStages = lazy(() => import("@/pages/admin/AdminServices").then(module => ({ default: module.AdminServiceStages })));
 const AdminServiceDetails = lazy(() => import("@/pages/admin/AdminServiceDetails"));
 const AdminWhatsAppInbox = lazy(() => import("@/pages/admin/AdminWhatsAppInbox"));
 const AdminUsuarios = lazy(() => import("@/pages/admin/AdminUsuarios"));
@@ -173,6 +175,8 @@ function Router() {
                <Route path="/admin/dashboard/quotes/assisted/:draftId" component={AdminAssistedQuote} />
                <Route path="/admin/dashboard/quotes" component={AdminQuotes} />
                <Route path="/admin/dashboard/quotes/:quoteId" component={AdminQuoteDetails} />
+               <Route path="/admin/dashboard/service-overview" component={AdminServiceOverview} />
+               <Route path="/admin/dashboard/service-stages" component={AdminServiceStages} />
                <Route path="/admin/dashboard/services/:serviceId" component={AdminServiceDetails} />
                <Route path="/admin/dashboard/services" component={AdminServices} />
               <Route path="/admin/dashboard/workflow-statuses" component={AdminWorkflowStatuses} />

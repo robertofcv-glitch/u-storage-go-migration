@@ -52,6 +52,7 @@ import { QuoteActivityWorkspace } from "@/components/quote/QuoteActivityWorkspac
 import { AncillarySelectionSummary } from "@/components/quote/AncillarySelectionSummary";
 import { QuoteViewingBoundary } from "@/components/quote/QuoteViewingBoundary";
 import { ReservationSummaryDownload } from "@/components/quote/ReservationSummaryDownload";
+import { WorkspaceRecordHeader, WorkspaceSectionNav, type WorkspaceTab } from "@/components/services/WorkspacePresentation";
 
 interface CrmOutboxEntry {
   id: string;
@@ -1164,7 +1165,7 @@ function ManagedQuoteDetails() {
           {cleanupReturn && <Button variant="outline" onClick={returnAfterCleanup}>{lang === "es" ? "Volver al registro y actualizar vista previa" : "Return to record and refresh preview"}</Button>}
           <SuperAdminDelete kind="quotes" id={quote.id} onDeleted={returnAfterCleanup} />
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <WorkspaceRecordHeader as="div" className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 max-w-full items-center gap-4">
             <Button variant="ghost" size="icon" onClick={() => setLocation('/admin/dashboard/quotes')} data-testid="button-back-to-quotes">
               <ArrowLeft className="h-5 w-5" />
@@ -1230,7 +1231,7 @@ function ManagedQuoteDetails() {
               </Button>
             )}
           </div>
-        </div>
+        </WorkspaceRecordHeader>
 
         <QuoteLifecycleSummary
           lang={lang}
@@ -1251,31 +1252,12 @@ function ManagedQuoteDetails() {
               ? (lang === "es" ? "Esperar la verificación de la etapa comercial" : "Wait for commercial stage verification")
               : pendingQuoteAction}
         />
-        <nav aria-label={lang === 'es' ? 'Espacios de trabajo de cotización' : 'Quote workspaces'} className="grid scroll-mt-[260px] grid-cols-2 gap-2 rounded-xl border border-[#4e2069]/10 bg-[#f7f1f8] p-1.5 sm:grid-cols-4" role="tablist">
-          {([
-            ["stage", lang === 'es' ? "Espacio de etapa" : "Stage workspace"],
-            ["details", lang === 'es' ? "Todos los detalles" : "All details"],
-            ["activity", lang === 'es' ? "Actividad e historial" : "Activity / history"],
-            ["finance", lang === 'es' ? "Ofertas y pagos" : "Offers / payments"],
-          ] as const).map(([key, label]) => (
-            <button key={key} type="button" role="tab" data-quote-tab={key} tabIndex={quoteWorkspaceTab === key ? 0 : -1} aria-selected={quoteWorkspaceTab === key} aria-controls={`quote-workspace-${key}`} onClick={() => setQuoteWorkspaceTab(key)} onKeyDown={event => {
-              const tabKeys = ["stage", "details", "activity", "finance"] as const;
-              const current = tabKeys.indexOf(key);
-              const nextIndex = event.key === "ArrowRight" ? (current + 1) % tabKeys.length
-                : event.key === "ArrowLeft" ? (current + tabKeys.length - 1) % tabKeys.length
-                  : event.key === "Home" ? 0 : event.key === "End" ? tabKeys.length - 1 : -1;
-              if (nextIndex >= 0) {
-                event.preventDefault();
-                const next = tabKeys[nextIndex];
-                setQuoteWorkspaceTab(next);
-                (event.currentTarget.parentElement?.querySelector(`[data-quote-tab="${next}"]`) as HTMLButtonElement | null)?.focus();
-              }
-            }} className={`min-h-10 min-w-0 whitespace-normal break-words rounded-lg px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff6c00] ${quoteWorkspaceTab === key ? "bg-white text-[#351d3d] shadow-sm" : "text-[#6d6075] hover:bg-white/70"}`}>
-              <span className="block">{label}</span>
-              {key === "stage" && <span className="mt-0.5 block text-xs font-normal leading-snug">{commercialStageLabel}</span>}
-            </button>
-          ))}
-        </nav>
+        <WorkspaceSectionNav active={quoteWorkspaceTab} onChange={tab => setQuoteWorkspaceTab(tab as WorkspaceTab)} lang={lang}
+          labels={{ stage: lang === "es" ? "Espacio de etapa" : "Stage workspace", details: lang === "es" ? "Todos los detalles" : "All details",
+            activity: lang === "es" ? "Actividad e historial" : "Activity / history", finance: lang === "es" ? "Ofertas y pagos" : "Offers / payments" }}
+          stageCaption={commercialStageLabel} variant="cards" panelPrefix="quote-workspace"
+          ariaLabel={lang === "es" ? "Espacios de trabajo de cotización" : "Quote workspaces"}
+          className="grid scroll-mt-[260px] grid-cols-2 gap-2 rounded-xl border border-[#4e2069]/10 bg-[#f7f1f8] p-1.5 sm:grid-cols-4" />
 
         <AdminCommercialLifecycle
           key={quote.id}

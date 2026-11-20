@@ -1,6 +1,7 @@
 import { canReadServices, hasPlatformPermission, hasPlatformManagement, PLATFORM_CAPABILITIES } from "./platformAdmin";
 import { canManageCommunicationSettings, canReadCommunicationContent, canReadCommunicationInbox } from "./communicationAccess";
 import { salesSectionForPage } from "./sectionPermissions";
+import { isServiceWorkspaceRoute } from "./adminWorkspaces";
 
 // Most specific pages first. Unknown administration pages fail closed.
 export const ADMIN_PAGE_MODULES: Array<[string, string[]]> = [
@@ -32,7 +33,7 @@ export function canAccessAdminPage(location: string, permissions: string[]): boo
   if (path === "/admin/dashboard/whatsapp-inbox") {
     return canReadCommunicationInbox(permissions) || hasPlatformPermission(permissions, "module:whatsapp");
   }
-  if (path === "/admin/dashboard/services" || path.startsWith("/admin/dashboard/services/")) return canReadServices(permissions);
+  if (isServiceWorkspaceRoute(path)) return canReadServices(permissions);
   if (path === "/admin/dashboard") return hasPlatformPermission(permissions, "module:dashboard");
   if (path.startsWith("/admin/dashboard/quotes/assisted/"))
     return hasPlatformPermission(permissions, "module:quotes") &&
