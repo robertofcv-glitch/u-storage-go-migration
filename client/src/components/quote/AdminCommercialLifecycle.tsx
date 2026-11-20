@@ -10,7 +10,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { useLocation, useSearch } from "wouter";
 import { quoteMoveHref } from "@shared/adminWorkspaces";
 import { serviceReference } from "@shared/serviceIdentity";
-import { ArrowRight, CalendarDays, CheckCircle2, Clock3, FileText, LockKeyhole, MapPin, Package, TriangleAlert, Pencil, Paperclip, Download, Eye, Upload, X, RefreshCw, AlertCircle, CircleDollarSign, ClipboardCheck } from "lucide-react";
+import { ArrowRight, FileText, LockKeyhole, Package, Pencil, Paperclip, Download, Eye, Upload, X, RefreshCw, AlertCircle, CircleDollarSign, ClipboardCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
@@ -24,9 +24,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { InventoryEditor } from "@/components/quote/InventoryEditor";
 import { ReviewInventoryConversation } from "@/components/quote/ReviewInventoryConversation";
 import { CommercialGuardControls } from "@/components/quote/CommercialGuardControls";
-import { ReviewPendingChecklist } from "@/components/quote/ReviewPendingChecklist";
 import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
-import { ArchivedQuoteContract } from "@/components/quote/ArchivedQuoteContract";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
 import { SentQuoteFollowup } from "@/components/quote/SentQuoteFollowup";
@@ -56,6 +54,7 @@ import { estimateStatusText, type EstimateApplicability } from "@shared/estimate
 import { reviewRouteEndpoints } from "@shared/reviewRouteEndpoints";
 import { formatDimensionTriple } from "@shared/catalogDimensions";
 import { useManualSourcing } from "./ManualSourcingPanel";
+import { QuoteDetailRecord, type DetailContent } from "./QuoteDetailRecord";
 
 type Props = {
   quoteId: string;
@@ -102,6 +101,7 @@ type Props = {
   }>;
   activeTab?: "stage" | "details" | "activity" | "finance";
   onNavigate?: (tab: "stage" | "details" | "activity" | "finance") => void;
+  detailsContent?: DetailContent;
 };
 const emptyBranchDetails = {
   storageExistingAreaM2: "", storageExistingHeightM: "", storageContractStatus: "", storageRentalIntent: "",
@@ -182,7 +182,7 @@ function PaidHandoffSummary({ data, lang, onService, onRetry, retrying, retryErr
   </section>;
 }
 
-export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory = [], activeTab = "stage", onNavigate }: Props) {
+export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory = [], activeTab = "stage", onNavigate, detailsContent }: Props) {
   const savedEndpoints = reviewRouteEndpoints(quote || {});
   const { user, sessionData } = useAuth();
   const principal = sessionData?.isImpersonated ? sessionData.operatorAccess : user;
@@ -743,6 +743,84 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
       evidence: { at: sentReview?.sentAt || sentReview?.acceptedAt } },
   ];
 
+  const editorsContent = (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant={editable ? "default" : "outline"}
+          size="sm"
+          onClick={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("all"); setWorkspaceOpen(true); }}
+          aria-label={t(lang, "Abrir datos de intake", "Open intake details")}
+        >
+          <Pencil className="mr-2 h-4 w-4" />
+          {editable ? t(lang, "Editar intake", "Edit intake") : t(lang, "Ver intake bloqueado", "View locked intake")}
+        </Button>
+        <Button
+          variant={editable || canReopenInventory ? "default" : "outline"}
+          size="sm"
+          onClick={openInventory}
+          aria-label={t(lang, "Editar inventario", "Edit inventory")}
+        >
+          <Package className="mr-2 h-4 w-4" />
+          {editable || canReopenInventory ? t(lang, "Editar inventario", "Edit inventory") : t(lang, "Ver inventario bloqueado", "View locked inventory")}
+        </Button>
+      </div>
+      {quote?.workflowMode === "dispatch" && (
+        <details className="rounded-xl border border-[#4e2069]/15 bg-[#fffdfa] p-4">
+          <summary className="cursor-pointer text-sm font-semibold text-[#24152e]">
+            {t(lang, "Gestión de asignación", "Assignment management")}
+          </summary>
+          <div className="mt-3">
+            <QuoteSourcingPanel
+              key={`history:${quoteId}`}
+              quoteId={quoteId}
+              lang={lang}
+              editable={commercialStage === "confirmed" && !workspaceConflict}
+            />
+          </div>
+        </details>
+      )}
+    </div>
+  );
+  const filesContent = (
+    <div className="rounded-xl border border-[#d9d0df] bg-white p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-2 text-sm font-bold text-[#24152e]">
+          <Paperclip className="h-4 w-4 text-[#ff6c00]" />{t(lang, "Archivos del intake", "Intake files")}
+        </p>
+        <label className={`inline-flex cursor-pointer items-center rounded-md border px-3 py-1.5 text-xs font-semibold ${editable ? "hover:bg-slate-50" : "cursor-not-allowed opacity-50"}`}>
+          <Upload className="mr-2 h-3.5 w-3.5" />{t(lang, "Subir archivo", "Upload file")}
+          <input
+            type="file"
+            className="sr-only"
+            disabled={!editable || uploading}
+            accept="image/*,.pdf,.txt,.doc,.docx,.csv,.xls,.xlsx"
+            onChange={event => { const file = event.target.files?.[0]; if (file) void uploadAttachment(file); event.currentTarget.value = ""; }}
+          />
+        </label>
+        {uploading && <span className="text-xs text-[#6d6075]">{t(lang, "Subiendo…", "Uploading…")}</span>}
+      </div>
+      {attachments.isLoading ? <p className="text-xs text-[#6d6075]">{t(lang, "Cargando archivos…", "Loading files…")}</p> :
+        attachments.isError ? <p className="text-xs text-[#a52b3b]">{t(lang, "No se pudieron cargar los archivos.", "Files are unavailable.")}</p> :
+        !attachments.data?.length ? <p className="text-xs text-[#6d6075]">{t(lang, "No hay archivos del cliente.", "No customer files retained.")}</p> :
+        <div className="grid gap-2 sm:grid-cols-2">{attachments.data.map(file => {
+          const url = `/api/admin/quotes/${quoteId}/attachments/${file.id}/content`;
+          return <div key={file.id} className="flex flex-col items-start justify-between gap-2 rounded-lg bg-[#fbf9f6] p-3 sm:flex-row sm:items-center">
+            <div className="flex min-w-0 max-w-full items-center gap-2">
+              {file.mimeType.startsWith("image/") ? <img src={url} alt={file.fileName} className="h-10 w-10 rounded object-cover" /> : <FileText className="h-5 w-5 shrink-0 text-[#4e2069]" />}
+              <div className="min-w-0"><p className="break-all text-xs font-semibold">{file.fileName}</p><p className="break-all text-[10px] text-[#6d6075]">{file.mimeType} · {(file.fileSize / 1024).toFixed(1)} KB · {date(file.createdAt)}</p></div>
+            </div>
+            <span className="flex max-w-full flex-wrap gap-1">
+              <Button variant="ghost" size="icon" aria-label={t(lang, "Vista previa", "Preview")} onClick={() => window.open(url, "_blank")}><Eye className="h-3.5 w-3.5" /></Button>
+              <Button variant="ghost" size="icon" aria-label={t(lang, "Descargar", "Download")} onClick={() => window.open(`${url}?download=1`, "_blank")}><Download className="h-3.5 w-3.5" /></Button>
+              {editable && <Button variant="ghost" size="icon" aria-label={t(lang, "Eliminar", "Delete")} onClick={() => void deleteAttachment(file.id)}><X className="h-3.5 w-3.5 text-[#a52b3b]" /></Button>}
+            </span>
+          </div>;
+        })}</div>}
+      {attachmentError && <p className="mt-2 text-xs text-[#a52b3b]">{attachmentError}</p>}
+    </div>
+  );
+
   return (
     <>
       <CoverageRecoveryDialog open={coverageRecoveryOpen} onOpenChange={setCoverageRecoveryOpen} code={coverageFailure?.code} evidence={coverageFailure}
@@ -937,123 +1015,17 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         {["confirmed", "completed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
       </section>
 
-      {activeTab === "details" && <>
-      <ArchivedQuoteContract draft={reviewDetails.data?.preparationDraft} lang={lang} />
-      {commercialStage === "under_review" && <>
-        <ReviewPendingChecklist quoteId={quoteId} lang={lang} steps={guidedReviewSteps} onNavigate={() => onNavigate?.("stage")} />
-        <Card className="border-[#4e2069]/20 bg-[#fffdfa] shadow-sm">
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
-            <div className="min-w-0">
-              <p className="text-[10px] font-bold uppercase tracking-[.16em] text-[#ff6c00]">{t(lang, "Siguiente acción", "Next action")}</p>
-              <h2 className="mt-1 font-semibold text-[#24152e]">{workspaceStageMessage.title}</h2>
-              <p className="mt-1 text-sm text-[#6d6075]">{workspaceStageMessage.summary}</p>
-            </div>
-            <Button variant="outline" onClick={() => onNavigate?.("stage")} disabled={!onNavigate}>
-              <ArrowRight className="mr-2 h-4 w-4" />{workspaceStageMessage.action}
-            </Button>
-          </CardContent>
-        </Card>
-      </>}
-      {commercialStage === "under_review" && <CommercialGuardControls key={`guard-details:${quoteId}`} quoteId={quoteId} lang={lang} />}
-      <Card className="overflow-hidden border-[#4e2069]/20 bg-[#fffdfa] shadow-sm" data-testid="card-canonical-lifecycle">
-        <CardContent className="space-y-4 p-4 sm:p-5">
-          {(quote?.workflowMode === "dispatch" || commercialStage === "submitted_new") && <section className="rounded-xl border bg-white p-4 text-sm" aria-label={t(lang, "Accesos y horario acordados", "Agreed access and timing")}>
-            <h3 className="mb-2 font-semibold">{t(lang, "Accesos y horario acordados", "Agreed access and timing")}</h3>
-            {reviewDetails.isLoading ? <p>{t(lang, "Cargando…", "Loading…")}</p> : reviewDetails.isError ? <p role="alert">{t(lang, "No se pudieron cargar los detalles de acceso.", "Access details could not be loaded.")} <Button variant="link" onClick={() => reviewDetails.refetch()}>{t(lang, "Reintentar", "Retry")}</Button></p> : <dl className="grid gap-3 sm:grid-cols-2">
-              {([
-                [t(lang, "Acceso en origen", "Origin access"), reviewDetails.data?.details?.originAccess],
-                [t(lang, "Acceso en destino", "Destination access"), reviewDetails.data?.details?.destinationAccess],
-                [t(lang, "Horario acordado", "Agreed hours"), reviewDetails.data?.details?.agreedHours],
-                [t(lang, "Requisitos especiales", "Special requirements"), reviewDetails.data?.details?.specialRequirements],
-                [t(lang, "Comentario general de llamada", "General call comment"), reviewDetails.data?.callSummary ? reviewDetails.data.callSummary.text : reviewDetails.data?.contactOutcome],
-              ]).map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap">{value || t(lang, "No documentado", "Not documented")}</dd></div>)}
-            </dl>}
-          </section>}
-          {commercialStage === "submitted_new" && <IntakeOperationalDetails quoteId={quoteId} quote={quote} lang={lang} />}
-          {quote?.workflowMode === "dispatch" && <div className="rounded-xl border border-[#4e2069]/15 bg-[#fffdfa] p-4"><QuoteSourcingPanel key={`history:${quoteId}`} quoteId={quoteId} lang={lang} editable={commercialStage === "confirmed" && !workspaceConflict} /></div>}
-           <div className="flex flex-col gap-3 rounded-xl border border-[#4e2069]/15 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-             <div className="min-w-0">
-               <p className="text-sm font-bold text-[#24152e]">{t(lang, "Espacio de revisión", "Reviewer workspace")}</p>
-               <p className="mt-1 text-xs text-[#6d6075]">
-                 {quote?.contactName || quote?.user?.fullName || t(lang, "Cliente sin nombre", "Unnamed customer")} · {quote?.contactEmail || quote?.user?.email || "—"} · {quote?.contactPhone || quote?.user?.phone || t(lang, "Sin teléfono", "No phone")}
-               </p>
-             </div>
-             <Button variant={editable ? "default" : "outline"} size="sm" onClick={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("all"); setWorkspaceOpen(true); }} aria-label={t(lang, "Abrir datos de intake", "Open intake details")}>
-               <Pencil className="mr-2 h-4 w-4" />{editable ? t(lang, "Editar intake", "Edit intake") : t(lang, "Ver intake bloqueado", "View locked intake")}
-             </Button>
-           </div>
-           <div className="grid gap-3 md:grid-cols-2">
-             <div className="rounded-xl border border-[#d9d0df] bg-white p-4">
-               <div className="mb-3 flex items-center justify-between">
-                 <p className="flex items-center gap-2 text-sm font-bold text-[#24152e]"><Package className="h-4 w-4 text-[#ff6c00]" />{t(lang, "Inventario de la conversación", "Conversation inventory")}</p>
-                  <Button variant={editable || canReopenInventory ? "default" : "outline"} size="sm" onClick={openInventory} aria-label={t(lang, "Editar inventario", "Edit inventory")}>
-                    {editable || canReopenInventory ? <><Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar inventario", "Edit inventory")}</> : t(lang, "Ver inventario bloqueado", "View locked inventory")}
-                 </Button>
-               </div>
-               <p className="text-2xl font-bold text-[#4e2069]">{quote?.inventoryItems?.reduce((sum, item) => sum + (item.quantity || 0), 0) || 0} <span className="text-sm font-normal text-[#6d6075]">{t(lang, "unidades", "units")}</span></p>
-               <p className="mt-1 text-xs text-[#6d6075]">{quote?.inventoryItems?.length || 0} {t(lang, "registros agrupados por habitación", "records grouped by room")} · {editable ? t(lang, "Control accesible por teclado", "Keyboard-accessible control") : t(lang, "Los cambios están bloqueados", "Changes are locked")}</p>
-             </div>
-             <div className="rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4">
-               <p className="mb-3 flex items-center gap-2 text-sm font-bold text-[#24152e]"><FileText className="h-4 w-4 text-[#ff6c00]" />{t(lang, "Contexto completo del estimado", "Complete estimate context")}</p>
-               <div className="grid gap-2 text-xs sm:grid-cols-2">
-                 <span><b>{t(lang, "Disponibilidad", "Availability")}:</b> {date(quote?.moveAvailabilityStart)} — {date(quote?.moveAvailabilityEnd)}</span>
-                 <span><b>{t(lang, "Almacenaje", "Storage")}:</b> {quote?.storageOption || t(lang, "No declarado", "Not declared")}</span>
-                 <span><b>{t(lang, "Servicios", "Services")}:</b> {quote?.quoteServices?.map(item => lang === "es" ? item.service?.nameEs : item.service?.nameEn).filter(Boolean).join(", ") || t(lang, "Ninguno seleccionado", "None selected")}</span>
-                  <span><b>{t(lang, "Adicionales", "Add-ons")}:</b> {(() => {
-                    const catalog = reviewCatalogItems.length ? reviewCatalogItems : ancillarySummarySelections(quote || {});
-                    return restoreAncillaryIds(quote || {}, catalog).map(id => {
-                      const item = quote?.finalReview?.ancillarySelections?.find(s => s.id === id) || catalog.find((s: any) => s.id === id);
-                      return item ? (lang === "es" ? item.nameEs || item.name : item.name) : id;
-                    }).join(", ") || t(lang, "Ninguno declarado", "None declared");
-                  })()}</span>
-                 <span><b>{t(lang, "Notas del cliente", "Customer notes")}:</b> {quote?.clientNotes || t(lang, "Sin notas", "No notes")}</span>
-               </div>
-             </div>
-           </div>
-           <div className="rounded-xl border border-[#d9d0df] bg-white p-4">
-             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-               <p className="flex items-center gap-2 text-sm font-bold text-[#24152e]"><Paperclip className="h-4 w-4 text-[#ff6c00]" />{t(lang, "Archivos del intake", "Intake files")}</p>
-                 <label className={`inline-flex cursor-pointer items-center rounded-md border px-3 py-1.5 text-xs font-semibold ${editable ? "hover:bg-slate-50" : "cursor-not-allowed opacity-50"}`}>
-                 <Upload className="mr-2 h-3.5 w-3.5" />{t(lang, "Subir archivo", "Upload file")}
-                 <input type="file" className="sr-only" disabled={!editable || uploading} accept="image/*,.pdf,.txt,.doc,.docx,.csv,.xls,.xlsx" onChange={event => { const file = event.target.files?.[0]; if (file) void uploadAttachment(file); event.currentTarget.value = ""; }} />
-               </label>
-               {uploading && <span className="text-xs text-[#6d6075]">{t(lang, "Subiendo…", "Uploading…")}</span>}
-             </div>
-             {attachments.isLoading ? <p className="text-xs text-[#6d6075]">{t(lang, "Cargando archivos…", "Loading files…")}</p> :
-               attachments.isError ? <p className="text-xs text-[#a52b3b]">{t(lang, "No se pudieron cargar los archivos.", "Files are unavailable.")}</p> :
-               !attachments.data?.length ? <p className="text-xs text-[#6d6075]">{t(lang, "No hay imágenes o archivos del cliente.", "No customer images or files retained.")}</p> :
-               <div className="grid gap-2 sm:grid-cols-2">{attachments.data.map(file => {
-                 const url = `/api/admin/quotes/${quoteId}/attachments/${file.id}/content`;
-                 return <div key={file.id} className="flex items-center justify-between gap-2 rounded-lg bg-[#fbf9f6] p-3">
-                   <div className="flex min-w-0 items-center gap-2">{file.mimeType.startsWith("image/") ? <img src={`${url}`} alt={file.fileName} className="h-10 w-10 rounded object-cover" /> : <FileText className="h-5 w-5 shrink-0 text-[#4e2069]" />}<div className="min-w-0"><p className="truncate text-xs font-semibold">{file.fileName}</p><p className="text-[10px] text-[#6d6075]">{file.mimeType} · {(file.fileSize / 1024).toFixed(1)} KB · {date(file.createdAt)}</p></div></div>
-                   <span className="flex shrink-0 gap-1"><Button variant="ghost" size="icon" aria-label={t(lang, "Vista previa", "Preview")} onClick={() => window.open(url, "_blank")}><Eye className="h-3.5 w-3.5" /></Button><Button variant="ghost" size="icon" aria-label={t(lang, "Descargar", "Download")} onClick={() => window.open(`${url}?download=1`, "_blank")}><Download className="h-3.5 w-3.5" /></Button>{editable && <Button variant="ghost" size="icon" aria-label={t(lang, "Eliminar", "Delete")} onClick={() => void deleteAttachment(file.id)}><X className="h-3.5 w-3.5 text-[#a52b3b]" /></Button>}</span>
-                 </div>;
-               })}</div>}
-             {attachmentError && <p className="mt-2 text-xs text-[#a52b3b]">{attachmentError}</p>}
-           </div>
-
-          {(stage === QUOTE_STAGE.DRAFT || stage === QUOTE_STAGE.UNDER_REVIEW) && <div className="grid gap-3 lg:grid-cols-[1.4fr_1fr]">
-            <div className="rounded-xl border border-[#d9d0df] bg-white p-4">
-              <div className="mb-3 flex items-center justify-between"><p className="flex items-center gap-2 text-sm font-bold text-[#24152e]"><MapPin className="h-4 w-4 text-[#ff6c00]" />{t(lang, "Intake operativo", "Operational intake")}</p><Badge variant="outline">{quote?.homeSize || "—"}</Badge></div>
-              <div className="grid gap-3 text-sm sm:grid-cols-2"><div><p className="text-[11px] font-semibold uppercase text-[#6d6075]">{t(lang, "Origen", "Origin")}</p><p className="mt-1 truncate font-medium">{quote?.fromAddress || "—"}</p></div><div><p className="text-[11px] font-semibold uppercase text-[#6d6075]">{t(lang, "Destino", "Destination")}</p><p className="mt-1 truncate font-medium">{quote?.toAddress || "—"}</p></div><div><p className="flex items-center gap-1 text-[11px] font-semibold uppercase text-[#6d6075]"><CalendarDays className="h-3 w-3" />{t(lang, "Fecha / disponibilidad", "Date / availability")}</p><p className="mt-1 font-medium">{date(quote?.moveDate)}{quote?.moveAvailabilityStart ? ` · ${date(quote.moveAvailabilityStart)}` : ""}</p></div><div><p className="flex items-center gap-1 text-[11px] font-semibold uppercase text-[#6d6075]"><Package className="h-3 w-3" />{t(lang, "Particulares", "Particular items")}</p><p className="mt-1 font-medium">{quote?.inventoryItems?.length || 0} {t(lang, "registros", "records")} · {quote?.storageOption || t(lang, "Sin almacenaje", "No storage")}</p></div></div>
-              {quote?.clientNotes && <p className="mt-3 border-l-2 border-[#ff6c00] pl-3 text-sm text-[#6d6075]">{quote.clientNotes}</p>}
-            </div>
-            {!validSubmissionInventory(quote?.inventoryItems) && <p role="status" className="rounded-xl border p-4 text-sm">{inventoryEstimateCopy[lang]}</p>}
-            {validSubmissionInventory(quote?.inventoryItems) && <>
-            <div className="rounded-xl border border-[#d9d0df] bg-[#fbf9f6] p-4"><p className="mb-3 flex items-center gap-2 text-sm font-bold text-[#24152e]"><CheckCircle2 className="h-4 w-4 text-[#1e6b50]" />{t(lang, "Estimación IA", "AI estimate")}</p><div className="flex items-end gap-2"><span className="text-2xl font-bold tracking-tight text-[#4e2069]">{money(quote?.estimatedCost, quote?.estimatedCurrency || "MXN")}</span>{quote?.estimatedCostHigh && <span className="pb-1 text-sm text-[#6d6075]">— {money(quote.estimatedCostHigh, quote.estimatedCurrency || "MXN")}</span>}</div><p className="mt-2 text-xs text-[#6d6075]">{quote?.estimatedCost ? t(lang, "Rango sugerido por los datos de intake; valida y confirma la estimación en su casilla antes de formalizar.", "Suggested from intake data; review and confirm the estimate with its checkbox before formalizing.") : t(lang, "El inventario cambió. Recalcula y confirma la estimación en su casilla antes de preparar una nueva oferta.", "Inventory changed. Recalculate and confirm the estimate with its checkbox before preparing a new offer.")}</p>{stage === QUOTE_STAGE.UNDER_REVIEW && !quote?.estimatedCost && <><Button className="mt-3 w-full sm:w-auto" size="sm" onClick={() => recalculateMutation.mutate()} disabled={recalculateMutation.isPending}><RefreshCw className={`mr-2 h-4 w-4 ${recalculateMutation.isPending ? "animate-spin" : ""}`} />{recalculateMutation.isPending ? t(lang, "Recalculando…", "Recalculating…") : t(lang, "Recalcular estimado", "Recalculate estimate")}</Button>{recalculateMutation.error && <p role="alert" className="mt-2 text-xs text-[#a52b3b]">{(recalculateMutation.error as Error).message}</p>}</>}<div className="mt-3 flex flex-wrap gap-1.5">{quote?.quoteServices?.map((serviceItem, index) => <Badge key={index} variant="secondary" className="bg-[#eee6f0] text-[#4e2069]">{lang === "es" ? serviceItem.service?.nameEs : serviceItem.service?.nameEn}</Badge>)}</div></div>
-            </>}
-          </div>}
-
-          {stage === QUOTE_STAGE.ACCEPTED_PENDING_BOOKING_PAYMENT && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm"><p className="font-semibold">{t(lang, "Términos acordados e inmutables", "Agreed terms are immutable")}</p><p className="mt-1">{service.data?.collection?.status || quote?.collectionStatus || t(lang, "Reserva y pago pendientes", "Booking and payment pending")} {(service.data?.collection?.deadline || quote?.paymentDeadline) ? `· ${date(service.data?.collection?.deadline || quote?.paymentDeadline)}` : ""}</p></div>}
-          {stage === QUOTE_STAGE.CLOSED_WON && <div className="rounded-xl border border-[#1e6b50]/25 bg-[#edf7f1] p-4 text-sm"><p className="font-semibold text-[#1e6b50]"><CheckCircle2 className="mr-1 inline h-4 w-4" />{t(lang, "Venta ganada y términos bloqueados", "Won sale with locked terms")}</p><p className="mt-1">{quote?.collectionStatus || t(lang, "Confirmación comercial registrada", "Commercial confirmation recorded")} · {t(lang, "Consulta la evidencia de oferta y pago para los importes vigentes.", "See offer and payment evidence for current amounts.")}</p>{service.data?.id && <Button variant="link" className="h-auto px-0 text-[#4e2069]" onClick={() => setLocation(`/admin/dashboard/services/${service.data.id}`)}>{t(lang, "Abrir servicio operativo", "Open operational service")}<ArrowRight className="ml-2 h-4 w-4" /></Button>}</div>}
-          {terminalStages.includes(stage) && <div className="rounded-xl border border-[#a52b3b]/20 bg-[#fff0f1] p-4 text-sm text-[#a52b3b]">
-            <p className="font-semibold"><TriangleAlert className="mr-1 inline h-4 w-4" />{t(lang, "Resultado final; controles comerciales bloqueados.", "Final outcome; commercial controls are locked.")}</p>
-            <p className="mt-2 text-[#6f2631]"><span className="font-semibold">{t(lang, "Motivo:", "Reason:")}</span> {outcomeEntry?.note || t(lang, "No se registró un motivo en el historial.", "No reason was recorded in the history.")}</p>
-            {outcomeEntry?.createdAt && <p className="mt-1 text-xs text-[#8f4b55]">{new Date(outcomeEntry.createdAt).toLocaleString(lang === "es" ? "es-MX" : "en-US")}</p>}
-          </div>}
-          {service.isLoading && <p className="text-xs text-[#6d6075]"><Clock3 className="mr-1 inline h-3.5 w-3.5" />{t(lang, "Verificando servicio vinculado…", "Checking linked service…")}</p>}
-        </CardContent>
-      </Card></>}
+      {activeTab === "details" && <QuoteDetailRecord
+        quoteId={quoteId}
+        quote={quote}
+        lang={lang}
+        content={detailsContent}
+        onNavigate={onNavigate}
+        editors={editorsContent}
+        files={filesContent}
+        inventoryEvidence={quote ? <IntakeOperationalDetails quoteId={quoteId} quote={quote} lang={lang} section="measurements" /> : undefined}
+        assignmentEvidence={quote && commercialStage === "submitted_new" ? <IntakeOperationalDetails quoteId={quoteId} quote={quote} lang={lang} section="availability" /> : undefined}
+      />}
       {activeTab === "finance" && <section id="quote-workspace-finance" role="tabpanel" aria-label={t(lang, "Ofertas y pagos", "Offers and payments")} className="space-y-4">
         {commercialStage === "under_review" && quote?.workflowMode === "dispatch" && <div className="space-y-3 rounded-xl border border-[#d9d0df] bg-white p-4">
           <div><p className="font-semibold text-[#24152e]">{t(lang, "Configuración y controles avanzados de oferta", "Advanced offer preparation & controls")}</p>

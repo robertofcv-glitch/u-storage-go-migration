@@ -13,7 +13,7 @@ const env = Object.fromEntries(["PATH", "HOME", "TMPDIR", "LANG"].flatMap(key =>
 Object.assign(env, { NODE_ENV: "test", MIGRATION_MODE: "true", APP_URL: "https://application.example.test" });
 // Explicit, boolean-only browser test selectors; never inherit arbitrary
 // workspace environment or credentials to request a bounded regression run.
-for (const key of ["QUOTE_STARTED_MATRIX_ONLY", "QUOTE_INTAKE_MATRIX_ONLY", "QUOTE_COMMERCIAL_MATRIX_ONLY", "QUOTE_CLOSED_MATRIX_ONLY", "QUOTE_ADMIN_PLACEMENT_ONLY"]) {
+for (const key of ["QUOTE_STARTED_MATRIX_ONLY", "QUOTE_INTAKE_MATRIX_ONLY", "QUOTE_COMMERCIAL_MATRIX_ONLY", "QUOTE_CLOSED_MATRIX_ONLY", "QUOTE_ADMIN_PLACEMENT_ONLY", "QUOTE_DETAILS_MATRIX_ONLY"]) {
   if (process.env[key] === "true") env[key] = "true";
 }
 const runId = randomBytes(16).toString("hex");

@@ -56,6 +56,7 @@ test("admin editing uses real inventory evidence and normalized measurements; mo
         return route.fulfill({ json: { services: [], attachments: [], addOns: [], retainedSelections: [], inventory: [], items: [], partners: [], history: [], teamMembers: [] } });
       });
       await page.goto(`http://127.0.0.1:${address.port}/`);
+      await page.locator('[data-record-section="editors"] > summary').click();
       await page.getByRole("button", { name: "Open intake details", exact: true }).click()
         .catch(error => { throw new Error(`${error.message}\nBrowser errors: ${errors.join("; ")}\n${page.url()}`); });
       const dialog = page.getByRole("dialog");

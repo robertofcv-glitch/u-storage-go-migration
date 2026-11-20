@@ -49,6 +49,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
   let placement: "advanced" | "manual" | null = null;
   const progressionCommands: any[] = [];
   let preparedArtifact = false;
+  const detailsMatrixOnly = process.env.QUOTE_DETAILS_MATRIX_ONLY === "true";
+  let detailEvidence = false, recordReadError = false;
   const workspacePatches: any[] = [];
   let workspacePatchConflict = false;
   const customer = { id: "client-fixture", fullName: "Customer fixture", email: "customer@example.test", phone: "5550000000" };
@@ -82,6 +84,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
       contentType: "application/pdf", headers: { "Content-Disposition": 'attachment; filename="Summary_QUOTE-FIXTURE.pdf"' },
       body: "%PDF-1.4 synthetic summary download",
     });
+    if (detailsMatrixOnly && p.endsWith("/final-review/call"))
+      return route.fulfill({ status: 409, json: { message: "Synthetic concurrent revision" } });
     if (p.endsWith("/commercial")) {
       if (commercialDelayMs) await new Promise(resolve => setTimeout(resolve, commercialDelayMs));
       if (deny) return route.fulfill({ status: 403, json: { message: "Forbidden" } });
@@ -132,7 +136,25 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
      if (p.endsWith("/paid-handoff")) return route.fulfill({ json: {
        service: null, confirmation: null, receipts: [], verified: stage === "confirmed" ? "10000.00" : "0.00",
      } });
-    if (p.endsWith("/final-review")) return route.fulfill({ json: { details: { originAccess: "Fixture origin access", destinationAccess: "Fixture destination access", agreedHours: "09:00-12:00", specialRequirements: "Fixture access requirement" }, contactOutcome: "contact_confirmed", quoteReviewVersion: quote().quoteReviewVersion, checklist: {}, missing: ["pricing"], calculated: false, offers: [] } });
+     if (p.endsWith("/final-review")) return route.fulfill({ status: recordReadError ? 503 : 200, json: {
+       details: { originAccess: "Fixture origin access", destinationAccess: "Fixture destination access", agreedHours: "09:00-12:00", specialRequirements: "Fixture access requirement" },
+       contactOutcome: "contact_confirmed", quoteReviewVersion: quote().quoteReviewVersion, checklist: {}, missing: ["pricing"], calculated: false,
+       ...(detailEvidence ? {
+         displayedEstimate: { low: "1000", high: "2000", currency: "MXN" },
+         estimateApplicability: { state: "recalculated_current", changes: [], range: { low: "1000", high: "2000", currency: "MXN" } },
+         preparationDraft: { amount: "9876.00", currency: "MXN", agreedServiceStart: "2030-07-15T23:30", serviceTimezone: "America/Tijuana", terms: "Retained historical terms" },
+         guidedPriceEvidence: { id: "agreement", amount: "9876.00", currency: "MXN", appointmentInstant: "2030-07-16T06:30:00.000Z" },
+       } : {}),
+        offers: detailEvidence && ["sent", "confirmed", "needs_review", "completed", "cancelled"].includes(stage) ? [{
+         id: "sent-record", version: 2, amount: "9876.00", currency: "MXN", acceptedAt: "2030-01-01T12:00:00Z",
+         snapshot: { agreedServiceStart: "2030-07-16T06:30:00.000Z", serviceTimezone: "America/Tijuana", sourcingCommitmentId: "original-mover" },
+       }] : [],
+     } });
+     if (p.endsWith("/sourcing")) return route.fulfill({ json: detailEvidence ? {
+       route: "direct", history: [{ id: "original-mover", status: "accepted", packet: { partner: { companyName: "Original commercial Mover" } } }],
+       current: { id: "new-commercial", status: "accepted", packet: { partner: { companyName: "Saved commercial Mover" } },
+         startsAt: "2030-07-16T05:00:00Z", endsAt: "2030-07-17T05:00:00Z", timezone: "America/Tijuana" },
+     } : {} });
     if (p.endsWith("/addon-catalog")) return route.fulfill({ json: { ready: true, addOns: [] } });
     if (p.endsWith("/review-workspace")) {
       if (route.request().method() === "PATCH") {
@@ -162,7 +184,9 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     if (p === "/api/admin/services") return route.fulfill({ json: { services: [] } });
     if (p === "/api/partner-statuses") return route.fulfill({ json: ["pending", "documents_review", "approved", "active", "suspended", "inactive"].map(key => ({ id: key, key, labelEn: key === "active" ? "Active" : key === "suspended" ? "Suspended" : key, labelEs: key === "active" ? "Activo" : key === "suspended" ? "Suspendido" : key })) });
     if (p === "/api/quote-workflow-statuses") return route.fulfill({ json: [{ id: "legacy", key: "intake", labelEn: "Legacy intake", labelEs: "Intake histórico" }] });
-    if (p.includes("/admin/dispatch/quotes/")) return route.fulfill({ json: { quote: quote(), activeOffer: null, assignments: [] } });
+     if (p.includes("/admin/dispatch/quotes/")) return route.fulfill({ json: { quote: quote(), activeOffer: null, assignments: detailEvidence ? [
+       { id: "current-operational", status: "accepted", partner: { companyName: "Current operational Mover" } },
+     ] : [] } });
     if (p.endsWith("/final-offer")) return route.fulfill({ json: { offer: hasFinalOffer ? {
       id: "offer-fixture", version: 1, amount: "10000", currency: "MXN", deadline: "2026-01-01",
       payable: stage === "sent", paymentRequest: { hostedUrl: "https://example.invalid/checkout" },
@@ -244,6 +268,107 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     }), "summary and lifecycle precede tabs, which precede selected workspace content");
   };
   try {
+     if (detailsMatrixOnly) {
+       for (const lang of ["es", "en"] as const) for (stage of ["submitted_new", "under_review", "sent", "confirmed", "needs_review", "completed", "cancelled"] as const) {
+         detailEvidence = stage !== "submitted_new";
+         incomplete = stage === "submitted_new";
+         for (const width of [1440, 320]) {
+           console.info("Quote record case", lang, stage, width);
+           await page.setViewportSize({ width, height: 900 });
+           await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+           const tabs = page.locator('nav[role="tablist"]');
+           await tabs.getByRole("tab").nth(3).waitFor();
+           assert.equal(await tabs.getByRole("tab").count(), 4);
+           assert.equal(await tabs.getByRole("tab").nth(0).getAttribute("aria-selected"), "true");
+           await tabs.getByRole("tab").nth(1).click();
+           const record = page.getByTestId("quote-detail-record");
+           await record.waitFor();
+           if (lang === "es" && stage === "under_review") {
+             await mkdir("generated-artifacts", { recursive: true });
+             await record.scrollIntoViewIfNeeded();
+             await page.screenshot({ path: `generated-artifacts/quote-reference-${width}.png` });
+           }
+           assert.deepEqual(await record.locator(":scope > details > summary").allTextContents(), lang === "es"
+             ? ["Cliente", "Ruta y bodega", "Inventario y adicionales", "Estimación", "Asignación", "Precio y fecha", "Cotización y envío"]
+             : ["Customer", "Route & storage", "Inventory & add-ons", "Estimate", "Assignment", "Price & date", "Quotation & delivery"]);
+           assert.equal(await page.locator("#quote-workspace-details").count(), 1);
+           assert.equal(await page.getByTestId("card-key-details").count(), 0);
+           assert.equal(await record.getByTestId("review-pending-checklist").count(), 0);
+           assert.equal(await record.locator(':scope > details [role="checkbox"]').count(), 0, "primary reference sections have no approval checkboxes");
+           for (const section of ["route", "inventory", "estimate", "assignment", "price", "delivery", "files", "editors"]) {
+             await record.locator(`[data-record-section="${section}"] > summary`).focus();
+             await page.keyboard.press("Enter");
+             assert.equal(await record.locator(`[data-record-section="${section}"]`).getAttribute("open"), "", `${section} opens by keyboard`);
+           }
+           await record.getByText("Fixture attachment.pdf", { exact: true }).waitFor();
+           await record.getByRole("button", { name: lang === "es" ? "Reasignar cliente" : "Reassign customer", exact: true }).waitFor();
+           if (detailEvidence) {
+             await record.getByText("9,876 MXN", { exact: true }).waitFor();
+             assert.match(await record.locator('[data-record-section="price"]').innerText(), /23:30.*America\/Tijuana/);
+             assert.match(await record.locator('[data-record-section="assignment"]').innerText(), /Current operational Mover/);
+             if (["sent", "confirmed", "needs_review"].includes(stage))
+               assert.match(await record.locator('[data-record-section="assignment"]').innerText(), /Original commercial Mover/);
+             assert.equal(await record.getByTestId("archived-quote-contract").count(), 1);
+           } else {
+             assert.match(await record.locator('[data-record-section="route"]').innerText(), lang === "es" ? /Origen no proporcionado/ : /Origin not provided/);
+             assert.match(await record.locator('[data-record-section="price"]').innerText(), lang === "es" ? /Sin acuerdo final verificable/ : /No verifiable final agreement/);
+             assert.match(await record.locator('[data-record-section="estimate"]').innerText(), lang === "es" ? /aplicabilidad sin verificar/ : /applicability unverified/);
+           }
+           assert.equal(await record.getByTestId("quote-ratings-section").count(), 0);
+           await page.evaluate(() => document.documentElement.style.fontSize = "24px");
+           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+           const overflow = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("body *")]
+             .filter(el => (el.getBoundingClientRect().right > innerWidth + 1 || el.scrollWidth > el.clientWidth + 1) && el.getBoundingClientRect().width > 0)
+             .slice(-12).map(el => ({ tag: el.tagName, text: el.textContent?.slice(0, 80), className: el.className })));
+           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang}/${stage}: enlarged text fits ${JSON.stringify(overflow)}`);
+           await page.evaluate(() => document.documentElement.style.fontSize = "");
+           await record.locator('[data-record-section="delivery"]').getByRole("button", { name: lang === "es" ? "Ofertas y pagos" : "Offers & payments", exact: true }).click();
+           await page.locator("#quote-workspace-finance").waitFor();
+         }
+       }
+       incomplete = false; detailEvidence = false; stage = "under_review";
+       await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=en`);
+       const callDraft = page.getByRole("textbox", { name: "General call comment", exact: true });
+       await callDraft.fill("Retain this unsaved conversation across workspace changes");
+       await page.locator('[data-quote-tab="details"]').click();
+       await page.locator('[data-record-section="editors"] > summary').click();
+       await page.getByRole("button", { name: "Open intake details", exact: true }).click();
+       await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+       await page.locator('[data-quote-tab="stage"]').click();
+       assert.equal(await callDraft.inputValue(), "Retain this unsaved conversation across workspace changes");
+       await page.getByTestId("review-call-summary").getByRole("button", { name: "Save comment", exact: true }).click();
+       await page.getByTestId("review-call-summary").getByText("The review changed.", { exact: false }).waitFor();
+       await page.locator('[data-quote-tab="details"]').click();
+       await page.locator('[data-quote-tab="stage"]').click();
+       assert.equal(await callDraft.inputValue(), "Retain this unsaved conversation across workspace changes", "conflicts and tab switches preserve the unsaved draft");
+       origin = { workflowMode: "legacy", workflowStatus: "bidding_open", biddingClosesAt: "2030-07-15T12:00:00Z",
+         bids: [{ id: "legacy-bid", amount: "1000", currency: "MXN", status: "submitted", adminReviewStatus: "pending",
+           clientPreferenceRank: 1, moverProfile: { id: "legacy-mover", companyName: "Legacy Mover" } }],
+         invitations: [{ id: "legacy-invitation", status: "invited", moverProfile: { id: "invited", companyName: "Invited Mover" } }] };
+       await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=en`);
+       await page.locator('[data-quote-tab="details"]').click();
+       await page.locator('[data-record-section="assignment"] > summary').click();
+       await page.getByText("Legacy bidding management", { exact: true }).click();
+       for (const name of ["Approve", "Reject", "Invite Movers", "Remove", "Edit deadline", "Close bidding"])
+         assert.equal(await page.getByRole("button", { name, exact: true }).isVisible(), true, `${name} legacy capability remains reachable`);
+       origin = {}; placement = "advanced";
+       await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=es`);
+       await page.locator('[data-quote-tab="details"]').click();
+       const record = page.getByTestId("quote-detail-record");
+       await record.locator('[data-record-section="delivery"] > summary').click();
+       await record.getByText("Avanzada sin enviar", { exact: true }).waitFor();
+       assert.equal(commands, 0, "reference browsing never mutates lifecycle");
+       placement = null; deny = true; recordReadError = true;
+       await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=en`);
+       await page.locator('[data-quote-tab="details"]').click();
+       await record.getByText("Saved evidence could not be verified.", { exact: false }).waitFor();
+       await record.locator('[data-record-section="editors"] > summary').click();
+       await record.getByRole("button", { name: "Open intake details", exact: true }).click();
+       const dialog = page.getByRole("dialog");
+       assert.equal(await dialog.getByRole("button", { name: "Save changes", exact: true }).isDisabled(), true);
+       assert.deepEqual(errors, []);
+       return;
+     }
      // A bounded matrix exercises this repair without claiming the much broader
      // editor/payment/accessibility journey below has passed.
      const intakeMatrixOnly = process.env.QUOTE_INTAKE_MATRIX_ONLY === "true";
@@ -385,17 +510,17 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
           }
           await tabs.getByRole("tab").nth(1).click();
            await checkStageTab(false);
-          await page.getByTestId("card-canonical-lifecycle").getByText("Fixture attachment.pdf", { exact: true }).waitFor();
-          await page.getByTestId("card-canonical-lifecycle").getByText("Fixture origin access", { exact: true }).waitFor();
-          if (stage === "submitted_new") {
-            await page.getByTestId("intake-operational-details").getByText("Fixture chair", { exact: false }).waitFor();
-            await page.getByTestId("intake-availability").waitFor();
-          }
+          await page.locator('[data-record-section="files"] > summary').click();
+          await page.getByTestId("quote-detail-record").getByText("Fixture attachment.pdf", { exact: true }).waitFor();
+          await page.locator('[data-record-section="route"] > summary').click();
+          await page.getByTestId("quote-detail-record").getByText("Fixture origin access", { exact: true }).waitFor();
+          await page.getByTestId("quote-detail-record").waitFor();
            await checkLifecycle(lang, stage);
            assert.equal(await page.getByTestId("card-canonical-lifecycle").getByTestId("quote-lifecycle-tracker").count(), 0);
-           assert.ok(await page.getByTestId("card-key-details").evaluate(element =>
+           assert.ok(await page.getByTestId("quote-detail-record").evaluate(element =>
              !!(document.querySelector('[role="tablist"]')!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)),
-             "key details stay below navigation");
+             "reference record stays below navigation");
+          await page.locator('[data-record-section="inventory"] > summary').click();
           await page.getByTestId("toggle-inventory-collapse").click();
           await page.getByTestId("inventory-item-item-fixture").waitFor();
           await tabs.getByRole("tab").nth(2).click();
@@ -613,6 +738,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
           const card = page.getByTestId("lead-origin");
           assert.equal(await card.count(), 0, "origin stays in the details tab");
           await page.getByRole("tab").nth(1).click();
+          await page.locator('[data-record-section="attribution"] > summary').click();
           await card.waitFor();
           assert.equal(await card.getByTestId("lead-capture").textContent(), scenario.capture?.[index] || missing);
           const channel = await card.getByTestId("lead-channel").textContent();
@@ -642,6 +768,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
         origin = { quoteOrigin: "assisted", creator: { fullName: "Original creator" }, followUpOwner: { fullName: "Another owner" } };
         await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
         await page.getByRole("tab").nth(1).click();
+        await page.locator('[data-record-section="attribution"] > summary').click();
         await page.getByTestId("lead-creator").waitFor();
         assert.equal((await page.getByTestId("lead-creator").textContent())?.trim(), "Original creator", "owner changes do not change original attribution");
       }
@@ -749,6 +876,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     incomplete = true;
     await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=es`);
     await page.getByRole("tab", { name: "Todos los detalles" }).click();
+    await page.locator('[data-record-section="inventory"] > summary').click();
     await page.getByTestId("toggle-inventory-collapse").click();
     await page.getByText("No hay artículos en el inventario", { exact: true }).waitFor();
     for (const lang of ["en", "es"]) {

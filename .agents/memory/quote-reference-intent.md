@@ -1,0 +1,21 @@
+---
+name: Quote reference intent
+description: Product boundary between the complete opportunity record and its operational workspaces
+---
+
+Todos los detalles is the complete reference record, not a second commercial
+workflow. Keep the four workspaces and Espacio de etapa as the default.
+Operational approvals and sending belong to stage; financial operations belong
+to Ofertas y pagos; timeline and historical PDFs belong to Actividad e historial.
+Preserve unique authorized editing, intake files and legacy bid management in
+contextual entries until an existing equivalent destination is verified.
+
+**Why:** The owner requested consolidation because duplicated summaries and older
+controls made details compete with the implemented commercial journey. Relocating
+content does not authorize changing lifecycle rules, permissions or payment and
+sending authority, or deleting historical information.
+
+**How to apply:** Present saved evidence separately from frozen sent evidence and
+legacy reference fields. Distinguish requested calendar preferences, Mover
+availability and the city-local agreed appointment; never infer final amounts,
+delivery or payment from legacy fields or administrative queue placement.

@@ -167,7 +167,11 @@ test("bilingual desktop/mobile catalog configuration, restoration, unavailable s
           await route.fulfill({ status: 500, json: { message: "Synthetic fixture failed" } });
         }
       });
-      const visit = (query = "") => page.goto(`http://127.0.0.1:${address.port}/__ancillary?lang=${lang}&${query}`, { waitUntil: "domcontentloaded" });
+      const visit = async (query = "") => {
+        await page.goto(`http://127.0.0.1:${address.port}/__ancillary?lang=${lang}&${query}`, { waitUntil: "domcontentloaded" });
+        if (query === "mode=workspace") await page.locator('[data-record-section="editors"] > summary').click()
+          .catch(error => { throw new Error(`${error.message}\nBrowser errors: ${errors.join("; ")}\n${page.url()}`); });
+      };
       await visit();
       const boxLabel = lang === "en" ? "Boxes" : "Cajas";
       await page.getByRole("checkbox", { name: new RegExp(boxLabel) }).waitFor();
