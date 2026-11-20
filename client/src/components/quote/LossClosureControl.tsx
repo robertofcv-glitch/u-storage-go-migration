@@ -16,7 +16,7 @@ type CommercialRead = {
   lossClosure?: { reasonCode: string; explanation: string; previousState: string; offerRevisionId: string | null; actorId: string; createdAt: string } | null;
 };
 type LossCommandAttempt = {
-  body: { command: "close_lost"; reasonCode: string; reason: string; expectedVersion: number };
+  body: { command: "close_lost"; reasonCode: string; reason: string; expectedVersion: number; acknowledgeWarnings?: boolean };
   key: string;
 };
 
@@ -49,8 +49,8 @@ function localizedLossError(message: string, lang: "es" | "en") {
 
 /** Explicit, versioned manual closure. The endpoint remains authoritative for
  * role, funds, sourcing and offer-retirement safeguards. */
-export function LossClosureControl({ quoteId, lang, customer, reference, compact = false, showFundsBlocker = false }: {
-  quoteId: string; lang: "es" | "en"; customer?: string; reference?: string; compact?: boolean; showFundsBlocker?: boolean;
+export function LossClosureControl({ quoteId, lang, customer, reference, compact = false, showFundsBlocker = false, advisory = false }: {
+  quoteId: string; lang: "es" | "en"; customer?: string; reference?: string; compact?: boolean; showFundsBlocker?: boolean; advisory?: boolean;
 }) {
   const cache = useQueryClient();
   const [currentLocation, setLocation] = useLocation();
@@ -75,7 +75,9 @@ export function LossClosureControl({ quoteId, lang, customer, reference, compact
       // An ambiguous failure must replay the exact original payload and key.
       // Never replace its expectedVersion after observing the new Lost state.
       const submitted = attempt || {
-        body: { command: "close_lost" as const, reasonCode, reason: explanation.trim(), expectedVersion: state.data!.version },
+        body: { command: "close_lost" as const, reasonCode: reasonCode || (advisory ? "other" : ""),
+          reason: explanation.trim() || (advisory ? "Administrator closed the Enviada work queue as lost; no specific reason supplied." : ""),
+          expectedVersion: state.data!.version, ...(advisory ? { acknowledgeWarnings: true } : {}) },
         key: crypto.randomUUID(),
       };
       if (!attempt) setAttempt(submitted);
@@ -112,7 +114,7 @@ export function LossClosureControl({ quoteId, lang, customer, reference, compact
   const tr = (es: string, en: string) => lang === "es" ? es : en;
   const allowed = state.isSuccess && !state.isError && !!state.data && eligibleStages.includes(state.data.stage);
   const safeguards = state.data?.safeguards;
-  const fundsBlocker = showFundsBlocker && (safeguards?.hasFundsOrUncertainty || safeguards?.linkedService || safeguards?.evidenceUnavailable);
+  const fundsBlocker = !advisory && showFundsBlocker && (safeguards?.hasFundsOrUncertainty || safeguards?.linkedService || safeguards?.evidenceUnavailable);
   const categoryLabel = (code: string) => {
     const entry = (LOSS_REASON_LABELS as Record<string, { es: string; en: string }>)[code];
     return entry?.[lang] || code;
@@ -161,21 +163,22 @@ export function LossClosureControl({ quoteId, lang, customer, reference, compact
           {fundsBlocker && <p role="alert" className="text-sm text-destructive">{safeguards.evidenceUnavailable
             ? tr("No se pudieron verificar las obligaciones. Revisa Ofertas y pagos antes de cerrar.", "Obligations could not be verified. Review Offers & payments before closing.")
             : tr("Hay fondos, evidencia pendiente o un servicio vinculado. No se puede marcar como perdida.", "Funds, unresolved evidence, or a linked service prevent marking this quote as lost.")}</p>}
-          <label className="block text-sm font-medium">{tr("Categoría del motivo (obligatoria)", "Reason category (required)")}
-            <PlatformSelect id={`loss-category-${quoteId}`} aria-invalid={!attempt && !reasonCode} aria-describedby={`loss-category-error-${quoteId}`} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={reasonCode}
+          {advisory && <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">{tr("El cierre es administrativo. No cancela servicios, desactiva enlaces ni elimina pagos u obligaciones pendientes.", "This is an administrative closure. It does not cancel services, deactivate links or remove payments or pending obligations.")}</p>}
+          <label className="block text-sm font-medium">{advisory ? tr("Motivo (opcional)", "Reason (optional)") : tr("Categoría del motivo (obligatoria)", "Reason category (required)")}
+            <PlatformSelect id={`loss-category-${quoteId}`} aria-invalid={!advisory && !attempt && !reasonCode} aria-describedby={`loss-category-error-${quoteId}`} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={reasonCode}
               onChange={event => setReasonCode(event.target.value)} disabled={mutation.isPending || !!attempt}>
               <option value="">{tr("Selecciona una categoría", "Select a category")}</option>
               {MANUAL_LOSS_REASONS.map(code => <option value={code} key={code}>{categoryLabel(code)}</option>)}
             </PlatformSelect>
-            <CommercialFieldError id={`loss-category-error-${quoteId}`} message={!reasonCode ? tr("Selecciona la categoría del motivo.", "Select the reason category.") : undefined} />
+            <CommercialFieldError id={`loss-category-error-${quoteId}`} message={!advisory && !reasonCode ? tr("Selecciona la categoría del motivo.", "Select the reason category.") : undefined} />
           </label>
-          <label className="block text-sm font-medium">{tr("Explicación específica (obligatoria)", "Case-specific explanation (required)")}
-            <Textarea id={`loss-explanation-${quoteId}`} aria-invalid={!attempt && !explanation.trim()} aria-describedby={`loss-explanation-error-${quoteId}`} className="mt-1 min-h-24" maxLength={2000} value={explanation}
+          <label className="block text-sm font-medium">{advisory ? tr("Nota (opcional)", "Note (optional)") : tr("Explicación específica (obligatoria)", "Case-specific explanation (required)")}
+            <Textarea id={`loss-explanation-${quoteId}`} aria-invalid={!advisory && !attempt && !explanation.trim()} aria-describedby={`loss-explanation-error-${quoteId}`} className="mt-1 min-h-24" maxLength={2000} value={explanation}
               onChange={event => setExplanation(event.target.value)} disabled={mutation.isPending || !!attempt}
               placeholder={tr("Describe qué ocurrió con este cliente y esta solicitud.", "Describe what happened with this customer and request.")} />
-            <CommercialFieldError id={`loss-explanation-error-${quoteId}`} message={!explanation.trim() ? tr("Escribe la explicación específica del caso.", "Enter the case-specific explanation.") : undefined} />
+            <CommercialFieldError id={`loss-explanation-error-${quoteId}`} message={!advisory && !explanation.trim() ? tr("Escribe la explicación específica del caso.", "Enter the case-specific explanation.") : undefined} />
           </label>
-          <p className="text-xs text-muted-foreground">{tr("La solicitud se valida con la versión comercial vigente. Pagos, fondos inciertos o compromisos de abastecimiento pueden impedir el cierre.", "The request is checked against the current commercial version. Payments, uncertain funds, or sourcing commitments may block closure.")}</p>
+          {!advisory && <p className="text-xs text-muted-foreground">{tr("La solicitud se valida con la versión comercial vigente. Pagos, fondos inciertos o compromisos de abastecimiento pueden impedir el cierre.", "The request is checked against the current commercial version. Payments, uncertain funds, or sourcing commitments may block closure.")}</p>}
           {mutation.isError && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
             <p>{(mutation.error as Error).message}</p>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -186,14 +189,14 @@ export function LossClosureControl({ quoteId, lang, customer, reference, compact
           </div>}
         </div>
         <CommercialActionGuidance lang={lang} blockers={[
-          !attempt && !reasonCode && { message: tr("Falta la categoría del motivo.", "The reason category is required."), fieldId: `loss-category-${quoteId}` },
-          !attempt && !explanation.trim() && { message: tr("Falta explicar la pérdida.", "The loss explanation is required."), fieldId: `loss-explanation-${quoteId}` },
+          !advisory && !attempt && !reasonCode && { message: tr("Falta la categoría del motivo.", "The reason category is required."), fieldId: `loss-category-${quoteId}` },
+          !advisory && !attempt && !explanation.trim() && { message: tr("Falta explicar la pérdida.", "The loss explanation is required."), fieldId: `loss-explanation-${quoteId}` },
           state.isFetching && { message: tr("Verificación de etapa pendiente.", "Stage verification pending.") },
           mutation.isPending && { message: tr("Guardado pendiente. Espera el resultado.", "Save pending. Wait for the result.") },
         ]} />
         <DialogFooter>
           <Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>{tr("Volver", "Back")}</Button>
-          <Button type="button" variant="destructive" disabled={(!attempt && (!allowed || fundsBlocker || !reasonCode || !explanation.trim())) || state.isFetching || mutation.isPending}
+          <Button type="button" variant="destructive" disabled={(!attempt && (!allowed || fundsBlocker || !advisory && (!reasonCode || !explanation.trim()))) || state.isFetching || mutation.isPending}
             onClick={() => mutation.mutate()}>{mutation.isPending ? tr("Guardando…", "Saving…") : attempt ? tr("Reintentar misma solicitud", "Retry same request") : tr("Confirmar pérdida", "Confirm loss")}</Button>
         </DialogFooter>
       </DialogContent>

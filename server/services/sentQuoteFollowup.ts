@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { moneyMinor } from "@shared/quoteLifecycle";
+import { administrativeWorkStage } from "@shared/quoteAdministrativeProgression";
 import { whatsappRecipient, separatePaymentLinkText } from "@shared/finalOfferDelivery";
 import { z } from "zod";
 import { db } from "../db";
@@ -49,9 +50,10 @@ async function dispatchFacts(tx: any, q: any, offerId: string, channel: string, 
     !w && s?.deliveryState === "prepared" && !s?.acceptedAt && !s?.providerEvidence && !e.service && !e.hasOutcomeEvidence;
   let blocked: string | null = null;
   if (!o || o.id !== offerId || s?.supersededAt) blocked = "superseded_revision";
-  else if ((q.commercialStage !== "sent" && !historical) || c) blocked = "closed_or_cancelled";
+  else if ((q.commercialStage !== "sent" && !historical) || c ||
+    administrativeWorkStage(q.commercialStage || "submitted_new", q) === "lost") blocked = "closed_or_cancelled";
   else if (!historical && (!e.currentSend || !s?.acceptedAt || !w)) blocked = "send_or_payment_window_unavailable";
-  else if (totals.hasFunds || e.hasFundsOrUncertainty || e.fullyPaid) blocked = "funds_recorded_review_before_contact";
+  else if (purpose !== "move" && (totals.hasFunds || e.hasFundsOrUncertainty || e.fullyPaid)) blocked = "funds_recorded_review_before_contact";
   else if (purpose !== "move" && (purpose === "payment" || channel === "email") && (Date.now() >= w.expiresAt.getTime() ||
     !["application_only", "external_unverified"].includes(w.deactivationStatus) || s.deactivationEvidence))
     blocked = "expired_or_deactivated_payment_cta";

@@ -299,6 +299,187 @@ test("guided exact external payment verifies once, records no customer click, an
   assert.equal((await f.command({ action: "confirm_booking", reason: "Explicit approval after settlement" })).confirmed, true);
 });
 
+test("simple mark-paid accepts optional evidence and records one truthful administrator attestation", async () => {
+  const f = await fixture({ ack: false });
+  const input = { action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id };
+  const [first, replay] = await Promise.all([f.command(input), f.command(input)]);
+  assert.equal(first.id, replay.id);
+  assert.equal(first.status, "verified");
+  assert.equal(first.amount, f.offer.amount);
+  assert.equal(first.source, "external_other");
+  const entries = await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, f.q.id));
+  assert.equal(entries.length, 1);
+  const attestation = await db.query.quoteFinanceEvents.findFirst({ where: and(
+    eq(quoteFinanceEvents.quoteId, f.q.id), eq(quoteFinanceEvents.type, "payment.manual_attestation")) });
+  assert.equal((attestation?.data as any)?.supportingEvidenceProvided, false);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+  assert.equal((await getPaidHandoff(f.q.id)).service, null, "payment does not implicitly book");
+  assert.equal((await f.command({ ...input, key: randomUUID() })).id, first.id, "a fresh click does not duplicate a fully paid ledger");
+  await assert.rejects(f.command({ ...input, evidenceReference: "changed payload" }), /key reused/);
+});
+
+test("simple mark-paid verifies an existing pending receipt without recapturing its amount or evidence", async () => {
+  const f = await fixture();
+  const receipt = await f.receive();
+  const paid = await f.command({ action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id, receiptId: receipt.id });
+  assert.equal(paid.id, receipt.id);
+  assert.equal(paid.status, "verified");
+  assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, f.q.id))).length, 1);
+  await assert.rejects(f.command({ action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id }, f.operator.id), /authority/);
+});
+
+test("simple mark-paid supports historical unsent quotes without manufacturing sending or booking", async () => {
+  const f = await fixture({ unsent: true });
+  await advanceQuoteWithoutSending(f.q.id, f.admin.id, { key: randomUUID(), action: "advance", acknowledgeNoSend: true });
+  const paid = await f.command({ action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id });
+  assert.equal(paid.status, "verified");
+  const view = await getSentQuoteFollowup(f.q.id, f.admin.id);
+  assert.equal(view.paymentState, "confirmed");
+  assert.equal(view.sendEvidence.currentSend, false);
+  assert.equal(view.acknowledgment, null);
+  assert.equal((await getPaidHandoff(f.q.id)).service, null);
+});
+
+test("warning-based Programada advances an unpaid unsent quote and creates only one pending-collection service", async () => {
+  const f = await fixture({ unsent: true });
+  await advanceQuoteWithoutSending(f.q.id, f.admin.id, { key: randomUUID(), action: "advance", acknowledgeNoSend: true });
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const input = { quoteId: q.id, actorId: f.admin.id, command: "transition" as const, toStage: "confirmed" as const,
+    expectedVersion: q.commercialVersion, acknowledgeWarnings: true, key: randomUUID(), reason: "Explicit administrative scheduling" };
+  const first = await quoteCommand(input);
+  const replay = await quoteCommand(input);
+  assert.equal(first.workQueueStage, "confirmed");
+  assert.equal(replay.service?.id, first.service?.id);
+  assert.ok(first.service?.serviceNumber);
+  const saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.equal(saved.commercialStage, "under_review");
+  assert.equal(saved.commercialConfirmedAt, null);
+  const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) });
+  assert.equal((service?.snapshot as any)?.source.scope, "administrative_booking");
+  const collection = await db.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, service!.id) });
+  assert.equal(collection?.status, "pending");
+  assert.equal(collection?.verifiedAt, null);
+  assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, q.id))).length, 0);
+  assert.equal((await db.select().from(quoteCustomerDecisions).where(eq(quoteCustomerDecisions.quoteId, q.id))).length, 0);
+  assert.equal((await db.select().from(quoteOfferPaymentWindows).where(eq(quoteOfferPaymentWindows.quoteId, q.id))).length, 0);
+  await assert.rejects(quoteCommand({ ...input, key: randomUUID() }), /Quote changed/);
+  await assert.rejects(quoteCommand({ ...input, actorId: f.customer.id, key: randomUUID() }), /quote-management/);
+});
+
+test("quote-management staff can progress with warnings but cannot confirm a payment", async () => {
+  const f = await fixture({ ack: false });
+  const advanced = await quoteCommand({ quoteId: f.q.id, actorId: f.operator.id, command: "transition", toStage: "confirmed",
+    expectedVersion: f.q.commercialVersion, acknowledgeWarnings: true, key: randomUUID(), reason: "Sales administrator explicitly advanced the queue" });
+  assert.equal(advanced.workQueueStage, "confirmed");
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+  await assert.rejects(f.command({ action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id }, f.operator.id), /authority/);
+  assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, f.q.id))).length, 0);
+});
+
+test("warning acknowledgement preserves the ordinary financially confirmed booking when all evidence is already verified", async () => {
+  const f = await fixture();
+  await f.verifyOnly(await f.receive());
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const result = await quoteCommand({ quoteId: q.id, actorId: f.admin.id, command: "transition", toStage: "confirmed",
+    expectedVersion: q.commercialVersion, offerRevisionId: f.offer.id, acknowledgeWarnings: true,
+    key: randomUUID(), reason: "Schedule the already fully paid and accepted booking" });
+  assert.equal(result.commercialStage, "confirmed");
+  assert.ok(result.service?.serviceNumber);
+  const collection = await db.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, result.service!.id) });
+  assert.equal(collection?.status, "verified");
+});
+
+test("an absent prepared revision warns without preventing administrative Programada", async () => {
+  const f = await fixture({ unsent: true });
+  await advanceQuoteWithoutSending(f.q.id, f.admin.id, { key: randomUUID(), action: "advance", acknowledgeNoSend: true });
+  const [q] = await db.update(quotes).set({ priceProposalVersion: 2 }).where(eq(quotes.id, f.q.id)).returning();
+  const result = await quoteCommand({ quoteId: q.id, actorId: f.operator.id, command: "transition", toStage: "confirmed",
+    expectedVersion: q.commercialVersion, acknowledgeWarnings: true, key: randomUUID(), reason: "Advance with missing agreement details" });
+  assert.equal(result.workQueueStage, "confirmed");
+  const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) });
+  assert.equal((service?.snapshot as any)?.commercialTerms, null, "no invented contract or zero price");
+  assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, q.id))).length, 0);
+});
+
+test("unavailable optional payment reads do not prevent warning-based Programada", async () => {
+  const f = await fixture();
+  await pool.query("ALTER TABLE quote_payment_receipts RENAME TO advisory_hidden_receipts");
+  try {
+    const result = await quoteCommand({ quoteId: f.q.id, actorId: f.operator.id, command: "transition", toStage: "confirmed",
+      expectedVersion: f.q.commercialVersion, acknowledgeWarnings: true, key: randomUUID(), reason: "Advance while optional payment status cannot be read" });
+    assert.equal(result.workQueueStage, "confirmed");
+    const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+    assert.equal(q.commercialStage, "sent");
+    assert.ok((q.finalReview as any).administrativeOutcome.warnings.some((value: string) => value.includes("No se pudo verificar")));
+  } finally { await pool.query("ALTER TABLE advisory_hidden_receipts RENAME TO quote_payment_receipts"); }
+});
+
+test("warning-based Programada remains possible when optional service numbering is unavailable", async () => {
+  const f = await fixture();
+  await pool.query("ALTER TABLE operational_services DISABLE TRIGGER operational_service_number_guard");
+  try {
+    const result = await quoteCommand({ quoteId: f.q.id, actorId: f.admin.id, command: "transition", toStage: "confirmed",
+      expectedVersion: f.q.commercialVersion, acknowledgeWarnings: true, key: randomUUID(), reason: "Scheduling with a service-setup warning" });
+    assert.equal(result.workQueueStage, "confirmed");
+    assert.equal(result.service, undefined);
+    const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+    assert.ok((q.finalReview as any).administrativeOutcome.warnings.some((s: string) => s.includes("Servicio pendiente")));
+    assert.equal(q.commercialStage, "sent");
+  } finally { await pool.query("ALTER TABLE operational_services ENABLE TRIGGER operational_service_number_guard"); }
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const retry = await quoteCommand({ quoteId: q.id, actorId: f.admin.id, command: "transition", toStage: "confirmed",
+    expectedVersion: q.commercialVersion, acknowledgeWarnings: true, key: randomUUID(), reason: "Retry the pending service setup" });
+  assert.ok(retry.service?.serviceNumber);
+  assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id))).length, 1);
+});
+
+test("administrative loss preserves unresolved funds instead of falsely clearing financial obligations", async () => {
+  const f = await fixture();
+  const receipt = await f.receive();
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const result = await quoteCommand({ quoteId: q.id, actorId: f.admin.id, command: "close_lost", reasonCode: "other",
+    expectedVersion: q.commercialVersion, acknowledgeWarnings: true, key: randomUUID(), reason: "Administrative loss, financial review still pending" });
+  assert.equal(result.workQueueStage, "lost");
+  const saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.equal(saved.commercialStage, "sent");
+  assert.equal((await db.query.quotePaymentReceipts.findFirst({ where: eq(quotePaymentReceipts.id, receipt.id) }))?.status, receipt.status);
+  assert.equal((saved.finalReview as any).administrativeOutcome.target, "lost");
+  const preview = await sentFollowupCommand(q.id, { action: "preview", offerRevisionId: f.offer.id,
+    channel: "manual_whatsapp", purpose: "move" }, f.admin.id) as any;
+  assert.equal(preview.blocked, "closed_or_cancelled", "administrative loss also stops queued reminders at dispatch");
+});
+
+test("move-only reminders remain available after payment without requesting another payment", async () => {
+  const f = await fixture();
+  await f.verifyOnly(await f.receive());
+  const paidPreview = await sentFollowupCommand(f.q.id, {
+    action: "preview", offerRevisionId: f.offer.id, channel: "manual_whatsapp", purpose: "payment",
+  }, f.admin.id);
+  assert.equal((paidPreview as any).blocked, "funds_recorded_review_before_contact");
+  const movePreview = await sentFollowupCommand(f.q.id, {
+    action: "preview", offerRevisionId: f.offer.id, channel: "manual_whatsapp", purpose: "move",
+  }, f.admin.id) as any;
+  assert.equal(movePreview.blocked, null);
+  assert.match(movePreview.body, /seguimiento a tu mudanza/);
+  assert.doesNotMatch(movePreview.body, /10000|10,000|https:|paga|pago/i);
+  const queued = await sentFollowupCommand(f.q.id, { action: "reminder", key: randomUUID(), offerRevisionId: f.offer.id,
+    channel: "manual_whatsapp", purpose: "move", previewToken: movePreview.previewToken }, f.admin.id) as any;
+  assert.ok(queued.id);
+  assert.equal(queued.status, "queued");
+});
+
+test("an administratively unsent quote can return to review without retaining its Enviada placement", async () => {
+  const f = await fixture({ unsent: true });
+  await advanceQuoteWithoutSending(f.q.id, f.admin.id, { key: randomUUID(), action: "advance", acknowledgeNoSend: true });
+  const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  const result = await quoteCommand({ quoteId: q.id, actorId: f.admin.id, command: "reopen",
+    expectedVersion: q.commercialVersion, key: randomUUID(), reason: "Adjust price and reissue the same quote" });
+  assert.equal(result.workQueueStage, "under_review");
+  const saved = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
+  assert.equal((saved.finalReview as any).administrativeProgression, null);
+  assert.equal(saved.priceProposalVersion, q.priceProposalVersion + 1);
+});
+
 test("historical external verification requires an audited advance and exact terms; it never sends or books", async () => {
   const f = await fixture({ unsent: true });
   const body = { key: randomUUID(), reference: randomUUID(), effectiveAt: new Date(Date.now() - 86_400_000).toISOString(),

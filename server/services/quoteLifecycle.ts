@@ -8,7 +8,7 @@ import { COMMERCIAL_STAGES, classifyHistoricalQuote, hasFullVerifiedPayment, tra
   type CommercialStage } from "@shared/quoteLifecycle";
 import { commercialReadSchemaReady } from "./quoteReadSchema";
 import { MANUAL_LOSS_REASONS } from "@shared/quoteFinance";
-import { administrativelyAdvanced } from "@shared/quoteAdministrativeProgression";
+import { administrativelyAdvanced, administrativeWorkStage } from "@shared/quoteAdministrativeProgression";
 
 export class QuoteLifecycleError extends Error {
   constructor(message: string, public status = 409, public details?: Record<string, unknown>) { super(message); }
@@ -195,6 +195,7 @@ export async function quoteCommand(input: {
   command: "transition" | "assign" | "claim_review" | "close_lost" | "reopen" | "cancel_paid" | "followup"; toStage?: CommercialStage; ownerId?: string | null; reason: string; authorizationId?: string;
   reasonCode?: string;
   offerRevisionId?: string;
+  acknowledgeWarnings?: boolean;
   channel?: "email" | "phone" | "sms" | "whatsapp"; evidenceReference?: string;
 }, activeRole?: string | null) {
   const fingerprint = createHash("sha256").update(JSON.stringify(input)).digest("hex");
@@ -229,7 +230,7 @@ export async function quoteCommand(input: {
     }) } : result;
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
     // Replays still require the booking capability, not merely quote access.
-    if (input.command === "transition" && input.toStage === "confirmed")
+    if (input.command === "transition" && input.toStage === "confirmed" && !input.acknowledgeWarnings)
       await (await import("./quoteFinance")).requireFinanceAuthority(input.actorId, "verify", tx);
     const previous = await tx.query.quoteBusinessActions.findFirst({ where: and(
       eq(quoteBusinessActions.quoteId, input.quoteId), eq(quoteBusinessActions.key, input.key),
@@ -253,6 +254,12 @@ export async function quoteCommand(input: {
       if (!(MANUAL_LOSS_REASONS as readonly string[]).includes(input.reasonCode || "") ||
           !input.reason?.trim() || input.reason.trim().length > 2000)
         throw new QuoteLifecycleError("A preset loss category and case-specific explanation are required", 400);
+      if (input.acknowledgeWarnings) {
+        const closed = await (await import("./quoteAdvisoryProgression")).recordAdvisoryOutcome(
+          tx, quote, input.actorId, "lost", input.reason,
+          "Cierre administrativo; los pagos, enlaces y obligaciones existentes se conservan para revisión.", input.reasonCode);
+        result = closed.quote;
+      } else {
       const ready = await tx.execute(sql`select to_regprocedure('quote_manual_loss_ready()') is not null as ready`);
       if (ready.rows[0]?.ready !== true)
         throw new QuoteLifecycleError("Loss closure setup is incomplete. No changes were saved.", 503);
@@ -263,6 +270,7 @@ export async function quoteCommand(input: {
         set_config('app.quote_loss_explanation', ${input.reason.trim()}, true)`);
       const { closeLost } = await import("./quoteFinance");
       result = await closeLost(tx, quote, input.actorId, input.reasonCode!, input.reason.trim());
+      }
     } else if (input.command === "followup") {
       if (!input.reason.trim() || !input.channel || !input.evidenceReference?.trim())
         throw new QuoteLifecycleError("Follow-up needs channel, outcome and contact evidence", 400);
@@ -334,7 +342,7 @@ export async function quoteCommand(input: {
     } else if (input.command === "reopen") {
       const e = await commercialEvidence(tx, quote);
       const stage = classifyHistoricalQuote(quote, e).stage;
-      if (!["sent", "lost"].includes(stage)) throw new QuoteLifecycleError("Only unpaid sent or lost opportunities may be reopened; cancelled paid obligations cannot reopen");
+      if (!["sent", "lost"].includes(stage) && !administrativelyAdvanced(quote)) throw new QuoteLifecycleError("Only unpaid sent or lost opportunities may be reopened; cancelled paid obligations cannot reopen");
       if (e.hasFundsOrUncertainty || e.service || quote.commercialConfirmedAt || e.hasOutcomeEvidence) throw new QuoteLifecycleError("Financial or operational obligations must be resolved before reopening");
       if (!input.reason.trim()) throw new QuoteLifecycleError("A reopening reason is required", 400);
       const { supersedeFinalOffers } = await import("./finalOffers");
@@ -350,6 +358,7 @@ export async function quoteCommand(input: {
       }
       [result] = await tx.update(quotes).set({
         commercialStage: "under_review", workflowStatus: "under_review",
+        finalReview: { ...(quote.finalReview || {}), administrativeProgression: null, administrativeOutcome: null, manualSendConfirmationRequired: false },
         priceProposalVersion: sql`${quotes.priceProposalVersion} + 1`, priceProposalAmount: null,
         priceProposedAt: null, priceClientResponse: null, priceClientRespondedAt: null,
         quoteReviewVersion: sql`${quotes.quoteReviewVersion} + 1`, updatedAt: new Date(),
@@ -363,13 +372,31 @@ export async function quoteCommand(input: {
       throw new QuoteLifecycleError("Use the policy-calculated cancellation and refund workflow");
     } else {
       if (!input.toStage) throw new QuoteLifecycleError("Target stage is required", 400);
-      if (classifyHistoricalQuote(quote, await commercialEvidence(tx, quote)).stage === "submitted_new" && input.toStage === "under_review")
+      if (input.toStage === "under_review" && classifyHistoricalQuote(quote, await commercialEvidence(tx, quote)).stage === "submitted_new")
         throw new QuoteLifecycleError("Use claim-to-review to take responsibility and begin review atomically");
       if (input.toStage === "confirmed") {
-        const { confirmBookingTx } = await import("./quoteFinance");
-        const booking = await confirmBookingTx(tx, quote, input.actorId, input.offerRevisionId, input.reason);
+        const { confirmBookingTx, confirmationBlocker, requireFinanceAuthority } = await import("./quoteFinance");
+        let warning: string | null = null;
+        if (input.acknowledgeWarnings) {
+          try { warning = await tx.transaction((optional: any) => confirmationBlocker(optional, quote)); }
+          catch { warning = "No se pudo verificar el pago o los requisitos. El avance no los acredita."; }
+          if (!warning) {
+            try { await requireFinanceAuthority(input.actorId, "verify", tx); }
+            catch { warning = "Avance administrativo; la confirmación financiera se conserva por separado."; }
+          }
+        }
+        let booking;
+        if (input.acknowledgeWarnings) {
+          if (!warning) {
+            try { booking = await tx.transaction((optional: any) =>
+              confirmBookingTx(optional, quote, input.actorId, input.offerRevisionId, input.reason)); }
+            catch { warning = "La reserva financiera requiere revisión; el avance administrativo no acredita pago ni aceptación."; }
+          }
+          if (!booking) booking = await (await import("./quoteAdvisoryProgression")).recordAdvisoryOutcome(
+            tx, quote, input.actorId, "confirmed", input.reason, warning!);
+        } else booking = await confirmBookingTx(tx, quote, input.actorId, input.offerRevisionId, input.reason);
         result = booking.quote;
-        service = booking.service;
+        service = booking.service ? { id: booking.service.id, serviceNumber: booking.service.serviceNumber } : undefined;
       } else {
         if (["lost", "cancelled", "completed"].includes(input.toStage)) throw new QuoteLifecycleError("Use the structured service completion, closure or payment verification workflow");
         result = await applyCommercialStage(tx, quote, input.toStage, input.actorId, input.reason);
@@ -377,6 +404,7 @@ export async function quoteCommand(input: {
     }
     // Store only safe action results, never a customer/contact/payment-link snapshot.
     const response = { id: result.id, commercialStage: result.commercialStage, commercialVersion: result.commercialVersion, followUpOwnerId: result.followUpOwnerId,
+      workQueueStage: administrativeWorkStage(result.commercialStage, result),
       ...(service ? { service } : {}) };
     await tx.insert(quoteBusinessActions).values({ quoteId: quote.id, key: input.key, fingerprint, result: response });
     return withOwner(response);

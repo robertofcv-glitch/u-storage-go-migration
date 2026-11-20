@@ -1,18 +1,25 @@
 ---
-name: Enviada advisory scope
-description: Owner-selected scope for relaxing early-operation informational blockers.
+name: Temporary quote progression
+description: Warning-based administrative quote progression during stabilization, without fabricating financial or delivery evidence.
 ---
 
-The owner selected Enviada only for replacing nonessential readiness blockers
-with advisory notes during early operation. This is not permission to relax
-Nueva, En revisión, Todos los detalles or the broader commercial lifecycle.
+During stabilization, the owner wants quotes to move forward with warnings when
+workflow requirements are missing, rather than hard progression barriers.
+This includes Enviada → Cerrada–Programada for quotes advanced without sending.
+The earlier Enviada-readiness-only scope does not prohibit this explicitly
+requested administrative progression.
 
-**Why:** The owner reported an unavailable Enviada follow-up panel and explicitly
-limited the requested relaxation to that stage, not financial or security
-authority.
+**Why:** The owner said to allow quotes to flow with warnings until everything is
+working, and to restore workflow safeguards later. They also required use of
+existing roles and permissions, with no backdoors.
 
-**How to apply:** Keep independently supported work available when optional reads
-fail. Unread funds remain unverified; administrative sin enviar remains unsent.
-Each command still needs its own evidence, active authority and execution
-dependencies. Do not turn this scope into a global bypass or infer a required
-production schema repair from a generic read failure.
+**How to apply:** Administrative queue movement uses quote-management authority;
+it must not require payment-verification power when no payment is being verified.
+Actual payment confirmation still needs the existing financial permission.
+Keep warnings and actor history visible. Do not fabricate payment, acceptance,
+delivery, contract details or resource reservations to satisfy a stage gate.
+Keep authentication, authorization, audit integrity, idempotency, financial
+obligations and duplicate-service protection. Optional supporting documents are
+not a prerequisite for an explicit, audited administrator payment attestation.
+This is not permission to activate providers, modify production schemas, erase
+financial obligations or relax unrelated operational commands.

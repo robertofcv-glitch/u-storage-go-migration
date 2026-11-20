@@ -131,7 +131,7 @@ test("manual commercial transitions and offer delivery require confirmation and 
   const base = `http://127.0.0.1:${address.port}/`;
   try {
     await page.goto(base, { waitUntil: "domcontentloaded" });
-    assert.equal(await page.getByLabel("Transition reason (required)").count(), 0, "reason is not rendered outside the confirmation");
+    assert.equal(await page.getByLabel("Transition note (optional)").count(), 0, "note is not rendered outside the confirmation");
     const transition = page.getByRole("button", { name: "Sent to customer", exact: true });
     await transition.waitFor().catch(async cause => {
       throw new Error(`Stage action unavailable in synthetic harness: ${runtimeErrors.join("; ")}; ${await page.locator("body").innerText()}`, { cause });
@@ -139,14 +139,14 @@ test("manual commercial transitions and offer delivery require confirmation and 
     await transition.click();
     const dialog = page.getByTestId("commercial-transition-dialog");
     await dialog.waitFor();
-    assert.equal(await page.getByTestId("confirm-commercial-transition").isDisabled(), true, "empty reason cannot be confirmed");
+    assert.equal(await page.getByTestId("confirm-commercial-transition").isEnabled(), true, "an optional note does not prevent progression");
     assert.equal(await dialog.evaluate(el => el.contains(document.activeElement)), true, "transition confirmation receives keyboard focus");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await transition.evaluate(el => el === document.activeElement), true, "cancel restores focus to the manual transition trigger");
     assert.equal(transitionBodies.length, 0, "cancel does not send a transition command");
     await transition.click();
-    await dialog.getByLabel("Transition reason (required)").fill("Confirmed the next step with the customer");
+    await dialog.getByLabel("Transition note (optional)").fill("Confirmed the next step with the customer");
     const confirm = page.getByTestId("confirm-commercial-transition");
     await confirm.evaluate(el => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
     await dialog.getByText(/The operation could not be completed/).waitFor();
@@ -161,7 +161,7 @@ test("manual commercial transitions and offer delivery require confirmation and 
     assert.equal(transitionBodies[1].key, transitionKey, "retry keeps the operation identity");
     staleTransition = true;
     await transition.click();
-    await dialog.getByLabel("Transition reason (required)").fill("Confirmed the next step with the customer");
+    await dialog.getByLabel("Transition note (optional)").fill("Confirmed the next step with the customer");
     await confirm.click();
     await dialog.getByText(/stage or version changed/i).waitFor();
     assert.equal(await confirm.isDisabled(), true, "a refreshed version or permission blocker disables stale confirmation");
@@ -173,22 +173,21 @@ test("manual commercial transitions and offer delivery require confirmation and 
     await page.getByTestId("stage-service-cache").getByText("No linked service · 0").waitFor();
     const bookingButton = page.getByRole("button", { name: "Cerrada – Programada", exact: true });
     await bookingButton.click();
-    await dialog.getByTestId("booking-stage-eligibility").getByText(/aceptación comercial/).waitFor();
-    await dialog.getByLabel("Motivo de avance (obligatorio)").fill("Confirmación manual de la reserva");
-    assert.equal(await confirm.isDisabled(), true, "financial blockers are explained in the normal stage dialog");
+    await dialog.getByTestId("booking-stage-eligibility").getByText(/Pago o aceptación pendientes/).waitFor();
+    assert.equal(await confirm.isEnabled(), true, "missing financial evidence is a warning, not a progression limit");
     assert.equal(transitionBodies.length, 3, "opening a blocked booking cannot create a service");
     await dialog.getByRole("button", { name: "Cancelar", exact: true }).click();
     bookingBlocker = "Separate finance or sales-supervisor authority is required";
     await page.reload({ waitUntil: "domcontentloaded" });
     await bookingButton.click();
-    await dialog.getByTestId("booking-stage-eligibility").getByText(/autoridad financiera/).waitFor();
-    assert.equal(await confirm.isDisabled(), true);
+    await dialog.getByTestId("booking-stage-eligibility").getByText(/verificación financiera/).waitFor();
+    assert.equal(await confirm.isEnabled(), true, "financial verification authority is not required for administrative progression");
     await dialog.getByRole("button", { name: "Cancelar", exact: true }).click();
     bookingBlocker = null;
     staleBookingOffer = true;
     await page.reload({ waitUntil: "domcontentloaded" });
     await bookingButton.click();
-    await dialog.getByLabel("Motivo de avance (obligatorio)").fill("Confirmación manual de la reserva");
+    await dialog.getByLabel("Nota de avance (opcional)").fill("Confirmación manual de la reserva");
     await confirm.click();
     await dialog.getByText(/La etapa o versión cambió/).waitFor();
     assert.equal(await confirm.isDisabled(), true, "changed offer identity blocks confirmation even if the stage version did not change");
@@ -197,9 +196,9 @@ test("manual commercial transitions and offer delivery require confirmation and 
     bookingFail = true;
     await page.reload({ waitUntil: "domcontentloaded" });
     await bookingButton.click();
-    await dialog.getByText(/No exige Mover ni cita/).waitFor();
-    assert.equal(await confirm.isDisabled(), true, "booking requires an explicit reason");
-    await dialog.getByLabel("Motivo de avance (obligatorio)").fill("Confirmación manual de la reserva");
+    await dialog.getByText(/No registra pagos, aceptación/).waitFor();
+    assert.equal(await confirm.isEnabled(), true, "scheduling does not require an optional note");
+    await dialog.getByLabel("Nota de avance (opcional)").fill("Confirmación manual de la reserva");
     await confirm.evaluate(el => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
     await dialog.getByText(/Service numbering schema/).waitFor();
     assert.equal(await page.getByTestId("stage-linked-service").count(), 0, "failed creation never renders booking success");
@@ -212,6 +211,7 @@ test("manual commercial transitions and offer delivery require confirmation and 
     await page.getByTestId("stage-service-cache").getByText("USG-000692 · 1").waitFor();
     assert.equal(await serviceLink.getAttribute("href"), "/admin/dashboard/services/service-stage-1");
     assert.equal(transitionBodies.at(-1)!.key, failedBooking.key, "service creation retry keeps its action identity");
+    assert.equal(transitionBodies.at(-1)!.acknowledgeWarnings, true, "header uses the same explicit advisory command as Enviada");
     assert.equal(transitionBodies.length, 6, "one stale attempt, one failed booking and one retry; duplicate clicks are ignored");
     bookingMode = false;
 
@@ -252,10 +252,10 @@ test("manual commercial transitions and offer delivery require confirmation and 
     permissionBlocked = false;
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${base}?lang=es`, { waitUntil: "domcontentloaded" });
-    assert.equal(await page.getByLabel("Motivo de avance (obligatorio)").count(), 0);
+    assert.equal(await page.getByLabel("Nota de avance (opcional)").count(), 0);
     await page.getByRole("button", { name: "Enviada al cliente", exact: true }).click();
     const spanishDialog = page.getByTestId("commercial-transition-dialog");
-    await spanishDialog.getByLabel("Motivo de avance (obligatorio)").fill("Se confirmó el siguiente paso con el cliente");
+    await spanishDialog.getByLabel("Nota de avance (opcional)").fill("Se confirmó el siguiente paso con el cliente");
     await page.getByTestId("confirm-commercial-transition").click();
     await spanishDialog.getByText("No se pudo completar la operación. Reintenta; si continúa, contacta soporte.").waitFor();
     assert.equal(await spanishDialog.getByText("Service operation failed", { exact: true }).count(), 0, "legacy generic 500 is localized instead of exposing the English response in Spanish");

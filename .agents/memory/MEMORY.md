@@ -115,7 +115,7 @@
 - [Catalog dimension source](catalog-dimension-source.md) — suggested item/truck sizes fill only never-prepared rows; admin edits or clears are never refilled.
 - [Partner size-fit policy](partner-size-fit-policy.md) — misfits block new selections only; unconfirmed sizes warn; saved validations never re-judged.
 - [Administrative Enviada placement](administrative-placement.md) — quote page shows the Sales work-queue placement; stored stage still governs guards and finance.
-- [Enviada advisory scope](enviada-advisory-scope.md) — owner limited advisory readiness to Enviada; independent work stays usable without relaxing financial or security authority.
+- [Temporary quote progression](enviada-advisory-scope.md) — allow administrative stage movement with warnings; retain real payment/delivery evidence and existing role, audit and financial protections.
 - [Size-aware quoting](size-aware-quoting.md) — size filters fleets; mixed fleets for complementary trucks; largest fallback only for fit-nowhere items.
 - [WhatsApp Cloud connection](whatsapp-cloud-boundary.md) — direct Meta with Twilio retained; receive independently, and keep replies off until separately approved.
 - [Quote reference intent](quote-reference-intent.md) — details is the complete reference record, not a competing workflow; preserve unique legacy tools and distinguish saved/frozen evidence.

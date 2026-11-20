@@ -7,7 +7,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "test:sent-followup-advisory": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/sentFollowupRead.test.ts server/quoteFeatureReadFailure.test.ts server/services/quoteFinance.db.test.ts client/src/components/quote/SentQuoteFollowup.browser.test.ts",
+    "test:sent-followup-advisory": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/sentFollowupRead.test.ts shared/quoteAdministrativeProgression.test.ts server/quoteFeatureReadFailure.test.ts server/services/quoteFinance.db.test.ts client/src/components/quote/SentQuoteFollowup.browser.test.ts client/src/components/quote/CommercialStageActions.browser.test.ts client/src/components/quote/LossClosure.browser.test.ts",
     "test:toku-v1": "node scripts/run-isolated-tests.mjs server/services/toku/toku.test.ts server/services/serviceReadiness.test.ts server/toku.browser.test.ts",
     "dev:client": "vite dev --port 5000",
     "dev": "NODE_ENV=development tsx server/index.ts",

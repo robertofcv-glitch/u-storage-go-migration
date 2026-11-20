@@ -61,7 +61,7 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
     queryKey: ["/api/admin/quotes/eligible-owners"],
   });
   const command = useMutation({
-    mutationFn: async (action: { command: string; toStage?: string; offerRevisionId?: string; ownerId?: string | null; channel?: string; evidenceReference?: string; reason?: string }) => {
+    mutationFn: async (action: { command: string; toStage?: string; offerRevisionId?: string; acknowledgeWarnings?: boolean; ownerId?: string | null; channel?: string; evidenceReference?: string; reason?: string }) => {
       const body = { ...action, expectedVersion: state.data!.version, reason: action.reason ?? reason.trim() };
       const signature = JSON.stringify(body);
       const key = attempt?.signature === signature ? attempt.key : crypto.randomUUID();
@@ -102,7 +102,7 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
     },
   });
   const submitCommand = (
-    action: { command: string; toStage?: string; offerRevisionId?: string; ownerId?: string | null; channel?: string; evidenceReference?: string; reason?: string },
+    action: { command: string; toStage?: string; offerRevisionId?: string; acknowledgeWarnings?: boolean; ownerId?: string | null; channel?: string; evidenceReference?: string; reason?: string },
     onSuccess?: () => void,
   ) => {
     if (commandLock.current || command.isPending) return;
@@ -115,13 +115,13 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
   const name = (id: string | null) => owners.data?.teamMembers.find(u => u.id === id)?.fullName || id || "—";
   const navigate = (tab: "offers" | "details" | "activity") => window.dispatchEvent(new CustomEvent("quote-workspace-navigate", { detail: { tab } }));
   const blockedCopy = (reason: string) => lang !== "es" ? reason
-    : reason.includes("Separate finance") ? "Se requiere autoridad financiera vigente para confirmar la reserva."
-    : reason.includes("Only a sent") ? "Solo se puede programar una oferta enviada con evidencia vigente."
+    : reason.includes("Separate finance") ? "La verificación financiera se realiza por separado."
+    : reason.includes("Only a sent") ? "Sin evidencia de envío: el avance será administrativo."
     : reason.includes("Payment window") ? "Falta la vigencia de pago o existe una cancelación pendiente."
     : reason.includes("expired") ? "La oferta venció; el pago tardío requiere conciliación financiera."
     : reason.includes("Historical") ? "Concilia la evidencia histórica antes de cambiar la etapa."
     : reason.includes("delivery evidence") ? "Falta evidencia de entrega exitosa de la oferta vigente."
-    : reason.includes("100%") ? "Se requiere pago verificado del 100% en la moneda cotizada, aceptación comercial y ningún fondo pendiente de conciliación."
+    : reason.includes("100%") ? "Pago o aceptación pendientes. Avanzar no los acredita; los fondos se conservan para revisión."
     : reason.includes("Submit the draft") ? "Envía el borrador antes de entrar al embudo comercial."
     : reason.includes("reopening") || reason.includes("reopen") ? "Usa la reapertura controlada para invalidar la oferta anterior y conservar las obligaciones."
     : reason.includes("structured") ? "Registra un motivo estructurado de cierre."
@@ -130,17 +130,19 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
   // Headers show the same placement as Sales; `data.stage` still drives every guard.
   const displayStage = data.workQueueStage || data.stage;
   const notSent = displayStage === "sent" && data.advancedWithoutSending === true;
-  const manualTransitions = data.transitions.filter(t => t.toStage !== data.stage && t.toStage !== displayStage && t.toStage !== "submitted_new"
+  const serviceSetupPending = displayStage === "confirmed" && data.stage !== "confirmed" && !data.service;
+  const manualTransitions = data.transitions.filter(t => t.toStage !== data.stage && (t.toStage !== displayStage || serviceSetupPending && t.toStage === "confirmed") && t.toStage !== "submitted_new"
     && !(data.stage === "submitted_new" && t.toStage === "under_review")
     && !["closed_won", "lost", "closed_lost", "cancelled", "canceled"].includes(t.toStage));
   const transitionBlocker = data.transitions.find(item => item.toStage === pendingTransition)?.blockedReason;
+  const advisoryBooking = pendingTransition === "confirmed" && (displayStage === "sent" || serviceSetupPending);
   const linkedService = createdService || data.service;
   const transitionAction = canManageQuotes && manualTransitions.length > 0 ? <section aria-label={lang === "es" ? "Acciones manuales de etapa" : "Manual stage actions"} data-testid="manual-stage-action">
     <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-[#4e2069]/15 bg-[#fffdfa] p-3 sm:flex-row sm:items-end">
       <div className="flex min-w-0 flex-wrap gap-2">{manualTransitions.map(item => <div key={item.toStage} className="flex min-w-0 flex-col items-start gap-1">
         <Button variant="outline" disabled={state.isFetching || state.isError || (!!item.blockedReason && item.toStage !== "confirmed") || command.isPending}
           onClick={event => { transitionTriggerRef.current = event.currentTarget; setTransitionReason(""); command.reset(); setPendingTransition(item.toStage); setTransitionOpenedVersion(data.version); setTransitionOfferId(data.offerRevisionId || null); }}>
-          {COMMERCIAL_LABELS[item.toStage][lang]}
+          {item.toStage === "confirmed" && serviceSetupPending ? (lang === "es" ? "Preparar servicio" : "Prepare service") : COMMERCIAL_LABELS[item.toStage][lang]}
         </Button>
         {item.blockedReason && <span className="max-w-64 text-xs text-muted-foreground">{blockedCopy(item.blockedReason)} {item.toStage !== "confirmed" && <Button variant="link" className="h-auto whitespace-normal p-0 text-xs" onClick={() => navigate(item.toStage === "under_review" ? "details" : "offers")}>{lang === "es" ? "Ver acción requerida" : "View required action"}</Button>}</span>}
       </div>)}</div>
@@ -150,11 +152,16 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
     {actionSlot && createPortal(transitionAction, actionSlot)}
     <CardHeader><CardTitle data-testid="commercial-guard-stage">{COMMERCIAL_LABELS[displayStage][lang]}{notSent ? (lang === "es" ? " · sin enviar" : " · not sent") : ""}</CardTitle></CardHeader>
     <CardContent className="space-y-4">
-      {linkedService && data.stage === "confirmed" && <section role="status" data-testid="stage-linked-service" className="rounded-lg border p-3 text-sm">
-        <p>{lang === "es" ? "Reserva confirmada. El servicio conserva el acuerdo original; la asignación y la cita se gestionan por separado." : "Booking confirmed. The service retains the original agreement; assignment and appointment are managed separately."}</p>
+      {serviceSetupPending && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+        {lang === "es" ? "La cotización está en Programada. El servicio aún requiere preparación; puedes reintentar sin duplicarlo." : "The quote is Scheduled. Service setup is still pending; retrying will not create a duplicate."}
+      </p>}
+      {linkedService && displayStage === "confirmed" && <section role="status" data-testid="stage-linked-service" className="rounded-lg border p-3 text-sm">
+        <p>{data.stage !== "confirmed"
+          ? (lang === "es" ? "Programada por avance administrativo. Revisa los requisitos pendientes; este avance no acredita pago, aceptación ni envío." : "Scheduled administratively. Review outstanding requirements; this move is not evidence of payment, acceptance or delivery.")
+          : (lang === "es" ? "Reserva confirmada. La asignación y la cita se gestionan por separado." : "Booking confirmed. Assignment and appointment are managed separately.")}</p>
         <a className="underline" href={`/admin/dashboard/services/${linkedService.id}`}>{lang === "es" ? "Abrir servicio" : "Open service"} · {linkedService.serviceNumber || "—"}</a>
       </section>}
-      {canManageQuotes && ["submitted_new", "under_review", "sent"].includes(data.stage) && <section className="rounded-xl border border-[#9a4c49]/20 bg-[#fff8f6] p-3">
+      {canManageQuotes && displayStage !== "sent" && ["submitted_new", "under_review", "sent"].includes(displayStage) && <section className="rounded-xl border border-[#9a4c49]/20 bg-[#fff8f6] p-3">
         <p className="mb-2 text-sm text-[#6f3838]">{lang === "es"
           ? "Si esta oportunidad no continuará, registra una categoría y una explicación. El cierre verifica pagos, compromisos y la versión vigente."
           : "If this opportunity will not proceed, record a category and explanation. Closure checks funds, obligations, and the current version."}</p>
@@ -247,15 +254,13 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
             <DialogDescription>{pendingTransition && `${COMMERCIAL_LABELS[displayStage][lang]} → ${COMMERCIAL_LABELS[pendingTransition][lang]}. ${lang === "es" ? "Se aplicará la acción existente con la versión comercial verificada." : "The existing action will run against the verified commercial version."}`}</DialogDescription>
           </DialogHeader>
           {pendingTransition === "confirmed" && <div className="space-y-2 text-sm" data-testid="booking-stage-eligibility">
-            <p>{lang === "es" ? "Se creará un único servicio numerado con el acuerdo aceptado. No exige Mover ni cita finalizados y no registra pagos, aceptación ni nuevos envíos." : "Creates one numbered service from the accepted agreement. A finalized Mover assignment or appointment is not required. It does not record payments, acceptance or new offer deliveries."}</p>
+            <p>{lang === "es" ? "La cotización avanzará a Programada. Los requisitos pendientes se conservan como advertencias. No registra pagos, aceptación ni nuevos envíos; no reserva recursos." : "The quote moves to Scheduled. Outstanding requirements remain warnings. It does not record payment, acceptance or delivery, or reserve resources."}</p>
             <p role="status">{transitionBlocker ? blockedCopy(transitionBlocker) : (lang === "es" ? "Se cumplen las condiciones financieras y de aceptación vigentes." : "Current financial and acceptance requirements are met.")}</p>
           </div>}
-          <label className="block text-sm font-medium">{lang === "es" ? "Motivo de avance (obligatorio)" : "Transition reason (required)"}
-            <Textarea id={`commercial-transition-reason-${quoteId}`} aria-invalid={!transitionReason.trim()} aria-describedby={`commercial-transition-reason-error-${quoteId}`} className="mt-2" value={transitionReason} onChange={event => { setTransitionReason(event.target.value); command.reset(); }} maxLength={2000} disabled={command.isPending} />
+          <label className="block text-sm font-medium">{lang === "es" ? "Nota de avance (opcional)" : "Transition note (optional)"}
+            <Textarea id={`commercial-transition-reason-${quoteId}`} className="mt-2" value={transitionReason} onChange={event => { setTransitionReason(event.target.value); command.reset(); }} maxLength={2000} disabled={command.isPending} />
           </label>
-          <CommercialFieldError id={`commercial-transition-reason-error-${quoteId}`} message={!transitionReason.trim() ? (lang === "es" ? "Escribe el motivo del cambio de etapa." : "Enter the reason for the stage change.") : undefined} />
           <CommercialActionGuidance lang={lang} blockers={[
-            !transitionReason.trim() && { message: lang === "es" ? "Falta el motivo del cambio." : "The transition reason is required.", fieldId: `commercial-transition-reason-${quoteId}` },
             (command.isPending || state.isFetching) && { message: lang === "es" ? "Operación pendiente." : "Operation pending." },
           ]} />
           {transitionOpenedVersion !== null && (data.version !== transitionOpenedVersion || pendingTransition === "confirmed" && transitionOfferId !== data.offerRevisionId) && <p role="alert" className="text-sm text-amber-900">{lang === "es" ? "La etapa o versión cambió desde que abriste esta confirmación. Cierra y verifica de nuevo antes de continuar." : "The stage or version changed after this confirmation opened. Close and verify again before continuing."}</p>}
@@ -265,7 +270,9 @@ function GuardControls({ quoteId, lang }: { quoteId: string; lang: "es" | "en" }
             {(command.error as Error & { supportReference?: string }).supportReference && <span className="block text-xs">{lang === "es" ? "Referencia de soporte" : "Support reference"}: {(command.error as Error & { supportReference?: string }).supportReference}</span>}
           </p>}
           <DialogFooter><Button variant="outline" disabled={command.isPending} onClick={() => { setPendingTransition(null); setTransitionOpenedVersion(null); }}>{lang === "es" ? "Cancelar" : "Cancel"}</Button>
-            <Button data-testid="confirm-commercial-transition" disabled={!pendingTransition || !transitionReason.trim() || command.isPending || state.isFetching || state.isError || transitionOpenedVersion !== data.version || pendingTransition === "confirmed" && (!transitionOfferId || transitionOfferId !== data.offerRevisionId) || !data.transitions.some(item => item.toStage === pendingTransition && !item.blockedReason)} onClick={() => pendingTransition && submitCommand({ command: "transition", toStage: pendingTransition, ...(pendingTransition === "confirmed" ? { offerRevisionId: transitionOfferId! } : {}), reason: transitionReason.trim() }, () => { setPendingTransition(null); setTransitionOpenedVersion(null); })}>
+            <Button data-testid="confirm-commercial-transition" disabled={!pendingTransition || command.isPending || state.isFetching || state.isError || transitionOpenedVersion !== data.version || pendingTransition === "confirmed" && transitionOfferId !== (data.offerRevisionId || null) || !advisoryBooking && !data.transitions.some(item => item.toStage === pendingTransition && !item.blockedReason)} onClick={() => pendingTransition && submitCommand({ command: "transition", toStage: pendingTransition,
+              ...(pendingTransition === "confirmed" ? { ...(transitionOfferId ? { offerRevisionId: transitionOfferId } : {}), acknowledgeWarnings: advisoryBooking } : {}),
+              reason: transitionReason.trim() || "Administrator explicitly advanced the quote from the stage confirmation." }, () => { setPendingTransition(null); setTransitionOpenedVersion(null); })}>
               {command.isPending ? (lang === "es" ? "Guardando…" : "Saving…") : (lang === "es" ? "Confirmar cambio" : "Confirm change")}
             </Button></DialogFooter>
         </DialogContent>

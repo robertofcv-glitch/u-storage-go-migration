@@ -158,11 +158,6 @@ export function registerServiceOperationsRouter() {
          orderBy: desc(quoteFinanceEvents.createdAt),
        }) : null;
         let bookingBlockedReason = await confirmationBlocker(db, quote);
-        try { await requireFinanceAuthority(getActiveUserId(req)!, "verify"); }
-        catch (error) {
-          if (!(error instanceof QuoteLifecycleError) || error.status !== 403) throw error;
-          bookingBlockedReason = error.message;
-        }
         res.json({ ...classification, ...placement(classification.stage), completion,
           offerRevisionId: evidence.offer?.id || null,
           service: evidence.service ? { id: evidence.service.id, serviceNumber: evidence.service.serviceNumber } : null,
@@ -203,6 +198,7 @@ export function registerServiceOperationsRouter() {
         toStage: z.enum(COMMERCIAL_STAGES).optional(), ownerId: z.string().min(1).nullable().optional(),
         authorizationId: z.string().min(1).optional(),
         offerRevisionId: id.optional(),
+        acknowledgeWarnings: z.boolean().optional(),
         reasonCode: z.enum(MANUAL_LOSS_REASONS).optional(),
         channel: z.enum(["email", "phone", "sms", "whatsapp"]).optional(),
         evidenceReference: z.string().trim().min(1).max(2000).optional(),

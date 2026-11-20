@@ -1,6 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { administrativeProgressionInput, administrativelyAdvanced, administrativeWorkStage, manualSendConfirmationPending } from "./quoteAdministrativeProgression";
+test("explicit administrative outcomes change queue placement without claiming financial stage", () => {
+  const q = { commercialStage: "sent", isPartial: false, finalReview: {
+    administrativeOutcome: { kind: "advanced_with_warnings", target: "confirmed", actorId: "staff", recordedAt: "2026-11-19T00:00:00Z" },
+  } };
+  assert.equal(administrativeWorkStage("sent", q), "confirmed");
+  assert.equal(salesStage(q), "confirmed");
+  assert.equal(q.commercialStage, "sent");
+  assert.equal(administrativeWorkStage("sent", { ...q, finalReview: {
+    administrativeOutcome: { ...q.finalReview.administrativeOutcome, target: "lost" },
+  } }), "lost");
+  assert.equal(administrativeWorkStage("completed", q), "completed");
+  assert.equal(administrativeWorkStage("cancelled", q), "cancelled");
+  assert.equal(administrativeWorkStage("sent", { ...q, isPartial: true }), "sent");
+  assert.equal(administrativeWorkStage("sent", { ...q, finalReview: { administrativeOutcome: { target: "confirmed" } } }), "sent");
+});
 import { salesStage } from "./quoteSalesWorkspace";
 
 test("administrative advancement moves the work queue without delivery or payment evidence", () => {

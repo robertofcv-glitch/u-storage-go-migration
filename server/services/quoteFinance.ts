@@ -1,5 +1,5 @@
 import { and, eq, lte, sql } from "drizzle-orm";
-import { administrativelyAdvanced } from "@shared/quoteAdministrativeProgression";
+import { administrativelyAdvanced, administrativeWorkStage } from "@shared/quoteAdministrativeProgression";
 import { explicitInstant } from "@shared/cityTime";
 import { historicalCatchup } from "@shared/historicalQuotation";
 import { createHash } from "node:crypto";
@@ -23,6 +23,9 @@ const key = z.string().min(8).max(150);
 const amount = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/);
 const verification = z.object({ reason: required, historicalTermsEvidence: required.optional() }).strict();
 export const financeInput = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("mark_paid"), key, offerRevisionId: id, receiptId: id.optional(),
+    evidenceReference: z.string().trim().max(2000).optional(),
+    effectiveAt: z.string().datetime({ offset: true }).transform(value => new Date(value)).optional() }).strict(),
   z.object({ action: z.literal("receipt"), key, offerRevisionId: id, amount, currency: z.string().regex(/^[A-Z]{3}$/),
     source: z.enum(["bank_transfer", "external_other", "toku_declaration"]).default("bank_transfer"),
     reference: required, evidenceReference: required, effectiveAt: z.union([z.date(), z.string().datetime({ offset: true }).transform(value => new Date(value))]), transactionFee: amount,
@@ -129,6 +132,8 @@ async function historicalTerms(tx: any, q: any, o: any) {
 /** Why the shared booking transition cannot run now, or null when every existing
  * guard holds. Pure read: reminders, refreshes and provider initiation never call the writer. */
 export async function confirmationBlocker(tx: any, q: any, allowHistoricalDates = historicalCatchup.enabled): Promise<string | null> {
+  if (administrativeWorkStage(q.commercialStage || "submitted_new", q) === "lost")
+    return "Administrative loss requires review before confirming a booking";
   if (!["sent", "confirmed"].includes(q.commercialStage)) return "Only a sent offer can be confirmed";
   const e = await commercialEvidence(tx, q);
   if (!e.currentSend) return "Current-version delivery evidence is required";
@@ -260,6 +265,60 @@ async function verifyExternalReceipt(tx: any, q: any, r: any, actorId: string, n
   }
   return verified;
 }
+
+/** Explicit human attestation, not fabricated bank/provider evidence. Supporting
+ * documents are optional; actor, exact revision, timestamp and ledger remain audited. */
+async function markPaidTx(tx: any, q: any, actorId: string,
+  input: Extract<z.infer<typeof financeInput>, { action: "mark_paid" }>, now: Date) {
+  const signature = createHash("sha256").update(canonical(input)).digest("hex");
+  const prior = await tx.query.quoteFinanceEvents.findFirst({ where: and(
+    eq(quoteFinanceEvents.quoteId, q.id), eq(quoteFinanceEvents.type, "payment.manual_attestation"),
+    eq(quoteFinanceEvents.entityId, input.key)) });
+  if (prior) {
+    const saved = prior.data as any;
+    if (prior.actorId !== actorId || saved.requestFingerprint !== signature) fail("Payment key reused with a different confirmation");
+    return tx.query.quotePaymentReceipts.findFirst({ where: eq(quotePaymentReceipts.id, saved.receiptId) });
+  }
+  const offer = await current(tx, q);
+  if (!offer || offer.id !== input.offerRevisionId) fail("La cotización cambió. Actualiza antes de confirmar el pago.");
+  if (!await settlementContractReady(tx)) fail("La confirmación de pagos no está disponible. Reintenta o revisa Ofertas y pagos.", 503);
+  if (q.commercialStage !== "sent" && !administrativeUnsent(q)) fail("Confirma el pago desde Enviada al cliente.");
+  const totals = await receiptTotals(tx, q, offer);
+  let receipt = input.receiptId ? totals.receipts.find((r: any) => r.id === input.receiptId) : null;
+  if (input.receiptId && (!receipt || receipt.offerRevisionId !== offer.id || !externalReceipt(receipt)))
+    fail("El comprobante no corresponde a esta revisión o requiere confirmación del proveedor.");
+  if (receipt?.status === "verified") return receipt;
+  if (!receipt && totals.receipts.length) {
+    const paid = totals.valid.find((r: any) => r.offerRevisionId === offer.id && r.amount === offer.amount);
+    if (paid && hasReviewedFullPayment(offer, totals.receipts, true)) return paid;
+    fail("Ya hay pagos registrados. Verifica el comprobante existente o revisa Ofertas y pagos; no registres el importe otra vez.");
+  }
+  const attestation = `admin-attestation:${q.id}:${input.key}`;
+  const supportingEvidence = input.evidenceReference || attestation;
+  if (!receipt) {
+    const effectiveAt = input.effectiveAt || now;
+    const values = { quoteId: q.id, key: input.key, offerRevisionId: offer.id,
+      source: "external_other", amount: offer.amount, currency: offer.currency,
+      reference: `manual-payment:${q.id}:${offer.id}`, evidenceReference: supportingEvidence,
+      effectiveAt, transactionFee: "0", feeEvidence: "", actorId, fingerprint: signature };
+    const exception = await eligibleReceipt(tx, q, { ...values, id: "" }, now);
+    [receipt] = await tx.insert(quotePaymentReceipts).values({
+      ...values, status: exception ? "reconciliation" : "awaiting_validation", exception,
+    }).returning();
+    await event(tx, q.id, "receipt.recorded", actorId, "manual_payment_attestation", receipt.id, supportingEvidence);
+  }
+  await event(tx, q.id, "payment.manual_attestation", actorId,
+    "Administrator explicitly confirmed receipt of payment for this exact quote revision",
+    input.key, attestation, { requestFingerprint: signature, receiptId: receipt.id,
+      offerRevisionId: offer.id, amount: offer.amount, currency: offer.currency,
+      agreedServiceStart: (offer.snapshot as any)?.agreedServiceStart || null,
+      supportingEvidenceProvided: !!input.evidenceReference });
+  return verifyExternalReceipt(tx, q, receipt, actorId, now, {
+    reason: "Explicit administrator payment confirmation", evidenceReference: supportingEvidence,
+    reconcile: false, guided: true,
+    ...(administrativeUnsent(q) ? { historicalTermsEvidence: attestation } : {}),
+  });
+}
 async function cleanupOperations(tx: any, q: any, actorId: string) {
   const services = await tx.select().from(operationalServices).where(eq(operationalServices.quoteId, q.id));
   if (services.some((s: any) => s.startedAt || s.finishedAt || s.completedAt || ["in_progress", "finished", "completed", "post_service", "service_performed", "closed"].includes(s.stage))) fail("Started or finished services require an approved claims exception");
@@ -329,7 +388,7 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
   const b = financeInput.parse(input);
   const { additionalChargeAuthority } = await import("./quoteAdditionalCharges");
   if (!await additionalChargeAuthority(actorId)) fail("Active quote management authority required", 403);
-  const verifies = ["verify", "reconcile", "confirm_booking"].includes(b.action) || (b.action === "receipt" && !!b.verification);
+  const verifies = ["mark_paid", "verify", "reconcile", "confirm_booking"].includes(b.action) || (b.action === "receipt" && !!b.verification);
   if (verifies) await requireFinanceAuthority(actorId, "verify");
   if (["lost", "cancel"].includes(b.action)) await requireFinanceAuthority(actorId, "supervisor");
   if (["approve_cancel", "refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve");
@@ -342,6 +401,7 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
     if (["approve_cancel", "refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve", tx);
     const now = new Date();
     await setAuditActor(tx, actorId, b.action);
+    if (b.action === "mark_paid") return markPaidTx(tx, q, actorId, b, now);
     if (b.action === "receipt") {
       if (moneyMinor(b.amount)! <= 0n || moneyMinor(b.transactionFee)! > moneyMinor(b.amount)!) fail("Invalid receipt amount or fee", 400);
       const o = await tx.query.quoteOfferRevisions.findFirst({ where: and(eq(quoteOfferRevisions.id, b.offerRevisionId), eq(quoteOfferRevisions.quoteId, q.id)) });

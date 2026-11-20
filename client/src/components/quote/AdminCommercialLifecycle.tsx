@@ -28,10 +28,8 @@ import { FinalQuoteReview } from "@/components/quote/FinalQuoteReview";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { QuoteSourcingPanel } from "@/components/quote/QuoteSourcingPanel";
 import { SentQuoteFollowup } from "@/components/quote/SentQuoteFollowup";
-import { QuoteActivityWorkspace } from "@/components/quote/QuoteActivityWorkspace";
 import { LossClosureControl } from "@/components/quote/LossClosureControl";
 import { hasPlatformManagement, PLATFORM_MANAGEMENT_PERMISSIONS } from "@shared/platformAdmin";
-import { QuoteAdministrativeAdvance } from "@/components/quote/QuoteAdministrativeAdvance";
 import { NuevaIntake } from "@/components/quote/NuevaIntake";
 import { IntakeOperationalDetails } from "@/components/quote/IntakeOperationalDetails";
 import { MoveDatePreferences } from "@/components/quote/MoveDatePreferences";
@@ -1004,13 +1002,6 @@ export function AdminCommercialLifecycle({ quoteId, quote, lang, statusHistory =
         {commercialStage === "sent" && <>
           <SentQuoteFollowup key={quoteId} quoteId={quoteId} lang={lang} advancedWithoutSending={advancedWithoutSending}
             moveContext={[quote?.fromAddress, quote?.toAddress].filter(Boolean).join(" → ")} onOpenFinance={() => onNavigate?.("finance")} />
-          <QuoteActivityWorkspace quoteId={quoteId} lang={lang} active={activeTab === "stage"} compact
-            onNavigateToStage={() => onNavigate?.("stage")} onOpenHistory={() => onNavigate?.("activity")} />
-          {hasPlatformManagement(principal?.effectivePermissions || [], PLATFORM_MANAGEMENT_PERMISSIONS.canManageQuotes) && <LossClosureControl quoteId={quoteId} lang={lang} compact showFundsBlocker customer={quote?.contactName || quote?.user?.fullName || undefined} />}
-          {commercial.data?.administrativelyAdvanced && <details className="rounded-lg border p-3">
-            <summary className="cursor-pointer text-sm">{t(lang, "Avance administrativo", "Administrative progression")}</summary>
-            <div className="mt-3"><QuoteAdministrativeAdvance key={`advance-${quoteId}`} quoteId={quoteId} lang={lang} /></div>
-          </details>}
         </>}
         {["confirmed", "completed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
       </section>
