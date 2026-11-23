@@ -51,3 +51,17 @@ alerts, new closing commands or other pending operational decisions.
 **How to apply:** Treat workspace composition and lifecycle approval separately.
 Keep the existing service, source quote and ledger identities; do not interpret
 local cosmetic stage labels as operational policy.
+
+The initial Servicios stage should be a simple explicit move into En preparación.
+Customer Experience validates customer information, origin/destination, inventory,
+date/price and vehicle allocation there, section by section using the existing
+Commercial review components. Allow authorized edits and existing
+quote-adjustment/additional-payment-link tools for late changes; avoid making
+completion of the preparation itself a prerequisite for entering it.
+
+**Why:** The owner explicitly requested a simple first progression and a
+Commercial-style preparation workspace with minimal necessary blockers.
+
+**How to apply:** Refine entry and preparation first rather than redesigning later
+service stages. Reuse the existing roles, permissions, editors and payment tools;
+this request does not authorize new access bypasses or production changes.
