@@ -76,6 +76,7 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
         content: [{ type: "text", text: JSON.stringify(reply) }] }), { headers: { "Content-Type": "application/json" } });
     });
     const [q] = await db.insert(quotes).values({
+      quoteNumber: "RK-990001",
       fromAddress: "Ciudad de México, México", toAddress: "Destino Ciudad de México, México", homeSize: "studio",
       contactName: "Synthetic Customer", contactEmail: "review-customer@example.test", contactPhone: "5550000000",
       workflowMode: "dispatch", serviceMode: "general_point_to_point",
@@ -240,7 +241,8 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
     const email = renderFinalOfferPreview(offer, "es");
     assert.match(email, /800 966 0000/);
     assert.match(email, /1160|1,160/);
-    assert.match(email, new RegExp(`/dashboard/quotes/${q.id}`));
+    assert.match(email, /\/quote-access\?reference=RK-990001/);
+    assert.doesNotMatch(email, new RegExp(`/dashboard/quotes/${q.id}`), "customer links use the public reference, not an internal quote ID");
     const outgoingPreview = await ok(await request(`${base}/final-offers/${offer.id}/email-preview`));
     assert.equal(outgoingPreview.html, email, "preview uses the exact outgoing Spanish renderer");
     assert.equal(outgoingPreview.recipient, offer.snapshot.quote.contactEmail);

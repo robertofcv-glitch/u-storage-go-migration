@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { serviceBlockerLabel } from "./servicePreparationLabels";
 import { serviceExecutionCommand, serviceCommandPermissions } from "./servicePreparation";
-import { initialServiceWorkingDetails, serviceWorkingSchemas } from "./serviceWorkingDetails";
+import { initialServiceWorkingDetails, normalizeServiceWorkingDetails, serviceWorkingSchemas } from "./serviceWorkingDetails";
 import { canAccessServiceRequest } from "./serviceLifecycle";
 import { PLATFORM_CAPABILITIES as C } from "./platformAdmin";
 
@@ -71,4 +71,57 @@ test("the initial appointment is the confirmed quote appointment, never creation
   assert.equal(unknown.price.serviceStart, "");
   assert.match(serviceBlockerLabel("working_inventory_capacity_incomplete", "es"), /antes de autorizar la salida/);
   assert.match(serviceBlockerLabel("working_inventory_does_not_fit", "en"), /updated item does not fit/);
+});
+
+test("service scheduling carries the accepted city and appointment, with Mexico City defaults only for missing context", () => {
+  const appointment = initialServiceWorkingDetails({ snapshot: { commercialTerms: { snapshot: {
+    agreedServiceStart: "2026-10-01T21:00:00Z", serviceTimezone: "America/Monterrey",
+    appointmentContext: { pickup: { cityId: "synthetic-monterrey", city: "Monterrey", timezone: "America/Monterrey" } },
+  } } } }, {}).appointment;
+  assert.deepEqual(appointment, { serviceStart: "2026-10-01T21:00:00Z", timezone: "America/Monterrey",
+    city: "Monterrey", cityId: "synthetic-monterrey" });
+  const missing = initialServiceWorkingDetails({ snapshot: {} }, { moveDate: "2026-12-01" }).appointment;
+  assert.deepEqual(missing, { serviceStart: "", timezone: "America/Mexico_City", city: "Ciudad de México", cityId: "" });
+  assert.ok(serviceWorkingSchemas.appointment.safeParse({ ...missing, serviceStart: "2020-01-01T12:30:00-06:00" }).success);
+  assert.equal(serviceWorkingSchemas.appointment.safeParse({ ...missing, serviceStart: "2026-12-01T12:30" }).success, false);
+  assert.ok(serviceWorkingSchemas.price.safeParse({ proposedTotal: "1500.00", currency: "MXN" }).success,
+    "financial edits do not require re-entering the appointment");
+});
+
+test("legacy combined reviews and edited dates survive section separation without mutating the saved record", () => {
+  const original = { snapshot: { serviceStart: "2026-10-01T21:00:00Z", timezone: "America/Mexico_City" } };
+  const legacy = { price: { serviceStart: "2026-09-01T18:30:00Z", timezone: "America/Mexico_City",
+    proposedTotal: "1500.00", currency: "MXN" },
+    reviews: { price: { actorId: "synthetic-reviewer", at: "2026-09-01T17:00:00Z", activeRole: "fixture-cx" } } };
+  const before = JSON.stringify(legacy);
+  const normalized = normalizeServiceWorkingDetails(original, {}, legacy);
+  assert.equal(normalized.appointment.serviceStart, legacy.price.serviceStart);
+  assert.equal(normalized.price.proposedTotal, "1500.00");
+  assert.deepEqual(normalized.reviews.appointment, legacy.reviews.price);
+  assert.equal(JSON.stringify(legacy), before);
+  const split = normalizeServiceWorkingDetails(original, {}, { ...normalized,
+    appointment: { ...normalized.appointment, serviceStart: "2026-09-02T18:30:00Z" }, reviews: { price: legacy.reviews.price } });
+  assert.equal(split.price.serviceStart, split.appointment.serviceStart, "legacy aliases cannot override the separate appointment");
+  assert.equal(split.reviews.appointment, undefined, "a changed appointment never resurrects a legacy price confirmation");
+});
+
+test("service route retains frozen Google and branch identities instead of later quote edits", () => {
+  const service = { snapshot: { addresses: { from: "Original origin", to: "Official branch address" },
+    endpointIdentities: { fromPlaceId: "original-google", fromBranchId: null, toPlaceId: "branch-google", toBranchId: "official-branch" } } };
+  const laterQuote = { fromAddress: "Later origin", fromPlaceId: "later-google", fromBranchId: "later-branch",
+    toAddress: "Later destination", toPlaceId: "later-to-google", toBranchId: "later-to-branch" };
+  const route = initialServiceWorkingDetails(service, laterQuote).route;
+  assert.equal(route.fromAddress, "Original origin");
+  assert.equal(route.fromPlaceId, "original-google");
+  assert.equal(route.fromBranchId, "");
+  assert.equal(route.toBranchId, "official-branch");
+  assert.equal(route.toPlaceId, "branch-google");
+  assert.equal(route.toAddress, "Official branch address");
+  const accepted = initialServiceWorkingDetails({ snapshot: { ...service.snapshot,
+    commercialTerms: { snapshot: { quote: { fromAddress: "Accepted origin", fromPlaceId: null, fromBranchId: null } } } } }, laterQuote).route;
+  assert.equal(accepted.fromAddress, "Accepted origin");
+  assert.equal(accepted.fromPlaceId, "");
+  assert.equal(accepted.fromBranchId, "");
+  const unknown = initialServiceWorkingDetails({ snapshot: { addresses: { from: "Historical origin" } } }, laterQuote).route;
+  assert.equal(unknown.fromPlaceId, "", "never attach current quote identities to a different saved service address");
 });

@@ -35,7 +35,7 @@ test("shared services enforce real active-role requests and round-trip dual work
   const cookies: Record<string, string> = {};
   const request = async (actor: string, path: string, method = "GET", body?: unknown) => {
     const response = await fetch(`http://127.0.0.1:${address.port}/api${path}`, {
-      method, headers: { "Content-Type": "application/json", Cookie: `fixture_provider=${actor}; ${cookies[actor] || ""}` },
+      method, headers: { "Content-Type": "application/json", Origin: `http://127.0.0.1:${address.port}`, Cookie: `fixture_provider=${actor}; ${cookies[actor] || ""}` },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const cookie = response.headers.getSetCookie().find(value => value.startsWith("launch.preferences="));
@@ -77,6 +77,12 @@ test("shared services enforce real active-role requests and round-trip dual work
     for (const actor of ["reader", "cx", "denied"]) assert.equal((await request(actor, path + "/transition", "POST", { toStage: "on_hold", reason: "test" })).status, 403);
     for (const actor of ["ops", "cx", "both", "reader"]) assert.equal((await request(actor, path + "/bank-transfer", "POST", {})).status, 403);
     assert.equal((await request("finance", path + "/bank-transfer", "POST", {})).status, 400, "finance passes policy and reaches payload validation");
+    for (const action of ["chat", "estimate"]) {
+      for (const actor of ["reader", "finance", "denied"])
+        assert.equal((await request(actor, `${path}/inventory/${action}`, "POST", {})).status, 403, `${actor} cannot ${action} a service inventory`);
+      for (const actor of ["root", "ops", "cx", "both"])
+        assert.equal((await request(actor, `${path}/inventory/${action}`, "POST", {})).status, 400, `${actor} reaches validated ${action} without a Commercial bypass`);
+    }
     for (const [actor, key, status] of [
       ["ops", "fleet", 200], ["ops", "contact", 403],
       ["cx", "contact", 200], ["cx", "crew", 403],

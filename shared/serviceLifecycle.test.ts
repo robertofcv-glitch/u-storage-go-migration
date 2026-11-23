@@ -52,3 +52,13 @@ test("legacy read projections preserve evidence gaps and terminality", () => {
   assert.equal(serviceTransitionBlock("on_hold", "confirmed"), null);
   assert.deepEqual(SERVICE_TIMING_CONTRACT, { preparationDays: 7, amberHours: 48, redHours: 24 });
 });
+
+test("service inventory proposals and previews reuse preparation capabilities, not commercial or finance access", () => {
+  for (const action of ["chat", "estimate"]) {
+    const path = `/admin/services/one/inventory/${action}`;
+    for (const permissions of [[C.SERVICE_CX_PREPARE], [C.SERVICE_OPERATIONS_PREPARE], ["*"]])
+      assert.equal(canAccessServiceRequest(permissions, "POST", path), true);
+    for (const permissions of [[], ["module:quotes"], ["module:payments"], [C.SERVICE_READ], [C.SERVICE_CX_CLOSE]])
+      assert.equal(canAccessServiceRequest(permissions, "POST", path), false);
+  }
+});

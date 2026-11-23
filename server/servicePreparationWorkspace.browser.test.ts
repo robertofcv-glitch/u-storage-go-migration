@@ -32,10 +32,21 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
   page.on("pageerror", e => errors.push(e.stack || e.message));
   let permissions = [C.SERVICE_READ, C.SERVICE_CX_PREPARE] as string[];
   let service: any, working: any, preparation: any, financeReads = 0, forceConflict = false;
+  let googleSearches = 0, branchReads = 0;
+  const serviceChats: any[] = [];
+  let estimateCalls = 0;
+  let releaseChat!: () => void;
+  const chatReplyGate = new Promise<void>(resolve => { releaseChat = resolve; });
+  const branches = [
+    { id: "saved-branch", brand: "U-Storage", name: "Sucursal guardada", address: "Saved destination", lat: 19.4, lng: -99.1, googlePlaceId: "saved-branch-google" },
+    { id: "new-origin-branch", brand: "U-Storage", name: "Sucursal Norte", address: "New official origin", lat: 19.5, lng: -99.2, googlePlaceId: "new-branch-google" },
+  ];
   const reset = () => {
     service = { id: "prep", quoteId: "source", serviceNumber: "USG-SYNTHETIC", stage: "confirmed",
       snapshot: { contact: { name: "Synthetic customer", email: "synthetic@example.test", phone: "5511112222" },
         addresses: { from: "Saved origin", to: "Saved destination" },
+        endpointIdentities: { fromPlaceId: "saved-origin-google", fromBranchId: null,
+          toPlaceId: "saved-branch-google", toBranchId: "saved-branch" },
         serviceStart: "2026-10-01T15:00:00-06:00", timezone: "America/Mexico_City",
         commercialTerms: { amount: "1000.00", currency: "MXN" },
         inventory: [{ id: "box", itemName: "Saved box", category: "boxes", room: null, quantity: 1 }] } };
@@ -50,14 +61,50 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     if (!p.startsWith("/api/")) return url.origin === origin ? route.continue() : route.abort();
     if (p === "/api/impersonate/current") return route.fulfill({ json: { user: { id: "synthetic-cx", fullName: "CX fixture",
       roles: [{ role: "admin" }], activePlatformRole: "fixture-cx", effectivePermissions: permissions } } });
+    if (p === "/api/ustorage/branches") {
+      branchReads++;
+      const query = (url.searchParams.get("q") || "").toLowerCase();
+      return route.fulfill({ json: { branches: branches.filter(branch => !query || `${branch.name} ${branch.address}`.toLowerCase().includes(query)) } });
+    }
+    if (p === "/api/places/autocomplete") {
+      googleSearches++;
+      return route.fulfill({ json: { suggestions: [{ placeId: "selected-google-origin", description: "New Google origin",
+        mainText: "New Google origin", secondaryText: "Ciudad de México" }] } });
+    }
+    if (p.startsWith("/api/places/details/")) return route.fulfill({ json: { lat: 19.45, lng: -99.15, location: { lat: 19.45, lng: -99.15 } } });
+    if (p.includes("coverage") && req.method() === "POST") return route.fulfill({ json: { ok: true } });
     if (p === "/api/admin/services/prep" && req.method() === "GET")
       return route.fulfill({ json: { service, preparation, quote: { id: "source", commercialStage: "confirmed" }, checklist: [], timeline: [] } });
+    if (p === "/api/admin/services/prep/inventory/chat") {
+      const body = req.postDataJSON(); serviceChats.push(body);
+      await chatReplyGate;
+      return route.fulfill({ json: { response: "Actualicé las cajas y agregué la mesa larga.", reviewItems: [
+        ...body.inventory.map((item: any, index: number) => ({ ...item, category: "boxes", quantity: index === 0 ? 3 : item.quantity })),
+        { id: "draft-table", name: "Mesa larga", category: "long", room: "Comedor", quantity: 1, notes: null },
+      ] } });
+    }
+    if (p === "/api/admin/services/prep/inventory/estimate") {
+      estimateCalls++;
+      assert.equal(req.postDataJSON().expectedPreparationVersion, preparation.version);
+      return route.fulfill({ json: { version: preparation.version, city: "Ciudad de México", calculatedAt: "2026-11-22T18:30:00Z",
+        estimate: { low: 3000, high: 4000, currency: "MXN" },
+        metrics: { recommendedTruck: "Camión grande", truckCount: 1, totalItemCount: 6, totalWeightKg: 130, totalVolumeM3: 6 } } });
+    }
     if (p.includes("/commands/")) {
       const body = req.postDataJSON(); writes.push({ path: p, ...body });
       if (forceConflict) { forceConflict = false; preparation.version++; return route.fulfill({ status: 409, json: { message: "Service preparation version changed; refresh" } }); }
       if (body.expectedVersion !== preparation.version) return route.fulfill({ status: 409, json: { message: "Service preparation version changed; refresh" } });
       if (body.command === "begin_preparation") service.stage = "preparing";
-      else if (body.command === "save_details") { working[body.section] = body.details; delete working.reviews[body.section]; }
+      else if (body.command === "save_details") {
+        working[body.section] = { ...working[body.section], ...body.details };
+        delete working.reviews[body.section];
+        if (body.section === "appointment") {
+          working.price.serviceStart = working.appointment.serviceStart;
+          working.price.timezone = working.appointment.timezone;
+          delete working.reviews.price;
+          delete working.reviews.allocation;
+        }
+      }
       else if (body.command === "review_section") {
         if (body.reviewed) working.reviews[body.section] = { actorId: "synthetic-cx", activeRole: "fixture-cx", at: "2026-11-22T18:00:00Z" };
         else delete working.reviews[body.section];
@@ -66,7 +113,18 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
       return route.fulfill({ json: { serviceId: service.id, stage: service.stage, version: preparation.version, workingDetails: working } });
     }
     if (req.method() !== "GET") { writes.push({ path: p, ...req.postDataJSON() }); return route.fulfill({ json: { ok: true } }); }
-    if (p === "/api/inventory-categories") return route.fulfill({ json: [{ id: "boxes", key: "boxes", labelEs: "Cajas", labelEn: "Boxes" }] });
+    if (p === "/api/inventory-categories") return route.fulfill({ json: [
+      { id: "boxes", key: "boxes", labelEs: "Cajas", labelEn: "Boxes", avgWeightKg: "10", avgVolumeM3: "1" },
+      { id: "long", key: "long", labelEs: "Mesas", labelEn: "Tables", avgWeightKg: "80", avgVolumeM3: "1", estLengthM: "3.5", estWidthM: "1", estHeightM: "1" },
+    ] });
+    if (p === "/api/truck-types") return route.fulfill({ json: [
+      { id: "small", name: "Camión chico", capacityKg: "750", capacityM3: "7.5", usableVolumeFactor: ".85",
+        cargoLengthM: "2", cargoWidthM: "1.5", cargoHeightM: "1.5", doorWidthM: "1.5", doorHeightM: "1.5" },
+      { id: "big", name: "Camión grande", capacityKg: "3500", capacityM3: "20", usableVolumeFactor: ".85",
+        cargoLengthM: "4", cargoWidthM: "2", cargoHeightM: "2", doorWidthM: "2", doorHeightM: "2" },
+    ] });
+    if (p === "/api/clara/config") return route.fulfill({ json: { name: "Clara", greeting: "Review inventory", greetingEs: "Revisemos el inventario", active: true, availability: "ready" } });
+    if (p === "/api/preset-inventories") return route.fulfill({ json: [] });
     if (p === "/api/admin/quotes/source/finance") {
       financeReads++;
       return route.fulfill({ json: { offer: { id: "offer", amount: "1000.00", currency: "MXN",
@@ -93,7 +151,7 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
   const open = async (section: string) => {
     const container = page.getByTestId(`guided-step-${section}`);
     if (await container.getAttribute("aria-expanded") !== "true") await container.click();
-    await page.getByTestId(`service-working-section-${section}`).waitFor();
+    await page.getByTestId(`service-working-section-${section === "estimate" ? "appointment" : section === "delivery" ? "price" : section}`).waitFor();
   };
   const save = async (section: string) => {
     const next = preparation.version + 1;
@@ -110,7 +168,17 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     await page.getByTestId("service-working-details-workspace").waitFor();
     assert.equal(writes.filter(item => item.command === "begin_preparation").length, 1);
     assert.equal(await page.locator('[data-testid^="guided-step-"]').count(), 6);
-    await open("price");
+    assert.deepEqual(await page.locator('[data-testid^="guided-step-"]').evaluateAll(nodes => nodes.map(node => node.getAttribute("data-testid"))),
+      ["guided-step-contact", "guided-step-route", "guided-step-inventory", "guided-step-estimate", "guided-step-allocation", "guided-step-delivery"]);
+    await open("estimate");
+    assert.equal(await page.locator("#working-service-start").inputValue(), "2026-10-01T15:00");
+    assert.equal(await page.getByLabel("Ciudad del servicio", { exact: true }).inputValue(), "Ciudad de México");
+    assert.equal(await page.getByLabel("Zona horaria", { exact: true }).inputValue(), "America/Mexico_City");
+    assert.equal(await page.getByLabel("Zona horaria", { exact: true }).getAttribute("readonly"), "");
+    assert.equal(await page.locator("#working-proposed-total").isVisible(), false, "money is not part of appointment review");
+    await open("allocation");
+    await page.getByTestId("service-fulfillment-commitment-pending").waitFor();
+    await open("delivery");
     await page.locator("#working-proposed-total").fill("1500.00");
     await open("contact");
     await page.locator("#working-contact-phone").fill("5533334444");
@@ -119,12 +187,40 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     await page.getByTestId("service-working-review-contact").click();
     await page.waitForFunction(() => (document.querySelector('[data-testid="service-working-review-contact"]') as HTMLInputElement)?.checked === true);
     await page.waitForFunction(() => document.querySelector('[data-testid="service-working-review-contact"]')?.getAttribute("disabled") === null);
-    await open("price");
+    await open("route");
+    await page.getByText("Sucursal guardada", { exact: false }).last().waitFor();
+    assert.ok(branchReads > 0, "saved branch is resolved through the same official branch API");
+    await page.getByTestId("working-origin-address").fill("New Google");
+    await page.getByTestId("suggestion-selected-google-origin").click();
+    await save("route");
+    assert.ok(googleSearches > 0, "Google suggestions use the existing Places integration");
+    assert.equal(working.route.fromPlaceId, "selected-google-origin");
+    assert.equal(working.route.toBranchId, "saved-branch", "editing origin preserves the destination branch");
+    assert.equal(working.route.toPlaceId, "saved-branch-google");
+    await page.getByTestId("working-origin-address").fill("Sucursal Norte");
+    await page.getByTestId("branch-suggestion-new-origin-branch").click();
+    await save("route");
+    assert.equal(working.route.fromAddress, "New official origin");
+    assert.equal(working.route.fromBranchId, "new-origin-branch");
+    assert.equal(working.route.fromPlaceId, "new-branch-google", "branch selection must not restore the previously selected Google identity");
+    assert.equal(working.route.toBranchId, "saved-branch");
+    assert.equal(service.snapshot.addresses.from, "Saved origin", "saving operational route never rewrites the original agreement");
+    await open("delivery");
     assert.equal(await page.locator("#working-proposed-total").inputValue(), "1500.00", "a sibling save must retain a dirty price proposal");
+    await open("estimate");
     await page.locator("#working-service-start").fill("2026-09-01T12:30");
+    await save("appointment");
+    assert.match(working.appointment.serviceStart, /^2026-09-01T18:30/);
+    await open("delivery");
+    assert.equal(await page.locator("#working-proposed-total").inputValue(), "1500.00", "saving the separate appointment preserves a dirty price proposal");
     await save("price");
+    assert.deepEqual(writes.at(-1).details, { proposedTotal: "1500.00", currency: "MXN" }, "money saves cannot replay sibling scheduling edits");
     assert.match(working.price.serviceStart, /^2026-09-01T18:30/);
     assert.equal(service.snapshot.commercialTerms.amount, "1000.00", "a proposal is not a ledger amendment");
+    await page.reload();
+    await open("route");
+    await page.getByText("Sucursal Norte", { exact: false }).last().waitFor();
+    await page.getByText("Sucursal guardada", { exact: false }).last().waitFor();
     await open("inventory");
     await page.getByTestId("button-add-inventory-item").click();
     await page.getByTestId("input-new-item-name").fill("Late added box");
@@ -134,6 +230,38 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     assert.equal(working.inventory.items.length, 2);
     assert.equal(service.snapshot.inventory.length, 1);
     assert.equal(writes.some(item => /\/inventory/.test(item.path)), false, "draft inventory must never mutate the accepted quote");
+    assert.match(await page.getByTestId("service-inventory-article-count").innerText(), /3 artículos/);
+    const chatRequest = page.waitForRequest(req => req.url().endsWith("/inventory/chat"));
+    await page.getByTestId("input-chat-message").fill("Cambia las cajas a tres y agrega una mesa larga");
+    await page.getByTestId("button-send-message").click();
+    await chatRequest;
+    assert.equal(await page.getByTestId("button-add-inventory-item").count(), 0, "the shared locked editor hides its add control while Clara is responding");
+    assert.equal(await page.getByTestId("service-working-save-inventory").isDisabled(), true);
+    releaseChat();
+    await page.getByTestId("service-working-truck-size-notice-driver").waitFor();
+    assert.match(await page.getByTestId("service-inventory-article-count").innerText(), /6 artículos/);
+    assert.match(await page.getByTestId("service-inventory-weight").innerText(), /130 kg/);
+    assert.match(await page.getByTestId("service-inventory-volume").innerText(), /6 m³/);
+    assert.match(await page.getByTestId("service-working-truck-size-notice-driver").innerText(), /Mesa larga/);
+    assert.equal(working.inventory.items.length, 2, "Clara proposes a draft, never writes the original or working inventory automatically");
+    assert.equal(serviceChats.length, 1);
+    assert.equal(serviceChats[0].expectedPreparationVersion, preparation.version);
+    assert.equal(serviceChats[0].expectedReviewVersion, undefined, "service requests must not use the Commercial quote version");
+    await save("inventory");
+    assert.equal(working.inventory.items.length, 3);
+    assert.equal(service.snapshot.inventory.length, 1);
+    await open("delivery");
+    await page.getByTestId("service-inventory-recalculate-range").click();
+    await page.getByTestId("service-price-range-result").waitFor();
+    assert.equal(estimateCalls, 1);
+    assert.equal(working.price.proposedTotal, "1500.00", "a range preview does not change the price");
+    await page.locator("#working-proposed-total").fill("1600.00");
+    assert.equal(await page.getByTestId("service-price-range-result").count(), 0, "editing invalidates the displayed preview");
+    assert.equal(await page.getByTestId("service-inventory-recalculate-range").isDisabled(), true);
+    await save("price");
+    await page.reload();
+    await open("inventory");
+    assert.match(await page.getByTestId("service-inventory-article-count").innerText(), /6 artículos/);
     await open("contact");
     await page.locator("#working-contact-phone").fill("5555556666");
     forceConflict = true;
@@ -144,14 +272,30 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     await page.getByTestId("service-working-refresh-stale").click();
     await page.waitForFunction(() => (document.querySelector("#working-contact-phone") as HTMLInputElement)?.value === "5533334444");
     await open("delivery");
-    assert.equal(await page.getByText("Abrir herramientas autorizadas de ajustes y pagos", { exact: true }).count(), 0, "CX preparation alone is not financial authority");
+    assert.equal(await page.getByTestId("service-working-finance").count(), 0, "CX preparation alone is not financial authority");
     permissions = ["*"];
     await page.reload();
     await page.getByTestId("service-working-details-workspace").waitFor();
     await open("delivery");
-    await page.getByText("Abrir herramientas autorizadas de ajustes y pagos", { exact: true }).click();
     await page.getByText("Ofertas, pagos y ajustes", { exact: true }).waitFor();
     assert.ok(financeReads > 0);
+    await page.getByTestId("service-working-section-price").getByTestId("service-preparation").waitFor();
+    assert.equal(await page.getByTestId("service-preparation").count(), 1, "the authorized continuation controls are not duplicated outside the final section");
+    const previousFinanceReads = financeReads;
+    await Promise.all([
+      page.waitForResponse(response => response.url().includes("/finance") && response.request().method() === "GET"),
+      page.getByRole("button", { name: "Actualizar finanzas", exact: true }).click(),
+    ]);
+    assert.ok(financeReads > previousFinanceReads, "refresh re-reads linked quote finances without invoking a provider");
+    service.fulfillment = { commitment: { companyName: "Mover sintético", status: "pending",
+      startsAt: "2026-09-01T18:30:00Z", endsAt: "2026-09-01T20:30:00Z", timezone: "America/Mexico_City" } };
+    await page.reload();
+    await open("allocation");
+    const commitment = page.getByTestId("service-fulfillment-commitment");
+    assert.match(await commitment.innerText(), /Mover sintético/);
+    assert.match(await commitment.innerText(), /America\/Mexico_City/);
+    assert.match(await commitment.innerText(), /pending/);
+    assert.doesNotMatch(await commitment.innerText(), /confirmado de Operaciones/, "a pending partner proposal is not a confirmed Operations commitment");
     await page.getByRole("tab", { name: "Actividad e historial" }).click();
     await page.getByTestId("shared-service-activity").waitFor();
     await page.getByText("Pasó el servicio a preparación", { exact: true }).waitFor();

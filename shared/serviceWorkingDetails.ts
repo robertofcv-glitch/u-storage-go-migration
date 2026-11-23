@@ -17,15 +17,20 @@ export const serviceWorkingSchemas = {
     notes: text.nullable().optional(), measuredLengthM: dimension(DIMENSION_LIMITS.item.lengthM),
     measuredWidthM: dimension(DIMENSION_LIMITS.item.widthM), measuredHeightM: dimension(DIMENSION_LIMITS.item.heightM),
   })).max(2000) }).strict(),
-  price: z.object({
+  appointment: z.object({
     serviceStart: short.refine(value => !value || /(?:Z|[+-]\d\d:\d\d)$/.test(value) && Number.isFinite(Date.parse(value)), "Use a timezone-aware appointment"),
     timezone: short.refine(value => { try { if (value) new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "Invalid timezone"),
+    city: short, cityId: short,
+  }).strict(),
+  price: z.object({
+    serviceStart: short.refine(value => !value || /(?:Z|[+-]\d\d:\d\d)$/.test(value) && Number.isFinite(Date.parse(value)), "Use a timezone-aware appointment").optional(),
+    timezone: short.refine(value => { try { if (value) new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "Invalid timezone").optional(),
     proposedTotal: z.string().regex(/^(?:|\d{1,9}(?:\.\d{1,2})?)$/), currency: z.string().regex(/^[A-Z]{3}$/),
   }).strict(),
   allocation: z.object({ method: z.enum(["manual", "platform", "undecided"]), note: text }).strict(),
   delivery: z.object({ note: text }).strict(),
 };
-export const SERVICE_WORKING_SECTIONS = ["contact", "route", "inventory", "price", "allocation", "delivery"] as const;
+export const SERVICE_WORKING_SECTIONS = ["contact", "route", "inventory", "appointment", "allocation", "price", "delivery"] as const;
 export type ServiceWorkingSection = typeof SERVICE_WORKING_SECTIONS[number];
 export type ServiceWorkingValues = { [K in ServiceWorkingSection]: z.infer<typeof serviceWorkingSchemas[K]> };
 export type ServiceWorkingDetails = ServiceWorkingValues & {
@@ -40,12 +45,33 @@ export function initialServiceWorkingDetails(service: any, quote: any): ServiceW
   const contact = snapshot.contact || {};
   const route = snapshot.addresses || {};
   const savedQuote = agreement.quote || {};
+  const pickup = agreement.appointmentContext?.pickup || snapshot.appointmentContext?.pickup || {};
+  const appointment = {
+    serviceStart: str(Object.hasOwn(agreement, "agreedServiceStart") ? agreement.agreedServiceStart : snapshot.serviceStart),
+    timezone: str(Object.hasOwn(agreement, "serviceTimezone") ? agreement.serviceTimezone : snapshot.timezone) || str(pickup.timezone) || "America/Mexico_City",
+    city: str(pickup.city || pickup.cityName) || "Ciudad de México",
+    cityId: str(pickup.cityId),
+  };
+  const endpointIdentities = snapshot.endpointIdentities || {};
+  const routeAddress = (side: "from" | "to") => {
+    if (Object.hasOwn(savedQuote, `${side}Address`)) return str(savedQuote[`${side}Address`]);
+    if (Object.hasOwn(route, side)) return str(route[side]);
+    return str(quote[`${side}Address`]);
+  };
+  const endpointIdentity = (side: "from" | "to", kind: "PlaceId" | "BranchId") => {
+    const key = `${side}${kind}`;
+    // Explicit missing identities in the accepted record are not permission to
+    // attach a branch/address selected in a later commercial revision.
+    if (Object.hasOwn(savedQuote, key)) return str(savedQuote[key]);
+    if (Object.hasOwn(endpointIdentities, key)) return str(endpointIdentities[key]);
+    return routeAddress(side) && routeAddress(side) === str(quote[`${side}Address`]) ? str(quote[key]) : "";
+  };
   const list = snapshot.inventory?.items || snapshot.inventory || agreement.inventory?.items || agreement.inventory || quote.inventoryItems || [];
   return {
     contact: { name: str(contact.name || quote.contactName), email: str(contact.email || quote.contactEmail), phone: str(contact.phone || quote.contactPhone) },
-    route: { fromAddress: str(route.from || quote.fromAddress), toAddress: str(route.to || quote.toAddress),
-      fromPlaceId: str(savedQuote.fromPlaceId || quote.fromPlaceId), toPlaceId: str(savedQuote.toPlaceId || quote.toPlaceId),
-      fromBranchId: str(savedQuote.fromBranchId || quote.fromBranchId), toBranchId: str(savedQuote.toBranchId || quote.toBranchId),
+    route: { fromAddress: routeAddress("from"), toAddress: routeAddress("to"),
+      fromPlaceId: endpointIdentity("from", "PlaceId"), toPlaceId: endpointIdentity("to", "PlaceId"),
+      fromBranchId: endpointIdentity("from", "BranchId"), toBranchId: endpointIdentity("to", "BranchId"),
       originAccess: str(snapshot.details?.originAccess || agreement.details?.originAccess),
       destinationAccess: str(snapshot.details?.destinationAccess || agreement.details?.destinationAccess) },
     inventory: { items: (Array.isArray(list) ? list : []).map((item: any, index: number) => ({
@@ -54,10 +80,31 @@ export function initialServiceWorkingDetails(service: any, quote: any): ServiceW
       notes: item.notes ?? null, ...Object.fromEntries(["measuredLengthM", "measuredWidthM", "measuredHeightM"]
         .filter(key => item[key] != null).map(key => [key, item[key]])),
     })) },
-    price: { serviceStart: str(Object.hasOwn(agreement, "agreedServiceStart") ? agreement.agreedServiceStart : snapshot.serviceStart),
-      timezone: str(Object.hasOwn(agreement, "serviceTimezone") ? agreement.serviceTimezone : snapshot.timezone),
+    appointment,
+    price: { serviceStart: appointment.serviceStart, timezone: appointment.timezone,
       proposedTotal: str(snapshot.commercialTerms?.amount || snapshot.price?.amount), currency: str(snapshot.commercialTerms?.currency || snapshot.price?.currency) || "MXN" },
     allocation: { method: snapshot.fulfillment?.mode === "manual" || snapshot.fulfillmentMode === "manual" ? "manual" : service.assignmentId ? "platform" : "undecided", note: "" },
     delivery: { note: "" }, reviews: {},
   };
+}
+
+/**
+ * Old preparation records kept scheduling and money together. Normalize in
+ * memory, without a backfill, and retain price date aliases for older clients.
+ * Once appointment exists, it alone is authoritative for the working schedule.
+ */
+export function normalizeServiceWorkingDetails(service: any, quote: any, stored?: Partial<ServiceWorkingDetails> | null): ServiceWorkingDetails {
+  const initial = initialServiceWorkingDetails(service, quote);
+  if (!stored) return initial;
+  const appointment = stored.appointment
+    ? { ...initial.appointment, ...stored.appointment }
+    : { ...initial.appointment,
+      ...(typeof stored.price?.serviceStart === "string" ? { serviceStart: stored.price.serviceStart } : {}),
+      ...(stored.price?.timezone ? { timezone: stored.price.timezone } : {}) };
+  const reviews = { ...stored.reviews };
+  // The old combined confirmation covered both scheduling and price.
+  if (!stored.appointment && reviews.price) reviews.appointment = { ...reviews.price };
+  return { ...initial, ...stored, appointment,
+    price: { ...initial.price, ...stored.price, serviceStart: appointment.serviceStart, timezone: appointment.timezone },
+    reviews };
 }

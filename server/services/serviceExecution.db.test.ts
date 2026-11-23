@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { readFile } from "node:fs/promises";
 import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "../db";
@@ -22,6 +22,10 @@ import { createServer } from "node:http";
 import { registerServiceAllocationRoutes } from "../serviceAllocationRouter";
 import { dispatchErrors } from "../dispatchRouter";
 import { saveDocumentType, uploadLibraryDocument, reviewLibraryDocument } from "./partnerDocuments";
+import { previewServiceInventoryRange, serviceInventoryContext, serviceInventoryConversation } from "./serviceInventory";
+import { storage } from "../storage";
+import { seedCityTimeFixture } from "../testSupport/cityTimeFixture";
+import { seedReviewPricingFixture } from "../testSupport/reviewPricingFixture";
 
 test.before(async () => {
   const selected = new Set(["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
@@ -636,6 +640,65 @@ test("CX enters preparation without approving readiness; duplicate entry, role d
   await assert.rejects(f.command("save_details", { expectedVersion: 0, section: "delivery", details: { note: "stale" } }, f.cx), /version changed/);
 });
 
+test("service inventory conversation uses preparation authority and versions without unlocking the paid quote", async () => {
+  const f = await fixture();
+  await assert.rejects(serviceInventoryContext(f.service.id, 0, f.cx.id), /preparación/);
+  await f.command("begin_preparation", {}, f.cx);
+  const { version } = await f.report();
+  const body = { expectedPreparationVersion: version, message: "Add a box", inventory: [], conversationHistory: [] };
+  await assert.rejects(serviceInventoryConversation(f.service.id, body, f.finance.id), /does not authorize/);
+  await assert.rejects(serviceInventoryConversation(f.service.id, body, f.client.id), /role|authorize/i);
+  await assert.rejects(serviceInventoryConversation(f.service.id, { ...body, expectedPreparationVersion: 0 }, f.cx.id), /preparación cambió/);
+  assert.equal((await serviceInventoryContext(f.service.id, version, f.cx.id)).service.quoteId, f.q.id);
+  await db.update(s.servicePreparations).set({ departedAt: new Date() }).where(eq(s.servicePreparations.serviceId, f.service.id));
+  await assert.rejects(serviceInventoryConversation(f.service.id, body, f.cx.id), /antes de iniciar/);
+});
+
+test("saved service inventory recalculates with Commercial city pricing without changing the agreement, ledger or proposed total", async () => {
+  const f = await fixture();
+  await seedCityTimeFixture(pool);
+  await seedReviewPricingFixture(pool);
+  const key = `service-inventory-${serial}`;
+  await db.insert(s.inventoryCategories).values({ key, labelEs: "Categoría sintética", labelEn: "Synthetic category",
+    avgWeightKg: "10", avgVolumeM3: "1" });
+  await f.command("begin_preparation", {}, f.cx);
+  const route = (await f.report()).workingDetails.route;
+  await f.command("save_details", { section: "route", details: { ...route,
+    fromAddress: "Collection, Synthetic origin", toAddress: "Delivery, Synthetic origin",
+    fromBranchId: "", toBranchId: "", fromPlaceId: "synthetic-from", toPlaceId: "synthetic-to" } }, f.cx);
+  await f.command("save_details", { section: "inventory", details: { items: [
+    { id: "working-range-item", itemName: "Working box", category: key, room: null, quantity: 2 },
+  ] } }, f.cx);
+  const state = await f.report();
+  const before = await db.query.quotes.findFirst({ where: eq(s.quotes.id, f.q.id) });
+  const snapshot = (await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))?.snapshot;
+  const payments = await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id));
+  const result = await previewServiceInventoryRange(f.service.id, { expectedPreparationVersion: state.version }, f.cx.id);
+  assert.equal(result.metrics.totalItemCount, 2);
+  assert.equal(result.metrics.totalWeightKg, 20);
+  assert.equal(result.metrics.totalVolumeM3, 2);
+  assert.ok(result.estimate.low > 0);
+  assert.ok(result.estimate.high > result.estimate.low);
+  assert.equal(result.city, "Synthetic origin");
+  assert.deepEqual(await db.query.quotes.findFirst({ where: eq(s.quotes.id, f.q.id) }), before);
+  assert.deepEqual((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))?.snapshot, snapshot);
+  assert.deepEqual(await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id)), payments);
+  assert.equal((await f.report()).version, state.version);
+  assert.deepEqual((await f.report()).workingDetails.price, state.workingDetails.price);
+  const configured = await storage.getResolvedPricing("Synthetic origin");
+  const fallback = mock.method(storage, "getResolvedPricing", async () => ({ ...configured, source: "default" as const }));
+  try {
+    await assert.rejects(previewServiceInventoryRange(f.service.id, { expectedPreparationVersion: state.version }, f.cx.id), /tarifas verificadas/);
+  } finally { fallback.mock.restore(); }
+  const changed = mock.method(storage, "getResolvedPricing", async () => {
+    await f.command("save_details", { section: "delivery", details: { note: "Concurrent change" } }, f.cx);
+    return configured;
+  });
+  try {
+    await assert.rejects(previewServiceInventoryRange(f.service.id, { expectedPreparationVersion: state.version }, f.cx.id), /preparación cambió/);
+  } finally { changed.mock.restore(); }
+});
+
 test("working edits keep the agreement and payments immutable and require a separate explicit review", async () => {
   const f = await fixture();
   await f.command("begin_preparation", {}, f.cx);
@@ -667,6 +730,41 @@ test("working edits keep the agreement and payments immutable and require a sepa
   const route = (await f.report()).workingDetails.route;
   await assert.rejects(f.command("save_details", { section: "route", details: { ...route,
     fromAddress: "Changed unselected address", fromPlaceId: "", fromBranchId: "" } }, f.cx), /Google/);
+});
+
+test("appointment and financial preparation save independently, retaining legacy clients and original payment evidence", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx);
+  const original = await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) });
+  const receipts = await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id));
+  const initial = (await f.report()).workingDetails;
+  await f.command("review_section", { section: "appointment", reviewed: true }, f.cx);
+  await f.command("save_details", { section: "price", details: { proposedTotal: "1800.00", currency: "MXN" } }, f.cx);
+  let current = (await f.report()).workingDetails;
+  assert.deepEqual(current.appointment, initial.appointment, "price-only input never erases the agreed appointment");
+  assert.equal(current.reviews.appointment.actorId, f.cx.id, "money does not uncheck an unchanged appointment");
+  await f.command("review_section", { section: "price", reviewed: true }, f.cx);
+  await f.command("review_section", { section: "allocation", reviewed: true }, f.cx);
+  await f.evidence(); await f.approve();
+  assert.equal((await f.report()).ready, true);
+  await f.command("save_details", { section: "appointment", details: { ...current.appointment,
+    serviceStart: "2020-10-01T15:00:00-06:00" } }, f.cx);
+  const changed = await f.report();
+  current = changed.workingDetails;
+  assert.equal(current.price.proposedTotal, "1800.00", "a schedule edit never re-enters or changes money");
+  assert.equal(current.price.serviceStart, current.appointment.serviceStart, "older readers retain the current schedule alias");
+  assert.equal(current.reviews.appointment, undefined);
+  assert.equal(current.reviews.price, undefined);
+  assert.equal(current.reviews.allocation, undefined);
+  assert.equal(changed.teams.operations.valid, false);
+  assert.equal(changed.teams.cx.valid, false);
+  assert.equal(changed.ready, false);
+  await f.command("save_details", { section: "price", details: { ...current.price,
+    serviceStart: "2020-10-02T15:00:00-06:00" } }, f.cx);
+  assert.equal((await f.report()).workingDetails.appointment.serviceStart, "2020-10-02T15:00:00-06:00",
+    "an older client can still deliberately adjust its combined date/price form");
+  assert.deepEqual((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))?.snapshot, original?.snapshot);
+  assert.deepEqual(await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id)), receipts);
 });
 
 test("preparation reviews do not invalidate readiness but material working edits do", async () => {

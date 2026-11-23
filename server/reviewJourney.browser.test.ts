@@ -200,8 +200,18 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
       assert.equal(await page.getByLabel("Inventory confirmed", { exact: true }).isChecked(), true,
         "inventory confirmation records its inventory and scope checks");
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.getByRole("button", { name: "Show details", exact: true }).click();
-    await page.getByRole("button", { name: "Edit inventory", exact: true }).click({ timeout: 60000 });
+    const showStage = async () => {
+      const button = page.getByRole("button", { name: "Show stage", exact: true });
+      if (await button.isVisible()) await button.click();
+      await page.getByTestId("guided-review-steps").waitFor();
+    };
+    const openInventory = async () => {
+      await showStage();
+      const step = page.getByTestId("guided-step-inventory");
+      if (await step.getAttribute("aria-expanded") !== "true") await step.click();
+      await step.locator("..").getByRole("button", { name: "Edit inventory", exact: true }).click();
+    };
+    await openInventory();
     const dialog = page.getByRole("dialog");
     const send = async (message: string) => {
       await page.getByTestId("input-chat-message").fill(message);
@@ -247,15 +257,14 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     assert.equal(saves[0].inventoryItems[0].notes, "Keep customer notes");
     // The real save invalidates the quote; reopening the visited step must show
     // saved values without a page reload or an estimate recalculation.
-    await page.getByRole("button", { name: "Show stage", exact: true }).click();
+    await showStage();
     if (await page.getByTestId("guided-step-inventory").getAttribute("aria-expanded") !== "true")
       await page.getByTestId("guided-step-inventory").click();
     await page.waitForFunction(() => document.querySelector('[data-testid="review-inventory-articles"] dd')?.textContent === "3");
     assert.equal(await page.getByTestId("review-inventory-weight").locator("dd").innerText(), "60");
     assert.equal(await page.getByTestId("review-inventory-volume").locator("dd").innerText(), "3");
     await page.reload();
-    await page.getByRole("button", { name: "Show details", exact: true }).click();
-    await page.getByRole("button", { name: "Edit inventory", exact: true }).click();
+    await openInventory();
     assert.equal(await page.getByTestId("inventory-item-draft-box").count(), 0);
     assert.match(await page.getByTestId("inventory-item-review-one-chair").innerText(), /x3/);
     await page.setViewportSize({ width: 390, height: 844 });
@@ -273,7 +282,7 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
       page.waitForResponse(response => response.url().endsWith("/api/admin/quotes/review-two")),
       page.getByRole("button", { name: "Switch quote" }).click(),
     ]);
-    await page.getByRole("button", { name: "Edit inventory", exact: true }).click();
+    await openInventory();
     await page.getByTestId("inventory-item-review-two-chair").waitFor();
     assert.equal(await page.getByTestId("inventory-item-review-one-chair").count(), 0);
     await send("other quote");
@@ -282,7 +291,7 @@ test("actual review workspace keeps Clara and list drafts synchronized across sa
     assert.ok(!requests.at(-1).conversationHistory.some((m: any) => m.content === "Reply to add"));
     // The actual review shell recognizes confirmed deferral, not route intent.
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Show stage", exact: true }).click();
+    await showStage();
     const allocation = page.getByTestId("guided-review-steps").getByRole("button").filter({ hasText: "Allocation" });
     assert.match(await allocation.innerText(), /Save the method and note/);
     assert.doesNotMatch(await allocation.innerText(), /Manual assignment confirmed/);

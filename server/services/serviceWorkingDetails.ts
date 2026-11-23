@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { servicePreparations, serviceTimelineEvents, operationalServices, inventoryCategories } from "@shared/schema";
-import { initialServiceWorkingDetails, serviceWorkingSchemas, type ServiceWorkingDetails } from "@shared/serviceWorkingDetails";
+import { initialServiceWorkingDetails, normalizeServiceWorkingDetails, serviceWorkingSchemas, type ServiceWorkingDetails } from "@shared/serviceWorkingDetails";
 import { buildOversizedItemRequirements } from "@shared/vehicleFit";
 import { dimensionValue } from "@shared/catalogDimensions";
 import { quoteInventoryLoad } from "./inventoryLoad";
@@ -25,8 +25,7 @@ export async function readServicePreparation(tx: any, serviceId: string, lock = 
 }
 
 export function serviceWorkingView(service: any, quote: any, state: any): ServiceWorkingDetails {
-  const initial = initialServiceWorkingDetails(service, quote);
-  return state?.workingDetails ? { ...initial, ...state.workingDetails, reviews: state.workingDetails.reviews || {} } : initial;
+  return normalizeServiceWorkingDetails(service, quote, state?.workingDetails);
 }
 
 /** Reuse catalog estimates and fit rules for edited inventory; never keep the old load silently. */
@@ -75,16 +74,30 @@ export async function saveServiceWorkingCommand(tx: any, service: any, quote: an
           throw new ServiceOperationError("Selecciona la dirección modificada desde Google o una sucursal oficial.", 400);
       }
     }
-    if (section === "price" && (values as ServiceWorkingDetails["price"]).serviceStart && !(values as ServiceWorkingDetails["price"]).timezone)
+    const appointment = section === "appointment" ? values as ServiceWorkingDetails["appointment"]
+      : section === "price" ? { ...working.appointment,
+        ...Object.fromEntries(Object.entries(values).filter(([key]) => ["serviceStart", "timezone"].includes(key))) } : null;
+    if (appointment?.serviceStart && !appointment.timezone)
       throw new ServiceOperationError("Elige la zona horaria de la ciudad para guardar la fecha.", 400);
     (working as any)[section] = values;
+    if (appointment) {
+      working.appointment = appointment;
+      working.price = { ...working.price, serviceStart: appointment.serviceStart, timezone: appointment.timezone };
+    }
     delete working.reviews[section];
+    const scheduleChanged = before.appointment.serviceStart !== working.appointment.serviceStart ||
+      before.appointment.timezone !== working.appointment.timezone || before.appointment.cityId !== working.appointment.cityId ||
+      before.appointment.city !== working.appointment.city;
+    if (scheduleChanged) {
+      delete working.reviews.appointment;
+      delete working.reviews.allocation;
+      delete working.reviews.price;
+    }
     if (["route", "inventory"].includes(section)) {
       delete working.reviews.price;
       delete working.reviews.allocation;
     }
-    const scopeChanged = ["route", "inventory", "allocation"].includes(section) || section === "price" &&
-      (before.price.serviceStart !== working.price.serviceStart || before.price.timezone !== working.price.timezone);
+    const scopeChanged = ["route", "inventory", "allocation"].includes(section) || scheduleChanged;
     for (const team of scopeChanged ? ["operations", "cx"] : section === "contact" ? ["cx"] : [])
       if (approvals[team]) approvals[team] = { ...approvals[team], invalidatedAt: now.toISOString(),
         invalidationReason: "Saved operational preparation details changed; review the current move." };

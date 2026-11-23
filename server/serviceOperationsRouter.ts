@@ -31,6 +31,9 @@ import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import type { QuoteFeatureReadStage } from "./quoteReadContract";
 import { logServiceOperationFailure, unexpectedServiceOperationFailure } from "./serviceOperationFailure";
 import { sentFollowupSections } from "@shared/sentFollowupRead";
+import { serviceInventoryChatInput, serviceInventoryConversation, previewServiceInventoryRange } from "./services/serviceInventory";
+import { meteredQuoteBudget, sendQuoteBudgetError } from "./services/quoteAbuseBudgets";
+import { privateHeaders, tokuCsrf } from "./tokuRouter";
 
 const admin = [requireAdmin, async (req: any, res: any, next: any) => {
   if (!req.path.startsWith("/admin/services")) {
@@ -271,6 +274,21 @@ export function registerServiceOperationsRouter() {
       if (req.body.command && req.body.command !== req.params.command) return res.status(400).json({ message: "Command path and payload differ" });
       res.json(await serviceCommand(req.params.serviceId, { ...req.body, command: req.params.command },
         getCallerUserId(req)!, (req as any).platformAdminAccess?.activePlatformRole));
+    } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/services/:serviceId/inventory/chat", privateHeaders, tokuCsrf, ...admin,
+    (req: any, res: any, next: any) => {
+      try { serviceInventoryChatInput.parse(req.body); next(); } catch (e) { errors(res, e); }
+    }, meteredQuoteBudget("chat"), async (req, res) => {
+    try {
+      res.json(await serviceInventoryConversation(req.params.serviceId, req.body, getCallerUserId(req)!,
+        (req as any).platformAdminAccess?.activePlatformRole));
+    } catch (e) { if (!sendQuoteBudgetError(res, e)) errors(res, e); }
+  });
+  r.post("/admin/services/:serviceId/inventory/estimate", privateHeaders, tokuCsrf, ...admin, async (req, res) => {
+    try {
+      res.json(await previewServiceInventoryRange(req.params.serviceId, req.body, getCallerUserId(req)!,
+        (req as any).platformAdminAccess?.activePlatformRole));
     } catch (e) { errors(res, e); }
   });
   r.post("/admin/services/:serviceId/offer", ...admin, async (req, res) => {

@@ -304,6 +304,51 @@ export async function reopenQuoteForInventoryRevision(input: {
   });
 }
 
+/** The existing Commercial range formula, reusable without changing a quote.
+ * Callers own authorization, saved-input validation and city-rate provenance. */
+export async function calculateReviewedInventoryRange(
+  tx: any, items: any[], pricing: Awaited<ReturnType<typeof storage.getResolvedPricing>>,
+  categories: Awaited<ReturnType<typeof storage.getInventoryCategories>>,
+  totals?: { weight: number; volume: number },
+) {
+  const categoryWeights = new Map(categories.map(category => [
+    category.key, Number.parseFloat(category.avgWeightKg?.toString() || "20"),
+  ]));
+  const totalWeight = totals?.weight ?? items.reduce((sum, item) =>
+    sum + (categoryWeights.get(item.category || "other") || 20) * (item.quantity || 1), 0);
+  const sortedTrucks = [...pricing.truckPricing].sort((a, b) => a.capacityKg - b.capacityKg);
+  if (!sortedTrucks.length || sortedTrucks.some(t =>
+    !Number.isFinite(t.capacityKg) || t.capacityKg <= 0 ||
+    !Number.isFinite(t.baseRate) || t.baseRate <= 0 ||
+    !Number.isFinite(t.hourlyRate) || t.hourlyRate < 0 ||
+    !Number.isFinite(t.baseServiceHours) || t.baseServiceHours <= 0))
+    throw new ServiceOperationError("Resolved truck pricing is incomplete. Review city pricing before recalculating.", 409);
+  const categoryVolumes = new Map(categories.map(category => [
+    category.key, Number.parseFloat(category.avgVolumeM3?.toString() || "0.5"),
+  ]));
+  const totalVolume = totals?.volume ?? items.reduce((sum, item) =>
+    sum + (categoryVolumes.get(item.category || "other") ?? 0.5) * (item.quantity || 1), 0);
+  const sizeTrucks = sortedTrucks.map(truck => ({ ...truck, weightCapacity: truck.capacityKg,
+    usableVolume: Number(truck.capacityM3 || 0) * Number(truck.usableVolumeFactor ?? 0.85) }));
+  const sizeConstraint = buildSizeConstraint(sizeInventoryRows(items, true), categories as any, sizeTrucks,
+    await loadTruckDimensionRows(tx));
+  const selection = selectSingleTypeFleet(sizeTrucks, { weight: totalWeight, volume: totalVolume }, sizeConstraint);
+  if (!selection) throw new ServiceOperationError(
+    "No hay una combinación de camiones activa que pueda llevar este inventario. Revisa los camiones de la ciudad. / No active truck combination can carry this inventory; review city trucks.", 409);
+  const fleet = selection.fleet;
+  const primary = fleet.reduce((best, truck) => truck.capacityKg > best.capacityKg ? truck : best, fleet[0]);
+  const selectedTruck = sortedTrucks.find(truck => truck.truckTypeId === primary.truckTypeId)!;
+  const truckCount = fleet.length;
+  const recommendedTruck = fleetLabel(fleet);
+  const sizeEvidence = sizeConstraint.explain(fleet, selection.unconstrained);
+  const baseCost = fleet.reduce((sum, truck) => sum + truck.baseRate, 0);
+  const includedMovers = fleet.reduce((sum, truck) => sum + truck.includedMovers, 0);
+  const totalCost = baseCost + selectedTruck.baseServiceHours * selectedTruck.hourlyRate;
+  return { categoryWeights, categoryVolumes, totalWeight, totalVolume, fleet,
+    selectedTruck, truckCount, recommendedTruck, sizeEvidence, includedMovers,
+    lowEstimate: Math.round(totalCost * 0.9), highEstimate: Math.round(totalCost * 1.3) };
+}
+
 export async function recalculateReviewedQuoteEstimate(input: {
   quoteId: string;
   expectedReviewVersion: number;
@@ -369,47 +414,9 @@ export async function recalculateReviewedQuoteEstimate(input: {
     const categories = await storage.getInventoryCategories();
     const { estimateInventoryLoad } = await import("@shared/inventoryLoad");
     const inventoryLoad = estimateInventoryLoad(items, categories, new Date().toISOString(), "saved");
-    const categoryWeights = new Map(categories.map(category => [
-      category.key,
-      Number.parseFloat(category.avgWeightKg?.toString() || "20"),
-    ]));
-    const totalWeight = items.reduce((sum, item) =>
-      sum + (categoryWeights.get(item.category || "other") || 20) * (item.quantity || 1), 0);
-    const sortedTrucks = [...pricing.truckPricing].sort((a, b) => a.capacityKg - b.capacityKg);
-    if (!sortedTrucks.length || sortedTrucks.some(t =>
-      !Number.isFinite(t.capacityKg) || t.capacityKg <= 0 ||
-      !Number.isFinite(t.baseRate) || t.baseRate <= 0 ||
-      !Number.isFinite(t.hourlyRate) || t.hourlyRate < 0 ||
-      !Number.isFinite(t.baseServiceHours) || t.baseServiceHours <= 0))
-      throw new ServiceOperationError("Resolved truck pricing is incomplete. Review city pricing before recalculating.", 409);
-    // Weight, usable volume and item size together: the smallest single truck
-    // type that carries all three, else the largest eligible type counted by
-    // the stricter of weight and volume. Staff measurements override estimates.
-    const categoryVolumes = new Map(categories.map(category => [
-      category.key, Number.parseFloat(category.avgVolumeM3?.toString() || "0.5"),
-    ]));
-    const totalVolume = items.reduce((sum, item) =>
-      sum + (categoryVolumes.get(item.category || "other") ?? 0.5) * (item.quantity || 1), 0);
-    const sizeTrucks = sortedTrucks.map(truck => ({ ...truck, weightCapacity: truck.capacityKg,
-      usableVolume: Number(truck.capacityM3 || 0) * Number(truck.usableVolumeFactor ?? 0.85) }));
-    const sizeConstraint = buildSizeConstraint(sizeInventoryRows(items, true), categories as any, sizeTrucks,
-      await loadTruckDimensionRows(tx));
-    const selection = selectSingleTypeFleet(sizeTrucks, { weight: totalWeight, volume: totalVolume }, sizeConstraint);
-    if (!selection) throw new ServiceOperationError(
-      "No hay una combinación de camiones activa que pueda llevar este inventario. Revisa los camiones de la ciudad. / No active truck combination can carry this inventory; review city trucks.", 409);
-    // Fleets are usually one type; items needing complementary trucks give a
-    // mixed fleet. Hours and labour follow the largest truck, as before.
-    const fleet = selection.fleet;
-    const primary = fleet.reduce((best, truck) => truck.capacityKg > best.capacityKg ? truck : best, fleet[0]);
-    const selectedTruck = sortedTrucks.find(truck => truck.truckTypeId === primary.truckTypeId)!;
-    const truckCount = fleet.length;
-    const recommendedTruck = fleetLabel(fleet);
-    const sizeEvidence = sizeConstraint.explain(fleet, selection.unconstrained);
-    const baseCost = fleet.reduce((sum, truck) => sum + truck.baseRate, 0);
-    const includedMovers = fleet.reduce((sum, truck) => sum + truck.includedMovers, 0);
-    const totalCost = baseCost + selectedTruck.baseServiceHours * selectedTruck.hourlyRate;
-    const lowEstimate = Math.round(totalCost * 0.9);
-    const highEstimate = Math.round(totalCost * 1.3);
+     const { categoryWeights, categoryVolumes, totalWeight, totalVolume, fleet, selectedTruck,
+       truckCount, recommendedTruck, sizeEvidence, includedMovers, lowEstimate, highEstimate } =
+       await calculateReviewedInventoryRange(tx, items, pricing, categories);
     const now = new Date();
     const { finalReviewContext } = await import("./finalOffers");
     const reviewContext = await finalReviewContext(tx, quote);

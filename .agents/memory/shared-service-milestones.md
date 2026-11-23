@@ -66,6 +66,29 @@ Commercial-style preparation workspace with minimal necessary blockers.
 service stages. Reuse the existing roles, permissions, editors and payment tools;
 this request does not authorize new access bypasses or production changes.
 
+Route review in Services must show the selected U-Storage branch and use the same
+Google address and official-branch selection experience as quotation intake and
+Commercial review.
+
+**Why:** The owner explicitly rejected the service form showing only address text
+without the selected branch context.
+
+**How to apply:** Preserve the original saved endpoint identities and reuse the
+existing selectors. Editing one endpoint must not clear or replace the other.
+
+Services inventory must mirror Commercial's friendly Clara and category editing
+experience, but edit a separate operational copy. Show total articles, estimated
+weight and volume, and restrictive large items that drive a larger truck. Keep
+deliberate recalculation in the final Ajustes y pagos section, not automatic repricing.
+
+**Why:** The owner explicitly requested a "carbon copy" of Commercial inventory
+without changing the original agreement, and needs late operational changes to
+inform subsequent pricing.
+
+**How to apply:** Share the existing conversation/editor and size rules. Keep
+operational drafts, indicative calculations and actual commercial/payment
+amendments distinguishable; missing optional details must not add progression gates.
+
 Quotes and their resulting services must share linked payments, customer identity,
 activity history and conversation history rather than become disconnected records.
 
@@ -86,3 +109,16 @@ not the timestamp when staff confirmed it.
 **How to apply:** Keep the original agreed appointment distinguishable from later
 preparation changes. Never substitute creation time, the current date or an
 unconfirmed requested day when the agreed appointment is missing.
+
+Preparation separates Fecha y hora, then Asignación, then Ajustes y pagos.
+Bring the agreed quote appointment and service city/timezone over without asking
+staff to re-enter them. For now the service-city default is Mexico City. Allocation
+shows actual vehicle/crew and the recorded commitment when Operations supplies
+them; all price recalculation, adjustments and payment links/status belong last.
+
+**Why:** The owner explicitly requested this order and separate responsibilities,
+with the ability to continue through existing authorized controls after validation.
+
+**How to apply:** Preserve saved working dates and known original city context.
+Do not invent assignments or paid status, change frozen agreements through working
+edits, activate a provider, or add a second payment ledger for Services.

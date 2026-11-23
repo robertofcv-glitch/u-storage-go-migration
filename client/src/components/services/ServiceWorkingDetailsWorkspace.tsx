@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Check, CircleCheck, Clock3, Save } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, CircleCheck, Clock3, RefreshCw, Save } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { GuidedReviewSteps, type GuidedStep, type GuidedStepId } from "@/components/quote/GuidedReviewSteps";
-import { InventoryEditor } from "@/components/quote/InventoryEditor";
 import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { ServiceAllocation } from "@/components/dispatch/ServiceAllocation";
-import { AddressAutocomplete } from "@/components/ui/address-autocomplete";
+import { ServiceWorkingInventory } from "./ServiceWorkingInventory";
+import { ServicePriceRangePreview } from "./ServicePriceRangePreview";
+import { AddressAutocomplete, type UStorageBranch } from "@/components/ui/address-autocomplete";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -13,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { hasPlatformPermission } from "@shared/platformAdmin";
 import { serviceCommandPermissions } from "@shared/servicePreparation";
-import { SERVICE_WORKING_SECTIONS, initialServiceWorkingDetails, type ServiceWorkingDetails, type ServiceWorkingSection } from "@shared/serviceWorkingDetails";
+import { SERVICE_WORKING_SECTIONS, initialServiceWorkingDetails, normalizeServiceWorkingDetails, type ServiceWorkingDetails, type ServiceWorkingSection } from "@shared/serviceWorkingDetails";
 import { localInput, localTimeCandidates, resolveLocalTime } from "@shared/cityTime";
 import { isValidTimezone } from "@shared/timezone";
 
@@ -21,22 +22,22 @@ type Lang = "es" | "en";
 type WorkingRecord = { [key: string]: any; version: number; workingDetails?: ServiceWorkingDetails; workspaceAvailable?: boolean };
 const sections: ServiceWorkingSection[] = [...SERVICE_WORKING_SECTIONS];
 const sectionForStep: Record<GuidedStepId, ServiceWorkingSection> = {
-  contact: "contact", route: "route", inventory: "inventory", estimate: "price",
-  price: "price", allocation: "allocation", delivery: "delivery",
+  contact: "contact", route: "route", inventory: "inventory", estimate: "appointment",
+  price: "price", allocation: "allocation", delivery: "price",
 };
-const stepIds: GuidedStepId[] = ["contact", "route", "inventory", "price", "allocation", "delivery"];
+const stepIds: GuidedStepId[] = ["contact", "route", "inventory", "estimate", "allocation", "delivery"];
 const stepNames: Record<GuidedStepId, [string, string]> = {
   contact: ["Contacto", "Contact"], route: ["Ruta y accesos", "Route & access"],
-  inventory: ["Inventario", "Inventory"], estimate: ["Precio y fecha", "Price & date"],
-  price: ["Precio y fecha", "Price & date"], allocation: ["Asignación", "Allocation"],
+  inventory: ["Inventario", "Inventory"], estimate: ["Fecha y hora", "Date & time"],
+  price: ["Ajustes y pagos", "Adjustments & payments"], allocation: ["Asignación", "Allocation"],
   delivery: ["Ajustes y pagos", "Adjustments & payments"],
 };
 const stepSummaries: Record<GuidedStepId, [string, string]> = {
   contact: ["Confirma cómo contactar al cliente.", "Confirm how to reach the customer."],
   route: ["Actualiza las direcciones y los accesos del servicio.", "Update service addresses and access notes."],
   inventory: ["Edita una copia operativa; el inventario del acuerdo original permanece intacto.", "Edit an operational copy; the original agreement inventory stays unchanged."],
-  estimate: ["La fecha local y el precio propuesto no modifican el acuerdo.", "Local date and proposed price do not amend the agreement."],
-  price: ["La fecha local y el precio propuesto no modifican el acuerdo.", "Local date and proposed price do not amend the agreement."],
+  estimate: ["Confirma la cita de trabajo en la hora local de la ciudad.", "Confirm the working appointment in the city's local time."],
+  price: ["Consulta herramientas financieras autorizadas y registra ajustes propuestos.", "Use authorized finance tools and record proposed adjustments."],
   allocation: ["Aclara el método de asignación y revisa los recursos.", "Clarify the allocation method and review resources."],
   delivery: ["Deja notas de entrega y accede a las herramientas financieras autorizadas.", "Add handoff notes and open authorized finance tools."],
 };
@@ -54,10 +55,10 @@ async function sendCommand(serviceId: string, payload: Record<string, unknown>, 
 }
 
 export function ServiceWorkingDetailsWorkspace({
-  serviceId, service, stage, permissions, accessKey, canFinance, lang, onChanged, active, allocationContent,
+  serviceId, service, stage, permissions, accessKey, canFinance, lang, onChanged, active, allocationContent, nextStageContent,
 }: {
   serviceId: string; service: any; stage: string; permissions: string[]; accessKey: string;
-  canFinance: boolean; lang: Lang; onChanged: () => void; active: boolean; allocationContent?: ReactNode;
+  canFinance: boolean; lang: Lang; onChanged: () => void; active: boolean; allocationContent?: ReactNode; nextStageContent?: ReactNode;
 }) {
   const es = lang === "es";
   const text = (a: string, b: string) => es ? a : b;
@@ -68,20 +69,37 @@ export function ServiceWorkingDetailsWorkspace({
   const isPreparationStage = ["preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage);
   const canPrepare = serviceCommandPermissions("begin_preparation").some(capability => hasPlatformPermission(permissions, capability));
   const queryClient = useQueryClient();
+  const officialBranches = useQuery<{ branches: UStorageBranch[] }>({
+    queryKey: ["/api/ustorage/branches"],
+    enabled: active && isPreparationStage,
+    retry: false,
+    queryFn: async () => {
+      const response = await fetch("/api/ustorage/branches", { credentials: "include" });
+      if (!response.ok) throw new Error("Could not load official branches");
+      const body = await response.json();
+      if (!Array.isArray(body?.branches)) throw new Error("Invalid official branch response");
+      return body;
+    },
+  });
   const lock = useRef(false);
   const keys = useRef(new Map<string, string>());
-  const [values, setValues] = useState<ServiceWorkingDetails>(() => initialServiceWorkingDetails(service, service.quote || {}));
+  const [values, setValues] = useState<ServiceWorkingDetails>(() => normalizeServiceWorkingDetails(service, service.quote || {}, service.preparation?.workingDetails));
+  const [routeLocations, setRouteLocations] = useState<{
+    from: { lat: number; lng: number } | null;
+    to: { lat: number; lng: number } | null;
+  }>({ from: null, to: null });
   const latestValues = useRef(values);
   latestValues.current = values;
   const [dirty, setDirty] = useState<Set<ServiceWorkingSection>>(() => new Set());
   const [dateInput, setDateInput] = useState("");
+  const [originalDateInput, setOriginalDateInput] = useState("");
   const [dateChoice, setDateChoice] = useState<"earlier" | "later" | "">("");
   const [busy, setBusy] = useState(false);
+  const [inventoryChatBusy, setInventoryChatBusy] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
   const canEdit = canPrepare && !stale && !preparation?.departedAt && !service.departedAt &&
     !["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(stage);
-  const [financeOpen, setFinanceOpen] = useState(false);
   const [commandVersion, setCommandVersion] = useState(version);
   const expectedVersion = useRef(version);
   const versionLatched = useRef(false);
@@ -90,25 +108,32 @@ export function ServiceWorkingDetailsWorkspace({
   dirtyRef.current = dirty;
   const prepKey = `${accessKey}:${serviceId}`;
   const details = preparation?.workingDetails;
-  const baseDetails = useMemo(() => details || initialServiceWorkingDetails(service, service.quote || {}), [details, service]);
-  const reviewed = (section: ServiceWorkingSection) => !dirty.has(section) && !!details?.reviews?.[section];
-  const priceReady = !dateInput || !!values.price.serviceStart;
+  const baseDetails = useMemo(() => normalizeServiceWorkingDetails(service, service.quote || {}, details), [details, service]);
+  const agreedDetails = useMemo(() => initialServiceWorkingDetails(service, service.quote || {}), [service]);
+  const reviewed = (section: ServiceWorkingSection) => !dirty.has(section) && !!baseDetails.reviews?.[section];
+  const appointmentReady = !dateInput || !!values.appointment.serviceStart;
   const currencyReady = /^[A-Z]{3}$/.test(values.price.currency);
   const totalReady = /^(?:|\d{1,9}(?:\.\d{1,2})?)$/.test(values.price.proposedTotal);
-  const timezoneReady = !values.price.timezone || isValidTimezone(values.price.timezone);
+  const timezoneReady = !values.appointment.timezone || isValidTimezone(values.appointment.timezone);
+  const originalStart = agreedDetails.appointment.serviceStart;
+  const originalTimezone = agreedDetails.appointment.timezone || values.appointment.timezone;
+  const originalCity = agreedDetails.appointment.city;
 
   useEffect(() => {
     if (initializedKey.current !== prepKey) {
       initializedKey.current = prepKey;
       const next = clone(baseDetails);
       setValues(next);
+      setRouteLocations({ from: null, to: null });
       setDirty(new Set());
       dirtyRef.current = new Set();
+      setInventoryChatBusy(false);
       expectedVersion.current = version;
       versionLatched.current = false;
       setCommandVersion(version);
-      const zone = next.price.timezone;
-      try { setDateInput(next.price.serviceStart && zone ? localInput(next.price.serviceStart, zone) : ""); } catch { setDateInput(""); }
+      const zone = next.appointment.timezone;
+      try { setDateInput(next.appointment.serviceStart && zone ? localInput(next.appointment.serviceStart, zone) : ""); } catch { setDateInput(""); }
+      try { setOriginalDateInput(originalStart && next.appointment.timezone ? localInput(originalStart, next.appointment.timezone) : ""); } catch { setOriginalDateInput(""); }
       setDateChoice("");
     } else if (details) {
       if (!versionLatched.current && dirtyRef.current.size === 0 && !stale) {
@@ -117,19 +142,21 @@ export function ServiceWorkingDetailsWorkspace({
       }
       setValues(current => {
         const next = clone(current);
-        for (const section of sections) if (!dirtyRef.current.has(section)) (next as any)[section] = clone((details as any)[section]);
-        next.reviews = clone(details.reviews || {});
+         for (const section of sections) if (!dirtyRef.current.has(section)) (next as any)[section] = clone((baseDetails as any)[section]);
+         next.reviews = clone(baseDetails.reviews || {});
         return next;
       });
-      if (!dirtyRef.current.has("price")) {
-        try { setDateInput(details.price.serviceStart && details.price.timezone ? localInput(details.price.serviceStart, details.price.timezone) : ""); }
+       if (!dirtyRef.current.has("appointment")) {
+         try { setDateInput(baseDetails.appointment.serviceStart && baseDetails.appointment.timezone ? localInput(baseDetails.appointment.serviceStart, baseDetails.appointment.timezone) : ""); }
         catch { setDateInput(""); }
+         try { setOriginalDateInput(originalStart && baseDetails.appointment.timezone ? localInput(originalStart, baseDetails.appointment.timezone) : ""); }
+         catch { setOriginalDateInput(""); }
         setDateChoice("");
       }
     }
   // Keep same-session edits across preparation-version changes and refetches.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prepKey, details, service.quoteId, version, stale]);
+  }, [prepKey, details, service, version, stale]);
 
   const updateSection = (section: ServiceWorkingSection, value: any) => {
     versionLatched.current = true;
@@ -146,7 +173,7 @@ export function ServiceWorkingDetailsWorkspace({
   };
 
   const run = async (command: string, extra: Record<string, unknown>, signature: string) => {
-    if (lock.current || stale) return;
+    if (lock.current || stale || (inventoryChatBusy && (command === "save_details" || command === "review_section"))) return;
     lock.current = true; setBusy(true); setError(""); setStale(false);
     const expected = expectedVersion.current;
     const keySignature = `${prepKey}:${command}:${expected}:${signature}`;
@@ -163,9 +190,13 @@ export function ServiceWorkingDetailsWorkspace({
           preparation: { ...old.preparation, version: nextVersion, workingDetails: result.workingDetails },
         } : old);
       }
-      if (command === "save_details" && typeof extra.section === "string" &&
-          JSON.stringify((latestValues.current as any)[extra.section]) === JSON.stringify(extra.details))
-        markClean(extra.section as ServiceWorkingSection);
+      if (command === "save_details" && typeof extra.section === "string") {
+        const currentSection = (latestValues.current as any)[extra.section];
+        const matchesSaved = extra.section === "price"
+          ? currentSection?.proposedTotal === (extra.details as any)?.proposedTotal && currentSection?.currency === (extra.details as any)?.currency
+          : JSON.stringify(currentSection) === JSON.stringify(extra.details);
+        if (matchesSaved) markClean(extra.section as ServiceWorkingSection);
+      }
       if (dirtyRef.current.size === 0) versionLatched.current = false;
       onChanged();
       await queryClient.invalidateQueries({ queryKey: [`/api/admin/services/${serviceId}`] });
@@ -178,7 +209,9 @@ export function ServiceWorkingDetailsWorkspace({
   };
   const begin = () => run("begin_preparation", {}, "begin");
   const save = (section: ServiceWorkingSection) => {
-    const sectionValue = clone((values as any)[section]);
+    const sectionValue = section === "price"
+      ? { proposedTotal: values.price.proposedTotal, currency: values.price.currency }
+      : clone((values as any)[section]);
     run("save_details", { section, details: sectionValue }, JSON.stringify([section, sectionValue]));
   };
   const review = (section: ServiceWorkingSection, checked: boolean) =>
@@ -193,16 +226,19 @@ export function ServiceWorkingDetailsWorkspace({
       const latest = queryClient.getQueryData<any>(queryKey);
       const latestPreparation = latest?.preparation;
       if (!latest || !latestPreparation) throw new Error(text("No se pudo recargar la versión vigente.", "Could not reload the current version."));
-      const fresh = clone(latestPreparation.workingDetails || initialServiceWorkingDetails(latest, latest.quote || {}));
+       const fresh = clone(normalizeServiceWorkingDetails(latest, latest.quote || {}, latestPreparation.workingDetails));
       setValues(fresh);
+      setRouteLocations({ from: null, to: null });
       setDirty(new Set());
       dirtyRef.current = new Set();
       versionLatched.current = false;
       const freshVersion = Number.isInteger(latestPreparation.version) ? latestPreparation.version : 0;
       expectedVersion.current = freshVersion;
       setCommandVersion(freshVersion);
-      try { setDateInput(fresh.price.serviceStart && fresh.price.timezone ? localInput(fresh.price.serviceStart, fresh.price.timezone) : ""); }
+       try { setDateInput(fresh.appointment.serviceStart && fresh.appointment.timezone ? localInput(fresh.appointment.serviceStart, fresh.appointment.timezone) : ""); }
       catch { setDateInput(""); }
+       try { setOriginalDateInput(originalStart && fresh.appointment.timezone ? localInput(originalStart, fresh.appointment.timezone) : ""); }
+       catch { setOriginalDateInput(""); }
       setDateChoice("");
       setError(""); setStale(false);
     } catch (cause: any) {
@@ -211,8 +247,8 @@ export function ServiceWorkingDetailsWorkspace({
       lock.current = false; setBusy(false);
     }
   };
-  const stepEvidence = (section: ServiceWorkingSection) => !dirty.has(section) && details?.reviews?.[section]
-    ? { actorId: details.reviews[section].actorId, at: details.reviews[section].at } : null;
+  const stepEvidence = (section: ServiceWorkingSection) => !dirty.has(section) && baseDetails.reviews?.[section]
+    ? { actorId: baseDetails.reviews[section]!.actorId, at: baseDetails.reviews[section]!.at } : null;
   const guidedSteps: GuidedStep[] = stepIds.map(id => {
     const section = sectionForStep[id];
     return { id, complete: reviewed(section), evidence: stepEvidence(section) };
@@ -251,16 +287,27 @@ export function ServiceWorkingDetailsWorkspace({
   </Card>;
 
   const setField = (section: ServiceWorkingSection, key: string, value: unknown) => updateSection(section, { ...(values as any)[section], [key]: value });
+  const updateRoute = (update: (route: ServiceWorkingDetails["route"]) => ServiceWorkingDetails["route"]) => {
+    versionLatched.current = true;
+    setValues(current => ({ ...current, route: update(current.route) }));
+    const next = new Set(dirtyRef.current).add("route");
+    dirtyRef.current = next;
+    setDirty(next);
+  };
+  const setRouteLocation = (endpoint: "from" | "to", location: { lat: number; lng: number } | null) =>
+    setRouteLocations(current => ({ ...current, [endpoint]: location }));
   const saveReviewControls = (section: ServiceWorkingSection) => <div className="mt-4 flex flex-wrap items-center gap-3 border-t pt-4">
     <Button variant="outline" data-testid={`service-working-save-${section}`}
-      disabled={!canEdit || busy || !dirty.has(section) || (section === "price" && (!priceReady || !currencyReady || !totalReady || !timezoneReady))}
+       disabled={!canEdit || busy || inventoryChatBusy || !dirty.has(section) ||
+         (section === "price" && (!currencyReady || !totalReady)) ||
+         (section === "appointment" && (!appointmentReady || !timezoneReady))}
       onClick={() => save(section)}>
       <Save className="mr-2 h-4 w-4" />{text("Guardar sección", "Save section")}
     </Button>
     <label className={`flex items-center gap-2 text-sm ${!canEdit || dirty.has(section) || busy ? "text-muted-foreground" : ""}`}>
       <input aria-label={text(`Revisé ${section}`, `Reviewed ${section}`)} data-testid={`service-working-review-${section}`} type="checkbox"
         className="h-4 w-4 accent-[#4e2069]" checked={reviewed(section)}
-        disabled={!canEdit || dirty.has(section) || busy} onChange={event => review(section, event.target.checked)} />
+         disabled={!canEdit || dirty.has(section) || busy || inventoryChatBusy} onChange={event => review(section, event.target.checked)} />
       {text("Revisado", "Reviewed")}
     </label>
     {dirty.has(section) && <span className="text-xs text-amber-800">{text("Guarda los cambios antes de marcar como revisado.", "Save changes before marking this section reviewed.")}</span>}
@@ -273,81 +320,155 @@ export function ServiceWorkingDetailsWorkspace({
       <div><Label htmlFor="working-contact-phone">{text("Teléfono", "Phone")}</Label><Input id="working-contact-phone" value={values.contact.phone} onChange={e => setField(section, "phone", e.target.value)} disabled={!canEdit} /></div>
       {saveReviewControls(section)}
     </div>;
-    if (section === "route") return <div data-testid="service-working-section-route" className="space-y-4">
+    if (section === "route") {
+      const fromBranch = officialBranches.data?.branches?.find(branch => branch.id === values.route.fromBranchId) || null;
+      const toBranch = officialBranches.data?.branches?.find(branch => branch.id === values.route.toBranchId) || null;
+      const branchStatus = (endpoint: "from" | "to", branchId: string) => {
+        if (!branchId || officialBranches.data) return null;
+        const testId = `service-working-route-branches-${officialBranches.isError ? "error" : "loading"}-${endpoint}`;
+        return <p data-testid={testId} role="status" className="mt-1 text-xs text-amber-800">
+          {officialBranches.isError
+            ? text("No se pudo cargar el catálogo de sucursales oficiales guardadas.", "Could not load the saved official branch catalog.")
+            : text("Cargando la sucursal oficial guardada…", "Loading the saved official branch…")}
+        </p>;
+      };
+      const unresolvedBranch = (endpoint: "from" | "to", branchId: string, branch: UStorageBranch | null) =>
+        branchId && officialBranches.data && !branch
+          ? <p data-testid={`service-working-route-branches-unresolved-${endpoint}`} role="status" className="mt-1 text-xs text-amber-800">
+              {text(`La sucursal guardada (${branchId}) no aparece en el catálogo oficial. Confirma una sucursal o dirección para reemplazarla.`, `The saved branch (${branchId}) is not in the official catalog. Confirm a branch or address to replace it.`)}
+            </p>
+          : null;
+      return <div data-testid="service-working-section-route" className="space-y-4">
       <div><Label>{text("Origen", "Origin")}</Label><AddressAutocomplete aria-label={text("Dirección de origen", "Origin address")} value={values.route.fromAddress}
-        onChange={(value, placeId) => updateSection("route", { ...values.route, fromAddress: value, fromPlaceId: placeId || "", fromBranchId: "" })}
-        onBranchSelect={branch => updateSection("route", { ...values.route, fromBranchId: branch.id, fromAddress: branch.address || values.route.fromAddress })}
-        onClearSelection={() => updateSection("route", { ...values.route, fromPlaceId: "", fromBranchId: "" })}
+        selectedBranch={fromBranch} nearbyLocation={routeLocations.to || (toBranch ? { lat: Number(toBranch.lat), lng: Number(toBranch.lng) } : null)}
+        onChange={(value, placeId) => updateRoute(route => ({
+          ...route,
+          fromAddress: value,
+          fromPlaceId: placeId || (value === route.fromAddress ? route.fromPlaceId : ""),
+          fromBranchId: value === route.fromAddress && !placeId ? route.fromBranchId : "",
+        }))}
+        onSelect={() => updateRoute(route => ({ ...route, fromBranchId: "" }))}
+        onLocationSelect={location => setRouteLocation("from", location)}
+        onBranchSelect={branch => {
+          updateRoute(route => ({ ...route, fromBranchId: branch.id, fromAddress: branch.address, fromPlaceId: branch.googlePlaceId }));
+          setRouteLocation("from", { lat: Number(branch.lat), lng: Number(branch.lng) });
+        }}
+        onClearSelection={() => updateRoute(route => ({ ...route, fromPlaceId: "", fromBranchId: "" }))}
         contextAddress={values.route.toAddress} contextPlaceId={values.route.toPlaceId} contextBranchId={values.route.toBranchId}
-        coverageEndpoint="from" disabled={!canEdit} data-testid="working-origin-address" /></div>
+        coverageEndpoint="from" disabled={!canEdit} data-testid="working-origin-address" />
+        {branchStatus("from", values.route.fromBranchId)}{unresolvedBranch("from", values.route.fromBranchId, fromBranch)}
+        {values.route.fromPlaceId && !values.route.fromBranchId && <p data-testid="working-origin-identity" className="mt-1 text-xs text-muted-foreground">{text("Dirección seleccionada en Google Maps", "Address selected in Google Maps")}</p>}
+      </div>
       <div><Label>{text("Destino", "Destination")}</Label><AddressAutocomplete aria-label={text("Dirección de destino", "Destination address")} value={values.route.toAddress}
-        onChange={(value, placeId) => updateSection("route", { ...values.route, toAddress: value, toPlaceId: placeId || "", toBranchId: "" })}
-        onBranchSelect={branch => updateSection("route", { ...values.route, toBranchId: branch.id, toAddress: branch.address || values.route.toAddress })}
-        onClearSelection={() => updateSection("route", { ...values.route, toPlaceId: "", toBranchId: "" })}
+        selectedBranch={toBranch} nearbyLocation={routeLocations.from || (fromBranch ? { lat: Number(fromBranch.lat), lng: Number(fromBranch.lng) } : null)}
+        onChange={(value, placeId) => updateRoute(route => ({
+          ...route,
+          toAddress: value,
+          toPlaceId: placeId || (value === route.toAddress ? route.toPlaceId : ""),
+          toBranchId: value === route.toAddress && !placeId ? route.toBranchId : "",
+        }))}
+        onSelect={() => updateRoute(route => ({ ...route, toBranchId: "" }))}
+        onLocationSelect={location => setRouteLocation("to", location)}
+        onBranchSelect={branch => {
+          updateRoute(route => ({ ...route, toBranchId: branch.id, toAddress: branch.address, toPlaceId: branch.googlePlaceId }));
+          setRouteLocation("to", { lat: Number(branch.lat), lng: Number(branch.lng) });
+        }}
+        onClearSelection={() => updateRoute(route => ({ ...route, toPlaceId: "", toBranchId: "" }))}
         contextAddress={values.route.fromAddress} contextPlaceId={values.route.fromPlaceId} contextBranchId={values.route.fromBranchId}
-        coverageEndpoint="to" disabled={!canEdit} data-testid="working-destination-address" /></div>
+        coverageEndpoint="to" disabled={!canEdit} data-testid="working-destination-address" />
+        {branchStatus("to", values.route.toBranchId)}{unresolvedBranch("to", values.route.toBranchId, toBranch)}
+        {values.route.toPlaceId && !values.route.toBranchId && <p data-testid="working-destination-identity" className="mt-1 text-xs text-muted-foreground">{text("Dirección seleccionada en Google Maps", "Address selected in Google Maps")}</p>}
+      </div>
       <div className="grid gap-3 sm:grid-cols-2"><div><Label htmlFor="working-origin-access">{text("Acceso en origen", "Origin access")}</Label><Textarea id="working-origin-access" value={values.route.originAccess} onChange={e => setField(section, "originAccess", e.target.value)} disabled={!canEdit} /></div>
         <div><Label htmlFor="working-destination-access">{text("Acceso en destino", "Destination access")}</Label><Textarea id="working-destination-access" value={values.route.destinationAccess} onChange={e => setField(section, "destinationAccess", e.target.value)} disabled={!canEdit} /></div></div>
       {saveReviewControls(section)}
     </div>;
+    }
     if (section === "inventory") return <div data-testid="service-working-section-inventory" className="space-y-3">
       <p className="text-sm text-muted-foreground">{text("Esta lista es una copia editable para la operación; nunca cambia el inventario del acuerdo aceptado.", "This is an operational working copy; it never changes the accepted agreement inventory.")}</p>
-      {preparation?.workingInventoryLoad && <p className="rounded-lg border p-3 text-sm" data-testid="working-inventory-load">
-        {text("Estimación del inventario guardado", "Saved inventory estimate")}:{" "}
-        {preparation.workingInventoryLoad.volumeComplete ? `${preparation.workingInventoryLoad.volumeM3} m³` : text("volumen por completar", "volume incomplete")} ·{" "}
-        {preparation.workingInventoryLoad.weightComplete ? `${preparation.workingInventoryLoad.weightKg} kg` : text("peso por completar", "weight incomplete")}
-        {dirty.has("inventory") && ` · ${text("Guarda para actualizar", "Save to update")}`}
+      <ServiceWorkingInventory key={prepKey} quoteId={String(service.quoteId || "")} serviceId={serviceId}
+        accessKey={accessKey} version={commandVersion} items={values.inventory.items as any[]}
+        canEdit={canEdit} chatBusy={inventoryChatBusy} lang={lang}
+        onItemsChange={items => updateSection("inventory", { items })} onBusyChange={setInventoryChatBusy} />
+      {dirty.has("inventory") && <p className="text-xs text-amber-800" data-testid="service-inventory-save-pending">
+        {text("Guarda los cambios para actualizar el inventario de preparación.", "Save changes to update the preparation inventory.")}
       </p>}
-      <InventoryEditor quoteId={String(service.quoteId || "")} items={values.inventory.items as any[]} isLocked={!canEdit}
-        draftMode onDraftItemsChange={items => updateSection("inventory", { items })} allowMeasurements />
       {saveReviewControls(section)}
     </div>;
-    if (section === "price") return <div data-testid="service-working-section-price" className="space-y-4">
+    if (section === "appointment") return <div data-testid="service-working-section-appointment" className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
-        <div><Label htmlFor="working-service-timezone">{text("Zona horaria de la ciudad", "City time zone")}</Label><Input id="working-service-timezone" value={values.price.timezone} placeholder="America/Mexico_City" onChange={e => {
-          const zone = e.target.value;
-          const nextPrice = { ...values.price, timezone: zone };
-          if (dateInput) {
-            try {
-              const candidates = zone ? localTimeCandidates(dateInput, zone) : [];
-              nextPrice.serviceStart = candidates.length === 1 ? candidates[0].toISOString() : "";
-            } catch { nextPrice.serviceStart = ""; }
-            setDateChoice("");
-          } else {
-            try { setDateInput(values.price.serviceStart && zone ? localInput(values.price.serviceStart, zone) : ""); }
-            catch { setDateInput(""); }
-          }
-          updateSection(section, nextPrice);
-        }} disabled={!canEdit} />
-          {!!values.price.timezone && !timezoneReady && <p role="alert" className="text-xs text-destructive">{text("Ingresa una zona horaria IANA válida.", "Enter a valid IANA time zone.")}</p>}
+        <div><Label htmlFor="working-service-city">{text("Ciudad del servicio", "Service city")}</Label><Input id="working-service-city" value={values.appointment.city || text("Sin ciudad registrada", "City not recorded")} readOnly /></div>
+        <div><Label htmlFor="working-service-timezone">{text("Zona horaria", "Time zone")}</Label><Input id="working-service-timezone" value={values.appointment.timezone} readOnly /></div>
+        <div className="sm:col-span-2 rounded-lg border border-[#4e2069]/15 bg-[#f7f1f8]/70 p-3">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{text("Cita original acordada", "Original agreed appointment")}</p>
+          <p className="mt-1 font-medium" data-testid="service-working-original-appointment">
+            {originalStart ? (() => { try { return new Intl.DateTimeFormat(es ? "es-MX" : "en-US", { dateStyle: "long", timeStyle: "short", timeZone: originalTimezone || "UTC" }).format(new Date(originalStart)); } catch { return String(originalStart); } })() : text("Sin fecha original disponible", "No original date available")}
+            {(originalCity || values.appointment.city) ? ` · ${originalCity || values.appointment.city}` : ""}
+            {originalTimezone ? ` · ${originalTimezone}` : ""}
+          </p>
         </div>
-        <div><Label htmlFor="working-service-start">{text("Fecha y hora acordadas", "Agreed date and time")} {values.price.timezone && `· ${values.price.timezone}`}</Label>
+        <div className="sm:col-span-2"><Label htmlFor="working-service-start">{text("Cita de trabajo", "Working appointment")}</Label>
           <Input id="working-service-start" type="datetime-local" value={dateInput} onChange={e => {
             const value = e.target.value;
             setDateInput(value); setDateChoice("");
             try {
-              const candidates = value && values.price.timezone ? localTimeCandidates(value, values.price.timezone) : [];
-              setField(section, "serviceStart", candidates.length === 1 ? candidates[0].toISOString() : "");
-            } catch { setField(section, "serviceStart", ""); }
+              const candidates = value && values.appointment.timezone ? localTimeCandidates(value, values.appointment.timezone) : [];
+              setField("appointment", "serviceStart", candidates.length === 1 ? candidates[0].toISOString() : "");
+            } catch { setField("appointment", "serviceStart", ""); }
           }} disabled={!canEdit} />
-          {dateInput && values.price.timezone && (() => {
+          {dateInput && values.appointment.timezone && (() => {
             try {
-              const candidates = localTimeCandidates(dateInput, values.price.timezone);
+              const candidates = localTimeCandidates(dateInput, values.appointment.timezone);
               if (candidates.length > 1) return <fieldset className="mt-2 rounded-md border p-2 text-sm"><legend className="px-1">{text("Hora repetida: elige una ocurrencia", "Repeated local time: choose an occurrence")}</legend>
-                {(["earlier", "later"] as const).map(choice => <label key={choice} className="mr-4 inline-flex items-center gap-2"><input type="radio" name="working-time-choice" checked={dateChoice === choice} onChange={() => { setDateChoice(choice); setField("price", "serviceStart", resolveLocalTime(dateInput, values.price.timezone, choice).toISOString()); }} />{text(choice === "earlier" ? "Primera" : "Segunda", choice)}</label>)}
+                {(["earlier", "later"] as const).map(choice => <label key={choice} className="mr-4 inline-flex items-center gap-2"><input type="radio" name="working-time-choice" checked={dateChoice === choice} onChange={() => { setDateChoice(choice); setField("appointment", "serviceStart", resolveLocalTime(dateInput, values.appointment.timezone, choice).toISOString()); }} />{text(choice === "earlier" ? "Primera" : "Segunda", choice)}</label>)}
               </fieldset>;
               if (candidates.length === 1) return null;
               return <p role="alert" className="text-xs text-destructive">{text("Esta hora local no existe; elige otra.", "This local time does not exist; choose another.")}</p>;
-            } catch { return <p role="alert" className="text-xs text-destructive">{text("Verifica la zona horaria IANA de la ciudad.", "Check the city's IANA time zone.")}</p>; }
+            } catch { return <p role="alert" className="text-xs text-destructive">{text("Verifica la zona horaria de la ciudad.", "Check the city's time zone.")}</p>; }
           })()}
         </div>
+      </div>
+      <p className="text-xs text-muted-foreground">{text("La cita de trabajo puede ajustarse, incluso a una fecha pasada. Esto no modifica el acuerdo ni confirma una asignación de Operaciones.", "The working appointment may be adjusted, including to a past date. It does not amend the agreement or confirm an Operations commitment.")}</p>
+      {dateInput !== originalDateInput && <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-950">{text("La cita de trabajo difiere de la original acordada.", "The working appointment differs from the original agreement.")}</p>}
+      {saveReviewControls(section)}
+    </div>;
+    if (section === "price") return <div data-testid="service-working-section-price" className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2">
         <div><Label htmlFor="working-proposed-total">{text("Total propuesto", "Proposed total")}</Label><Input id="working-proposed-total" inputMode="decimal" value={values.price.proposedTotal} onChange={e => setField(section, "proposedTotal", e.target.value)} disabled={!canEdit} /></div>
         <div><Label htmlFor="working-proposed-currency">{text("Moneda", "Currency")}</Label><Input id="working-proposed-currency" maxLength={3} value={values.price.currency} onChange={e => setField(section, "currency", e.target.value.toUpperCase())} disabled={!canEdit} /></div>
       </div>
-      <p className="text-xs text-muted-foreground">{text("Se aceptan fechas pasadas si reflejan lo acordado. El total es solo una propuesta; no modifica el precio acordado ni sus comprobantes.", "Past dates are allowed when they reflect the agreement. This total is only a proposal; it does not change the agreed price or its receipts.")}</p>
+      <p className="text-xs text-muted-foreground">{text("El total es una propuesta operativa; no modifica el precio aceptado ni confirma pagos.", "This is a working proposal; it does not change the accepted price or confirm payment.")}</p>
+      <ServicePriceRangePreview key={prepKey} serviceId={serviceId} version={commandVersion} lang={lang}
+        inputKey={JSON.stringify([values.route, values.inventory, values.appointment, values.price])}
+        canCalculate={canEdit && !busy && !inventoryChatBusy && !dirty.has("route") && !dirty.has("inventory") && !dirty.has("appointment") && !dirty.has("price")} />
       {saveReviewControls(section)}
+      {active && canFinance && service.quoteId && <section className="space-y-3 border-t pt-4" data-testid="service-working-finance">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div><h3 className="font-semibold">{text("Herramientas financieras autorizadas", "Authorized finance tools")}</h3>
+            <p className="text-sm text-muted-foreground">{text("Enlaces de cargos adicionales, registro y conciliación de pagos disponibles según tus permisos.", "Additional-charge links, payment recording, and reconciliation are available according to your permissions.")}</p></div>
+          <Button type="button" size="sm" variant="outline" onClick={() => queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${service.quoteId}/finance`] })}>
+            <RefreshCw className="mr-2 h-4 w-4" />{text("Actualizar finanzas", "Refresh finance")}
+          </Button>
+        </div>
+        <QuoteFinancePanel key={`${service.id}:${service.quoteId}`} quoteId={String(service.quoteId)} lang={lang} contextKey={`${accessKey}:service-preparation`} />
+      </section>}
+      {nextStageContent}
     </div>;
     if (section === "allocation") return <div data-testid="service-working-section-allocation" className="space-y-4">
+      {service.fulfillment?.commitment
+        ? <div className="rounded-lg border bg-muted/30 p-3" data-testid="service-fulfillment-commitment">
+            <p className="text-xs font-semibold uppercase tracking-wide">{text("Horario registrado en asignación", "Recorded allocation schedule")}</p>
+            <p className="mt-1 font-medium">{service.fulfillment.commitment.companyName || text("Empresa asignada", "Assigned company")}</p>
+            <p className="text-sm">{[service.fulfillment.commitment.startsAt, service.fulfillment.commitment.endsAt].filter(Boolean).map((value: string) => {
+              if (!service.fulfillment.commitment.timezone) return value;
+              try { return new Intl.DateTimeFormat(es ? "es-MX" : "en-US", { dateStyle: "medium", timeStyle: "short", timeZone: service.fulfillment.commitment.timezone }).format(new Date(value)); }
+              catch { return value; }
+            }).join(" – ")}</p>
+            <p className="mt-1 text-xs text-muted-foreground">{service.fulfillment.commitment.timezone || text("Zona horaria no registrada", "Time zone not recorded")} · {service.fulfillment.commitment.status || text("Estado no indicado", "Status not provided")}</p>
+          </div>
+        : <p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground" data-testid="service-fulfillment-commitment-pending">
+            {text("No hay un compromiso confirmado de Operaciones. La cita de trabajo no representa una asignación.", "There is no confirmed Operations commitment. The working appointment is not an allocation.")}
+          </p>}
       <fieldset disabled={!canEdit} className="grid gap-3 sm:grid-cols-2">
         <legend className="sr-only">{text("Método de asignación", "Allocation method")}</legend>
         {(["undecided", "manual", "platform"] as const).map(method => <label key={method} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
@@ -360,14 +481,7 @@ export function ServiceWorkingDetailsWorkspace({
         {allocationContent}
       {saveReviewControls(section)}
     </div>;
-    return <div data-testid="service-working-section-delivery" className="space-y-4">
-      <div><Label htmlFor="working-delivery-note">{text("Notas para la entrega operativa", "Operational handoff notes")}</Label><Textarea id="working-delivery-note" value={values.delivery.note} onChange={e => setField(section, "note", e.target.value)} disabled={!canEdit} /></div>
-      {saveReviewControls(section)}
-      {active && canFinance && service.quoteId && <details className="rounded-lg border bg-muted/20 p-3" open={financeOpen} onToggle={event => setFinanceOpen((event.currentTarget as HTMLDetailsElement).open)}>
-        <summary className="cursor-pointer font-semibold">{text("Abrir herramientas autorizadas de ajustes y pagos", "Open authorized adjustments and payment tools")}</summary>
-        {financeOpen && <div className="pt-3"><QuoteFinancePanel key={`${service.id}:${service.quoteId}`} quoteId={String(service.quoteId)} lang={lang} contextKey={`${accessKey}:service-preparation`} /></div>}
-      </details>}
-    </div>;
+    return null;
   };
 
   return <section data-testid="service-working-details-workspace" data-revision={version} className="space-y-3">
@@ -388,6 +502,13 @@ export function ServiceWorkingDetailsWorkspace({
       heading={text("Revisa cada sección por separado", "Review each section separately")}>
       {renderStep}
     </GuidedReviewSteps>
+    <details className="rounded-xl border bg-muted/20 p-4" data-testid="service-working-legacy-notes">
+      <summary className="cursor-pointer font-semibold">{text("Notas operativas opcionales", "Optional operational notes")}</summary>
+      <div className="space-y-3 pt-3">
+        <div><Label htmlFor="working-delivery-note">{text("Notas para la entrega", "Handoff notes")}</Label><Textarea id="working-delivery-note" value={values.delivery.note} onChange={e => setField("delivery", "note", e.target.value)} disabled={!canEdit} /></div>
+        {saveReviewControls("delivery")}
+      </div>
+    </details>
     <div className="flex items-center gap-2 text-xs text-muted-foreground"><CircleCheck className="h-4 w-4 text-[#286044]" />
       {text("Una sección se marca revisada solo mediante la casilla después de guardar; guardar no equivale a revisar.", "A section is reviewed only through its checkbox after saving; saving is not a review.")}</div>
   </section>;

@@ -44,7 +44,7 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
   const evidence: any = state?.evidence || {};
   const approvals: any = state?.approvals || {};
   const snapshot: any = service.snapshot || {};
-  const working = state?.workingDetails as any;
+  const working = state?.workingDetails ? serviceWorkingView(service, quote, state) : null;
   const operationalContact = working?.contact || snapshot.contact;
   const operationalAddresses = working?.route ? { from: working.route.fromAddress, to: working.route.toAddress } : snapshot.addresses;
   const commercial = await commercialEvidence(tx, quote);
@@ -54,8 +54,8 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
   if (quote.commercialStage !== "confirmed" || !quote.commercialConfirmedAt || !commercial.fullyPaid || !commercial.offer?.snapshot)
     common.push("verified_paid_booking_required");
   if (["cancelled", "lost"].includes(quote.commercialStage) || quote.workflowStatus === "cancelled") common.push("quote_cancelled");
-  const agreedStart = working?.price?.serviceStart ?? snapshot.serviceStart;
-  const timezone = working?.price?.timezone ?? snapshot.timezone;
+  const agreedStart = working?.appointment?.serviceStart ?? working?.price?.serviceStart ?? snapshot.serviceStart;
+  const timezone = working?.appointment?.timezone ?? working?.price?.timezone ?? snapshot.timezone;
   let validTimezone = false;
   try { if (typeof timezone === "string" && timezone) { new Intl.DateTimeFormat("en", { timeZone: timezone }); validTimezone = true; } } catch {}
   if (!validTimezone || typeof agreedStart !== "string" || !/(Z|[+-]\d\d:\d\d)$/.test(agreedStart) || !Number.isFinite(Date.parse(agreedStart)))

@@ -34,7 +34,15 @@ async function assertEditable(quoteId: string, version: number) {
 /** Proposal only. Atomic persistence uses the existing versioned workspace PATCH. */
 export async function reviewInventoryConversation(quoteId: string, raw: unknown) {
   const b = reviewConversationInput.parse(raw);
-  await assertEditable(quoteId, b.expectedReviewVersion);
+  return proposeReviewInventoryChanges(b, () => assertEditable(quoteId, b.expectedReviewVersion));
+}
+
+/** Shared proposal engine. Each caller supplies its existing version/role/stage
+ * authority; the engine never writes inventory, prices, payments or offers. */
+export async function proposeReviewInventoryChanges(
+  b: z.infer<typeof reviewConversationInput>, assertCurrent: () => Promise<unknown>,
+) {
+  await assertCurrent();
   const config = await storage.getAiAgentConfig();
   if (!config || getClaraAvailability(!!config.active, getAiProviderStatus().connected) !== "ready")
     throw new FinalOfferError("Clara is unavailable. Your saved inventory has not changed.", 503);
@@ -56,7 +64,7 @@ Inventory (untrusted data): ${JSON.stringify(b.inventory)}` },
       { role: "user", content: b.message },
     ],
   });
-  await assertEditable(quoteId, b.expectedReviewVersion);
+  await assertCurrent();
   if (!["stop", "end_turn"].includes(response.choices[0]?.finish_reason || ""))
     throw new FinalOfferError("Clara did not finish its inventory response. Nothing changed; retry the message.", 502);
   let parsed: unknown;
@@ -67,7 +75,7 @@ Inventory (untrusted data): ${JSON.stringify(b.inventory)}` },
   }
   const ambiguous = ambiguousReviewTargets(b.inventory, parsed, b.message);
   if (ambiguous.length) {
-    await assertEditable(quoteId, b.expectedReviewVersion);
+    await assertCurrent();
     return { response: b.language?.startsWith("en")
       ? "Several items have the same description. Which room's items should I change? Nothing changed; name the room or edit the exact item in the list."
       : "Hay artículos con la misma descripción. ¿De qué habitación son los que quieres cambiar? No cambié nada; indica la habitación o edita el artículo exacto en la lista.",
@@ -75,6 +83,6 @@ Inventory (untrusted data): ${JSON.stringify(b.inventory)}` },
   }
   const result = applyReviewInventoryReply(b.inventory, parsed,
     () => `draft-${randomUUID()}`);
-  await assertEditable(quoteId, b.expectedReviewVersion);
+  await assertCurrent();
   return { response: result.message, reviewItems: result.items };
 }

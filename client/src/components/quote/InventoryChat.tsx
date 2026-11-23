@@ -73,7 +73,7 @@ interface TruckRecommendation {
 }
 
 interface InventoryChatProps {
-  review?: { quoteId: string; version: number };
+  review?: { quoteId: string; version: number; serviceId?: string };
   onBusyChange?: (busy: boolean) => void;
   ancillarySelection?: ClaraAncillaryState;
   estimatedCurrency?: string;
@@ -539,12 +539,15 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
     setError(null);
 
     try {
-      const response = await fetch(review ? `/api/admin/quotes/${review.quoteId}/review-inventory/chat` : '/api/clara/chat', {
+      const response = await fetch(review?.serviceId
+        ? `/api/admin/services/${encodeURIComponent(review.serviceId)}/inventory/chat`
+        : review ? `/api/admin/quotes/${review.quoteId}/review-inventory/chat` : '/api/clara/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify(review ? {
-          expectedReviewVersion: review.version, message: submittedMessage,
+          ...(review.serviceId ? { expectedPreparationVersion: review.version } : { expectedReviewVersion: review.version }),
+          message: submittedMessage,
           conversationHistory: messages.map(({ role, content }) => ({ role, content })),
           inventory: items, language: i18n.language,
         } : {

@@ -197,6 +197,17 @@ function ServiceDetailsRecord() {
   const completedChecklist = checklist.filter(item => item.completed).length;
   const requiredChecklist = checklist.filter(item => item.required !== false).length;
   const vehicles = Array.isArray(service.resources) ? service.resources.map((item: any) => item.vehicle || item) : (service.resources?.vehicles || []);
+   const preparationStage = ["preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage);
+   const preparationControls = service.preparation && <ServicePreparationControls key={`${service.id}:${service.preparation.version}`} serviceId={service.id} stage={service.stage || ""}
+     preparation={service.preparation} completion={service.physicalCompletion}
+     permissions={Object.values(service.preparation.teams || {}).some((team: any) => team.blockers?.includes("terminal_or_historical_requires_reconciliation")) ? [] : permissions} lang={lang}
+     onChanged={() => {
+       qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });
+       qc.invalidateQueries({ queryKey: ["/api/admin/services"] });
+       for (const key of ["/api/admin/quotes", "/api/admin/quotes/my-sales-results", "/api/admin/analytics/quote-funnel"])
+         qc.invalidateQueries({ queryKey: [key] });
+       if (service.quoteId) qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${service.quoteId}`] });
+     }} />;
    return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="w-full min-w-0 space-y-4 [&_button]:max-w-full [&_button]:whitespace-normal">
     {historicalCatchup.enabled && <p role="status" data-testid="historical-service-catchup-warning" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{historicalCatchupWarning[lang]}</p>}
      <WorkspaceRecordHeader className="flex flex-col gap-3 sm:flex-row sm:items-start">
@@ -328,6 +339,7 @@ function ServiceDetailsRecord() {
         }} /> : <>
       <ServiceWorkingDetailsWorkspace serviceId={service.id} service={service} stage={stage} permissions={permissions}
         accessKey={accessKey} canFinance={canFinance} lang={lang} active={activeTab === "stage"}
+        nextStageContent={preparationStage ? preparationControls : undefined}
         allocationContent={canFulfill && service.quoteId && !service.startedAt && !service.completedAt && !service.cancelledAt &&
           ["preparing"].includes(stage) ? <section className="space-y-4" aria-label={lang === "es" ? "Resolver asignación" : "Resolve fulfillment"}>
             {service.fulfillment?.route === "manual" && !service.assignmentId &&
@@ -343,16 +355,7 @@ function ServiceDetailsRecord() {
       <PartnerServiceReports key={service.id + ":" + (service.assignmentId || "")} serviceId={service.id} lang={lang} />
       <details className="rounded-xl border bg-card p-3" data-testid="later-readiness-area">
       <summary className="cursor-pointer font-semibold">{lang === "es" ? "Aprobaciones de preparación y ejecución posterior" : "Later readiness approvals and execution"}</summary>
-      <div className="space-y-4 pt-4">{service.preparation && <ServicePreparationControls key={`${service.id}:${service.preparation.version}`} serviceId={service.id} stage={service.stage || ""}
-        preparation={service.preparation} completion={service.physicalCompletion}
-        permissions={Object.values(service.preparation.teams || {}).some((team: any) => team.blockers?.includes("terminal_or_historical_requires_reconciliation")) ? [] : permissions} lang={lang}
-        onChanged={() => {
-          qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });
-          qc.invalidateQueries({ queryKey: ["/api/admin/services"] });
-          for (const key of ["/api/admin/quotes", "/api/admin/quotes/my-sales-results", "/api/admin/analytics/quote-funnel"])
-            qc.invalidateQueries({ queryKey: [key] });
-          if (service.quoteId) qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${service.quoteId}`] });
-        }} />}
+      <div className="space-y-4 pt-4">{!preparationStage && preparationControls}
     <Card>
       <CardHeader><CardTitle className="flex items-center gap-2"><Flag className="h-4 w-4" />{lang === "es" ? "Controles operativos" : "Operational controls"}</CardTitle></CardHeader>
       <CardContent className="space-y-3">

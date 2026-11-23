@@ -20,10 +20,14 @@ Six saved sections use the Commercial guided-review components:
 
 1. Customer contact.
 2. Origin, destination and optional access notes.
-3. Inventory and measurements, using the existing editor in draft mode.
-4. City-local date/time, then proposed price and currency.
-5. Allocation plan and authorized existing resource controls.
-6. Optional handoff notes and the existing authorized adjustments/payment tools.
+3. Inventory, Clara and measurements, using the Commercial conversation and category editor on one operational draft.
+4. **Fecha y hora**: agreed quote appointment and editable working appointment, with city/timezone already filled and readonly.
+5. **Asignación**: recorded allocation schedule/status, vehicle/crew tools and existing authorized resource controls.
+6. **Ajustes y pagos**: proposed price/currency, range calculation, linked quote finances, additional-charge/payment-link tools and existing authorized readiness/continuation controls.
+
+Optional legacy handoff notes remain separately accessible, not an extra required
+guided step. A pending partner commitment is labelled as recorded/pending, never
+as a confirmed Operations assignment.
 
 Section checkboxes are explicit review records. Saving does not check a box.
 Editing removes that section's review; route/inventory edits also remove the
@@ -37,10 +41,51 @@ not a ledger amendment. Use the existing price-adjustment, additional-charge and
 payment-link controls for actual financial changes. Their own permissions and
 provider safety checks still apply. No provider is enabled by this feature.
 
+### Inventory and price-range previews
+
+The inventory section shows article quantities, estimated weight/volume, category
+editing and the existing large-item/truck-size explanations. Category estimates
+remain estimates; unknown categories do not become zero load. Complete staff
+measurements can increase operational volume or fill missing volume, but never
+shrink a category estimate. Truck-catalog comparisons do not promise local
+availability, resource fit or reservations.
+
+Clara proposes changes to this same draft. Nothing is saved until **Guardar
+sección**; the original quote and accepted inventory stay intact. Conversation
+requests use the existing preparation permissions and version, with authorization
+and state checked again after the provider responds. Existing AI configuration
+and metered budgets still apply. Clara or catalog failures do not prevent manual
+inventory editing and saving.
+
+**Ajustes y pagos** includes an explicit **Recalcular rango** action using saved
+operational inputs, verified local-city rates and the same calculation function
+as Commercial. This is a read-only preview, not an amended quotation, new charge
+or payment request. Route, inventory, appointment or price edits clear the preview. Unknown or
+nonlocal city pricing is explained without preventing section saves/reviews;
+no country/default rate is silently substituted. Actual amendments and payment
+links continue through **Ajustes y pagos** with their existing permissions.
+
 The first service appointment comes from the confirmed quote's agreed appointment
 and city timezone, not from the quote confirmation timestamp, creation time,
 requested date or current time. Missing confirmed appointment evidence remains
 unknown. Later working-date edits are stored separately from the original.
+Accepted pickup city/timezone context is retained. When older records lack that
+context, the current owner-approved default is Ciudad de México /
+America/Mexico_City; no appointment instant is invented. Existing known city
+context is not overwritten. Neither the city nor timezone needs manual re-entry.
+
+Existing combined date/price records are normalized on read without a database
+backfill. Saved operational dates and the original combined review evidence are
+retained. `appointment` is the current working schedule; date aliases in `price`
+support older clients. New financial saves send only price/currency and cannot
+replay an unsaved appointment. Changing an appointment invalidates the affected
+allocation/price reviews and both current readiness approvals; changing only the
+proposed money does not silently change or uncheck the appointment.
+
+The final finance refresh reloads platform financial state through the existing
+quote-finance API. It does not activate Toku, invoke a provider reconciliation
+operation, fabricate paid status or authorize a charge. Existing readiness
+controls are moved into the final section, not duplicated or bypassed.
 
 Material working changes invalidate the relevant later readiness approvals.
 Checking a section or adding an optional handoff note is not a material change.
