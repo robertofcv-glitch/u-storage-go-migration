@@ -34,3 +34,14 @@ even when the intended change is only adding a focused browser test to a suite.
 **How to apply:** Check the configuration diff after registration. Remove only
 the unintended Run entry using the validated configuration replacement flow;
 keep the named suite and its command registered.
+
+Completion validation can start every registered suite even for a narrowly
+scoped task; manually running the scoped checks does not limit that fan-out.
+
+**Why:** Observed completion validation starting unrelated suites behind the
+shared browser lock despite the owner's task-scoped validation rule.
+
+**How to apply:** Do not change or clear unrelated registered checks. If the
+completion run exceeds the approved scope, stop it and use the audited validation
+exception on retry, listing the scoped commands and their actual results. Do not
+claim a full-platform pass or use this to conceal a failing affected check.

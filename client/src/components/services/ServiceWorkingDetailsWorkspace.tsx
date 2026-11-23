@@ -6,6 +6,7 @@ import { QuoteFinancePanel } from "@/components/quote/QuoteFinancePanel";
 import { ServiceAllocation } from "@/components/dispatch/ServiceAllocation";
 import { ServiceWorkingInventory } from "./ServiceWorkingInventory";
 import { ServicePriceRangePreview } from "./ServicePriceRangePreview";
+import { ServiceBranchPicker } from "./ServiceBranchPicker";
 import { AddressAutocomplete, type UStorageBranch } from "@/components/ui/address-autocomplete";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { hasPlatformPermission } from "@shared/platformAdmin";
 import { serviceCommandPermissions } from "@shared/servicePreparation";
-import { SERVICE_WORKING_SECTIONS, initialServiceWorkingDetails, normalizeServiceWorkingDetails, type ServiceWorkingDetails, type ServiceWorkingSection } from "@shared/serviceWorkingDetails";
+import { SERVICE_WORKING_SECTIONS, acceptedServiceRouteEndpoints, initialServiceWorkingDetails, normalizeServiceWorkingDetails, type ServiceWorkingDetails, type ServiceWorkingSection } from "@shared/serviceWorkingDetails";
 import { localInput, localTimeCandidates, resolveLocalTime } from "@shared/cityTime";
 import { isValidTimezone } from "@shared/timezone";
 
@@ -343,19 +344,45 @@ export function ServiceWorkingDetailsWorkspace({
       {saveReviewControls(section)}
     </div>;
     if (section === "route") {
+      const acceptedEndpoints = acceptedServiceRouteEndpoints(service);
       const fromBranch = officialBranches.data?.branches?.find(branch => branch.id === values.route.fromBranchId) || null;
       const toBranch = officialBranches.data?.branches?.find(branch => branch.id === values.route.toBranchId) || null;
+      const chooseBranch = (endpoint: "from" | "to", branch: UStorageBranch) => {
+        if (!canEdit || busy) return;
+        updateRoute(route => ({ ...route, [`${endpoint}BranchId`]: branch.id,
+          [`${endpoint}Address`]: branch.address, [`${endpoint}PlaceId`]: branch.googlePlaceId }));
+        setRouteLocation(endpoint, { lat: Number(branch.lat), lng: Number(branch.lng) });
+      };
+      const branchPicker = (endpoint: "from" | "to") => <ServiceBranchPicker endpoint={endpoint}
+        branches={officialBranches.data?.branches || []} loading={officialBranches.isFetching || officialBranches.isPending}
+        failed={officialBranches.isError} disabled={!canEdit || busy} lang={lang}
+        onRetry={() => void officialBranches.refetch()} onSelect={branch => chooseBranch(endpoint, branch)} />;
       const branchStatus = (endpoint: "from" | "to", branchId: string) => {
-        if (!branchId || officialBranches.data) return null;
+        const retained = acceptedEndpoints[endpoint].branch;
+        const historical = retained?.id === branchId ? retained : null;
+        const resolved = officialBranches.data?.branches.some(branch => branch.id === branchId);
+        const summary = historical && !resolved ? <div className="mt-2 rounded-lg border p-3 text-sm"
+          data-testid={`service-working-route-retained-${endpoint}`}>
+          <strong>{historical.brand} · {historical.name}</strong><p>{historical.address}</p>
+          <p className="text-xs text-muted-foreground">{text("Referencia del acuerdo original", "Original agreement reference")}</p>
+        </div> : null;
+        if (!branchId) return <p data-testid={`service-working-route-branches-missing-${endpoint}`} className="mt-1 text-xs text-muted-foreground">
+          {text("Sin sucursal oficial vinculada.", "No official branch linked.")}
+        </p>;
+        if (officialBranches.data && !officialBranches.isError) return summary;
         const testId = `service-working-route-branches-${officialBranches.isError ? "error" : "loading"}-${endpoint}`;
-        return <p data-testid={testId} role="status" className="mt-1 text-xs text-amber-800">
+        return <>{summary}<div data-testid={testId} role="status" className="mt-1 text-xs text-amber-800">
           {officialBranches.isError
             ? text("No se pudo cargar el catálogo de sucursales oficiales guardadas.", "Could not load the saved official branch catalog.")
             : text("Cargando la sucursal oficial guardada…", "Loading the saved official branch…")}
-        </p>;
+          {officialBranches.isError && <Button type="button" size="sm" variant="outline"
+            disabled={officialBranches.isFetching} onClick={() => void officialBranches.refetch()}>
+            {text("Reintentar", "Retry")}
+          </Button>}
+        </div></>;
       };
       const unresolvedBranch = (endpoint: "from" | "to", branchId: string, branch: UStorageBranch | null) =>
-        branchId && officialBranches.data && !branch
+          branchId && officialBranches.data && !officialBranches.isError && !branch
           ? <p data-testid={`service-working-route-branches-unresolved-${endpoint}`} role="status" className="mt-1 text-xs text-amber-800">
               {text(`La sucursal guardada (${branchId}) no aparece en el catálogo oficial. Confirma una sucursal o dirección para reemplazarla.`, `The saved branch (${branchId}) is not in the official catalog. Confirm a branch or address to replace it.`)}
             </p>
@@ -371,14 +398,12 @@ export function ServiceWorkingDetailsWorkspace({
         }))}
         onSelect={() => updateRoute(route => ({ ...route, fromBranchId: "" }))}
         onLocationSelect={location => setRouteLocation("from", location)}
-        onBranchSelect={branch => {
-          updateRoute(route => ({ ...route, fromBranchId: branch.id, fromAddress: branch.address, fromPlaceId: branch.googlePlaceId }));
-          setRouteLocation("from", { lat: Number(branch.lat), lng: Number(branch.lng) });
-        }}
+        onBranchSelect={branch => chooseBranch("from", branch)}
         onClearSelection={() => updateRoute(route => ({ ...route, fromPlaceId: "", fromBranchId: "" }))}
         contextAddress={values.route.toAddress} contextPlaceId={values.route.toPlaceId} contextBranchId={values.route.toBranchId}
         coverageEndpoint="from" disabled={!canEdit} data-testid="working-origin-address" />
         {branchStatus("from", values.route.fromBranchId)}{unresolvedBranch("from", values.route.fromBranchId, fromBranch)}
+        {branchPicker("from")}
         {values.route.fromPlaceId && !values.route.fromBranchId && <p data-testid="working-origin-identity" className="mt-1 text-xs text-muted-foreground">{text("Dirección seleccionada en Google Maps", "Address selected in Google Maps")}</p>}
       </div>
       <div><Label>{text("Destino", "Destination")}</Label><AddressAutocomplete aria-label={text("Dirección de destino", "Destination address")} value={values.route.toAddress}
@@ -391,14 +416,12 @@ export function ServiceWorkingDetailsWorkspace({
         }))}
         onSelect={() => updateRoute(route => ({ ...route, toBranchId: "" }))}
         onLocationSelect={location => setRouteLocation("to", location)}
-        onBranchSelect={branch => {
-          updateRoute(route => ({ ...route, toBranchId: branch.id, toAddress: branch.address, toPlaceId: branch.googlePlaceId }));
-          setRouteLocation("to", { lat: Number(branch.lat), lng: Number(branch.lng) });
-        }}
+        onBranchSelect={branch => chooseBranch("to", branch)}
         onClearSelection={() => updateRoute(route => ({ ...route, toPlaceId: "", toBranchId: "" }))}
         contextAddress={values.route.fromAddress} contextPlaceId={values.route.fromPlaceId} contextBranchId={values.route.fromBranchId}
         coverageEndpoint="to" disabled={!canEdit} data-testid="working-destination-address" />
         {branchStatus("to", values.route.toBranchId)}{unresolvedBranch("to", values.route.toBranchId, toBranch)}
+        {branchPicker("to")}
         {values.route.toPlaceId && !values.route.toBranchId && <p data-testid="working-destination-identity" className="mt-1 text-xs text-muted-foreground">{text("Dirección seleccionada en Google Maps", "Address selected in Google Maps")}</p>}
       </div>
       <div className="grid gap-3 sm:grid-cols-2"><div><Label htmlFor="working-origin-access">{text("Acceso en origen", "Origin access")}</Label><Textarea id="working-origin-access" value={values.route.originAccess} onChange={e => setField(section, "originAccess", e.target.value)} disabled={!canEdit} /></div>

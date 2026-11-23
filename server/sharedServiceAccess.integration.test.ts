@@ -99,12 +99,14 @@ test("shared services enforce real active-role requests and round-trip dual work
       ["ops", "begin_preparation", 200], ["cx", "begin_preparation", 409],
        ["ops", "complete_preparation", 409], ["cx", "complete_preparation", 409],
        ["reader", "complete_preparation", 403], ["finance", "complete_preparation", 403],
-      ["cx", "edit_cx", 409], ["ops", "edit_cx", 403],
+      ["cx", "edit_cx", 410], ["ops", "edit_cx", 403],
       ["cx", "approve_operations", 403], ["ops", "approve_cx", 403],
       ["finance", "depart", 403], ["reader", "perform", 403], ["root", "depart", 409],
     ] as const) {
       const response = await request(actor, `${path}/commands/${command}`, "POST",
-        { expectedVersion: 0, key: `synthetic-${actor}-${command}`, evidenceReference: "synthetic" });
+        // Entry above saved revision 1. Exercise the retired-command response,
+        // rather than accidentally stopping at the stale-version guard.
+        { expectedVersion: command === "edit_cx" ? 1 : 0, key: `synthetic-${actor}-${command}`, evidenceReference: "synthetic" });
       assert.equal(response.status, status, `${actor} ${command}: ${await response.clone().text()}`);
     }
     assert.equal((await request("ops", path + "/transition", "POST", { toStage: "on_hold", reason: "review" })).status, 200);

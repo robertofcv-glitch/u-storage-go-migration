@@ -33,6 +33,8 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
   let permissions = [C.SERVICE_READ, C.SERVICE_CX_PREPARE] as string[];
   let service: any, working: any, preparation: any, financeReads = 0, forceConflict = false;
   let googleSearches = 0, branchReads = 0;
+  let catalogFailed = false;
+  let catalogGate: Promise<void> | null = null;
   const serviceChats: any[] = [];
   let estimateCalls = 0;
   let releaseChat!: () => void;
@@ -63,6 +65,8 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
       roles: [{ role: "admin" }], activePlatformRole: "fixture-cx", effectivePermissions: permissions } } });
     if (p === "/api/ustorage/branches") {
       branchReads++;
+      if (catalogGate) await catalogGate;
+      if (catalogFailed) return route.fulfill({ status: 503, json: { message: "Synthetic catalog unavailable" } });
       const query = (url.searchParams.get("q") || "").toLowerCase();
       return route.fulfill({ json: { branches: branches.filter(branch => !query || `${branch.name} ${branch.address}`.toLowerCase().includes(query)) } });
     }
@@ -98,6 +102,14 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
       else if (body.command === "save_details") {
         working[body.section] = { ...working[body.section], ...body.details };
         delete working.reviews[body.section];
+        if (["route", "inventory"].includes(body.section)) {
+          delete working.reviews.price;
+          delete working.reviews.allocation;
+        }
+        if (working.preparationCompletion) {
+          working.preparationCompletion.invalidatedAt = "2026-11-22T19:00:00Z";
+          service.stage = "preparing";
+        }
         if (body.section === "appointment") {
           working.price.serviceStart = working.appointment.serviceStart;
           working.price.timezone = working.appointment.timezone;
@@ -118,7 +130,8 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
       }
       preparation.sectionReview = {
         missingSections: ["contact", "route", "inventory", "appointment", "allocation", "price"].filter(key => !working.reviews[key]),
-        completed: !!working.preparationCompletion,
+        completed: !!working.preparationCompletion && !working.preparationCompletion.invalidatedAt &&
+          ["contact", "route", "inventory", "appointment", "allocation", "price"].every(key => !!working.reviews[key]),
         completion: working.preparationCompletion || null,
       };
       preparation.version++;
@@ -203,6 +216,16 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     await open("route");
     await page.getByText("Sucursal guardada", { exact: false }).last().waitFor();
     assert.ok(branchReads > 0, "saved branch is resolved through the same official branch API");
+    await page.getByTestId("service-working-route-branches-missing-from").waitFor();
+    const beforeBrowse = JSON.stringify(working.route), beforeBrowseWrites = writes.length, beforeBrowseGoogle = googleSearches;
+    await page.getByTestId("service-branch-browse-from").click();
+    await page.getByTestId("service-branch-option-from-new-origin-branch").waitFor();
+    assert.equal(await page.getByTestId("working-origin-address").inputValue(), "Saved origin");
+    assert.equal(await page.getByTestId("service-working-save-route").isDisabled(), true);
+    assert.equal(JSON.stringify(working.route), beforeBrowse);
+    assert.equal(writes.length, beforeBrowseWrites);
+    assert.equal(googleSearches, beforeBrowseGoogle, "official browsing does not invoke Google");
+    await page.getByRole("button", { name: "Cerrar selector de sucursal" }).click();
     await page.getByTestId("working-origin-address").fill("New Google");
     await page.getByTestId("suggestion-selected-google-origin").click();
     await save("route");
@@ -210,8 +233,9 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     assert.equal(working.route.fromPlaceId, "selected-google-origin");
     assert.equal(working.route.toBranchId, "saved-branch", "editing origin preserves the destination branch");
     assert.equal(working.route.toPlaceId, "saved-branch-google");
-    await page.getByTestId("working-origin-address").fill("Sucursal Norte");
-    await page.getByTestId("branch-suggestion-new-origin-branch").click();
+    await page.getByTestId("service-branch-browse-from").click();
+    await page.locator("#service-branch-search-from").fill("Norte");
+    await page.getByTestId("service-branch-option-from-new-origin-branch").click();
     await save("route");
     assert.equal(working.route.fromAddress, "New official origin");
     assert.equal(working.route.fromBranchId, "new-origin-branch");
@@ -324,6 +348,8 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
       const checkbox = page.getByTestId(`service-working-review-${section}`);
       if (!await checkbox.isChecked()) {
         const nextVersion = preparation.version + 1;
+        // Review is server-controlled; wait for its returned revision rather
+        // than requiring the checkbox to flip synchronously after the click.
         await checkbox.click();
         await page.locator(`[data-testid="service-working-details-workspace"][data-revision="${nextVersion}"]`).waitFor();
         await page.waitForFunction(section => (document.querySelector(`[data-testid="service-working-review-${section}"]`) as HTMLInputElement)?.checked === true, section);
@@ -350,11 +376,95 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     await mkdir("generated-artifacts", { recursive: true });
     await page.getByTestId("service-preparation-completion").scrollIntoViewIfNeeded();
     await page.screenshot({ path: "generated-artifacts/service-subsection-completion.jpg" });
+    await open("route");
+    assert.equal(await page.getByTestId("service-branch-browse-from").isEnabled(), true,
+      "authorized staff can correct a completed preparation before departure");
+    await page.getByTestId("service-branch-browse-from").click();
+    await page.getByTestId("service-branch-option-from-saved-branch").click();
+    await save("route");
+    assert.equal(working.route.fromBranchId, "saved-branch");
+    assert.equal(working.route.toBranchId, "saved-branch");
+    assert.equal(working.reviews.route, undefined);
+    assert.equal(working.reviews.price, undefined);
+    assert.equal(working.reviews.allocation, undefined);
+    assert.equal(preparation.sectionReview.completed, false);
+    assert.ok(working.preparationCompletion.invalidatedAt);
+    await page.reload();
+    await open("route");
+    assert.equal(await page.getByTestId("service-working-review-route").isChecked(), false);
+    assert.equal(await page.getByTestId("service-branch-browse-from").isEnabled(), true);
     preparation.workspaceAvailable = false;
     await page.reload();
     await page.getByTestId("service-working-details-unavailable").waitFor();
     await page.getByRole("tab", { name: "Todos los detalles" }).click();
     await page.getByText("Saved origin", { exact: true }).first().waitFor();
+
+    // Independently exercise legacy route projections, catalog recovery and
+    // permission loss with synthetic services only.
+    const branchA = branches[1], branchB = branches[0];
+    for (const direction of ["into_storage", "out_of_storage", "transfer"]) {
+      reset();
+      service.stage = "preparing";
+      delete service.snapshot.endpointIdentities;
+      service.snapshot.storage = { serviceMode: "branch_connected", storageMoveType: direction,
+        storageBranchSnapshot: direction === "transfer" ? { transfer: { origin: branchA, destination: branchB } } : branchB };
+      working = initialServiceWorkingDetails(service, {});
+      working.route = { fromAddress: "Saved origin", toAddress: "Saved destination", originAccess: "Old access", destinationAccess: "" };
+      preparation.workingDetails = working;
+      await page.goto(`${origin}/admin/dashboard/services/prep?lang=es&workspace=admin-customer-care`, { waitUntil: "domcontentloaded" });
+      await open("route");
+      const endpoint = direction === "out_of_storage" ? "from" : "to";
+      await page.getByTestId(`working-${endpoint === "from" ? "origin" : "destination"}-address`).locator("..").locator("..")
+        .getByText(branchB.name, { exact: false }).waitFor();
+      if (direction === "transfer") await page.getByText(branchA.name, { exact: false }).last().waitFor();
+    }
+    let releaseCatalog!: () => void;
+    catalogGate = new Promise(resolve => { releaseCatalog = resolve; });
+    await page.reload();
+    await open("route");
+    await page.getByTestId("service-working-route-branches-loading-to").waitFor();
+    await page.getByTestId("service-working-route-retained-to").getByText(branchB.name, { exact: false }).waitFor();
+    catalogFailed = true;
+    catalogGate = null;
+    releaseCatalog();
+    await page.getByTestId("service-working-route-branches-error-to").waitFor();
+    assert.equal(await page.getByTestId("service-working-route-branches-unresolved-to").count(), 0);
+    await page.getByTestId("service-branch-browse-to").click();
+    catalogFailed = false;
+    await page.getByTestId("service-branch-retry-to").click();
+    await page.getByTestId("service-branch-option-to-saved-branch").waitFor();
+    await page.getByRole("button", { name: "Cerrar selector de sucursal" }).click();
+    working.route.toBranchId = "retired-branch";
+    working.route.toPlaceId = "retired-place";
+    await page.reload();
+    await open("route");
+    await page.getByTestId("service-working-route-branches-unresolved-to").waitFor();
+    await page.getByTestId("service-branch-browse-to").click();
+    await page.getByTestId("service-branch-option-to-saved-branch").click();
+    await save("route");
+    assert.equal(working.route.toBranchId, branchB.id);
+    assert.equal(working.route.toPlaceId, branchB.googlePlaceId);
+    assert.equal(working.route.fromBranchId, branchA.id);
+    assert.equal(working.route.originAccess, "Old access");
+    await page.reload();
+    await open("route");
+    await page.getByText(branchB.name, { exact: false }).last().waitFor();
+    await page.getByText(branchA.name, { exact: false }).last().waitFor();
+    await mkdir("generated-artifacts", { recursive: true });
+    await page.screenshot({ path: "generated-artifacts/service-route-branches.png", fullPage: true });
+    await page.getByRole("button", { name: "Quitar sucursal seleccionada" }).last().click();
+    await save("route");
+    await page.reload();
+    await open("route");
+    await page.getByTestId("service-working-route-branches-missing-to").waitFor();
+    assert.equal(working.route.toBranchId, "", "an explicit clear stays clear after reload");
+    assert.equal(working.route.fromBranchId, branchA.id);
+    permissions = [C.SERVICE_READ];
+    await page.reload();
+    await open("route");
+    assert.equal(await page.getByTestId("service-branch-browse-from").isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Quitar sucursal seleccionada" }).isDisabled(), true);
+    assert.equal(await page.getByTestId("service-working-save-route").isDisabled(), true);
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error("Synthetic preparation browser failure", JSON.stringify({ writes, errors, body: await page.locator("body").innerText().catch(() => "") }));

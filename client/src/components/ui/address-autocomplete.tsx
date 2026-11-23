@@ -326,6 +326,7 @@ export function AddressAutocomplete({
   };
 
   const handleClearSelection = () => {
+    if (disabled) return;
     requestIdRef.current++;
     locationRequestIdRef.current++;
     coverageRequestIdRef.current++;
@@ -535,6 +536,7 @@ export function AddressAutocomplete({
           <button
             type="button"
             aria-label={isSpanish ? "Quitar sucursal seleccionada" : "Clear selected branch"}
+            disabled={disabled}
             onClick={handleClearSelection}
             className="rounded p-1 hover:bg-white"
           >

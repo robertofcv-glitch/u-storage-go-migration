@@ -38,7 +38,7 @@ test.before(async () => {
 });
 test.after(async () => { await pool.end(); });
 let serial = 0;
-async function fixture() {
+async function fixture(frozenQuote: (quote: any) => any = quote => quote) {
   const n = ++serial;
   const [admin, client, mover, ops, cx, both, finance] = await db.insert(s.users).values(
     ["admin", "client", "mover", "ops", "cx", "both", "finance"].map(role => ({
@@ -69,7 +69,7 @@ async function fixture() {
   const [offer] = await db.insert(s.quoteOfferRevisions).values({ quoteId: q.id, version: 1, amount: "10000.00", sentBy: admin.id,
     deadline, snapshot: { fingerprints: context.fingerprints, paymentPolicy: COMMERCIAL_POLICY,
       agreedServiceStart: start.toISOString(), serviceTimezone: "America/Mexico_City",
-      quote: { ...q, contactName: "Synthetic client", contactEmail: client.email, contactPhone: "+525555555555" } },
+      quote: frozenQuote({ ...q, contactName: "Synthetic client", contactEmail: client.email, contactPhone: "+525555555555" }) },
     paymentRequest: { instructions: "Synthetic only", amount: "10000.00", currency: "MXN" } }).returning();
   await db.insert(s.quoteFinalOfferStates).values({ quoteId: q.id, offerRevisionId: offer.id, deliveryState: "accepted", acceptedAt: sentAt,
     sendKey: `synthetic-send-${n}`, pdfEs: "synthetic", pdfEn: "synthetic", providerEvidence: { offerRevisionId: offer.id, recipient: client.email } });
@@ -801,6 +801,46 @@ test("working edits keep the agreement and payments immutable and require a sepa
   const route = (await f.report()).workingDetails.route;
   await assert.rejects(f.command("save_details", { section: "route", details: { ...route,
     fromAddress: "Changed unselected address", fromPlaceId: "", fromBranchId: "" } }, f.cx), /Google/);
+});
+
+test("legacy service branch replacements persist operationally without changing accepted evidence or sibling endpoints", async () => {
+  const f = await fixture(quote => {
+    // Construct legacy accepted evidence before confirmation: service snapshots
+    // are immutable, even in fixtures.
+    for (const key of ["fromBranchId", "toBranchId", "fromPlaceId", "toPlaceId"]) delete quote[key];
+    return { ...quote, serviceMode: "branch_connected", storageMoveType: "into_storage",
+      storageBranchSnapshot: { id: "legacy-branch", brand: "U-Storage", name: "Legacy official branch",
+        address: quote.toAddress, googlePlaceId: "legacy-google" } };
+  });
+  const original = (await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))!;
+  const snapshot: any = structuredClone(original.snapshot);
+  await f.command("begin_preparation", {}, f.cx);
+  let report = await f.report();
+  const initial = structuredClone(report.workingDetails);
+  assert.equal(initial.route.toBranchId, "legacy-branch");
+  assert.equal(initial.route.toPlaceId, "legacy-google");
+  for (const section of ["route", "price", "allocation", "contact", "appointment", "inventory"])
+    await f.command("review_section", { section, reviewed: true }, f.cx);
+  await f.command("complete_preparation", {}, f.cx);
+  assert.equal((await f.report()).sectionReview.completed, true);
+  const route = { ...initial.route, toBranchId: "replacement-branch", toPlaceId: "replacement-google",
+    toAddress: "Replacement official branch" };
+  await assert.rejects(f.command("save_details", { section: "route", details: route }, f.client), /role|authorize/i);
+  await f.command("save_details", { section: "route", details: route }, f.cx);
+  report = await f.report();
+  assert.deepEqual(report.workingDetails.route, route);
+  for (const key of ["fromBranchId", "fromPlaceId", "fromAddress", "originAccess"])
+    assert.equal(report.workingDetails.route[key], initial.route[key]);
+  for (const section of ["route", "price", "allocation"])
+    assert.equal(report.workingDetails.reviews[section], undefined);
+  assert.ok(report.workingDetails.reviews.contact);
+  assert.equal(report.sectionReview.completed, false);
+  assert.ok(report.workingDetails.preparationCompletion.invalidatedAt);
+  assert.deepEqual(report.workingDetails.price, initial.price);
+  assert.deepEqual(report.workingDetails.appointment, initial.appointment);
+  assert.deepEqual((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))!.snapshot, snapshot);
+  await f.command("save_details", { section: "route", details: { ...route, toBranchId: "", toPlaceId: "" } }, f.cx);
+  assert.equal((await f.report()).workingDetails.route.toBranchId, "", "clear survives the real read/write projection");
 });
 
 test("appointment and financial preparation save independently, retaining legacy clients and original payment evidence", async () => {

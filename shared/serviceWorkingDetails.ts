@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DIMENSION_LIMITS, dimensionValue } from "./catalogDimensions";
+import { reviewRouteEndpoints } from "./reviewRouteEndpoints";
 
 const text = z.string().max(4000);
 const short = z.string().max(500);
@@ -40,6 +41,25 @@ export type ServiceWorkingDetails = ServiceWorkingValues & {
 export const SERVICE_REVIEW_SECTIONS = ["contact", "route", "inventory", "appointment", "allocation", "price"] as const;
 const str = (value: unknown) => typeof value === "string" ? value : "";
 
+/** Only confirmation-time evidence can supply legacy branch associations. */
+export function acceptedServiceRouteEndpoints(service: any) {
+  const snapshot = service.snapshot || {};
+  const savedQuote = snapshot.commercialTerms?.snapshot?.quote || {};
+  const frozen = {
+    ...snapshot.storage,
+    ...(Object.hasOwn(snapshot, "serviceMode") ? { serviceMode: snapshot.serviceMode } : {}),
+    ...(Object.hasOwn(snapshot, "moveContext") ? { moveContext: snapshot.moveContext } : {}),
+    ...savedQuote,
+    finalReview: { endpointIdentities: {
+      ...snapshot.endpointIdentities,
+      ...savedQuote.finalReview?.endpointIdentities,
+      ...Object.fromEntries(["fromBranchId", "toBranchId", "fromPlaceId", "toPlaceId"]
+        .filter(key => Object.hasOwn(savedQuote, key)).map(key => [key, savedQuote[key]])),
+    } },
+  };
+  return reviewRouteEndpoints(frozen);
+}
+
 /** An explicitly editable operational copy, never a replacement for frozen commercial terms. */
 export function initialServiceWorkingDetails(service: any, quote: any): ServiceWorkingDetails {
   const snapshot = service.snapshot || {};
@@ -54,7 +74,7 @@ export function initialServiceWorkingDetails(service: any, quote: any): ServiceW
     city: str(pickup.city || pickup.cityName) || "Ciudad de México",
     cityId: str(pickup.cityId),
   };
-  const endpointIdentities = snapshot.endpointIdentities || {};
+  const endpoints = acceptedServiceRouteEndpoints(service);
   const routeAddress = (side: "from" | "to") => {
     if (Object.hasOwn(savedQuote, `${side}Address`)) return str(savedQuote[`${side}Address`]);
     if (Object.hasOwn(route, side)) return str(route[side]);
@@ -65,8 +85,11 @@ export function initialServiceWorkingDetails(service: any, quote: any): ServiceW
     // Explicit missing identities in the accepted record are not permission to
     // attach a branch/address selected in a later commercial revision.
     if (Object.hasOwn(savedQuote, key)) return str(savedQuote[key]);
-    if (Object.hasOwn(endpointIdentities, key)) return str(endpointIdentities[key]);
-    return routeAddress(side) && routeAddress(side) === str(quote[`${side}Address`]) ? str(quote[key]) : "";
+    const saved = savedQuote.finalReview?.endpointIdentities || {};
+    if (Object.hasOwn(saved, key)) return str(saved[key]);
+    if (Object.hasOwn(snapshot.endpointIdentities || {}, key)) return str(snapshot.endpointIdentities[key]);
+    const endpoint = endpoints[side];
+    return kind === "BranchId" ? str(endpoint.branchId) : str(endpoint.placeId || endpoint.branch?.googlePlaceId);
   };
   const list = snapshot.inventory?.items || snapshot.inventory || agreement.inventory?.items || agreement.inventory || quote.inventoryItems || [];
   return {
@@ -104,9 +127,25 @@ export function normalizeServiceWorkingDetails(service: any, quote: any, stored?
       ...(typeof stored.price?.serviceStart === "string" ? { serviceStart: stored.price.serviceStart } : {}),
       ...(stored.price?.timezone ? { timezone: stored.price.timezone } : {}) };
   const reviews = { ...stored.reviews };
+  const route = { ...initial.route, ...stored.route };
+  // Older route shapes omitted selector fields. Keep frozen identity only when
+  // that endpoint has not been replaced. Own empty/null selectors are clears.
+  for (const side of ["from", "to"] as const) {
+    const addressKey = `${side}Address` as const;
+    const placeKey = `${side}PlaceId` as const;
+    const branchKey = `${side}BranchId` as const;
+    const saved: Partial<ServiceWorkingDetails["route"]> = stored.route || {};
+    const changedAddress = Object.hasOwn(saved, addressKey) && saved[addressKey] !== initial.route[addressKey];
+    const changedPlace = Object.hasOwn(saved, placeKey) && saved[placeKey] !== initial.route[placeKey];
+    const changedBranch = Object.hasOwn(saved, branchKey) && saved[branchKey] !== initial.route[branchKey];
+    route[branchKey] = Object.hasOwn(saved, branchKey) ? str(saved[branchKey])
+      : changedAddress || changedPlace ? "" : initial.route[branchKey];
+    route[placeKey] = Object.hasOwn(saved, placeKey) ? str(saved[placeKey])
+      : changedAddress || changedBranch ? "" : initial.route[placeKey];
+  }
   // The old combined confirmation covered both scheduling and price.
   if (!stored.appointment && reviews.price) reviews.appointment = { ...reviews.price };
-  return { ...initial, ...stored, appointment,
+  return { ...initial, ...stored, route, appointment,
     price: { ...initial.price, ...stored.price, serviceStart: appointment.serviceStart, timezone: appointment.timezone },
     reviews };
 }

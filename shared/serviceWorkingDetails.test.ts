@@ -125,3 +125,75 @@ test("service route retains frozen Google and branch identities instead of later
   const unknown = initialServiceWorkingDetails({ snapshot: { addresses: { from: "Historical origin" } } }, laterQuote).route;
   assert.equal(unknown.fromPlaceId, "", "never attach current quote identities to a different saved service address");
 });
+
+const legacyBranch = (id: string) => ({ id, brand: "U-Storage", name: `Sucursal ${id}`,
+  address: `Official address ${id}`, googlePlaceId: `google-${id}` });
+
+test("frozen legacy move-in, move-out and transfer branches retain their endpoint association", () => {
+  const a = legacyBranch("a"), b = legacyBranch("b");
+  for (const source of ["offer", "handoff", "context"] as const) {
+    for (const direction of ["into_storage", "out_of_storage", "transfer"] as const) {
+      const storage = { serviceMode: "branch_connected", storageMoveType: direction,
+        storageBranchSnapshot: direction === "transfer" ? { transfer: { origin: a, destination: b } } : a };
+      const frozen = source === "offer" ? { commercialTerms: { snapshot: { quote: storage } } }
+        : source === "context" ? { moveContext: { serviceMode: "branch_connected",
+          originBranch: direction !== "into_storage" ? a : null,
+          destinationBranch: direction !== "out_of_storage" ? (direction === "transfer" ? b : a) : null } }
+        : { serviceMode: storage.serviceMode, storage };
+      const service = { snapshot: { ...frozen, addresses: { from: "Saved origin", to: "Saved destination" } } };
+      const before = JSON.stringify(service);
+      const route = initialServiceWorkingDetails(service, { ...storage, storageBranchSnapshot: legacyBranch("later") }).route;
+      assert.equal(route.fromBranchId, direction === "into_storage" ? "" : "a", `${source}/${direction}/from`);
+      assert.equal(route.toBranchId, direction === "out_of_storage" ? "" : direction === "transfer" ? "b" : "a");
+      assert.equal(route.fromPlaceId, direction === "into_storage" ? "" : "google-a");
+      assert.equal(route.toPlaceId, direction === "out_of_storage" ? "" : direction === "transfer" ? "google-b" : "google-a");
+      assert.equal(JSON.stringify(service), before);
+    }
+  }
+});
+
+test("explicit accepted clears and unknown legacy identity never borrow from the mutable quote", () => {
+  const storage = { serviceMode: "branch_connected", storageMoveType: "into_storage", storageBranchSnapshot: legacyBranch("a") };
+  const later = { ...storage, toAddress: "Same street", toBranchId: "later", toPlaceId: "later-google" };
+  const saved = { snapshot: { addresses: { to: "Same street" }, storage,
+    endpointIdentities: { toBranchId: null, toPlaceId: null } } };
+  assert.equal(initialServiceWorkingDetails(saved, later).route.toBranchId, "");
+  assert.equal(initialServiceWorkingDetails(saved, later).route.toPlaceId, "");
+  const unknown = { snapshot: { addresses: { to: "Same street" } } };
+  assert.equal(initialServiceWorkingDetails(unknown, later).route.toBranchId, "");
+  assert.equal(initialServiceWorkingDetails(unknown, later).route.toPlaceId, "");
+  const partial = initialServiceWorkingDetails({ snapshot: { storage: {
+    storageMoveType: "out_of_storage", storageBranchId: "retired-id",
+  } } }, later).route;
+  assert.equal(partial.fromBranchId, "retired-id", "an unresolved saved identity is not silently discarded");
+  assert.equal(partial.toBranchId, "");
+});
+
+test("old operational routes inherit only unchanged endpoint identities and preserve deliberate clears", () => {
+  const service = { snapshot: { addresses: { from: "Saved origin", to: "Saved destination" },
+    storage: { serviceMode: "branch_connected", storageBranchSnapshot: {
+      transfer: { origin: legacyBranch("a"), destination: legacyBranch("b") },
+    } } } };
+  const initial = initialServiceWorkingDetails(service, {});
+  const normalize = (route: any) => normalizeServiceWorkingDetails(service, {}, { route }).route;
+  const legacy = { fromAddress: "Saved origin", toAddress: "Saved destination", originAccess: "New notes", destinationAccess: "" };
+  const before = JSON.stringify(legacy);
+  assert.deepEqual(normalize(legacy), { ...initial.route, originAccess: "New notes" });
+  assert.equal(JSON.stringify(legacy), before);
+  for (const changed of [
+    { fromAddress: "Replacement" }, { fromAddress: "" },
+    { fromPlaceId: "replacement-google" }, { fromPlaceId: "" },
+    { fromBranchId: "" }, { fromBranchId: null },
+  ]) {
+    const route = normalize({ ...legacy, ...changed });
+    assert.equal(route.fromBranchId, "");
+    assert.equal(route.fromPlaceId, "fromPlaceId" in changed ? changed.fromPlaceId : "");
+    assert.equal(route.toBranchId, "b");
+    assert.equal(route.toPlaceId, "google-b");
+  }
+  const replacement = normalize({ ...legacy, fromBranchId: "replacement", fromPlaceId: "replacement-google" });
+  assert.equal(replacement.fromBranchId, "replacement");
+  assert.equal(replacement.fromPlaceId, "replacement-google");
+  assert.deepEqual(normalize(replacement), replacement, "save/reload cannot resurrect accepted identities");
+  assert.ok(serviceWorkingSchemas.route.safeParse(normalize(legacy)).success);
+});
