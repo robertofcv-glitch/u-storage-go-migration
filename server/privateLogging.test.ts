@@ -42,6 +42,11 @@ test("manual-loss startup diagnostics retain authored repair categories without 
     const events = lines.map(line => JSON.parse(line));
     assert.equal(events[0].result, "installed");
     assert.equal(events[1].code, "LOSS_INSTALL_GUARD_DRIFT");
+    logEvent("service.preparation_guard_install", { result: "installed" });
+    logEvent("service.preparation_guard_install", { result: "failed",
+      error: Object.assign(new Error(privateValues.join(" ")), { code: "SERVICE_PREPARATION_INSTALL_DRIFT", ...sensitive }) }, "warn");
+    assert.equal(JSON.parse(lines[2]).result, "installed");
+    assert.equal(JSON.parse(lines[3]).code, "SERVICE_PREPARATION_INSTALL_DRIFT");
     assertPrivate(lines);
   } finally { restore(); }
 });

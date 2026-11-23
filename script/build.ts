@@ -67,6 +67,9 @@ async function buildAll() {
   await mkdir("dist/manual-loss", { recursive: true });
   for (const file of ["0020_quote_finance.sql", "0079_manual_quote_loss.sql"])
     await copyFile(`migrations/${file}`, `dist/manual-loss/${file}`);
+  await mkdir("dist/service-preparation", { recursive: true });
+  for (const file of ["0063_commercial_outcomes.sql", "0092_service_subsection_completion.sql"])
+    await copyFile(`migrations/${file}`, `dist/service-preparation/${file}`);
 }
 
 buildAll().catch((err) => {

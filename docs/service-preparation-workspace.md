@@ -106,11 +106,16 @@ readiness, order and immutable-evidence protections.
 guard definition to recognize explicit subsection completion while preserving
 real legacy departure evidence. It adds no table/column and performs no backfill,
 grant or approval fabrication. Tests and the marker-verified private preview
-install it; the application does not install it at startup. Production installation
-requires separate owner approval. It must accompany the change before physical
-completion of a newly prepared service; applying the working-record migration
-alone is insufficient. Publish's ORM schema comparison does not install this
-database function.
+install it. The owner subsequently approved a one-purpose production-startup
+installer so the next Publish can apply this rule without manual SQL. The release
+packages both reviewed definitions; startup accepts only the exact predecessor
+or the already-current definition and verifies the existing enabled trigger and
+required schema. It replaces only this function, in one bounded transaction,
+without replaying either migration. Concurrent/repeated starts are safe. Unknown
+definitions or missing prerequisites abort the installation and production
+startup, rather than serving incompatible completion commands. No rows, grants,
+other functions or triggers are changed. Later starts verify without repeating
+the replacement. This approval is not permission to publish automatically.
 
 The owner approved one nullable JSONB addition, `service_preparations.working_details`.
 It stores the operational sections and explicit reviewer evidence, using existing

@@ -166,6 +166,7 @@ import { initializeAdminDeletion } from "./adminDeletion/schema";
 import { ensureQuoteHistoryRetention } from "./adminDeletion/historyRetentionInstall";
 import { ensureCurrentRoleAuthority } from "./platformGuardInstall";
 import { ensureManualLossGuard } from "./manualLossGuardInstall";
+import { ensureServicePreparationGuard } from "./servicePreparationGuardInstall";
 import { adoptSoleActivePlatformRole } from "./platformAccessPolicy";
 import { registerAdminDeletionRouter } from "./adminDeletion/router";
 import { registerStaffAccessRouter } from "./staffAccess";
@@ -370,6 +371,10 @@ export async function registerRoutes(
   // and the one-time Vendedor U-Storage capture grant. Failure stays fail-closed.
   if (process.env.NODE_ENV !== "test") await ensureCurrentRoleAuthority();
   if (process.env.NODE_ENV !== "test") await ensureManualLossGuard();
+  // Owner-approved one-purpose installation at the next Publish. Never serve
+  // new completion commands against an incompatible production guard.
+  if (process.env.NODE_ENV === "production" && await ensureServicePreparationGuard() === "failed")
+    throw new Error("SERVICE_PREPARATION_GUARD_INSTALL_FAILED");
   whenOutboundReleased(() => startPreQuoteNotificationWorker());
   app.use("/api", quotePersistenceAccess);
   app.use("/api", prospectIntakeContext);

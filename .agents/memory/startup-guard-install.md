@@ -24,3 +24,16 @@ leaving production behind the code ("we can't keep going in circles").
 - The isolated launch-preview snapshot can carry an older guard than production;
   a refusal there is expected and is not evidence about production.
 - logEvent drops unknown `result` values; allowlist new ones per event.
+
+The owner also approved automatic installation of the reviewed service subsection
+completion guard on their next Publish, so they can publish and test without SQL.
+This permits only the known predecessor-to-current function replacement, not
+other schema, data, role or trigger changes.
+
+**Why:** The owner explicitly chose publish-time installation rather than a
+manual database step.
+
+**How to apply:** Package the reviewed SQL in the release, use the same bounded
+transaction/drift-stop pattern, verify without rewriting on later starts, and
+refuse incompatible production startup. Do not publish or write production from
+the development session.
