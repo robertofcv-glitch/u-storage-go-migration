@@ -79,20 +79,38 @@ backfill. Saved operational dates and the original combined review evidence are
 retained. `appointment` is the current working schedule; date aliases in `price`
 support older clients. New financial saves send only price/currency and cannot
 replay an unsaved appointment. Changing an appointment invalidates the affected
-allocation/price reviews and both current readiness approvals; changing only the
+allocation/price reviews and the preparation completion; changing only the
 proposed money does not silently change or uncheck the appointment.
 
 The final finance refresh reloads platform financial state through the existing
 quote-finance API. It does not activate Toku, invoke a provider reconciliation
-operation, fabricate paid status or authorize a charge. Existing readiness
-controls are moved into the final section, not duplicated or bypassed.
+operation, fabricate paid status or authorize a charge.
 
-Material working changes invalidate the relevant later readiness approvals.
-Checking a section or adding an optional handoff note is not a material change.
+The six saved subsection reviews are the sole preparation checklist. The existing
+Operations or CX preparation capability authorizes `complete_preparation`, which
+records a real actor, active role, timestamp and fingerprint in the working
+record, plus the ordinary receipt and timeline. No extra evidence reference,
+payment, assignment or optional note is required to finish this administrative
+review. No Operations/CX approval is fabricated. Archived legacy evidence remains
+intact; old approval commands cannot finalize a working-copy preparation.
+
+Material working edits retire the completion and clear the affected reviews.
+Repeatedly checking an already-reviewed unchanged subsection or adding an optional
+handoff note does not retire it. SQL JSONB key order cannot invalidate its fingerprint.
 Actual departure, start and completion retain their existing permission,
 readiness, order and immutable-evidence protections.
 
 ## Storage and rollout
+
+`0092_service_subsection_completion.sql` replaces the existing physical-completion
+guard definition to recognize explicit subsection completion while preserving
+real legacy departure evidence. It adds no table/column and performs no backfill,
+grant or approval fabrication. Tests and the marker-verified private preview
+install it; the application does not install it at startup. Production installation
+requires separate owner approval. It must accompany the change before physical
+completion of a newly prepared service; applying the working-record migration
+alone is insufficient. Publish's ORM schema comparison does not install this
+database function.
 
 The owner approved one nullable JSONB addition, `service_preparations.working_details`.
 It stores the operational sections and explicit reviewer evidence, using existing

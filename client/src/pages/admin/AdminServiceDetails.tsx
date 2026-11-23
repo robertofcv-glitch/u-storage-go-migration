@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useRoute, useSearch } from "wouter";
 import { originatingQuoteHref } from "@shared/adminWorkspaces";
-import { canEditServiceChecklist, serviceTransitionBlock, SERVICE_LIFECYCLE, serviceLifecycleForRecord } from "@shared/serviceLifecycle";
+import { serviceTransitionBlock, SERVICE_LIFECYCLE, serviceLifecycleForRecord } from "@shared/serviceLifecycle";
 import { PLATFORM_CAPABILITIES, hasPlatformPermission } from "@shared/platformAdmin";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { ArrowLeft, CalendarDays, CheckCircle2, Clock3, CreditCard, Flag, Loader2, MapPin, PackageCheck, Truck, Upload, Users, XCircle } from "lucide-react";
@@ -66,34 +66,19 @@ function ServiceStageActions({
   stage,
   pending,
   hasReason,
-  hasCompletionEvidence,
   lang,
   onTransition,
 }: {
   stage: string;
   pending: boolean;
   hasReason: boolean;
-  hasCompletionEvidence: boolean;
   lang: "es" | "en";
   onTransition: (stage: string) => void;
 }) {
-  const primary = {
-    confirmed: { next: "scheduled", es: "Programar servicio", en: "Schedule service" },
-    scheduled: { next: "team_assigned", es: "Confirmar equipo asignado", en: "Confirm assigned team" },
-    team_assigned: { next: "en_route", es: "Marcar en camino", en: "Mark en route" },
-    en_route: { next: "in_progress", es: "Iniciar servicio", en: "Start service" },
-    in_progress: { next: "finished", es: "Finalizar servicio", en: "Finish service" },
-  }[stage];
   const terminal = stage === "finished" || stage === "cancelled";
 
   return (
     <div className="flex flex-wrap gap-2">
-      {primary && !serviceTransitionBlock(stage, primary.next) && (primary.next !== "finished" || hasCompletionEvidence) && (
-        <Button onClick={() => onTransition(primary.next)} disabled={pending}>
-          <CheckCircle2 className="mr-2 h-4 w-4" />
-          {lang === "es" ? primary.es : primary.en}
-        </Button>
-      )}
       {(stage === "on_hold" || stage === "exception") && !serviceTransitionBlock(stage, "confirmed") && (
         <Button variant="outline" onClick={() => onTransition("confirmed")} disabled={pending}>
           {lang === "es" ? "Reanudar como confirmado" : "Resume as confirmed"}
@@ -134,7 +119,7 @@ function ServiceDetailsRecord() {
   const canViewQuoteActivity = hasPlatformPermission(permissions, SALES_SECTIONS.quotes);
   const canFulfill = !identity.data?.isImpersonated && hasPlatformPermission(permissions, SALES_SECTIONS.quotes) &&
     hasPlatformPermission(permissions, "action:quotes:manage");
-  const [note, setNote] = useState(""); const [reason, setReason] = useState(""); const [evidence, setEvidence] = useState(""); const [transfer, setTransfer] = useState({ amount: "", currency: "MXN", reference: "", evidenceReference: "", notes: "" }); const [review, setReview] = useState<Record<string, string>>({});
+  const [note, setNote] = useState(""); const [reason, setReason] = useState(""); const [transfer, setTransfer] = useState({ amount: "", currency: "MXN", reference: "", evidenceReference: "", notes: "" }); const [review, setReview] = useState<Record<string, string>>({});
   const query = useQuery({ queryKey: [`/api/admin/services/${id}`, accessKey], enabled: !!id && identity.isSuccess, retry: false, queryFn: async () => read(await request(`/api/admin/services/${id}`, "GET")) });
   const mutate = useMutation({
     mutationFn: ({ url, method, body }: { url: string; method: string; body?: unknown }) => request(url, method, body),
@@ -146,7 +131,7 @@ function ServiceDetailsRecord() {
         qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}${suffix}`] });
       for (const key of ["/api/admin/quotes", "/api/admin/quotes/my-sales-results", "/api/admin/analytics/quote-funnel"])
         qc.invalidateQueries({ queryKey: [key] });
-      setNote(""); setEvidence("");
+      setNote("");
     },
   });
   const service = query.data as Service | undefined;
@@ -165,13 +150,13 @@ function ServiceDetailsRecord() {
      const canonicalStage: Record<string, string> = { pre_service: "scheduled", ready: "team_assigned", post_service: "finished", completed: "finished", exception: "on_hold" };
      toStage = canonicalStage[toStage] || toStage;
      if ((toStage === "on_hold" || toStage === "cancelled") && !reason.trim()) return;
-    mutate.mutate({ url: `/api/admin/services/${id}/transition`, method: "POST", body: { toStage, reason: reason || undefined, notes: note || undefined, evidenceReference: evidence || undefined } });
+    mutate.mutate({ url: `/api/admin/services/${id}/transition`, method: "POST", body: { toStage, reason: reason || undefined, notes: note || undefined } });
   };
   const title = lang === "es" ? "Detalle del servicio" : "Service detail";
    if (identity.isPending || query.isLoading) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="space-y-3 p-6" aria-label={lang === "es" ? "Cargando servicio" : "Loading service"}><div className="workspace-skeleton h-10" /><div className="workspace-skeleton h-20" /><div className="workspace-skeleton h-48" /></div></DashboardLayout>;
    if (identity.isError) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="m-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 p-5" role="alert"><p className="text-sm text-red-800">{lang === "es" ? "No se pudo confirmar la identidad activa." : "The active identity could not be confirmed."}</p><Button variant="outline" onClick={() => identity.refetch()} disabled={identity.isFetching}>{lang === "es" ? "Reintentar" : "Retry"}</Button></div></DashboardLayout>;
    if (query.isError || !service) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="m-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 p-5" role="alert"><p className="text-sm text-red-800">{lang === "es" ? "No se pudo cargar el servicio." : "Service could not be loaded."}</p><Button variant="outline" onClick={() => query.refetch()} disabled={query.isFetching}>{lang === "es" ? "Reintentar" : "Retry"}</Button></div></DashboardLayout>;
-  const checklist = service.checklist || []; const collections = service.collections || (service.collection ? [service.collection] : []);
+   const collections = service.collections || (service.collection ? [service.collection] : []);
   const settledAmendments = (service.amendments?.items || []).filter((item: any) => item.status === "settled");
   const snapshot = service.snapshot || {};
    const commercialTerms = snapshot.commercialTerms || {};
@@ -194,8 +179,16 @@ function ServiceDetailsRecord() {
     ? { amount: commercialTerms.amount, currency: commercialTerms.currency || "—" }
     : { ...(snapshot.price || {}), currency: snapshot.price?.currency || "—" };
   const capacity = snapshot.capacity || {};
-  const completedChecklist = checklist.filter(item => item.completed).length;
-  const requiredChecklist = checklist.filter(item => item.required !== false).length;
+   const sectionReview = service.preparation?.sectionReview;
+   const sectionReviewLabels: Record<string, string> = {
+     contact: lang === "es" ? "Contacto" : "Contact",
+     route: lang === "es" ? "Ruta" : "Route",
+     inventory: lang === "es" ? "Inventario" : "Inventory",
+     appointment: lang === "es" ? "Cita" : "Appointment",
+     allocation: lang === "es" ? "Asignación" : "Allocation",
+     price: lang === "es" ? "Ajustes y pagos" : "Adjustments & payments",
+   };
+   const reviewMissing = Array.isArray(sectionReview?.missingSections) ? sectionReview.missingSections : [];
   const vehicles = Array.isArray(service.resources) ? service.resources.map((item: any) => item.vehicle || item) : (service.resources?.vehicles || []);
    const preparationStage = ["preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage);
    const preparationControls = service.preparation && <ServicePreparationControls key={`${service.id}:${service.preparation.version}`} serviceId={service.id} stage={service.stage || ""}
@@ -222,10 +215,12 @@ function ServiceDetailsRecord() {
        <p><span className="text-muted-foreground">{lang === "es" ? "Fecha acordada" : "Agreed date"}: </span><strong>{pickupLabel(snapshot.commercialTerms?.snapshot || snapshot, lang)}</strong></p>
         <p><span className="text-muted-foreground">{lang === "es" ? "Cotización" : "Quote"}: </span><strong>{quoteReference}</strong></p>
         <p className="sm:col-span-3"><span className="text-muted-foreground">{lang === "es" ? "Preparación / siguiente responsable" : "Preparation / next responsible team"}: </span><strong>{service.preparation
-          ? service.preparation.ready
-            ? (lang === "es" ? "Ambas aprobaciones vigentes" : "Both approvals current")
-            : `${lang === "es" ? "Aprobación pendiente · " : "Approval pending · "}${service.preparation.nextResponsibleTeam === "cx" ? (lang === "es" ? "Atención al cliente" : "Customer Care") : service.preparation.nextResponsibleTeam === "operations" ? (lang === "es" ? "Operaciones" : "Operations") : (lang === "es" ? "Responsable no disponible" : "Responsible team unavailable")}`
-          : (lang === "es" ? "Contrato de preparación no disponible" : "Preparation contract unavailable")}</strong></p>
+           ? `${sectionReview?.completed === true
+             ? (lang === "es" ? "Seis subsecciones revisadas" : "Six subsections reviewed")
+             : `${lang === "es" ? "Revisión pendiente" : "Review pending"}${reviewMissing.length ? ` · ${reviewMissing.map((key: string) => sectionReviewLabels[key] || key).join(", ")}` : ""}`} · ${service.preparation.nextResponsibleTeam === "cx" ? (lang === "es" ? "Atención al cliente" : "Customer Care") : service.preparation.nextResponsibleTeam === "operations" ? (lang === "es" ? "Operaciones" : "Operations") : (lang === "es" ? "Responsable no disponible" : "Responsible team unavailable")} · ${service.preparation.ready
+             ? (lang === "es" ? "Ejecución lista" : "Execution ready")
+             : (lang === "es" ? "Ejecución pendiente" : "Execution pending")}`
+           : (lang === "es" ? "Contrato de preparación no disponible" : "Preparation contract unavailable")}</strong></p>
      </div>
       <WorkspaceSectionNav active={activeTab} onChange={navigateTab} lang={lang} panelPrefix="service-workspace" />
     {service.unavailable?.length ? <p role="status" data-testid="service-unavailable-facts" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{lang === "es" ? "Información no disponible en este entorno (no equivale a un historial vacío): " : "Information unavailable in this environment (not the same as an empty history): "}{service.unavailable.map((key: string) => ({ confirmation_evidence: lang === "es" ? "evidencia de confirmación al cliente" : "customer confirmation evidence", price_adjustments: lang === "es" ? "ajustes de precio" : "price adjustments" } as Record<string, string>)[key] || key).join(", ")}.</p> : null}
@@ -321,7 +316,7 @@ function ServiceDetailsRecord() {
      </Card>}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <Card><CardContent className="flex items-center gap-3 pt-6"><CalendarDays className="h-8 w-8 text-[#b85631]" /><div><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Recolección acordada (hora local del origen)" : "Agreed pickup (origin-local time)"}</p><p className="font-semibold">{pickupLabel(snapshot.commercialTerms?.snapshot || snapshot, lang)}</p></div></CardContent></Card>
-      <Card><CardContent className="flex items-center gap-3 pt-6"><PackageCheck className="h-8 w-8 text-[#b85631]" /><div><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Preparación" : "Readiness"}</p><p className="font-semibold">{completedChecklist}/{requiredChecklist} {lang === "es" ? "completados" : "complete"}</p></div></CardContent></Card>
+       <Card><CardContent className="flex items-center gap-3 pt-6"><PackageCheck className="h-8 w-8 text-[#b85631]" /><div><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Revisión de preparación" : "Preparation review"}</p><p className="font-semibold">{sectionReview?.completed === true ? (lang === "es" ? "Completada" : "Complete") : Array.isArray(sectionReview?.missingSections) ? `${6 - Math.min(6, reviewMissing.length)}/6 ${lang === "es" ? "subsecciones" : "subsections"}` : (lang === "es" ? "Pendiente" : "Pending")}</p></div></CardContent></Card>
       <Card><CardContent className="flex items-center gap-3 pt-6"><Truck className="h-8 w-8 text-[#b85631]" /><div><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Vehículos" : "Vehicles"}</p><p className="font-semibold">{vehicles.length || service.assignment?.vehicleCount || 0}</p></div></CardContent></Card>
       <Card><CardContent className="flex items-center gap-3 pt-6"><Users className="h-8 w-8 text-[#b85631]" /><div><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Cuadrillas" : "Crews"}</p><p className="font-semibold">{service.assignment?.crewCountRequired || service.assignment?.crewCount || capacity.crewCount || 0}</p></div></CardContent></Card>
     </div>
@@ -339,7 +334,7 @@ function ServiceDetailsRecord() {
         }} /> : <>
       <ServiceWorkingDetailsWorkspace serviceId={service.id} service={service} stage={stage} permissions={permissions}
         accessKey={accessKey} canFinance={canFinance} lang={lang} active={activeTab === "stage"}
-        nextStageContent={preparationStage ? preparationControls : undefined}
+        nextStageContent={preparationStage && stage !== "preparing" ? preparationControls : undefined}
         allocationContent={canFulfill && service.quoteId && !service.startedAt && !service.completedAt && !service.cancelledAt &&
           ["preparing"].includes(stage) ? <section className="space-y-4" aria-label={lang === "es" ? "Resolver asignación" : "Resolve fulfillment"}>
             {service.fulfillment?.route === "manual" && !service.assignmentId &&
@@ -353,32 +348,22 @@ function ServiceDetailsRecord() {
       {!["preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage) && (service.assignmentId || service.assignment?.id) &&
         <ServiceAllocation assignmentId={String(service.assignmentId || service.assignment.id)} companyId={service.mover?.id || service.assignment?.moverProfileId} admin lang={lang} />}
       <PartnerServiceReports key={service.id + ":" + (service.assignmentId || "")} serviceId={service.id} lang={lang} />
-      <details className="rounded-xl border bg-card p-3" data-testid="later-readiness-area">
-      <summary className="cursor-pointer font-semibold">{lang === "es" ? "Aprobaciones de preparación y ejecución posterior" : "Later readiness approvals and execution"}</summary>
-      <div className="space-y-4 pt-4">{!preparationStage && preparationControls}
-    <Card>
-      <CardHeader><CardTitle className="flex items-center gap-2"><Flag className="h-4 w-4" />{lang === "es" ? "Controles operativos" : "Operational controls"}</CardTitle></CardHeader>
+       {!preparationStage && preparationControls}
+       <div className="space-y-4">
+    <details className="rounded-xl border bg-card p-3" data-testid="service-other-actions">
+      <summary className="cursor-pointer text-sm font-semibold">{lang === "es" ? "Otras acciones" : "Other actions"}</summary>
       <CardContent className="space-y-3">
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div className="grid gap-2 pt-4 sm:grid-cols-2">
          <div><Label htmlFor="service-action-reason">{lang === "es" ? "Razón (obligatoria para pausa)" : "Reason (required to place on hold)"}</Label><Input id="service-action-reason" value={reason} onChange={e => setReason(e.target.value)} /></div>
           <div><Label>{lang === "es" ? "Nota de acción" : "Action note"}</Label><Textarea value={note} onChange={e => setNote(e.target.value)} placeholder={lang === "es" ? "Contexto…" : "Context…"} /></div>
-          <div><Label htmlFor="service-performance-evidence">{lang === "es" ? "Referencia de evidencia" : "Evidence reference"}</Label><Input id="service-performance-evidence" value={evidence} onChange={e => setEvidence(e.target.value)} placeholder="URL, folio or file reference" /></div>
         </div>
-        <p className="text-xs text-muted-foreground">{lang === "es" ? "Finalizar requiere evidencia del servicio realizado y cierra la cotización confirmada. Los reembolsos posteriores no cambian este resultado." : "Finishing requires evidence of successful performance and closes the confirmed quote. Later refunds do not change this outcome."}</p>
-        <p className="text-sm text-muted-foreground">{lang === "es" ? "La ejecución se registra en el panel de preparación con ambas aprobaciones vigentes. El cierre administrativo sigue protegido." : "Record execution in the preparation panel with both current approvals. Administrative closure remains protected."}</p>
-        <ServiceStageActions stage={stage} pending={mutate.isPending || !canExecute} hasReason={Boolean(reason.trim())} hasCompletionEvidence={Boolean(evidence.trim())} lang={lang} onTransition={act} />
+        <ServiceStageActions stage={stage} pending={mutate.isPending || !canExecute} hasReason={Boolean(reason.trim())} lang={lang} onTransition={act} />
           {!["finished", "cancelled"].includes(stage) && service.quoteId && canFinance && <Button variant="destructive" onClick={() => navigateTab("finance")}>{lang === "es" ? "Solicitar cancelación en Finanzas" : "Request cancellation in Finance"}</Button>}
         {mutate.isPending && <p className="text-sm text-muted-foreground"><Loader2 className="mr-1 inline h-4 w-4 animate-spin" />{lang === "es" ? "Guardando…" : "Saving…"}</p>}
         {mutate.error && <p className="text-sm text-red-700">{(mutate.error as Error).message}</p>}
       </CardContent>
-    </Card>
-      <Card><CardHeader><CardTitle>{lang === "es" ? "Lista de preparación" : "Readiness checklist"}</CardTitle></CardHeader>
-      <CardContent className="space-y-2">{checklist.length ? checklist.map(item =>
-        <div key={item.key} className="flex items-center gap-3 rounded border p-3">
-         <Button size="sm" disabled={mutate.isPending || !canEditServiceChecklist(permissions, item.key)} variant={item.completed ? "default" : "outline"} onClick={() => mutate.mutate({ url: `/api/admin/services/${id}/checklist/${encodeURIComponent(item.key)}`, method: "PATCH", body: { completed: !item.completed, notes: note || undefined, evidenceReference: evidence || undefined } })}>{item.completed ? (lang === "es" ? "Hecho" : "Done") : (lang === "es" ? "Marcar" : "Mark")}</Button>
-          <span className={item.completed ? "line-through text-muted-foreground" : ""}>{lang === "es" ? item.labelEs || item.label || item.key : item.label || item.key}{item.required && !item.completed ? <Badge className="ml-2 bg-amber-100 text-amber-900">{lang === "es" ? "Requerido" : "Required"}</Badge> : null}</span>
-          </div>) : <p className="text-sm text-muted-foreground">{lang === "es" ? "No hay elementos configurados." : "No checklist items configured."}</p>}</CardContent></Card>
-      </div></details>
+    </details>
+       </div>
       </>}
       </div>
       <div id="service-workspace-finance" role="tabpanel" aria-labelledby="service-workspace-tab-finance" tabIndex={0} hidden={activeTab !== "finance"} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">

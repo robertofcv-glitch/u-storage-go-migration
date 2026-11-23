@@ -7,6 +7,13 @@ schema prerequisites and the owner's no-SQL verification checklist.
 
 # Shared Servicios contract
 
+**Current preparation policy:** The owner approved the six subsection reviews
+plus one explicit **Finalizar preparación** action in place of the separate
+Operations/CX preparation approvals and duplicate evidence checklist described
+in the original milestones below. See [the preparation workspace](service-preparation-workspace.md).
+This does not relax actual departure/execution prerequisites, role boundaries,
+financial truth or immutable physical-completion evidence.
+
 This is the authoritative implementation contract for the later service
 milestones. Commercial confirmation and operational execution are independent.
 Keep the existing quote-linked service ID, assignments, reservations, immutable

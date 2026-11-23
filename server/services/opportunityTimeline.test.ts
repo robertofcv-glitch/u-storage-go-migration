@@ -9,6 +9,19 @@ const people = [{ id: "creator", fullName: "Original operator" }, { id: "actor",
 const input = (partial: Partial<TimelineSources> = {}): TimelineSources => ({ activity: [], audit: [], history: [], platform: [], ...partial });
 const row = (id: string) => ({ id, quoteId: "q", createdAt: at, actorId: "actor", actorType: "admin" });
 
+test("preparation completion has an explicit shared-history label and preserves the actual actor", () => {
+  const result = normalizeTimeline(quote, input({ activity: [
+    { ...row("prepared"), actionType: "service.complete_preparation", metadata: {
+      after: { preparationCompletion: { fingerprint: "private-proof" } },
+    } },
+    { ...row("appointment"), actionType: "service.review_section", metadata: { section: "appointment", reviewed: true } },
+  ] }), people);
+  assert.equal(result.find(event => event.id === "activity:prepared")?.title.es, "Finalizó la preparación del servicio");
+  assert.equal(result.find(event => event.id === "activity:prepared")?.actor.name, "Acting employee");
+  assert.ok(result.find(event => event.id === "activity:appointment")?.details.some(detail => detail.es === "Fecha y hora"));
+  assert.equal(JSON.stringify(result).includes("private-proof"), false);
+});
+
 test("shared service history reads original events once, keeps quote scope, and never exposes working payloads", async () => {
   const result = await buildOpportunityTimeline(quote, {
     activity: async () => [], history: async () => [], audit: async () => [], platform: async () => [],

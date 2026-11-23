@@ -17,7 +17,7 @@ export const preparationEvidence = z.object({
 });
 export type PreparationEvidence = z.infer<typeof preparationEvidence>;
 export const serviceExecutionCommand = z.object({
-  command: z.enum(["begin_preparation", "save_details", "review_section", "edit_operations", "edit_cx", "approve_operations", "approve_cx", "depart", "start", "perform"]),
+  command: z.enum(["begin_preparation", "save_details", "review_section", "complete_preparation", "edit_operations", "edit_cx", "approve_operations", "approve_cx", "depart", "start", "perform"]),
   expectedVersion: z.number().int().nonnegative(),
   key: z.string().min(8).max(150),
   items: z.record(z.string(), preparationEvidence).optional(),
@@ -53,6 +53,6 @@ export function serviceCommandPermission(command: string) {
 
 /** Preparation entry and working review use existing team capabilities, never role-name exceptions. */
 export function serviceCommandPermissions(command: string): string[] {
-  return ["begin_preparation", "save_details", "review_section"].includes(command)
+  return ["begin_preparation", "save_details", "review_section", "complete_preparation"].includes(command)
     ? [C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_CX_PREPARE] : [serviceCommandPermission(command)];
 }

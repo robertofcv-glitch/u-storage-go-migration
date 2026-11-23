@@ -7,7 +7,7 @@ import { canAccessServiceRequest } from "./serviceLifecycle";
 import { PLATFORM_CAPABILITIES as C } from "./platformAdmin";
 
 test("entry and working review use the existing Operations or CX capability, not quote or finance authority", () => {
-  for (const command of ["begin_preparation", "save_details", "review_section"]) {
+  for (const command of ["begin_preparation", "save_details", "review_section", "complete_preparation"]) {
     assert.deepEqual(serviceCommandPermissions(command), [C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_CX_PREPARE]);
     for (const cap of [C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_CX_PREPARE, "*"])
       assert.equal(canAccessServiceRequest([cap], "POST", `/admin/services/id/commands/${command}`), true);

@@ -5,6 +5,7 @@ import { buildOversizedItemRequirements } from "@shared/vehicleFit";
 import { dimensionValue } from "@shared/catalogDimensions";
 import { quoteInventoryLoad } from "./inventoryLoad";
 import { ServiceOperationError } from "./serviceOperations";
+import { preparationReviewFingerprint, preparationSectionReview } from "./servicePreparationReview";
 
 export async function serviceWorkspaceReady(tx: any): Promise<boolean> {
   const result = await tx.execute(sql`select exists(select 1 from pg_attribute
@@ -102,18 +103,28 @@ export async function saveServiceWorkingCommand(tx: any, service: any, quote: an
       if (approvals[team]) approvals[team] = { ...approvals[team], invalidatedAt: now.toISOString(),
         invalidationReason: "Saved operational preparation details changed; review the current move." };
   } else if (input.command === "review_section") {
-    if (input.reviewed) working.reviews[input.section as keyof typeof working.reviews] = {
+    if (input.reviewed) working.reviews[input.section as keyof typeof working.reviews] ||= {
       actorId, at: now.toISOString(), activeRole,
     };
     else delete working.reviews[input.section as keyof typeof working.reviews];
+  } else if (input.command === "complete_preparation") {
+    const review = preparationSectionReview(working);
+    if (review.missingSections.length)
+      throw new ServiceOperationError("Revisa las secciones antes de finalizar la preparación: " + review.missingSections.join(", "), 409);
+    working.preparationCompletion = { actorId, activeRole, at: now.toISOString(),
+      fingerprint: preparationReviewFingerprint(working) };
   }
+  if (input.command !== "complete_preparation" && working.preparationCompletion &&
+      !preparationSectionReview(working).completed)
+    working.preparationCompletion.invalidatedAt ||= now.toISOString();
   const version = (state?.version || 0) + 1;
   if (!state) await tx.execute(sql`insert into service_preparations(service_id,working_details,version)
     values(${service.id},${JSON.stringify(working)}::jsonb,${version})`);
   else await tx.update(servicePreparations).set({ workingDetails: working, version, approvals }).where(eq(servicePreparations.serviceId, service.id));
   // Entering preparation does not attest payment, readiness, execution or customer acceptance.
-  const hasCurrentApprovals = ["operations", "cx"].every(team => approvals[team] && !approvals[team].invalidatedAt);
-  const stage = input.command === "begin_preparation" || !hasCurrentApprovals && service.stage === "ready_for_service" ? "preparing" : service.stage;
+  const reviewed = preparationSectionReview(working).completed;
+  const stage = reviewed ? "ready_for_service"
+    : input.command === "begin_preparation" || service.stage === "ready_for_service" ? "preparing" : service.stage;
   if (stage !== service.stage) await tx.update(operationalServices).set({ stage, updatedAt: now }).where(eq(operationalServices.id, service.id));
   await tx.insert(serviceTimelineEvents).values({
     serviceId: service.id, actorId, type: `service.${input.command}`, fromStage: service.stage, toStage: stage,
@@ -121,5 +132,6 @@ export async function saveServiceWorkingCommand(tx: any, service: any, quote: an
       ...(input.command === "save_details" ? { before: (before as any)[input.section], after: (working as any)[input.section] } : {}),
       paymentNotAttested: true },
   });
-  return { serviceId: service.id, quoteId: service.quoteId, stage, version, workingDetails: working };
+  return { serviceId: service.id, quoteId: service.quoteId, stage, version, workingDetails: working,
+    sectionReview: preparationSectionReview(working) };
 }

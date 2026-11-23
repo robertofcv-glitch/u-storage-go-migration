@@ -677,7 +677,8 @@ export async function transitionService(serviceId: string, toStage: string, acto
         const readiness = await readinessReport(tx, lockedService, quote, preparation);
         if (!readiness.ready && (lockedService?.startedAt || preparation.departedAt))
           throw new ServiceOperationError("Both current approvals and prerequisites required to resume execution", 409);
-        patch.stage = lockedService?.startedAt ? "in_progress" : preparation.departedAt ? "en_route" : readiness.ready ? "ready_for_service" : "preparing";
+        patch.stage = lockedService?.startedAt ? "in_progress" : preparation.departedAt ? "en_route"
+          : readiness.sectionReview?.completed || readiness.ready ? "ready_for_service" : "preparing";
       }
       const approvals: any = preparation.approvals;
       if (toStage === "on_hold" && approvals.operations) {

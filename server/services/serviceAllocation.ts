@@ -236,7 +236,7 @@ export async function serviceAllocationCommand(assignmentId: string, raw: unknow
         const commercial = await (await import("./quoteLifecycle")).commercialEvidence(tx, q);
         if (commercial.fullyPaid) await (await import("./paidServiceReservations")).promotePaidReservations(tx, q, service, commercial.offer);
       }
-      if (before?.teams.operations.valid && !prep?.departedAt && state?.confirmedAt && sameRosterSlots(state.confirmed, roster)) {
+      if (before?.teams.operations.valid && !before.sectionReview?.completion && !prep?.departedAt && state?.confirmedAt && sameRosterSlots(state.confirmed, roster)) {
         const current = await tx.query.servicePreparations.findFirst({ columns: { workingDetails: false }, where: eq(servicePreparations.serviceId, service!.id) });
         const after = await readinessReport(tx, service, q, current);
         if (!after.teams.operations.blockers.length &&

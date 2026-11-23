@@ -7,7 +7,7 @@ Shared Servicios access is the first milestone of a split lifecycle rollout,
 not approval to activate the later operational flow.
 
 **Why:** The agreed sequencing separates authorization/navigation from explicit
-dual-team readiness, execution and CX closure. Leaving old progress controls
+preparation review, execution and CX closure. Leaving old progress controls
 active in between would bypass the new business prerequisites.
 
 **How to apply:** Use the authoritative contract in
@@ -31,13 +31,28 @@ Physical performance is the prerequisite for commercial recognition, not final
 Customer Care administrative closure. Keep unresolved follow-up visible without
 rewriting successful physical execution or duplicating the quote-linked service.
 
-**Why:** The owner chose independent readiness approvals and protected execution
+**Why:** The owner chose protected physical execution
 as the prerequisite for commercial outcome work, while explicitly excluding final
 Customer Care closure and timed warnings from that dependency.
 
 **How to apply:** Integrate commercial recognition with attributable immutable
 physical-performance evidence. Never restore legacy paid-service progression
 as a shortcut, and never use the execution operator as inferred salesperson credit.
+
+Service preparation has one checklist: the six subsection reviews, followed by
+one explicit completion action. These replace the separate Operations/CX
+preparation approvals, nine evidence forms and duplicate legacy checklist.
+Payment issues and optional notes do not prevent finishing the preparation review.
+
+**Why:** The owner explicitly approved subsection reviews instead of separate
+approvals to avoid green sections remaining blocked by another validation system.
+This supersedes the older independent-team-approval policy for preparation.
+
+**How to apply:** Consolidate both visible controls and backend/database
+requirements, not just the panel. Preserve historical evidence without inventing
+team approvals. Keep existing roles, financial truth, concurrency and actual
+vehicle/crew/capacity/departure/performance checks. Preparation completion is not
+payment confirmation, resource reservation or proof the service occurred.
 
 Organizing Servicios like Comercial does not require choosing a new lifecycle.
 The owner approved three independent destinations (Resumen, Servicios and Etapas

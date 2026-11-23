@@ -219,6 +219,7 @@ export function normalizeTimeline(quote: QuoteEvidence, input: TimelineSources, 
     if (key.startsWith("service.")) {
       const serviceLabels: Record<string, TimelineText> = {
         "service.begin_preparation": text("Pasó el servicio a preparación", "Moved the service to preparation"),
+        "service.complete_preparation": text("Finalizó la preparación del servicio", "Completed service preparation"),
         "service.save_details": text("Actualizó la preparación del servicio", "Updated service preparation"),
         "service.review_section": text(m.reviewed ? "Revisó una sección del servicio" : "Retiró la revisión de una sección", m.reviewed ? "Reviewed a service section" : "Cleared a service section review"),
         "service.edit_operations": text("Actualizó la preparación de Operaciones", "Updated Operations preparation"),
@@ -232,8 +233,9 @@ export function normalizeTimeline(quote: QuoteEvidence, input: TimelineSources, 
       event.title = serviceLabels[key] || text("Se registró actividad del servicio", "Service activity was recorded");
       const sectionNames: Record<string, TimelineText> = {
         contact: text("Cliente", "Customer"), route: text("Ruta y accesos", "Route & access"),
-        inventory: text("Inventario", "Inventory"), price: text("Precio y fecha", "Price & date"),
-        allocation: text("Asignación", "Allocation"), delivery: text("Ajustes y pagos", "Adjustments & payments"),
+        inventory: text("Inventario", "Inventory"), appointment: text("Fecha y hora", "Date & time"),
+        price: text("Ajustes y pagos", "Adjustments & payments"),
+        allocation: text("Asignación", "Allocation"), delivery: text("Notas de seguimiento", "Follow-up notes"),
       };
       if (typeof m.section === "string" && sectionNames[m.section]) event.details.push(sectionNames[m.section]);
       note(event, row.note);

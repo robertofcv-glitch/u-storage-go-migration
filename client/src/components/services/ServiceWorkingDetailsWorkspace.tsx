@@ -111,6 +111,17 @@ export function ServiceWorkingDetailsWorkspace({
   const baseDetails = useMemo(() => normalizeServiceWorkingDetails(service, service.quote || {}, details), [details, service]);
   const agreedDetails = useMemo(() => initialServiceWorkingDetails(service, service.quote || {}), [service]);
   const reviewed = (section: ServiceWorkingSection) => !dirty.has(section) && !!baseDetails.reviews?.[section];
+  const subsectionReviews = [
+    ["contact", text("Contacto", "Contact")],
+    ["route", text("Ruta", "Route")],
+    ["inventory", text("Inventario", "Inventory")],
+    ["appointment", text("Cita", "Appointment")],
+    ["allocation", text("Asignación", "Allocation")],
+    ["price", text("Ajustes y pagos", "Adjustments & payments")],
+  ] as const;
+  const missingSubsections = subsectionReviews.filter(([section]) => !reviewed(section)).map(([, label]) => label);
+  const sectionReview = preparation?.sectionReview;
+  const preparationCompleted = sectionReview?.completed === true;
   const appointmentReady = !dateInput || !!values.appointment.serviceStart;
   const currencyReady = /^[A-Z]{3}$/.test(values.price.currency);
   const totalReady = /^(?:|\d{1,9}(?:\.\d{1,2})?)$/.test(values.price.proposedTotal);
@@ -173,21 +184,29 @@ export function ServiceWorkingDetailsWorkspace({
   };
 
   const run = async (command: string, extra: Record<string, unknown>, signature: string) => {
-    if (lock.current || stale || (inventoryChatBusy && (command === "save_details" || command === "review_section"))) return;
+    if (lock.current || stale || (inventoryChatBusy && (command === "save_details" || command === "review_section" || command === "complete_preparation")) ||
+      (command === "complete_preparation" && (dirtyRef.current.size > 0 || missingSubsections.length > 0 || !canEdit || preparationCompleted))) return;
     lock.current = true; setBusy(true); setError(""); setStale(false);
     const expected = expectedVersion.current;
     const keySignature = `${prepKey}:${command}:${expected}:${signature}`;
     if (!keys.current.has(keySignature)) keys.current.set(keySignature, createKey());
     try {
       const result = await sendCommand(serviceId, { command, expectedVersion: expected, ...extra }, keys.current.get(keySignature)!);
-      const nextVersion = Number.isInteger(result?.version) ? result.version : expected + 1;
+      const returnedVersion = result?.version ?? result?.preparation?.version;
+      const nextVersion = Number.isInteger(returnedVersion) ? returnedVersion : expected + 1;
       expectedVersion.current = nextVersion;
       setCommandVersion(nextVersion);
-      if (result?.workingDetails) {
+      if (result?.workingDetails || command === "complete_preparation") {
         const queryKey = [`/api/admin/services/${serviceId}`, accessKey];
         queryClient.setQueryData<any>(queryKey, (old: any) => old ? {
           ...old,
-          preparation: { ...old.preparation, version: nextVersion, workingDetails: result.workingDetails },
+          preparation: {
+            ...old.preparation,
+            ...(result?.preparation && typeof result.preparation === "object" ? result.preparation : {}),
+            version: nextVersion,
+            ...(result?.workingDetails ? { workingDetails: result.workingDetails } : {}),
+            ...(result?.sectionReview ? { sectionReview: result.sectionReview } : {}),
+          },
         } : old);
       }
       if (command === "save_details" && typeof extra.section === "string") {
@@ -280,11 +299,14 @@ export function ServiceWorkingDetailsWorkspace({
     </CardContent>
   </Card>;
 
-  if (workspaceAvailable !== true || !preparation?.workingDetails) return <Card data-testid="service-working-details-unavailable" role="status" className="border-amber-300">
-    <CardContent className="pt-5"><div className="flex gap-3"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-      <p className="text-sm">{text("No se pudo cargar el contrato de detalles editables. El acuerdo original, el historial y los datos de referencia siguen disponibles.", "The editable details contract is unavailable. The original agreement, history, and reference information remain available.")}</p>
-    </div></CardContent>
-  </Card>;
+  if (workspaceAvailable !== true || !preparation?.workingDetails) return <>
+    <Card data-testid="service-working-details-unavailable" role="status" className="border-amber-300">
+      <CardContent className="pt-5"><div className="flex gap-3"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+        <p className="text-sm">{text("No se pudo cargar el contrato de detalles editables. El acuerdo original, el historial y los datos de referencia siguen disponibles.", "The editable details contract is unavailable. The original agreement, history, and reference information remain available.")}</p>
+      </div></CardContent>
+    </Card>
+    {nextStageContent}
+  </>;
 
   const setField = (section: ServiceWorkingSection, key: string, value: unknown) => updateSection(section, { ...(values as any)[section], [key]: value });
   const updateRoute = (update: (route: ServiceWorkingDetails["route"]) => ServiceWorkingDetails["route"]) => {
@@ -452,6 +474,25 @@ export function ServiceWorkingDetailsWorkspace({
         </div>
         <QuoteFinancePanel key={`${service.id}:${service.quoteId}`} quoteId={String(service.quoteId)} lang={lang} contextKey={`${accessKey}:service-preparation`} />
       </section>}
+      <section className="space-y-3 border-t pt-4" data-testid="service-preparation-completion">
+        {preparationCompleted ? <div role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950">
+          <p className="font-semibold">{text("Preparación finalizada", "Preparation completed")}</p>
+          {sectionReview?.completion && <p className="mt-1">{[sectionReview.completion.completedAt || sectionReview.completion.at, sectionReview.completion.actorId].filter(Boolean).join(" · ")}</p>}
+          <p className="mt-1">{text("Este sello confirma la revisión de las seis secciones; no representa preparación para salida ni ejecución física.", "This seal confirms review of all six sections; it does not represent departure readiness or physical execution.")}</p>
+        </div> : <>
+          <div>
+            <h3 className="font-semibold">{text("Finalizar preparación", "Finish preparation")}</h3>
+            <p className="text-sm text-muted-foreground">{text("Cierra la revisión de las seis secciones. Asignación, pago y notas opcionales no son requisitos para este paso.", "Close the review of all six sections. Assignment, payment, and optional notes are not required for this step.")}</p>
+          </div>
+          {missingSubsections.length > 0 && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+            {text("Falta marcar como revisadas estas subsecciones:", "Mark these subsections as reviewed first:")} {missingSubsections.join(", ")}.
+          </p>}
+          <Button data-testid="service-complete-preparation" onClick={() => run("complete_preparation", {}, "section-review")}
+            disabled={!canEdit || dirty.size > 0 || busy || inventoryChatBusy || stale || missingSubsections.length > 0}>
+            {busy ? text("Finalizando…", "Finishing…") : text("Finalizar preparación", "Finish preparation")}
+          </Button>
+        </>}
+      </section>
       {nextStageContent}
     </div>;
     if (section === "allocation") return <div data-testid="service-working-section-allocation" className="space-y-4">

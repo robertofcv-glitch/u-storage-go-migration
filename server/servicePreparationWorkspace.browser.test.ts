@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createServer } from "node:http";
@@ -109,8 +109,21 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
         if (body.reviewed) working.reviews[body.section] = { actorId: "synthetic-cx", activeRole: "fixture-cx", at: "2026-11-22T18:00:00Z" };
         else delete working.reviews[body.section];
       }
+      else if (body.command === "complete_preparation") {
+        assert.deepEqual(["contact", "route", "inventory", "appointment", "allocation", "price"].filter(key => !working.reviews[key]), []);
+        assert.equal(body.evidenceReference, undefined);
+        service.stage = "ready_for_service";
+        working.preparationCompletion = { actorId: "synthetic-cx", activeRole: "fixture-cx",
+          at: "2026-11-22T18:45:00Z", fingerprint: "a".repeat(64) };
+      }
+      preparation.sectionReview = {
+        missingSections: ["contact", "route", "inventory", "appointment", "allocation", "price"].filter(key => !working.reviews[key]),
+        completed: !!working.preparationCompletion,
+        completion: working.preparationCompletion || null,
+      };
       preparation.version++;
-      return route.fulfill({ json: { serviceId: service.id, stage: service.stage, version: preparation.version, workingDetails: working } });
+      return route.fulfill({ json: { serviceId: service.id, stage: service.stage, version: preparation.version,
+        workingDetails: working, sectionReview: preparation.sectionReview } });
     }
     if (req.method() !== "GET") { writes.push({ path: p, ...req.postDataJSON() }); return route.fulfill({ json: { ok: true } }); }
     if (p === "/api/inventory-categories") return route.fulfill({ json: [
@@ -279,8 +292,8 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     await open("delivery");
     await page.getByText("Ofertas, pagos y ajustes", { exact: true }).waitFor();
     assert.ok(financeReads > 0);
-    await page.getByTestId("service-working-section-price").getByTestId("service-preparation").waitFor();
-    assert.equal(await page.getByTestId("service-preparation").count(), 1, "the authorized continuation controls are not duplicated outside the final section");
+    assert.equal(await page.getByTestId("service-preparation").count(), 0,
+      "physical execution controls do not add a second checklist before the subsection review is completed");
     const previousFinanceReads = financeReads;
     await Promise.all([
       page.waitForResponse(response => response.url().includes("/finance") && response.request().method() === "GET"),
@@ -305,6 +318,38 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     await page.setViewportSize({ width: 390, height: 844 });
     await open("contact");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.equal(await page.getByTestId("later-readiness-area").count(), 0, "duplicate approvals and legacy checklist are removed, not hidden behind another accordion");
+    for (const section of ["contact", "route", "inventory", "appointment", "allocation", "price"]) {
+      await open(section === "appointment" ? "estimate" : section === "price" ? "delivery" : section);
+      const checkbox = page.getByTestId(`service-working-review-${section}`);
+      if (!await checkbox.isChecked()) {
+        const nextVersion = preparation.version + 1;
+        await checkbox.click();
+        await page.locator(`[data-testid="service-working-details-workspace"][data-revision="${nextVersion}"]`).waitFor();
+        await page.waitForFunction(section => (document.querySelector(`[data-testid="service-working-review-${section}"]`) as HTMLInputElement)?.checked === true, section);
+      }
+    }
+    await open("delivery");
+    await page.getByTestId("service-complete-preparation").waitFor();
+    assert.equal(await page.getByTestId("service-complete-preparation").isEnabled(), true,
+      "missing assignment/payment readiness is not a prerequisite for completing reviewed subsections");
+    await page.getByTestId("service-complete-preparation").click();
+    await page.getByTestId("service-preparation-completion").getByText("Preparación finalizada", { exact: true }).waitFor();
+    await page.getByTestId("service-preparation").waitFor();
+    assert.equal(await page.getByTestId("service-preparation").count(), 1, "physical execution controls appear only after the single preparation completion");
+    assert.equal(writes.filter(item => item.command === "complete_preparation").length, 1);
+    assert.equal(writes.some(item => ["approve_operations", "approve_cx", "edit_operations", "edit_cx"].includes(item.command)), false);
+    assert.equal(await page.getByTestId("service-complete-preparation").count(), 0);
+    await open("contact");
+    assert.equal(await page.locator("#working-contact-phone").isEnabled(), true,
+      "finishing preparation does not freeze authorized pre-departure edits; saving a material edit retires the completion");
+    await open("delivery");
+    const departure = page.getByRole("button", { name: "Registrar salida real", exact: true });
+    assert.equal(await departure.count() === 0 || await departure.isDisabled(), true,
+      "actual departure retains factual assignment and execution checks");
+    await mkdir("generated-artifacts", { recursive: true });
+    await page.getByTestId("service-preparation-completion").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "generated-artifacts/service-subsection-completion.jpg" });
     preparation.workspaceAvailable = false;
     await page.reload();
     await page.getByTestId("service-working-details-unavailable").waitFor();

@@ -16,6 +16,7 @@ import { promotePaidReservations } from "./paidServiceReservations";
 import { lockCompany } from "./vehicleAvailability";
 import { ServiceOperationError } from "./serviceOperations";
 import { resolvePlatformContext } from "../platformAccessPolicy";
+import { preparationSectionReview } from "./servicePreparationReview";
 
 const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const fail = (message: string, status = 409): never => { throw new ServiceOperationError(message, status); };
@@ -45,6 +46,9 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
   const approvals: any = state?.approvals || {};
   const snapshot: any = service.snapshot || {};
   const working = state?.workingDetails ? serviceWorkingView(service, quote, state) : null;
+  const sectionReview = working ? preparationSectionReview(working) : null;
+  // Previously departed legacy services keep their real approval history.
+  const sectionMode = !!working && (!state?.departedAt || !!working.preparationCompletion);
   const operationalContact = working?.contact || snapshot.contact;
   const operationalAddresses = working?.route ? { from: working.route.fromAddress, to: working.route.toAddress } : snapshot.addresses;
   const commercial = await commercialEvidence(tx, quote);
@@ -118,7 +122,7 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
     clientNotes: snapshot.clientNotes, currentAddresses: [quote.fromAddress, quote.toAddress],
     currentRequirements: [quote.requiredVehicleWeightKg, quote.requiredVehicleVolumeM3, quote.requiredCrewCount],
     currentServices: [quote.quoteServices, quote.quoteAddOns], review: quote.quoteReviewVersion };
-  const materialCustomerPreparation = Object.fromEntries(["agreed_scope", "addresses", "access_permissions", "special_requirements"]
+  const materialCustomerPreparation = sectionMode ? {} : Object.fromEntries(["agreed_scope", "addresses", "access_permissions", "special_requirements"]
     .map(key => [key, evidence.cx?.[key]]));
   const shared = { scope, agreedStart, timezone, materialCustomerPreparation, moveDate: quote.moveDate,
     endpoints: [quote.fromPlaceId, quote.toPlaceId, quote.fromBranchId, quote.toBranchId] };
@@ -126,7 +130,7 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
   for (const team of ["operations", "cx"] as const) {
     const items = evidence[team] || {};
     const blockers = team === "operations" ? opsBlockers : [...common];
-    for (const key of PREPARATION_ITEMS[team]) {
+    for (const key of sectionMode ? [] : PREPARATION_ITEMS[team]) {
       const item = items[key];
       if (!item || item.status === "blocked") blockers.push(`preparation:${key}`);
       else if (item.status === "not_applicable" && !["equipment", "maneuvers", "access_permissions", "special_requirements"].includes(key))
@@ -144,12 +148,13 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
     const approval = approvals[team] || null;
     const invalidationReason = approval && (approval.fingerprint !== fingerprint ? "Relevant preparation, schedule, scope, access or resource evidence changed" :
       blockers.length ? "Current prerequisites are no longer satisfied" : null);
-    teams[team] = { items, blockers: [...new Set(blockers)], fingerprint, nonPersonnelFingerprint, approval, valid: !!approval && !approval.invalidatedAt && !invalidationReason,
-      invalidationReason: approval?.invalidationReason || invalidationReason };
+    teams[team] = { items, blockers: [...new Set(blockers)], fingerprint, nonPersonnelFingerprint, approval,
+      valid: sectionMode ? !!sectionReview?.completed && blockers.length === 0 : !!approval && !approval.invalidatedAt && !invalidationReason,
+      invalidationReason: sectionMode ? null : approval?.invalidationReason || invalidationReason };
   }
   const ready = teams.operations.valid && teams.cx.valid;
   return { version: state?.version || 0, teams, ready, departedAt: state?.departedAt || null,
-    workspaceAvailable: await serviceWorkspaceReady(tx), workingDetails: serviceWorkingView(service, quote, state),
+    workspaceAvailable: await serviceWorkspaceReady(tx), workingDetails: serviceWorkingView(service, quote, state), sectionReview,
     workingInventoryLoad: workingLoad,
     currentIssues: state?.departedAt ? [...teams.operations.blockers, ...teams.cx.blockers,
       ...Object.values(teams).flatMap((t: any) => t.invalidationReason ? [t.invalidationReason] : [])] : [],
@@ -172,7 +177,7 @@ async function recordPhysicalCompletionTx(tx: any, service: any, actorId: string
 export async function serviceCommand(serviceId: string, raw: unknown, actorId: string, activeRole?: string | null) {
   const input = serviceExecutionCommand.parse(raw);
   return db.transaction(async tx => {
-    const workingCommand = ["begin_preparation", "save_details", "review_section"].includes(input.command);
+    const workingCommand = ["begin_preparation", "save_details", "review_section", "complete_preparation"].includes(input.command);
     if (!workingCommand) await (await import("./personnelCredentials")).lockAllocationEvidence(tx);
     const initial = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
     if (!initial) fail("Service not found", 404);
@@ -189,6 +194,9 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
     if ((state?.version || 0) !== input.expectedVersion) fail("Service preparation version changed; refresh");
     if (!state && service.stage !== "confirmed")
       fail("Historical execution requires separately approved reconciliation");
+    if ((input.command.startsWith("edit_") || input.command.startsWith("approve_")) &&
+        (!state || state.workingDetails && !state.departedAt))
+      fail("Usa las revisiones de las subsecciones y Finalizar preparación; no se requieren aprobaciones separadas.", 410);
     if (!state) {
       const history = await tx.query.serviceTimelineEvents.findFirst({ where: and(eq(serviceTimelineEvents.serviceId, serviceId),
         sql`(${serviceTimelineEvents.fromStage} in ('scheduled','team_assigned','pre_service','ready','en_route','in_progress','finished','completed','post_service')
@@ -237,7 +245,10 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
       state = { ...state, approvals };
       report = await readinessReport(tx, service, quote, state);
     } else if (input.command === "depart" || input.command === "start" || input.command === "perform") {
-      if (!report.ready) fail("Both current team approvals and all prerequisites are required");
+      if (!report.ready) fail(report.sectionReview
+        ? "Finaliza la revisión de preparación y resuelve los requisitos reales de salida: " +
+          [...new Set([...report.teams.operations.blockers, ...report.teams.cx.blockers])].join(", ")
+        : "Both current team approvals and all prerequisites are required");
       const expected = { depart: "ready_for_service", start: "en_route", perform: "in_progress" }[input.command];
       if (stage !== expected || (input.command !== "depart" && !state.departedAt) || (input.command === "perform" && !service.startedAt))
         fail("Execution commands must follow ready, departure, start and physical completion in order");

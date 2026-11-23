@@ -35,7 +35,9 @@ export type ServiceWorkingSection = typeof SERVICE_WORKING_SECTIONS[number];
 export type ServiceWorkingValues = { [K in ServiceWorkingSection]: z.infer<typeof serviceWorkingSchemas[K]> };
 export type ServiceWorkingDetails = ServiceWorkingValues & {
   reviews: Partial<Record<ServiceWorkingSection, { actorId: string; at: string; activeRole: string }>>;
+  preparationCompletion?: { actorId: string; activeRole: string; at: string; fingerprint: string; invalidatedAt?: string };
 };
+export const SERVICE_REVIEW_SECTIONS = ["contact", "route", "inventory", "appointment", "allocation", "price"] as const;
 const str = (value: unknown) => typeof value === "string" ? value : "";
 
 /** An explicitly editable operational copy, never a replacement for frozen commercial terms. */

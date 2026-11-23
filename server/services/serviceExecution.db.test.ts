@@ -31,7 +31,7 @@ test.before(async () => {
   const selected = new Set(["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
     "0027_partner_document_library.sql", "0059_paid_service_handoff.sql", "0060_operational_personnel.sql",
     "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0069_mover_lifecycle.sql", "0084_service_first_allocation.sql",
-    "0091_service_working_details.sql"]);
+    "0091_service_working_details.sql", "0092_service_subsection_completion.sql"]);
   // Exercise the same filename-order manifest consumed by npm run db:migrate.
   for (const file of (await migrationFilesInOrder("migrations")).filter(file => selected.has(file)))
     await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
@@ -123,10 +123,23 @@ async function fixture() {
   };
   const report = async () => (await getServiceDetail(service.id))!.preparation;
   const evidence = async () => {
+    const state = await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, service.id) });
+    if (state?.workingDetails) {
+      for (const section of ["contact", "route", "inventory", "appointment", "allocation", "price"])
+        await command("review_section", { section, reviewed: true }, cx);
+      return;
+    }
+    // Explicit historical-fixture setup: new services cannot enter through the
+    // retired team-approval API. Keep real legacy-execution coverage separate.
+    if (!state) await db.insert(s.servicePreparations).values({ serviceId: service.id });
     for (const team of ["operations", "cx"] as const) await command(`edit_${team}`, { items: Object.fromEntries(PREPARATION_ITEMS[team].map(key =>
       [key, { status: "confirmed", reference: `synthetic:${key}` }])) }, team === "cx" ? cx : ops);
   };
-  const approve = async () => { await command("approve_operations"); await command("approve_cx", {}, cx); };
+  const approve = async () => {
+    const state = await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, service.id) });
+    if (state?.workingDetails) await command("complete_preparation", {}, cx);
+    else { await command("approve_operations"); await command("approve_cx", {}, cx); }
+  };
   return { q, service, admin, client, mover, ops, cx, both, finance, roles, assignment, vehicle, person, partner, command, report, evidence, approve, approvePerson, allocate };
 }
 
@@ -640,6 +653,64 @@ test("CX enters preparation without approving readiness; duplicate entry, role d
   await assert.rejects(f.command("save_details", { expectedVersion: 0, section: "delivery", details: { note: "stale" } }, f.cx), /version changed/);
 });
 
+test("the six subsection reviews alone finish preparation, with no legacy approvals, required reference or duplicate history", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx);
+  await assert.rejects(f.command("complete_preparation", { evidenceReference: undefined }, f.cx), /secciones/);
+  await assert.rejects(f.command("approve_operations"), /subsecciones/);
+  await assert.rejects(f.command("edit_cx", { items: { customer_contact: { status: "confirmed", reference: "old" } } }, f.cx), /subsecciones/);
+  await f.evidence();
+  const state = await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, f.service.id) });
+  const input = { command: "complete_preparation", expectedVersion: state!.version, key: "synthetic-finish-preparation" };
+  await assert.rejects(serviceCommand(f.service.id, input, f.finance.id), /does not authorize/);
+  const result: any = await serviceCommand(f.service.id, input, f.cx.id);
+  assert.equal(result.stage, "ready_for_service");
+  assert.deepEqual(await serviceCommand(f.service.id, input, f.cx.id), result);
+  const report = await f.report();
+  assert.equal(report.sectionReview.completed, true, JSON.stringify(report.sectionReview));
+  assert.equal(report.ready, true, JSON.stringify(report.teams.operations.blockers));
+  const after = await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, f.service.id) });
+  assert.deepEqual(after!.approvals, {}, "completion never impersonates either team's legacy approval");
+  assert.deepEqual(after!.evidence, {}, "no second preparation checklist is manufactured");
+  assert.equal((await db.select().from(s.serviceTimelineEvents).where(and(eq(s.serviceTimelineEvents.serviceId, f.service.id),
+    eq(s.serviceTimelineEvents.type, "service.complete_preparation")))).length, 1);
+  await f.command("depart");
+  await f.command("start");
+  await f.command("perform", { outstandingItems: [], incidents: [] });
+  assert.equal((await db.select().from(s.servicePhysicalCompletions).where(eq(s.servicePhysicalCompletions.serviceId, f.service.id))).length, 1,
+    "the actual completion guard recognizes subsection evidence without fake approvals");
+});
+
+test("unpaid unassigned preparation can finish, while actual execution still needs its factual prerequisites", async () => {
+  const f = await fixture();
+  const [quote] = await db.insert(s.quotes).values({ fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
+    homeSize: "small", serviceMode: "general_point_to_point", workflowMode: "dispatch" }).returning();
+  const [service] = await db.insert(s.operationalServices).values({ quoteId: quote.id, snapshot: {}, stage: "confirmed" }).returning();
+  let version = 0;
+  const command = async (command: string, extra: any = {}, actor = f.cx) => {
+    const result: any = await serviceCommand(service.id, { command, expectedVersion: version,
+      key: crypto.randomUUID(), ...extra }, actor.id);
+    version = result.version;
+    return result;
+  };
+  await command("begin_preparation");
+  for (const section of ["contact", "route", "inventory", "appointment", "allocation", "price"])
+    await command("review_section", { section, reviewed: true });
+  assert.equal((await command("complete_preparation")).stage, "ready_for_service");
+  const report: any = (await getServiceDetail(service.id))!.preparation;
+  assert.equal(report.sectionReview.completed, true);
+  assert.equal(report.ready, false);
+  assert.ok(report.teams.operations.blockers.includes("verified_paid_booking_required"));
+  assert.ok(!report.teams.operations.blockers.some((value: string) => value.startsWith("preparation:")));
+  await transitionService(service.id, "on_hold", f.ops.id, "Synthetic preparation hold");
+  await transitionService(service.id, "confirmed", f.ops.id);
+  assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, service.id) }))!.stage, "ready_for_service",
+    "resuming preserves completed subsection preparation even while departure prerequisites are pending");
+  version = (await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, service.id) }))!.version;
+  await assert.rejects(command("depart", { evidenceReference: "synthetic" }, f.ops), /Verified paid/);
+  assert.equal((await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, quote.id))).length, 0);
+});
+
 test("service inventory conversation uses preparation authority and versions without unlocking the paid quote", async () => {
   const f = await fixture();
   await assert.rejects(serviceInventoryContext(f.service.id, 0, f.cx.id), /preparación/);
@@ -779,10 +850,10 @@ test("preparation reviews do not invalidate readiness but material working edits
   const contact = (await f.report()).workingDetails.contact;
   await f.command("save_details", { section: "contact", details: { ...contact, phone: "5522223333" } }, f.cx);
   const changed = await f.report();
-  assert.equal(changed.teams.operations.valid, true);
+  assert.equal(changed.teams.operations.valid, false, "changed working data needs the single subsection completion again, not a second team approval");
   assert.equal(changed.teams.cx.valid, false);
   assert.equal(changed.ready, false);
-  await assert.rejects(f.command("depart"), /Both current/);
+  await assert.rejects(f.command("depart"), /Finaliza la revisión/);
 });
 
 test("preparation schema absence stays readable and returns an explicit setup reason, without failing unrelated reads", async () => {

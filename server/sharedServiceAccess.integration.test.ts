@@ -97,6 +97,8 @@ test("shared services enforce real active-role requests and round-trip dual work
     // direct database commands. Entry is advisory; actual execution stays protected.
     for (const [actor, command, status] of [
       ["ops", "begin_preparation", 200], ["cx", "begin_preparation", 409],
+       ["ops", "complete_preparation", 409], ["cx", "complete_preparation", 409],
+       ["reader", "complete_preparation", 403], ["finance", "complete_preparation", 403],
       ["cx", "edit_cx", 409], ["ops", "edit_cx", 403],
       ["cx", "approve_operations", 403], ["ops", "approve_cx", 403],
       ["finance", "depart", 403], ["reader", "perform", 403], ["root", "depart", 409],

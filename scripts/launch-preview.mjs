@@ -91,6 +91,7 @@ try {
   await verification.query(await readFile("migrations/0087_marketing_campaign_links.sql", "utf8"));
   // Owner-approved additive working record; this target is verified loopback only.
   await verification.query(await readFile("migrations/0091_service_working_details.sql", "utf8"));
+  await verification.query(await readFile("migrations/0092_service_subsection_completion.sql", "utf8"));
   await verification.end();
   // This operation was separately approved only for a specific prepared preview.
   // Never inherit its approval from another target or authorize schema on startup.
