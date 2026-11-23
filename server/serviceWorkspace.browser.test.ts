@@ -69,7 +69,12 @@ test("Services destinations, restored views, four spaces and shared finance reta
     if (p === "/api/admin/quotes/source/addon-catalog") return route.fulfill({ json: { addOns: [] } });
     if (p === "/api/admin/quotes/source/attachments") return route.fulfill({ json: { attachments: [] } });
     if (p.endsWith("/manual-activities")) { activityReads++; return route.fulfill({ json: { canManage: false, customerId: null, activities: [] } }); }
-    if (p.endsWith("/timeline")) return route.fulfill({ json: { events: [] } });
+    if (p.endsWith("/timeline")) return route.fulfill({ json: { events: [{
+      id: "activity:service:own-event", occurredAt: "2026-11-01T12:00:00Z", category: "operational",
+      title: { es: "Actividad del servicio", en: "Service activity" },
+      details: [{ es: "Original service history", en: "Original service history" }],
+      actor: { kind: "staff", name: "Operations fixture", availability: "recorded" }, sources: ["activity:service:own-event"],
+    }], sources: { activity: "ok", history: "ok", audit: "ok", platform: "ok", actors: "ok", service: "ok" } } });
     if (p.endsWith("/review-workspace")) return route.fulfill({ json: { editable: false } });
     if (p.endsWith("/commercial")) return route.fulfill({ json: { stage: "confirmed", safeguards: {}, transitions: [], audit: [] } });
     if (p.endsWith("/detail")) return route.fulfill({ json: { quote: { id: "source", workflowMode: "dispatch" }, assignments: [] } });

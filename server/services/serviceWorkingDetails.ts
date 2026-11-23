@@ -1,0 +1,112 @@
+import { eq, sql } from "drizzle-orm";
+import { servicePreparations, serviceTimelineEvents, operationalServices, inventoryCategories } from "@shared/schema";
+import { initialServiceWorkingDetails, serviceWorkingSchemas, type ServiceWorkingDetails } from "@shared/serviceWorkingDetails";
+import { buildOversizedItemRequirements } from "@shared/vehicleFit";
+import { dimensionValue } from "@shared/catalogDimensions";
+import { quoteInventoryLoad } from "./inventoryLoad";
+import { ServiceOperationError } from "./serviceOperations";
+
+export async function serviceWorkspaceReady(tx: any): Promise<boolean> {
+  const result = await tx.execute(sql`select exists(select 1 from pg_attribute
+    where attrelid=to_regclass('public.service_preparations') and attname='working_details'
+      and not attisdropped) as ready`);
+  return result.rows[0]?.ready === true;
+}
+
+/** Optional column reads must stay compatible until the separately approved rollout. */
+export async function readServicePreparation(tx: any, serviceId: string, lock = false) {
+  let query = tx.select({
+    serviceId: servicePreparations.serviceId, version: servicePreparations.version,
+    evidence: servicePreparations.evidence, approvals: servicePreparations.approvals, departedAt: servicePreparations.departedAt,
+    workingDetails: sql`to_jsonb(${servicePreparations})->'working_details'`,
+  }).from(servicePreparations).where(eq(servicePreparations.serviceId, serviceId));
+  if (lock) query = query.for("update");
+  return (await query)[0] || null;
+}
+
+export function serviceWorkingView(service: any, quote: any, state: any): ServiceWorkingDetails {
+  const initial = initialServiceWorkingDetails(service, quote);
+  return state?.workingDetails ? { ...initial, ...state.workingDetails, reviews: state.workingDetails.reviews || {} } : initial;
+}
+
+/** Reuse catalog estimates and fit rules for edited inventory; never keep the old load silently. */
+export async function workingServiceLoad(tx: any, service: any, quote: any, working: any) {
+  if (!working?.inventory || JSON.stringify(working.inventory) === JSON.stringify(initialServiceWorkingDetails(service, quote).inventory))
+    return null;
+  const items = working.inventory.items;
+  const load = await quoteInventoryLoad({}, items, tx);
+  const measuredVolume = items.reduce((total: number, item: any, index: number) => {
+    const sides = [item.measuredLengthM, item.measuredWidthM, item.measuredHeightM].map(dimensionValue);
+    const measured = sides.every((side: any) => side !== null) ? sides[0]! * sides[1]! * sides[2]! * item.quantity : 0;
+    return total + Math.max(measured, load.rows[index]?.volumeM3 || 0);
+  }, 0);
+  const categories = await tx.select({
+    key: inventoryCategories.key, estLengthM: inventoryCategories.estLengthM,
+    estWidthM: inventoryCategories.estWidthM, estHeightM: inventoryCategories.estHeightM,
+    mustStayUpright: inventoryCategories.mustStayUpright,
+  }).from(inventoryCategories);
+  return { ...load, volumeM3: measuredVolume || load.volumeM3,
+    volumeComplete: items.length > 0 && items.every((item: any, index: number) =>
+      load.rows[index]?.volumeM3 !== null || [item.measuredLengthM, item.measuredWidthM, item.measuredHeightM].every(value => dimensionValue(value) !== null)),
+    requirements: buildOversizedItemRequirements(items, categories) };
+}
+
+export async function saveServiceWorkingCommand(tx: any, service: any, quote: any, state: any,
+  input: any, actorId: string, activeRole: string, now: Date) {
+  if (!await serviceWorkspaceReady(tx))
+    throw new ServiceOperationError("Falta instalar la actualización del espacio de preparación. Los datos originales se conservan.", 503);
+  if (input.command === "begin_preparation" && service.stage !== "confirmed")
+    throw new ServiceOperationError("El servicio ya pasó a preparación. Actualiza para ver su estado.", 409);
+  if (state?.departedAt || service.startedAt || !["confirmed", "preparing", "ready_for_service"].includes(service.stage))
+    throw new ServiceOperationError("La preparación editable solo está disponible antes de iniciar la ejecución.", 409);
+  if (["cancelled", "lost"].includes(quote.commercialStage) || quote.workflowStatus === "cancelled")
+    throw new ServiceOperationError("La cotización está cancelada o perdida.", 409);
+  const working = serviceWorkingView(service, quote, state);
+  const before = structuredClone(working);
+  const approvals = structuredClone(state?.approvals || {});
+  if (input.command === "save_details") {
+    const section = input.section as keyof typeof serviceWorkingSchemas;
+    const values = serviceWorkingSchemas[section].parse(input.details);
+    if (section === "route") {
+      const next = values as ServiceWorkingDetails["route"];
+      for (const endpoint of ["from", "to"] as const) {
+        if (next[`${endpoint}Address`] && next[`${endpoint}Address`] !== working.route[`${endpoint}Address`] &&
+            !next[`${endpoint}PlaceId`] && !next[`${endpoint}BranchId`])
+          throw new ServiceOperationError("Selecciona la dirección modificada desde Google o una sucursal oficial.", 400);
+      }
+    }
+    if (section === "price" && (values as ServiceWorkingDetails["price"]).serviceStart && !(values as ServiceWorkingDetails["price"]).timezone)
+      throw new ServiceOperationError("Elige la zona horaria de la ciudad para guardar la fecha.", 400);
+    (working as any)[section] = values;
+    delete working.reviews[section];
+    if (["route", "inventory"].includes(section)) {
+      delete working.reviews.price;
+      delete working.reviews.allocation;
+    }
+    const scopeChanged = ["route", "inventory", "allocation"].includes(section) || section === "price" &&
+      (before.price.serviceStart !== working.price.serviceStart || before.price.timezone !== working.price.timezone);
+    for (const team of scopeChanged ? ["operations", "cx"] : section === "contact" ? ["cx"] : [])
+      if (approvals[team]) approvals[team] = { ...approvals[team], invalidatedAt: now.toISOString(),
+        invalidationReason: "Saved operational preparation details changed; review the current move." };
+  } else if (input.command === "review_section") {
+    if (input.reviewed) working.reviews[input.section as keyof typeof working.reviews] = {
+      actorId, at: now.toISOString(), activeRole,
+    };
+    else delete working.reviews[input.section as keyof typeof working.reviews];
+  }
+  const version = (state?.version || 0) + 1;
+  if (!state) await tx.execute(sql`insert into service_preparations(service_id,working_details,version)
+    values(${service.id},${JSON.stringify(working)}::jsonb,${version})`);
+  else await tx.update(servicePreparations).set({ workingDetails: working, version, approvals }).where(eq(servicePreparations.serviceId, service.id));
+  // Entering preparation does not attest payment, readiness, execution or customer acceptance.
+  const hasCurrentApprovals = ["operations", "cx"].every(team => approvals[team] && !approvals[team].invalidatedAt);
+  const stage = input.command === "begin_preparation" || !hasCurrentApprovals && service.stage === "ready_for_service" ? "preparing" : service.stage;
+  if (stage !== service.stage) await tx.update(operationalServices).set({ stage, updatedAt: now }).where(eq(operationalServices.id, service.id));
+  await tx.insert(serviceTimelineEvents).values({
+    serviceId: service.id, actorId, type: `service.${input.command}`, fromStage: service.stage, toStage: stage,
+    metadata: { version, activeRole, section: input.section, reviewed: input.reviewed,
+      ...(input.command === "save_details" ? { before: (before as any)[input.section], after: (working as any)[input.section] } : {}),
+      paymentNotAttested: true },
+  });
+  return { serviceId: service.id, quoteId: service.quoteId, stage, version, workingDetails: working };
+}

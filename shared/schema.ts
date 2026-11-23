@@ -836,6 +836,7 @@ export const servicePreparations = pgTable("service_preparations", {
   version: integer("version").notNull().default(0),
   evidence: jsonb("evidence").notNull().default({}),
   approvals: jsonb("approvals").notNull().default({}),
+  workingDetails: jsonb("working_details"),
   departedAt: timestamp("departed_at"),
 });
 export const serviceExecutionReceipts = pgTable("service_execution_receipts", {

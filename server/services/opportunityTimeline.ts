@@ -215,7 +215,29 @@ export function normalizeTimeline(quote: QuoteEvidence, input: TimelineSources, 
     const key = row.actionType || "";
     const m = object(row.metadata);
     const event = add("activity", row, labels[key] || text("Se registró otra actividad en la oportunidad", "Another opportunity activity was recorded"),
-      key.startsWith("dispatch.") ? "operational" : "activity");
+      key.startsWith("dispatch.") || key.startsWith("service.") ? "operational" : "activity");
+    if (key.startsWith("service.")) {
+      const serviceLabels: Record<string, TimelineText> = {
+        "service.begin_preparation": text("Pasó el servicio a preparación", "Moved the service to preparation"),
+        "service.save_details": text("Actualizó la preparación del servicio", "Updated service preparation"),
+        "service.review_section": text(m.reviewed ? "Revisó una sección del servicio" : "Retiró la revisión de una sección", m.reviewed ? "Reviewed a service section" : "Cleared a service section review"),
+        "service.edit_operations": text("Actualizó la preparación de Operaciones", "Updated Operations preparation"),
+        "service.edit_cx": text("Actualizó la preparación de Atención al cliente", "Updated Customer Care preparation"),
+        "service.approve_operations": text("Aprobó la preparación de Operaciones", "Approved Operations preparation"),
+        "service.approve_cx": text("Aprobó la preparación de Atención al cliente", "Approved Customer Care preparation"),
+        "service.depart": text("Registró la salida del servicio", "Recorded service departure"),
+        "service.start": text("Registró el inicio del servicio", "Recorded service start"),
+        "service.perform": text("Registró el servicio realizado", "Recorded service performance"),
+      };
+      event.title = serviceLabels[key] || text("Se registró actividad del servicio", "Service activity was recorded");
+      const sectionNames: Record<string, TimelineText> = {
+        contact: text("Cliente", "Customer"), route: text("Ruta y accesos", "Route & access"),
+        inventory: text("Inventario", "Inventory"), price: text("Precio y fecha", "Price & date"),
+        allocation: text("Asignación", "Allocation"), delivery: text("Ajustes y pagos", "Adjustments & payments"),
+      };
+      if (typeof m.section === "string" && sectionNames[m.section]) event.details.push(sectionNames[m.section]);
+      note(event, row.note);
+    }
     if (["payment.external_verified", "payment.historical_verified"].includes(key) &&
         /^\d+(\.\d{1,2})?$/.test(String(m.amount)) && /^[A-Z]{3}$/.test(String(m.currency))) {
       event.details.push(text(`${m.amount} ${m.currency}`, `${m.amount} ${m.currency}`));
@@ -417,6 +439,7 @@ export function normalizeTimeline(quote: QuoteEvidence, input: TimelineSources, 
 /** Read each source independently; an optional table failure is not an empty timeline. */
 export async function buildOpportunityTimeline(quote: QuoteEvidence, readers: {
   activity: () => Promise<Row[]>; history: () => Promise<Row[]>; audit: () => Promise<Row[]>; platform: () => Promise<Row[]>;
+  service?: () => Promise<Row[]>;
   actors: (ids: string[]) => Promise<TimelinePerson[]>;
 }): Promise<OpportunityTimeline> {
   const sources: OpportunityTimeline["sources"] = { activity: "ok", history: "ok", audit: "ok", platform: "ok", actors: "ok" };
@@ -425,6 +448,13 @@ export async function buildOpportunityTimeline(quote: QuoteEvidence, readers: {
     try { input[key] = (await readers[key]()).filter(row => !row.quoteId || row.quoteId === quote.id); }
     catch { sources[key] = "unavailable"; }
   }));
+  if (readers.service) {
+    try {
+      input.activity.push(...(await readers.service()).filter(row => row.quoteId === quote.id)
+        .map(row => ({ ...row, id: `service:${row.id}` })));
+      sources.service = "ok";
+    } catch { sources.service = "unavailable"; }
+  }
   const ids = new Set<string>();
   if (quote.createdByAdminId) ids.add(quote.createdByAdminId);
   for (const row of Object.values(input).flat()) {

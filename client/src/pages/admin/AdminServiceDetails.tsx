@@ -31,6 +31,7 @@ import { WorkspaceRecordHeader, WorkspaceSectionNav, type WorkspaceTab } from "@
 import { safeServiceReturnUrl } from "@/lib/serviceWorkspaceNavigation";
 import { QuoteActivityWorkspace } from "@/components/quote/QuoteActivityWorkspace";
 import { SALES_SECTIONS } from "@shared/sectionPermissions";
+import { ServiceWorkingDetailsWorkspace } from "@/components/services/ServiceWorkingDetailsWorkspace";
 
 type Checklist = { key: string; label?: string; labelEs?: string; completed: boolean; notes?: string | null; required?: boolean };
 type Service = { id: string; serviceNumber?: string | null; quote?: any; snapshot?: any; collection?: any; collections?: any[]; checklist?: Checklist[]; assignment?: any; resources?: any; stage?: string; readinessStatus?: string; timeline?: any[]; feedback?: any; paymentDeadline?: string | null; alerts?: string[]; [key: string]: any };
@@ -214,10 +215,6 @@ function ServiceDetailsRecord() {
             ? (lang === "es" ? "Ambas aprobaciones vigentes" : "Both approvals current")
             : `${lang === "es" ? "Aprobación pendiente · " : "Approval pending · "}${service.preparation.nextResponsibleTeam === "cx" ? (lang === "es" ? "Atención al cliente" : "Customer Care") : service.preparation.nextResponsibleTeam === "operations" ? (lang === "es" ? "Operaciones" : "Operations") : (lang === "es" ? "Responsable no disponible" : "Responsible team unavailable")}`
           : (lang === "es" ? "Contrato de preparación no disponible" : "Preparation contract unavailable")}</strong></p>
-        {service.preparation && <Button variant="outline" className="justify-self-start sm:col-span-3" onClick={() => {
-          navigateTab("stage");
-          requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-testid="service-preparation"]')?.scrollIntoView({ block: "start" }));
-        }}>{lang === "es" ? "Revisar preparación" : "Review readiness"}</Button>}
      </div>
       <WorkspaceSectionNav active={activeTab} onChange={navigateTab} lang={lang} panelPrefix="service-workspace" />
     {service.unavailable?.length ? <p role="status" data-testid="service-unavailable-facts" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{lang === "es" ? "Información no disponible en este entorno (no equivale a un historial vacío): " : "Information unavailable in this environment (not the same as an empty history): "}{service.unavailable.map((key: string) => ({ confirmation_evidence: lang === "es" ? "evidencia de confirmación al cliente" : "customer confirmation evidence", price_adjustments: lang === "es" ? "ajustes de precio" : "price adjustments" } as Record<string, string>)[key] || key).join(", ")}.</p> : null}
@@ -318,29 +315,44 @@ function ServiceDetailsRecord() {
       <Card><CardContent className="flex items-center gap-3 pt-6"><Users className="h-8 w-8 text-[#b85631]" /><div><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Cuadrillas" : "Crews"}</p><p className="font-semibold">{service.assignment?.crewCountRequired || service.assignment?.crewCount || capacity.crewCount || 0}</p></div></CardContent></Card>
     </div>
     <div className="grid gap-4 lg:grid-cols-3"><Card><CardHeader><CardTitle>{lang === "es" ? "Cliente y alcance" : "Customer & scope"}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm"><p className="font-semibold">{quote.customerName || quote.user?.fullName || quote.contactName || quote.user?.email || "—"}</p><p>{quote.fromAddress || "—"} → {quote.toAddress || "—"}</p><p>{lang === "es" ? "Días solicitados" : "Requested days"}: {requestedDayLabel(quote, lang)}</p><p>{quote.storageBranchName || quote.branchName || quote.companyName || "—"}</p></CardContent></Card>
-      <Card><CardHeader><CardTitle className="flex items-center gap-2"><CreditCard className="h-4 w-4" />{lang === "es" ? "Cobro" : "Collection"}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm"><p><span className="text-muted-foreground">{lang === "es" ? "Estado" : "State"}: </span><Badge variant="outline">{collection?.status || collection?.state || "—"}</Badge></p><p>{lang === "es" ? "Plazo" : "Deadline"}: <strong>{paymentDeadline ? new Date(paymentDeadline).toLocaleString() : "—"}</strong></p><p>{lang === "es" ? "Importe" : "Amount"}: {formatQuantity(collection?.amount, lang)} {collection?.currency || "—"}</p></CardContent></Card>
+      <Card><CardHeader><CardTitle className="flex items-center gap-2"><CreditCard className="h-4 w-4" />{lang === "es" ? "Cobro" : "Collection"}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm"><div><span className="text-muted-foreground">{lang === "es" ? "Estado" : "State"}: </span><Badge variant="outline">{collection?.status || collection?.state || "—"}</Badge></div><p>{lang === "es" ? "Plazo" : "Deadline"}: <strong>{paymentDeadline ? new Date(paymentDeadline).toLocaleString() : "—"}</strong></p><p>{lang === "es" ? "Importe" : "Amount"}: {formatQuantity(collection?.amount, lang)} {collection?.currency || "—"}</p></CardContent></Card>
        <Card><CardHeader><CardTitle className="flex items-center gap-2"><Truck className="h-4 w-4" />{lang === "es" ? "Recursos y capacidad" : "Resources & capacity"}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm"><p>{service.assignment?.partnerName || service.assignment?.companyName || quote.assignedMover?.companyName || "—"}</p>{vehicles.length ? vehicles.map((vehicle: any) => <p key={vehicle.id} className="rounded bg-muted/50 px-2 py-1">{vehicle.name || vehicle.licensePlate || vehicle.id}</p>) : <p className="text-muted-foreground">{lang === "es" ? "Sin vehículos registrados" : "No vehicles recorded"}</p>}<p>{lang === "es" ? "Capacidad requerida" : "Required capacity"}: {formatQuantity(capacity.weightKg, lang)} kg · {formatQuantity(capacity.volumeM3, lang)} m³</p></CardContent></Card></div>
     <Card><CardHeader><CardTitle className="flex items-center gap-2"><MapPin className="h-4 w-4" />{lang === "es" ? "Ruta y alcance operativo" : "Route & operational scope"}</CardTitle></CardHeader><CardContent className="grid gap-4 md:grid-cols-2"><div className="rounded-lg border p-4"><p className="text-xs font-semibold uppercase text-muted-foreground">{lang === "es" ? "Origen" : "Origin"}</p><p className="mt-1 font-medium">{addresses.from || quote.fromAddress || "—"}</p></div><div className="rounded-lg border p-4"><p className="text-xs font-semibold uppercase text-muted-foreground">{lang === "es" ? "Destino" : "Destination"}</p><p className="mt-1 font-medium">{addresses.to || quote.toAddress || "—"}</p></div><div><p className="text-sm text-muted-foreground">{lang === "es" ? "Precio confirmado" : "Confirmed price"}</p><p className="text-lg font-semibold">{formatQuantity(price.amount ?? quote.finalPrice ?? quote.priceProposalAmount, lang)} {price.currency || quote.priceProposalCurrency || "MXN"}</p></div><div><p className="text-sm text-muted-foreground">{lang === "es" ? "Notas del cliente" : "Customer notes"}</p><p className="whitespace-pre-wrap">{snapshot.clientNotes || quote.clientNotes || "—"}</p></div></CardContent></Card>
       </div>
       <div id="service-workspace-stage" role="tabpanel" aria-labelledby="service-workspace-tab-stage" tabIndex={0} hidden={activeTab !== "stage"} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
-      {(service.assignmentId || service.assignment?.id) && <ServiceAllocation assignmentId={String(service.assignmentId || service.assignment.id)} companyId={service.mover?.id || service.assignment?.moverProfileId} admin lang={lang} />}
-      {canFulfill && service.quoteId && !service.startedAt && !service.completedAt && !service.cancelledAt &&
-       ["confirmed", "preparing"].includes(service.stage || "") && <section className="space-y-4" aria-label={lang === "es" ? "Resolver asignación" : "Resolve fulfillment"}>
-         {service.fulfillment?.route === "manual" && !service.assignmentId &&
-           <QuoteSourcingPanel key={`sourcing-${service.id}`} quoteId={service.quoteId} lang={lang} />}
-          <AdminDispatchConsole key={service.id} quoteId={service.quoteId} quote={liveQuote} lang={lang} embedded />
-       </section>}
+      {stage === "confirmed" ? <ServiceWorkingDetailsWorkspace serviceId={service.id} service={service} stage={stage} permissions={permissions}
+        accessKey={accessKey} canFinance={canFinance} lang={lang} active={activeTab === "stage"}
+        onChanged={() => {
+          qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });
+          qc.invalidateQueries({ queryKey: ["/api/admin/services"] });
+        }} /> : <>
+      <ServiceWorkingDetailsWorkspace serviceId={service.id} service={service} stage={stage} permissions={permissions}
+        accessKey={accessKey} canFinance={canFinance} lang={lang} active={activeTab === "stage"}
+        allocationContent={canFulfill && service.quoteId && !service.startedAt && !service.completedAt && !service.cancelledAt &&
+          ["preparing"].includes(stage) ? <section className="space-y-4" aria-label={lang === "es" ? "Resolver asignación" : "Resolve fulfillment"}>
+            {service.fulfillment?.route === "manual" && !service.assignmentId &&
+              <QuoteSourcingPanel key={`sourcing-${service.id}`} quoteId={service.quoteId} lang={lang} />}
+            <AdminDispatchConsole key={service.id} quoteId={service.quoteId} quote={liveQuote} lang={lang} embedded />
+          </section> : null}
+        onChanged={() => {
+          qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });
+          qc.invalidateQueries({ queryKey: ["/api/admin/services"] });
+        }} />
+      {!["preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage) && (service.assignmentId || service.assignment?.id) &&
+        <ServiceAllocation assignmentId={String(service.assignmentId || service.assignment.id)} companyId={service.mover?.id || service.assignment?.moverProfileId} admin lang={lang} />}
       <PartnerServiceReports key={service.id + ":" + (service.assignmentId || "")} serviceId={service.id} lang={lang} />
-    {service.preparation && <ServicePreparationControls key={`${service.id}:${service.preparation.version}`} serviceId={service.id} stage={service.stage || ""}
-      preparation={service.preparation} completion={service.physicalCompletion}
-      permissions={Object.values(service.preparation.teams || {}).some((team: any) => team.blockers?.includes("terminal_or_historical_requires_reconciliation")) ? [] : permissions} lang={lang}
-      onChanged={() => {
-        qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });
-        qc.invalidateQueries({ queryKey: ["/api/admin/services"] });
-        for (const key of ["/api/admin/quotes", "/api/admin/quotes/my-sales-results", "/api/admin/analytics/quote-funnel"])
-          qc.invalidateQueries({ queryKey: [key] });
-        if (service.quoteId) qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${service.quoteId}`] });
-      }} />}
+      <details className="rounded-xl border bg-card p-3" data-testid="later-readiness-area">
+      <summary className="cursor-pointer font-semibold">{lang === "es" ? "Aprobaciones de preparación y ejecución posterior" : "Later readiness approvals and execution"}</summary>
+      <div className="space-y-4 pt-4">{service.preparation && <ServicePreparationControls key={`${service.id}:${service.preparation.version}`} serviceId={service.id} stage={service.stage || ""}
+        preparation={service.preparation} completion={service.physicalCompletion}
+        permissions={Object.values(service.preparation.teams || {}).some((team: any) => team.blockers?.includes("terminal_or_historical_requires_reconciliation")) ? [] : permissions} lang={lang}
+        onChanged={() => {
+          qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });
+          qc.invalidateQueries({ queryKey: ["/api/admin/services"] });
+          for (const key of ["/api/admin/quotes", "/api/admin/quotes/my-sales-results", "/api/admin/analytics/quote-funnel"])
+            qc.invalidateQueries({ queryKey: [key] });
+          if (service.quoteId) qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${service.quoteId}`] });
+        }} />}
     <Card>
       <CardHeader><CardTitle className="flex items-center gap-2"><Flag className="h-4 w-4" />{lang === "es" ? "Controles operativos" : "Operational controls"}</CardTitle></CardHeader>
       <CardContent className="space-y-3">
@@ -362,7 +374,9 @@ function ServiceDetailsRecord() {
         <div key={item.key} className="flex items-center gap-3 rounded border p-3">
          <Button size="sm" disabled={mutate.isPending || !canEditServiceChecklist(permissions, item.key)} variant={item.completed ? "default" : "outline"} onClick={() => mutate.mutate({ url: `/api/admin/services/${id}/checklist/${encodeURIComponent(item.key)}`, method: "PATCH", body: { completed: !item.completed, notes: note || undefined, evidenceReference: evidence || undefined } })}>{item.completed ? (lang === "es" ? "Hecho" : "Done") : (lang === "es" ? "Marcar" : "Mark")}</Button>
           <span className={item.completed ? "line-through text-muted-foreground" : ""}>{lang === "es" ? item.labelEs || item.label || item.key : item.label || item.key}{item.required && !item.completed ? <Badge className="ml-2 bg-amber-100 text-amber-900">{lang === "es" ? "Requerido" : "Required"}</Badge> : null}</span>
-         </div>) : <p className="text-sm text-muted-foreground">{lang === "es" ? "No hay elementos configurados." : "No checklist items configured."}</p>}</CardContent></Card>
+          </div>) : <p className="text-sm text-muted-foreground">{lang === "es" ? "No hay elementos configurados." : "No checklist items configured."}</p>}</CardContent></Card>
+      </div></details>
+      </>}
       </div>
       <div id="service-workspace-finance" role="tabpanel" aria-labelledby="service-workspace-tab-finance" tabIndex={0} hidden={activeTab !== "finance"} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
         {activeTab === "finance" && service.quoteId && canFinance && <div id="quote-finance-panel"><QuoteFinancePanel key={`${service.id}:${service.quoteId}`} quoteId={String(service.quoteId)} lang={lang} contextKey={`${accessKey}:${workspace}`} /></div>}
@@ -403,8 +417,22 @@ function ServiceDetailsRecord() {
         </fieldset></CardContent>
        </Card>
       </div>
-     <div id="service-workspace-activity" role="tabpanel" aria-labelledby="service-workspace-tab-activity" tabIndex={0} hidden={activeTab !== "activity"} className="space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]"><Card><CardHeader><CardTitle>{lang === "es" ? "Historial del servicio" : "Service history"}</CardTitle><p className="text-sm text-muted-foreground">{lang === "es" ? "Fuente: registro del servicio." : "Source: service record."}</p></CardHeader><CardContent className="space-y-3">{service.timeline?.length ? service.timeline.map((event: any, i: number) => <div key={event.id || i} className="flex gap-3 border-l-2 border-[#d9c4bd] pl-4"><Clock3 className="h-4 w-4 text-[#b85631]" /><div><p className="font-medium">{event.label || event.action || event.actionType || "Update"}</p><p className="text-xs text-muted-foreground">{event.createdAt ? new Date(event.createdAt).toLocaleString() : ""} · {event.actorName || event.actor || ""}</p><p className="text-sm text-muted-foreground">{event.notes || event.description || ""}</p></div></div>) : <p className="text-sm text-muted-foreground">{lang === "es" ? "Sin eventos todavía." : "No events yet."}</p>}<div className="rounded-lg bg-muted/50 p-3 text-sm"><strong>{lang === "es" ? "Feedback" : "Feedback"}:</strong> {service.feedback?.status || service.feedback?.state || (lang === "es" ? "Pendiente de emitir" : "Pending issuance")}</div></CardContent></Card>
-        {activeTab === "activity" && service.quoteId && canViewQuoteActivity ? <div><p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{lang === "es" ? "Actividad de cotización vinculada" : "Linked quote activity"}</p><QuoteActivityWorkspace key={`${service.id}:${service.quoteId}:activity`} quoteId={String(service.quoteId)} lang={lang} active onNavigateToStage={() => navigateTab("stage")} /></div> : <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{service.quoteId ? (lang === "es" ? "La actividad de cotización no está disponible con el acceso actual." : "Quote activity is unavailable with the current access.") : (lang === "es" ? "Este servicio no tiene una cotización vinculada." : "This service has no linked quote.")}</p>}
+     <div id="service-workspace-activity" role="tabpanel" aria-labelledby="service-workspace-tab-activity" tabIndex={0} hidden={activeTab !== "activity"} className="space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
+       {service.quoteId && canViewQuoteActivity ? activeTab === "activity" && <section data-testid="shared-service-activity">
+         <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{lang === "es" ? "Actividad compartida de cotización y servicio" : "Shared quote and service activity"}</p>
+         <p className="mb-4 text-sm text-muted-foreground">{lang === "es" ? "Un mismo historial y las conversaciones del cliente vinculado, con tu acceso actual." : "One shared history and the linked customer's conversations, with your current access."}</p>
+         <QuoteActivityWorkspace key={`${service.id}:${service.quoteId}:activity`} quoteId={String(service.quoteId)} lang={lang} active onNavigateToStage={() => navigateTab("stage")} />
+       </section> : <>
+         <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{service.quoteId ? (lang === "es" ? "La actividad de cotización no está disponible con el acceso actual." : "Quote activity is unavailable with the current access.") : (lang === "es" ? "Este servicio no tiene una cotización vinculada." : "This service has no linked quote.")}</p>
+         <Card><CardHeader><CardTitle>{lang === "es" ? "Historial del servicio" : "Service history"}</CardTitle></CardHeader><CardContent className="space-y-3">
+           {service.timeline?.length ? service.timeline.map((event: any, i: number) => <div key={event.id || i} className="border-l-2 border-[#d9c4bd] pl-4">
+             <p className="font-medium">{event.label || event.action || event.actionType || event.type || (lang === "es" ? "Actualización" : "Update")}</p>
+             <p className="text-xs text-muted-foreground">{event.createdAt ? new Date(event.createdAt).toLocaleString() : ""}</p>
+             <p className="text-sm text-muted-foreground">{event.notes || event.note || event.description || ""}</p>
+           </div>) : <p className="text-sm text-muted-foreground">{lang === "es" ? "Sin eventos todavía." : "No events yet."}</p>}
+         </CardContent></Card>
+       </>}
+       <p className="rounded-lg bg-muted/50 p-3 text-sm">Feedback: {service.feedback?.status || service.feedback?.state || (lang === "es" ? "Pendiente de emitir" : "Pending issuance")}</p>
      </div>
   </div></DashboardLayout>;
  }

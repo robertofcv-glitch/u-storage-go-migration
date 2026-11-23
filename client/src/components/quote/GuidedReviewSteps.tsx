@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, CircleCheck } from "lucide-react";
 
 type Lang = "es" | "en";
@@ -22,13 +22,21 @@ const definitions: Array<{ id: GuidedStepId; es: string; en: string; esSummary: 
   { id: "delivery", es: "Vista previa y envío", en: "Preview & send", esSummary: "Verifica la revisión congelada antes de enviarla.", enSummary: "Verify the frozen revision before sending." },
 ];
 
-export function GuidedReviewSteps({ lang, steps, children, resetKey }: {
+export function GuidedReviewSteps({ lang, steps, children, resetKey, stepIds, stepOverrides, progressLabel, heading, eyebrow }: {
   lang: Lang; steps: GuidedStep[]; children: (id: GuidedStepId) => ReactNode; resetKey?: string;
+  stepIds?: GuidedStepId[];
+  stepOverrides?: Partial<Record<GuidedStepId, { es?: string; en?: string; esSummary?: string; enSummary?: string }>>;
+  progressLabel?: string;
+  heading?: string;
+  eyebrow?: string;
 }) {
   const es = lang === "es";
-  const firstPending = steps.findIndex(step => !step.complete);
+  const renderedDefinitions = useMemo(() => (stepIds || definitions.map(item => item.id))
+    .map(id => definitions.find(item => item.id === id))
+    .filter((item): item is typeof definitions[number] => !!item), [stepIds]);
+  const firstPending = renderedDefinitions.findIndex(definition => !steps.find(step => step.id === definition.id)?.complete);
   const pendingIndex = firstPending < 0 ? steps.length : firstPending;
-  const initialId = steps[pendingIndex]?.id || "delivery";
+  const initialId = renderedDefinitions[pendingIndex]?.id || renderedDefinitions[renderedDefinitions.length - 1]?.id || "delivery";
   const [openId, setOpenId] = useState<GuidedStepId | null>(initialId);
   const [visited, setVisited] = useState<Set<GuidedStepId>>(() => new Set([initialId]));
   const previousResetKey = useRef(resetKey);
@@ -36,7 +44,7 @@ export function GuidedReviewSteps({ lang, steps, children, resetKey }: {
   useEffect(() => {
     const reveal = (event: Event) => {
       const { step, fieldId } = (event as CustomEvent<{ step?: GuidedStepId; fieldId?: string }>).detail || {};
-      if (!step || !definitions.some(item => item.id === step)) return;
+      if (!step || !renderedDefinitions.some(item => item.id === step)) return;
       userSelected.current = true;
       setVisited(current => new Set([...current, step]));
       setOpenId(step);
@@ -57,9 +65,9 @@ export function GuidedReviewSteps({ lang, steps, children, resetKey }: {
     };
     document.addEventListener("commercial-reveal-step", reveal);
     return () => document.removeEventListener("commercial-reveal-step", reveal);
-  }, []);
+  }, [renderedDefinitions]);
   useEffect(() => {
-    const nextId = steps[pendingIndex]?.id || "delivery";
+    const nextId = renderedDefinitions[pendingIndex]?.id || renderedDefinitions[renderedDefinitions.length - 1]?.id || "delivery";
     if (previousResetKey.current !== resetKey) {
       previousResetKey.current = resetKey;
       userSelected.current = false;
@@ -69,8 +77,8 @@ export function GuidedReviewSteps({ lang, steps, children, resetKey }: {
       setOpenId(nextId);
       setVisited(current => new Set([...current, nextId]));
     }
-  }, [resetKey, pendingIndex]);
-  const done = steps.filter(step => step.complete).length;
+  }, [resetKey, pendingIndex, renderedDefinitions]);
+  const done = renderedDefinitions.filter(definition => steps.find(step => step.id === definition.id)?.complete).length;
   const dateLabel = (value?: string | null) => value && Number.isFinite(Date.parse(value))
     ? new Date(value).toLocaleString(es ? "es-MX" : "en-US", { dateStyle: "short", timeStyle: "short" })
     : es ? "hora no disponible" : "time unavailable";
@@ -78,15 +86,16 @@ export function GuidedReviewSteps({ lang, steps, children, resetKey }: {
   return <section id="guided-review-checks" data-testid="guided-review-steps" className="w-full min-w-0 space-y-4">
     <header className="rounded-xl border border-[#4e2069]/20 bg-[#f7f1f8] p-4 sm:p-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div><p className="text-[10px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{es ? "En revisión" : "Under review"}</p>
-          <h2 className="mt-1 text-xl font-semibold text-[#24152e]">{es ? "Una ruta clara hasta la oferta final" : "A clear path to the final offer"}</h2>
+        <div><p className="text-[10px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{eyebrow || (es ? "En revisión" : "Under review")}</p>
+          <h2 className="mt-1 text-xl font-semibold text-[#24152e]">{heading || (es ? "Una ruta clara hasta la oferta final" : "A clear path to the final offer")}</h2>
         </div>
-        <p data-testid="guided-review-progress" className="font-mono text-sm font-semibold tabular-nums text-[#4e2069]">{done} {es ? "de" : "of"} 7</p>
+        <p data-testid="guided-review-progress" className="font-mono text-sm font-semibold tabular-nums text-[#4e2069]">{done} {es ? "de" : "of"} {renderedDefinitions.length}{progressLabel ? ` ${progressLabel}` : ""}</p>
       </div>
-      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/80"><div className="h-full rounded-full bg-[#ff6c00] transition-[width] duration-300" style={{ width: `${(done / 7) * 100}%` }} /></div>
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/80"><div className="h-full rounded-full bg-[#ff6c00] transition-[width] duration-300" style={{ width: `${renderedDefinitions.length ? (done / renderedDefinitions.length) * 100 : 0}%` }} /></div>
     </header>
     <ol className="w-full min-w-0 space-y-2">
-      {definitions.map((definition, index) => {
+      {renderedDefinitions.map((baseDefinition, index) => {
+        const definition = { ...baseDefinition, ...stepOverrides?.[baseDefinition.id] };
         const step = steps.find(item => item.id === definition.id) || { id: definition.id, complete: false };
         const open = openId === definition.id;
         const evidence = step.evidence;
@@ -111,7 +120,7 @@ export function GuidedReviewSteps({ lang, steps, children, resetKey }: {
                 <span className="font-semibold text-[#24152e]">{es ? definition.es : definition.en}</span>
                 <span className={`text-xs font-medium ${step.complete ? "text-[#286044]" : "text-[#765c34]"}`}>{status}</span>
               </span>
-              <span className="mt-1 block text-xs text-[#6d6075]">{step.summary || (es ? definition.esSummary : definition.enSummary)}</span>
+                <span className="mt-1 block text-xs text-[#6d6075]">{step.summary || (es ? definition.esSummary : definition.enSummary)}</span>
             </span>
             <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-[#6d6075] transition-transform ${open ? "rotate-180" : ""}`} />
           </button>

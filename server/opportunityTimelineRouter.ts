@@ -2,7 +2,7 @@ import { Router } from "express";
 import { and, eq, inArray } from "drizzle-orm";
 import { db, getAccountDatabase } from "./db";
 import { storage } from "./storage";
-import { activityLogs, quoteAuditEvents, users } from "@shared/schema";
+import { activityLogs, quoteAuditEvents, users, operationalServices, serviceTimelineEvents } from "@shared/schema";
 import { requireAuth, requireAdmin, requireAdminPermission, requirePlatformPermission } from "./authMiddleware";
 import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
 import { buildOpportunityTimeline } from "./services/opportunityTimeline";
@@ -23,6 +23,15 @@ export function opportunityTimelineRouter() {
           history: () => storage.getQuoteStatusHistory(quoteId),
           audit: () => db.select().from(quoteAuditEvents).where(eq(quoteAuditEvents.quoteId, quoteId)),
           platform: () => db.select().from(activityLogs).where(and(eq(activityLogs.entityType, "quote"), eq(activityLogs.entityId, quoteId))),
+          // Read the original service events; do not copy them into a second log.
+          service: async () => (await db.select({ event: serviceTimelineEvents }).from(serviceTimelineEvents)
+            .innerJoin(operationalServices, eq(serviceTimelineEvents.serviceId, operationalServices.id))
+            .where(eq(operationalServices.quoteId, quoteId))).map(({ event }) => ({
+              id: event.id, quoteId, createdAt: event.createdAt, actorId: event.actorId,
+              actionType: event.type, note: event.note, metadata: event.metadata,
+              actorRole: (event.metadata as any)?.activeRole || null,
+              actorType: (event.metadata as any)?.activeRole ? "admin" : null,
+            })),
           // Account identity may live on the independent account database.
           // Select only display names; no email, phone, roles or credentials.
           actors: async ids => {

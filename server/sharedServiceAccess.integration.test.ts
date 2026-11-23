@@ -88,9 +88,9 @@ test("shared services enforce real active-role requests and round-trip dual work
       assert.equal((await request(actor, path + "/transition", "POST", { toStage: "closed" })).status, 409);
     }
     // The public command paths must enforce the same active-role boundary as
-    // direct database commands; passing policy still cannot adopt an unpaid fixture.
+    // direct database commands. Entry is advisory; actual execution stays protected.
     for (const [actor, command, status] of [
-      ["ops", "begin_preparation", 409], ["cx", "begin_preparation", 403],
+      ["ops", "begin_preparation", 200], ["cx", "begin_preparation", 409],
       ["cx", "edit_cx", 409], ["ops", "edit_cx", 403],
       ["cx", "approve_operations", 403], ["ops", "approve_cx", 403],
       ["finance", "depart", 403], ["reader", "perform", 403], ["root", "depart", 409],

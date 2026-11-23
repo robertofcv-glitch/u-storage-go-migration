@@ -51,6 +51,7 @@ export async function checkSharedServices(
     setContext([...permissions], layout);
     await page.goto(`${origin}${base}/shared-service?workspace=admin-customer-care`);
     await page.getByRole("tab", { name: /Stage workspace|Espacio de etapa/ }).waitFor();
+    await page.getByTestId("later-readiness-area").locator("summary").click();
     assert.equal(await page.getByRole("button", { name: /Put on hold|Poner en pausa/ }).isDisabled(), true, "reason is mandatory");
     await page.getByLabel(/Reason \(required|Razón \(obligatoria/).fill("Synthetic hold reason");
     assert.equal(await page.getByRole("button", { name: /Put on hold|Poner en pausa/ }).isDisabled(), expectedDisabled);

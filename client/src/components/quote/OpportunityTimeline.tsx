@@ -20,6 +20,7 @@ const sourceLabels: Record<string, { es: string; en: string }> = {
   history: { es: "historial de estados", en: "status history" },
   audit: { es: "auditoría", en: "audit" },
   platform: { es: "plataforma", en: "platform" },
+  service: { es: "servicio", en: "service" },
   actors: { es: "identidades de usuario", en: "user identities" },
 };
 

@@ -4,7 +4,7 @@ import express from "express";
 import { readFile } from "node:fs/promises";
 import { eq, sql } from "drizzle-orm";
 import { db, pool, closeAccountDatabase } from "./db";
-import { users, userRoles, adminPermissions, quotes, quoteActivityLog, quoteAuditEvents, platformRoles, platformRoleModules } from "@shared/schema";
+import { users, userRoles, adminPermissions, quotes, quoteActivityLog, quoteAuditEvents, platformRoles, platformRoleModules, operationalServices, serviceTimelineEvents } from "@shared/schema";
 import { opportunityTimelineRouter } from "./opportunityTimelineRouter";
 import { quoteCommand } from "./services/quoteLifecycle";
 
@@ -52,6 +52,15 @@ test("authorized timeline uses quote-scoped evidence, preserves audits and repor
         description: "Historical note", metadata: { secret: "NEVER_RETURN_THIS" } },
       { quoteId: other.id, actionType: "note_added", actorType: "client", actorId: customer.id, description: "FOREIGN_QUOTE_MARKER" },
     ]);
+    const [service, otherService] = await db.insert(operationalServices).values([
+      { quoteId: quote.id, customerId: customer.id, snapshot: {} },
+      { quoteId: other.id, snapshot: {} },
+    ]).returning();
+    const [serviceEvent] = await db.insert(serviceTimelineEvents).values([
+      { serviceId: service.id, actorId: actor.id, type: "service.save_details",
+        metadata: { section: "inventory", activeRole: "super_admin", before: { privateValue: "NEVER_RETURN_THIS" } } },
+      { serviceId: otherService.id, actorId: actor.id, type: "service.begin_preparation", note: "FOREIGN_SERVICE_MARKER" },
+    ]).returning();
     const before = await db.select().from(quoteAuditEvents);
     assert.equal((await request(quote.id)).status, 401);
     for (const identity of [customer.id, partner.id]) assert.equal((await request(quote.id, identity)).status, 403);
@@ -61,6 +70,9 @@ test("authorized timeline uses quote-scoped evidence, preserves audits and repor
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
     const timeline = await response.json();
+    assert.equal(timeline.events.filter((event: any) => event.id === `activity:service:${serviceEvent.id}`).length, 1);
+    assert.equal(timeline.events.find((event: any) => event.id === `activity:service:${serviceEvent.id}`)?.title.en, "Updated service preparation");
+    assert.equal(JSON.stringify(timeline).includes("FOREIGN_SERVICE_MARKER"), false);
     assert.ok(Object.values(timeline.sources).every(s => s === "ok"));
     assert.equal(timeline.events.filter((e: any) => e.category === "commercial").length, 1);
     const stage = timeline.events.find((e: any) => e.category === "commercial");

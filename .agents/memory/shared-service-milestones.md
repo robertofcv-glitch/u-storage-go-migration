@@ -65,3 +65,24 @@ Commercial-style preparation workspace with minimal necessary blockers.
 **How to apply:** Refine entry and preparation first rather than redesigning later
 service stages. Reuse the existing roles, permissions, editors and payment tools;
 this request does not authorize new access bypasses or production changes.
+
+Quotes and their resulting services must share linked payments, customer identity,
+activity history and conversation history rather than become disconnected records.
+
+**Why:** The owner explicitly wants Services to retain the Commercial history and
+communications context so teams can track the same customer and payments.
+
+**How to apply:** Reuse the existing financial and communications infrastructure
+through explicit business links. Preserve permission boundaries; editing an
+operational contact is not permission to reassign a customer or expose another
+customer's history.
+
+The first date and time carried from a quote to its service is the confirmed
+moving appointment, including its city timezone.
+
+**Why:** The owner clarified that this is the date confirmed in the quotation,
+not the timestamp when staff confirmed it.
+
+**How to apply:** Keep the original agreed appointment distinguishable from later
+preparation changes. Never substitute creation time, the current date or an
+unconfirmed requested day when the agreed appointment is missing.

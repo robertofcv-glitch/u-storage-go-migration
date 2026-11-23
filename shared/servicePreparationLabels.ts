@@ -13,6 +13,8 @@ const blockers: Record<string, [string, string]> = {
   vehicles_unavailable: ["Vehículos no disponibles o no habilitados", "Vehicles unavailable or ineligible"],
   crews_unavailable: ["Personal no disponible o no habilitado", "Personnel unavailable or ineligible"],
   insufficient_vehicle_capacity: ["Capacidad vehicular insuficiente", "Insufficient vehicle capacity"],
+  working_inventory_capacity_incomplete: ["Completa las estimaciones de peso y volumen del inventario antes de autorizar la salida", "Complete the inventory weight and volume estimates before authorizing departure"],
+  working_inventory_does_not_fit: ["Revisa la asignación: un artículo actualizado no cabe en los vehículos elegidos", "Review allocation: an updated item does not fit the selected vehicles"],
   insufficient_crew_capacity: ["Personal insuficiente", "Insufficient personnel"],
   vehicle_hold_missing_or_released: ["Reserva vehicular perdida, liberada o no confirmada", "Vehicle reservation lost, released or unconfirmed"],
   crew_hold_missing_or_released: ["Reserva de personal perdida, liberada o no confirmada", "Personnel reservation lost, released or unconfirmed"],

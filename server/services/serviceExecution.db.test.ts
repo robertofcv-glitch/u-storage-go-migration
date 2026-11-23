@@ -26,7 +26,8 @@ import { saveDocumentType, uploadLibraryDocument, reviewLibraryDocument } from "
 test.before(async () => {
   const selected = new Set(["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
     "0027_partner_document_library.sql", "0059_paid_service_handoff.sql", "0060_operational_personnel.sql",
-    "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0069_mover_lifecycle.sql", "0084_service_first_allocation.sql"]);
+    "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0069_mover_lifecycle.sql", "0084_service_first_allocation.sql",
+    "0091_service_working_details.sql"]);
   // Exercise the same filename-order manifest consumed by npm run db:migrate.
   for (const file of (await migrationFilesInOrder("migrations")).filter(file => selected.has(file)))
     await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
@@ -611,6 +612,161 @@ test("financial cancellation and completion serialize; historical terminal and u
   const [q] = await db.insert(s.quotes).values({ fromAddress: "Unpaid origin", toAddress: "Unpaid destination", homeSize: "small",
     serviceMode: "general_point_to_point", workflowMode: "dispatch" }).returning();
   const [service] = await db.insert(s.operationalServices).values({ quoteId: q.id, snapshot: {}, stage: "confirmed" }).returning();
-  await assert.rejects(serviceCommand(service.id, { command: "begin_preparation", expectedVersion: 0, key: "synthetic-unpaid" }, h.admin.id), /Verified paid/);
-  assert.equal(await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, service.id) }), undefined);
+  const entered: any = await serviceCommand(service.id, { command: "begin_preparation", expectedVersion: 0, key: "synthetic-unpaid" }, h.cx.id);
+  assert.equal(entered.stage, "preparing");
+  assert.deepEqual((await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, service.id) }))?.approvals, {});
+  await assert.rejects(serviceCommand(service.id, { command: "depart", expectedVersion: 1, key: "synthetic-unpaid-depart",
+    evidenceReference: "synthetic" }, h.ops.id), /Verified paid/);
+});
+
+test("CX enters preparation without approving readiness; duplicate entry, role denial and stale saves stay protected", async () => {
+  const f = await fixture();
+  const input = { command: "begin_preparation", expectedVersion: 0, key: "synthetic-cx-entry" };
+  await assert.rejects(serviceCommand(f.service.id, input, f.finance.id), /does not authorize/);
+  await assert.rejects(serviceCommand(f.service.id, input, f.client.id), /role|authorize/i);
+  const original = await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) });
+  const entered: any = await serviceCommand(f.service.id, input, f.cx.id);
+  assert.equal(entered.stage, "preparing");
+  assert.deepEqual(await serviceCommand(f.service.id, input, f.cx.id), entered);
+  const saved = await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, f.service.id) });
+  assert.deepEqual(saved?.approvals, {});
+  assert.deepEqual((saved?.workingDetails as any).reviews, {});
+  assert.equal((await f.report()).ready, false);
+  assert.deepEqual((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))?.snapshot, original?.snapshot);
+  await assert.rejects(f.command("save_details", { expectedVersion: 0, section: "delivery", details: { note: "stale" } }, f.cx), /version changed/);
+});
+
+test("working edits keep the agreement and payments immutable and require a separate explicit review", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx);
+  const original = await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) });
+  const receipts = await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id));
+  const offers = await db.select().from(s.quoteOfferRevisions).where(eq(s.quoteOfferRevisions.quoteId, f.q.id));
+  const contact = { name: "Updated operational contact", email: "synthetic-prep@example.test", phone: "5512345678" };
+  await f.command("save_details", { section: "contact", details: contact }, f.cx);
+  let report = await f.report();
+  assert.deepEqual(report.workingDetails.contact, contact);
+  assert.equal(report.workingDetails.reviews.contact, undefined);
+  await f.command("review_section", { section: "contact", reviewed: true }, f.cx);
+  report = await f.report();
+  assert.equal(report.workingDetails.reviews.contact?.actorId, f.cx.id);
+  assert.equal(report.teams.cx.approval, null);
+  await f.command("save_details", { section: "contact", details: { ...contact, phone: "5598765432" } }, f.cx);
+  assert.equal((await f.report()).workingDetails.reviews.contact, undefined);
+  await f.command("save_details", { section: "price", details: {
+    serviceStart: "2026-10-01T15:00:00-06:00", timezone: "America/Mexico_City", proposedTotal: "12345.00", currency: "MXN",
+  } }, f.cx);
+  await f.command("save_details", { section: "inventory", details: { items: [
+    { id: "synthetic-new-item", itemName: "Extra box", category: null, room: null, quantity: 2 },
+  ] } }, f.cx);
+  assert.equal((await f.report()).workingDetails.inventory.items[0].quantity, 2);
+  assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))?.stage, "preparing");
+  assert.deepEqual((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))?.snapshot, original?.snapshot);
+  assert.deepEqual(await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id)), receipts);
+  assert.deepEqual(await db.select().from(s.quoteOfferRevisions).where(eq(s.quoteOfferRevisions.quoteId, f.q.id)), offers);
+  const route = (await f.report()).workingDetails.route;
+  await assert.rejects(f.command("save_details", { section: "route", details: { ...route,
+    fromAddress: "Changed unselected address", fromPlaceId: "", fromBranchId: "" } }, f.cx), /Google/);
+});
+
+test("preparation reviews do not invalidate readiness but material working edits do", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx);
+  await f.evidence(); await f.approve();
+  assert.equal((await f.report()).ready, true);
+  await f.command("review_section", { section: "contact", reviewed: true }, f.cx);
+  assert.equal((await f.report()).ready, true);
+  await f.command("save_details", { section: "delivery", details: { note: "Optional follow-up only" } }, f.cx);
+  assert.equal((await f.report()).ready, true);
+  const contact = (await f.report()).workingDetails.contact;
+  await f.command("save_details", { section: "contact", details: { ...contact, phone: "5522223333" } }, f.cx);
+  const changed = await f.report();
+  assert.equal(changed.teams.operations.valid, true);
+  assert.equal(changed.teams.cx.valid, false);
+  assert.equal(changed.ready, false);
+  await assert.rejects(f.command("depart"), /Both current/);
+});
+
+test("preparation schema absence stays readable and returns an explicit setup reason, without failing unrelated reads", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx);
+  const { readServicePreparation, serviceWorkspaceReady, saveServiceWorkingCommand } = await import("./serviceWorkingDetails");
+  await assert.rejects(db.transaction(async tx => {
+    await tx.execute(sql`alter table service_preparations drop column working_details`);
+    assert.equal(await serviceWorkspaceReady(tx), false);
+    const state = await readServicePreparation(tx, f.service.id);
+    assert.equal(state.workingDetails, null);
+    const report = await readinessReport(tx, { ...f.service, stage: "preparing" }, f.q, state);
+    assert.equal(report.workspaceAvailable, false);
+    assert.ok(report.workingDetails.contact);
+    await assert.rejects(saveServiceWorkingCommand(tx, { ...f.service, stage: "preparing" }, f.q, state,
+      { command: "save_details", section: "delivery", details: { note: "" } }, f.cx.id, f.roles.cx, new Date()), /Falta instalar/);
+    throw new Error("synthetic-rollback-column-test");
+  }), /synthetic-rollback-column-test/);
+  assert.equal(await serviceWorkspaceReady(db), true);
+});
+
+test("concurrent preparation edits do not lose a newer save and repeated commands do not duplicate history", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx);
+  const version = (await f.report()).version;
+  const first = { command: "save_details", section: "delivery", details: { note: "First writer" }, expectedVersion: version, key: "synthetic-prep-race-one" };
+  const second = { ...first, details: { note: "Second writer" }, key: "synthetic-prep-race-two" };
+  const race = await Promise.allSettled([serviceCommand(f.service.id, first, f.cx.id), serviceCommand(f.service.id, second, f.cx.id)]);
+  assert.equal(race.filter(result => result.status === "fulfilled").length, 1);
+  const winner = race[0].status === "fulfilled" ? first : second;
+  const result = race.find(result => result.status === "fulfilled") as PromiseFulfilledResult<any>;
+  assert.deepEqual(await serviceCommand(f.service.id, winner, f.cx.id), result.value);
+  assert.equal((await f.report()).workingDetails.delivery.note, winner.details.note);
+  const history = await db.select().from(s.serviceTimelineEvents).where(and(eq(s.serviceTimelineEvents.serviceId, f.service.id), eq(s.serviceTimelineEvents.type, "service.save_details")));
+  assert.equal(history.length, 1);
+});
+
+test("service, quote, payment ledger and communications resolve the same customer without duplicating or crossing records", async () => {
+  const f = await fixture(), other = await fixture();
+  const { getQuoteFinance } = await import("./quoteFinance");
+  const { resolveInboxScope, ticketInInboxScope } = await import("./supportInboxScope");
+  const { inboxEnvironment } = await import("./supportInboxRepository");
+  const detail = (await getServiceDetail(f.service.id))!;
+  assert.equal(detail.service.quoteId, f.q.id);
+  assert.equal(detail.customer?.id, f.client.id);
+  assert.equal(detail.service.customerId, f.client.id);
+  const fromService = await getQuoteFinance(detail.service.quoteId, f.admin.id);
+  const fromQuote = await getQuoteFinance(f.q.id, f.admin.id);
+  assert.deepEqual(fromService.receipts.map((receipt: any) => receipt.id), fromQuote.receipts.map((receipt: any) => receipt.id));
+  const ownReceiptIds = new Set((await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id))).map(row => row.id));
+  assert.ok(fromService.receipts.length > 0);
+  assert.ok(fromService.receipts.every((receipt: any) => ownReceiptIds.has(receipt.id)));
+  const serviceScope = await resolveInboxScope({ serviceId: f.service.id }, ["*"]);
+  const quoteScope = await resolveInboxScope({ quoteId: f.q.id }, ["*"]);
+  assert.deepEqual(serviceScope.quoteIds, quoteScope.quoteIds);
+  const customerScope = await resolveInboxScope({ customerContextQuoteId: f.q.id }, ["*"]);
+  assert.equal(customerScope.customerId, f.client.id);
+  assert.equal(customerScope.customerQuoteIds.includes(other.q.id), false);
+  assert.equal(ticketInInboxScope({ channel: "email", link_environment: inboxEnvironment(), quote_id: f.q.id }, serviceScope), true);
+  assert.equal(ticketInInboxScope({ channel: "email", link_environment: inboxEnvironment(), quote_id: other.q.id }, serviceScope), false);
+  await assert.rejects(resolveInboxScope({ serviceId: f.service.id, customerId: other.client.id }, ["*"]), /not available/);
+  await f.command("begin_preparation", {}, f.cx);
+  await f.command("save_details", { section: "contact", details: {
+    name: "Operational contact only", email: other.client.email!, phone: "5512345678",
+  } }, f.cx);
+  assert.equal((await resolveInboxScope({ customerContextQuoteId: f.q.id }, ["*"])).customerId, f.client.id,
+    "editing an operational contact must not transfer financial ownership or conversation authority");
+  assert.equal((await getServiceDetail(f.service.id))?.customer?.id, f.client.id);
+});
+
+test("edited inventory uses its current estimated load for actual vehicle capacity instead of retaining the original small load", async () => {
+  const f = await fixture();
+  const key = `synthetic-preparation-heavy-${serial}`;
+  await db.insert(s.inventoryCategories).values({ key, labelEs: "Carga sintética", labelEn: "Synthetic load", avgWeightKg: "999999", avgVolumeM3: "99999" });
+  await f.command("begin_preparation", {}, f.cx);
+  await f.command("save_details", { section: "inventory", details: { items: [
+    { id: "synthetic-heavy", itemName: "Synthetic large load", category: key, quantity: 2, room: null },
+  ] } }, f.cx);
+  const report = await f.report();
+  assert.equal(report.workingInventoryLoad?.weightKg, 1999998);
+  assert.ok(report.teams.operations.blockers.includes("insufficient_vehicle_capacity"));
+  assert.equal(report.ready, false);
+  assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))?.stage, "preparing",
+    "capacity issues are not a blocker for preparation entry or saving");
 });

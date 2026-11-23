@@ -16,5 +16,5 @@ export type TimelineEvent = {
 };
 export type OpportunityTimeline = {
   events: TimelineEvent[];
-  sources: Record<"activity" | "history" | "audit" | "platform" | "actors", "ok" | "unavailable">;
+  sources: Record<"activity" | "history" | "audit" | "platform" | "actors", "ok" | "unavailable"> & { service?: "ok" | "unavailable" };
 };

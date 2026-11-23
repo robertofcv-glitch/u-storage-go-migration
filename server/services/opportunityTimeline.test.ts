@@ -9,6 +9,29 @@ const people = [{ id: "creator", fullName: "Original operator" }, { id: "actor",
 const input = (partial: Partial<TimelineSources> = {}): TimelineSources => ({ activity: [], audit: [], history: [], platform: [], ...partial });
 const row = (id: string) => ({ id, quoteId: "q", createdAt: at, actorId: "actor", actorType: "admin" });
 
+test("shared service history reads original events once, keeps quote scope, and never exposes working payloads", async () => {
+  const result = await buildOpportunityTimeline(quote, {
+    activity: async () => [], history: async () => [], audit: async () => [], platform: async () => [],
+    service: async () => [
+      { ...row("service-one"), actionType: "service.save_details", metadata: { section: "contact",
+        before: { email: "private@example.test" }, after: { phone: "private-phone" } } },
+      { ...row("another-quote"), quoteId: "other", actionType: "service.begin_preparation" },
+    ],
+    actors: async () => people,
+  });
+  const services = result.events.filter(event => event.id.startsWith("activity:service:"));
+  assert.equal(services.length, 1);
+  assert.equal(services[0].title.en, "Updated service preparation");
+  assert.equal(services[0].category, "operational");
+  assert.equal(services[0].actor.name, "Acting employee");
+  assert.equal(JSON.stringify(result).includes("private@example.test"), false);
+  assert.equal(JSON.stringify(result).includes("private-phone"), false);
+  const missing = await buildOpportunityTimeline(quote, { activity: async () => [row("quote-event")], history: async () => [],
+    audit: async () => [], platform: async () => [], service: async () => { throw new Error("not installed"); }, actors: async () => people });
+  assert.equal(missing.sources.service, "unavailable");
+  assert.ok(missing.events.some(event => event.id === "activity:quote-event"));
+});
+
 test("manual entries sort by occurrence, preserve audit time and author snapshots, and never invent stage or sends", () => {
   const recorded = { ...row("manual"), actorId: "retired-actor", actorName: "Original recorder", actionType: "quote.manual_activity",
     metadata: { type: "change_request", operation: "record", classification: "commercial", notes: "Customer requested a new scope.", occurredAt: "2026-10-01T09:00:00Z" } };

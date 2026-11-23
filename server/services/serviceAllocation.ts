@@ -124,7 +124,7 @@ export async function allocationView(tx: any, assignmentId: string, actor: Alloc
   let canReview = false;
   if (admin) { try { await operationsAuthority(tx, actor); canReview = true; } catch (e) { if ((e as any).status !== 403) throw e; } }
   const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.assignmentId, assignmentId) });
-  const preparation = service && await tx.query.servicePreparations.findFirst({ where: eq(servicePreparations.serviceId, service.id) });
+  const preparation = service && await tx.query.servicePreparations.findFirst({ columns: { workingDetails: false }, where: eq(servicePreparations.serviceId, service.id) });
   const report = service && quote && await (await import("./serviceExecution")).readinessReport(tx, service, quote, preparation);
   return { assignment, version: state?.version || 0, draft: state?.draft || [], confirmed: state?.confirmed || [],
     editable: ["proposed", "accepted"].includes(assignment.status) && !stopped(service, preparation),
@@ -158,7 +158,7 @@ export async function serviceAllocationCommand(assignmentId: string, raw: unknow
     const a = (await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, assignmentId) }))!;
     const q = (await tx.query.quotes.findFirst({ where: eq(quotes.id, a.quoteId) }))!;
     const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.assignmentId, assignmentId) });
-    const prep = service && await tx.query.servicePreparations.findFirst({ where: eq(servicePreparations.serviceId, service.id) });
+    const prep = service && await tx.query.servicePreparations.findFirst({ columns: { workingDetails: false }, where: eq(servicePreparations.serviceId, service.id) });
     if (!["proposed", "accepted"].includes(a.status) || stopped(service, prep)) throw new PersonnelError("Requiere resolución protegida de Operaciones / Protected Operations resolution required");
     const state = await tx.query.serviceAllocations.findFirst({ where: eq(allocations.assignmentId, assignmentId) });
     if ((state?.version || 0) !== b.expectedVersion) throw new PersonnelError("La asignación cambió; recarga / Allocation changed; refresh");
@@ -237,7 +237,7 @@ export async function serviceAllocationCommand(assignmentId: string, raw: unknow
         if (commercial.fullyPaid) await (await import("./paidServiceReservations")).promotePaidReservations(tx, q, service, commercial.offer);
       }
       if (before?.teams.operations.valid && !prep?.departedAt && state?.confirmedAt && sameRosterSlots(state.confirmed, roster)) {
-        const current = await tx.query.servicePreparations.findFirst({ where: eq(servicePreparations.serviceId, service!.id) });
+        const current = await tx.query.servicePreparations.findFirst({ columns: { workingDetails: false }, where: eq(servicePreparations.serviceId, service!.id) });
         const after = await readinessReport(tx, service, q, current);
         if (!after.teams.operations.blockers.length &&
             before.teams.operations.nonPersonnelFingerprint === after.teams.operations.nonPersonnelFingerprint) {

@@ -8,7 +8,9 @@ import {
   platformRoles, platformRoleModules, dispatchAssignments, assignmentVehicles, assignmentCrews,
   assignmentReservations, crewAssignmentReservations, partnerVehicles, partnerCrews, moverProfiles, truckTypes, companies,
 } from "@shared/schema";
-import { PREPARATION_ITEMS, serviceExecutionCommand, serviceCommandPermission, type PreparationTeam } from "@shared/servicePreparation";
+import { PREPARATION_ITEMS, serviceExecutionCommand, serviceCommandPermissions, type PreparationTeam } from "@shared/servicePreparation";
+import { readServicePreparation, saveServiceWorkingCommand, serviceWorkspaceReady, serviceWorkingView, workingServiceLoad } from "./serviceWorkingDetails";
+import { evaluateGroupSizeFit } from "@shared/vehicleFit";
 import { commercialEvidence, setAuditActor, closeQuoteFromPhysicalPerformanceTx } from "./quoteLifecycle";
 import { promotePaidReservations } from "./paidServiceReservations";
 import { lockCompany } from "./vehicleAvailability";
@@ -26,7 +28,7 @@ export async function authorizeServiceCommand(tx: any, actorId: string, requeste
   const { access } = await resolvePlatformContext(actorId, requestedRole, tx);
   if (!access.activePlatformRole) fail("Active service role required", 403);
   if (!access.effectivePermissions.includes("*") &&
-      !access.effectivePermissions.includes(serviceCommandPermission(command)))
+      !serviceCommandPermissions(command).some(permission => access.effectivePermissions.includes(permission)))
     fail("The active role does not authorize this service command", 403);
   return access.activePlatformRole;
 }
@@ -37,10 +39,14 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
     const query = tx.select().from(table).where(condition);
     return lockSources ? query.for("share") : query;
   };
-  const state = preparation || await tx.query.servicePreparations.findFirst({ where: eq(servicePreparations.serviceId, service.id) });
+  const state = preparation && Object.hasOwn(preparation, "workingDetails")
+    ? preparation : await readServicePreparation(tx, service.id) || preparation;
   const evidence: any = state?.evidence || {};
   const approvals: any = state?.approvals || {};
   const snapshot: any = service.snapshot || {};
+  const working = state?.workingDetails as any;
+  const operationalContact = working?.contact || snapshot.contact;
+  const operationalAddresses = working?.route ? { from: working.route.fromAddress, to: working.route.toAddress } : snapshot.addresses;
   const commercial = await commercialEvidence(tx, quote);
   const common: string[] = [];
   if (terminal(service)) common.push("terminal_or_historical_requires_reconciliation");
@@ -48,8 +54,8 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
   if (quote.commercialStage !== "confirmed" || !quote.commercialConfirmedAt || !commercial.fullyPaid || !commercial.offer?.snapshot)
     common.push("verified_paid_booking_required");
   if (["cancelled", "lost"].includes(quote.commercialStage) || quote.workflowStatus === "cancelled") common.push("quote_cancelled");
-  const agreedStart = snapshot.serviceStart;
-  const timezone = snapshot.timezone;
+  const agreedStart = working?.price?.serviceStart ?? snapshot.serviceStart;
+  const timezone = working?.price?.timezone ?? snapshot.timezone;
   let validTimezone = false;
   try { if (typeof timezone === "string" && timezone) { new Intl.DateTimeFormat("en", { timeZone: timezone }); validTimezone = true; } } catch {}
   if (!validTimezone || typeof agreedStart !== "string" || !/(Z|[+-]\d\d:\d\d)$/.test(agreedStart) || !Number.isFinite(Date.parse(agreedStart)))
@@ -57,6 +63,9 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
   const assignment = service.assignmentId ? (await rows(dispatchAssignments, eq(dispatchAssignments.id, service.assignmentId)))[0] : null;
   const resources: any = {};
   const opsBlockers = [...common];
+  const workingLoad = await workingServiceLoad(tx, service, quote, working);
+  if (workingLoad && (!workingLoad.volumeComplete || !workingLoad.weightComplete))
+    opsBlockers.push("working_inventory_capacity_incomplete");
   if (lockSources && assignment) await lockCompany(tx, assignment.moverProfileId);
   if (assignment) {
     if (assignment.quoteId !== service.quoteId || assignment.status !== "accepted") opsBlockers.push("accepted_linked_assignment_required");
@@ -79,8 +88,12 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
     resources.vehicleEligibility = vehicleIds.length ? byId(await rows(partnerVehicles, inArray(partnerVehicles.id, vehicleIds))).map((r: any) =>
       ({ id: r.id, active: r.isActive, type: r.truckTypeId, partner: r.moverProfileId })) : [];
     const typeIds = resources.vehicleEligibility.map((r: any) => r.type).filter(Boolean);
-    resources.capacity = typeIds.length ? byId(await rows(truckTypes, inArray(truckTypes.id, typeIds))).map((r: any) =>
-      ({ id: r.id, kg: r.capacityKg, m3: r.capacityM3 })) : [];
+    const types = typeIds.length ? byId(await rows(truckTypes, inArray(truckTypes.id, typeIds))) : [];
+    resources.capacity = types.map((r: any) => ({ id: r.id, kg: r.capacityKg, m3: r.capacityM3 }));
+    if (workingLoad) {
+      resources.workingInventorySizeFit = evaluateGroupSizeFit(workingLoad.requirements, types);
+      if (resources.workingInventorySizeFit.state === "not_fit") opsBlockers.push("working_inventory_does_not_fit");
+    }
     resources.personnelEligibility = crewIds.length ? byId(await rows(partnerCrews, inArray(partnerCrews.id, crewIds))).map((r: any) =>
       ({ id: r.id, active: r.isActive, identity: r.identityKind, partner: r.moverProfileId, role: r.role })) : [];
     const { serviceAllocations } = await import("@shared/schema");
@@ -92,12 +105,16 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
     }
   }
   if (!terminal(service)) {
-    const resourceCheck = await promotePaidReservations(tx, quote, service,
+    const capacityService = workingLoad ? { ...service, snapshot: { ...snapshot,
+      capacity: { ...snapshot.capacity, weightKg: workingLoad.weightKg, volumeM3: workingLoad.volumeM3 } } } : service;
+    const resourceCheck = await promotePaidReservations(tx, quote, capacityService,
       { snapshot: { agreedServiceStart: agreedStart } }, { validateOnly: true, departed: !!state?.departedAt });
     opsBlockers.push(...resourceCheck.issues);
   }
-  const scope = { addresses: snapshot.addresses, capacity: snapshot.capacity, services: snapshot.services,
-    addOns: snapshot.addOns, inventory: snapshot.inventory, details: snapshot.details, storage: snapshot.storage,
+  const scope = { addresses: operationalAddresses, workingRoute: working?.route,
+    workingAllocation: working?.allocation, capacity: snapshot.capacity, services: snapshot.services,
+    ...(workingLoad ? { workingLoad: { volumeM3: workingLoad.volumeM3, weightKg: workingLoad.weightKg, requirements: workingLoad.requirements } } : {}),
+    addOns: snapshot.addOns, inventory: working?.inventory || snapshot.inventory, details: snapshot.details, storage: snapshot.storage,
     clientNotes: snapshot.clientNotes, currentAddresses: [quote.fromAddress, quote.toAddress],
     currentRequirements: [quote.requiredVehicleWeightKg, quote.requiredVehicleVolumeM3, quote.requiredCrewCount],
     currentServices: [quote.quoteServices, quote.quoteAddOns], review: quote.quoteReviewVersion };
@@ -116,10 +133,10 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
         blockers.push(`not_applicable_not_allowed:${key}`);
       else if (item.status === "handed_off" && key !== "special_requirements") blockers.push(`handoff_not_allowed:${key}`);
     }
-    if (team === "cx" && (!snapshot.contact?.name || !(snapshot.contact?.phone || snapshot.contact?.email) || !snapshot.addresses?.from || !snapshot.addresses?.to))
+    if (team === "cx" && (!operationalContact?.name || !(operationalContact?.phone || operationalContact?.email) || !operationalAddresses?.from || !operationalAddresses?.to))
       blockers.push("customer_contact_and_addresses_required");
     const fingerprint = hash({ shared, items, ...(team === "operations" ? { resources } :
-      { contact: snapshot.contact, currentContact: [quote.contactName, quote.contactEmail, quote.contactPhone] }) });
+      { contact: operationalContact, currentContact: [quote.contactName, quote.contactEmail, quote.contactPhone] }) });
     // Compare all non-personnel evidence around the narrow transactional swap.
     // Never use this as a readiness approval or as an invalidation exemption.
     const { people: _people, personnelReservations: _reservations, personnelEligibility: _eligibility, roster: _roster, ...nonPersonnel } = resources;
@@ -132,6 +149,8 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
   }
   const ready = teams.operations.valid && teams.cx.valid;
   return { version: state?.version || 0, teams, ready, departedAt: state?.departedAt || null,
+    workspaceAvailable: await serviceWorkspaceReady(tx), workingDetails: serviceWorkingView(service, quote, state),
+    workingInventoryLoad: workingLoad,
     currentIssues: state?.departedAt ? [...teams.operations.blockers, ...teams.cx.blockers,
       ...Object.values(teams).flatMap((t: any) => t.invalidationReason ? [t.invalidationReason] : [])] : [],
     nextResponsibleTeam: !teams.operations.valid ? "operations" : !teams.cx.valid ? "cx" : "operations_execution" };
@@ -153,7 +172,8 @@ async function recordPhysicalCompletionTx(tx: any, service: any, actorId: string
 export async function serviceCommand(serviceId: string, raw: unknown, actorId: string, activeRole?: string | null) {
   const input = serviceExecutionCommand.parse(raw);
   return db.transaction(async tx => {
-    await (await import("./personnelCredentials")).lockAllocationEvidence(tx);
+    const workingCommand = ["begin_preparation", "save_details", "review_section"].includes(input.command);
+    if (!workingCommand) await (await import("./personnelCredentials")).lockAllocationEvidence(tx);
     const initial = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
     if (!initial) fail("Service not found", 404);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + initial!.quoteId}, 0))`);
@@ -165,7 +185,7 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
     const prior = await tx.query.serviceExecutionReceipts.findFirst({ where: and(eq(serviceExecutionReceipts.serviceId, serviceId), eq(serviceExecutionReceipts.key, input.key)) });
     if (prior) { if (prior.fingerprint !== fingerprint) fail("Idempotency key belongs to a different command"); return prior.result; }
     if (terminal(service)) fail("Terminal or historical service requires separately approved reconciliation");
-    let state: any = await tx.query.servicePreparations.findFirst({ where: eq(servicePreparations.serviceId, serviceId) });
+    let state: any = await readServicePreparation(tx, serviceId, true);
     if ((state?.version || 0) !== input.expectedVersion) fail("Service preparation version changed; refresh");
     if (!state && service.stage !== "confirmed")
       fail("Historical execution requires separately approved reconciliation");
@@ -176,11 +196,21 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
       if (service.startedAt || history) fail("Historical execution requires separately approved reconciliation");
     }
     const now = new Date();
-    if (!state) [state] = await tx.insert(servicePreparations).values({ serviceId }).returning();
+    if (workingCommand) {
+      if (input.command !== "begin_preparation" && !state) fail("Primero pasa el servicio a preparación.");
+      const result = await saveServiceWorkingCommand(tx, service, quote, state, input, actorId, role, now);
+      const response = JSON.parse(JSON.stringify(result));
+      await tx.insert(serviceExecutionReceipts).values({ serviceId, key: input.key, fingerprint, result: response });
+      return response;
+    }
+    if (!state) {
+      await tx.execute(sql`insert into service_preparations(service_id) values(${serviceId})`);
+      state = await readServicePreparation(tx, serviceId);
+    }
     let report = await readinessReport(tx, service, quote, state, true);
     // A source-trigger invalidation committed while acquiring resource locks must
     // not be overwritten with the earlier state or an earlier approval.
-    const [lockedState] = await tx.select().from(servicePreparations).where(eq(servicePreparations.serviceId, serviceId)).for("update");
+    const lockedState = await readServicePreparation(tx, serviceId, true);
     if (lockedState.version !== state.version) fail("Service preparation version changed; refresh");
     if (report.teams.operations.blockers.includes("verified_paid_booking_required") || quote.workflowStatus === "cancelled")
       fail("Verified paid booking required");

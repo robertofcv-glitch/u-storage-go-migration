@@ -663,13 +663,14 @@ export async function transitionService(serviceId: string, toStage: string, acto
     if (["cancelled", "on_hold"].includes(normalizedToStage) && !note?.trim() && !overrideReason?.trim()) throw new ServiceOperationError("A reason is required", 400);
     const now = new Date();
     const patch: any = { stage: normalizedToStage, updatedAt: now };
-    const preparation = await tx.query.servicePreparations.findFirst({ where: eq(servicePreparations.serviceId, serviceId) });
+    const preparation = await tx.query.servicePreparations.findFirst({ columns: { workingDetails: false }, where: eq(servicePreparations.serviceId, serviceId) });
     if (preparation) {
       if (toStage === "confirmed") {
         const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, service.quoteId) });
         const readiness = await readinessReport(tx, lockedService, quote, preparation);
-        if (!readiness.ready) throw new ServiceOperationError("Both current approvals and prerequisites required to resume", 409);
-        patch.stage = lockedService?.startedAt ? "in_progress" : preparation.departedAt ? "en_route" : "ready_for_service";
+        if (!readiness.ready && (lockedService?.startedAt || preparation.departedAt))
+          throw new ServiceOperationError("Both current approvals and prerequisites required to resume execution", 409);
+        patch.stage = lockedService?.startedAt ? "in_progress" : preparation.departedAt ? "en_route" : readiness.ready ? "ready_for_service" : "preparing";
       }
       const approvals: any = preparation.approvals;
       if (toStage === "on_hold" && approvals.operations) {
