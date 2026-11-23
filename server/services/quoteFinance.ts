@@ -15,6 +15,8 @@ import { COMMERCIAL_POLICY, LOST_REASONS, CANCELLATION_REASONS, decimalMoney, re
 import { moneyMinor, hasReviewedFullPayment } from "@shared/quoteLifecycle";
 import { getPlatformAdminAccess } from "../authMiddleware";
 import { applyCommercialStage, commercialEvidence, setAuditActor, QuoteLifecycleError } from "./quoteLifecycle";
+import { adjustmentStorageReady, requireAdjustmentStorage, paymentSetupFailure } from "./quotePaymentReadiness";
+import { sentSectionFailure } from "../quoteFeatureReadFailure";
 
 function fail(message: string, status = 409): never { throw new QuoteLifecycleError(message, status); }
 const required = z.string().trim().min(1).max(2000);
@@ -114,11 +116,12 @@ const externalReceipt = (r: any) => ["bank_transfer", "external_other"].includes
 export const administrativeUnsent = (q: any) => q.commercialStage !== "sent" &&
   administrativelyAdvanced(q) && q.finalReview?.administrativeProgression?.kind === "advanced_without_sending";
 
-async function settlementContractReady(tx: any) {
+export async function settlementContractReady(tx: any) {
   const result = await tx.execute(sql`select to_regprocedure('quote_historical_payment_terms(quotes,quote_offer_revisions)') is not null
     and position('quote_historical_payment_terms' in coalesce(pg_get_functiondef(to_regprocedure('guard_quote_receipt()')), '')) > 0
     and position('payment.commercial_acceptance' in coalesce(pg_get_functiondef(to_regprocedure('quote_has_full_payment(quotes)')), '')) > 0
     and exists(select 1 from pg_trigger where tgrelid=to_regclass('quote_payment_receipts') and tgname='quote_receipt_guard'
+      and tgfoid=to_regprocedure('guard_quote_receipt()') and tgtype=31
       and tgenabled='O' and not tgisinternal) as ready`);
   return result.rows[0]?.ready === true;
 }
@@ -135,6 +138,7 @@ export async function confirmationBlocker(tx: any, q: any, allowHistoricalDates 
   if (administrativeWorkStage(q.commercialStage || "submitted_new", q) === "lost")
     return "Administrative loss requires review before confirming a booking";
   if (!["sent", "confirmed"].includes(q.commercialStage)) return "Only a sent offer can be confirmed";
+  if (!await adjustmentStorageReady(tx)) return "No se puede verificar el historial de ajustes; solicita a soporte completar la configuración antes de confirmar la reserva.";
   const e = await commercialEvidence(tx, q);
   if (!e.currentSend) return "Current-version delivery evidence is required";
   if (!e.fullyPaid || await hasAdditionalFundsForReview(tx, q.id)) return "Verified payment must cover 100% of the final total without unresolved funds, with commercial acceptance";
@@ -281,7 +285,7 @@ async function markPaidTx(tx: any, q: any, actorId: string,
   }
   const offer = await current(tx, q);
   if (!offer || offer.id !== input.offerRevisionId) fail("La cotización cambió. Actualiza antes de confirmar el pago.");
-  if (!await settlementContractReady(tx)) fail("La confirmación de pagos no está disponible. Reintenta o revisa Ofertas y pagos.", 503);
+  if (!await settlementContractReady(tx)) paymentSetupFailure("settlement");
   if (q.commercialStage !== "sent" && !administrativeUnsent(q)) fail("Confirma el pago desde Enviada al cliente.");
   const totals = await receiptTotals(tx, q, offer);
   let receipt = input.receiptId ? totals.receipts.find((r: any) => r.id === input.receiptId) : null;
@@ -401,6 +405,7 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
     if (verifies) await requireFinanceAuthority(actorId, "verify", tx);
     if (["lost", "cancel"].includes(b.action)) await requireFinanceAuthority(actorId, "supervisor", tx);
     if (["approve_cancel", "refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve", tx);
+    if (b.action !== "followup") await requireAdjustmentStorage(tx);
     const now = new Date();
     await setAuditActor(tx, actorId, b.action);
     if (b.action === "mark_paid") return markPaidTx(tx, q, actorId, b, now);
@@ -417,7 +422,7 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
       if (administrativeUnsent(q) && !await historicalTerms(tx, q, o))
         fail("Se requieren términos históricos exactos y una revisión preparada vigente.");
       if (b.verification) {
-        if (!await settlementContractReady(tx)) fail("La verificación guiada de pagos no está habilitada en esta base de datos.", 503);
+        if (!await settlementContractReady(tx)) paymentSetupFailure("settlement");
         if (q.commercialStage !== "sent" && !administrativeUnsent(q)) fail("Solo se admite una oferta enviada o un avance histórico autorizado.");
         if (!externalReceipt(b)) fail("Provider-managed payments require authenticated evidence");
       }
@@ -440,7 +445,7 @@ export async function financeCommand(quoteId: string, input: unknown, actorId: s
       const r = await tx.query.quotePaymentReceipts.findFirst({ where: and(eq(quotePaymentReceipts.id, b.receiptId), eq(quotePaymentReceipts.quoteId, quoteId)) });
       if (!r) fail("Receipt not found", 404);
       if (b.settlement && !await settlementContractReady(tx))
-        fail("La verificación guiada de pagos no está habilitada en esta base de datos.", 503);
+        paymentSetupFailure("settlement");
       return verifyExternalReceipt(tx, q, r, actorId, now, { reason: b.reason, evidenceReference: b.evidenceReference,
         guided: !!b.settlement, reconcile: b.action === "reconcile", ...b.settlement });
     }
@@ -612,7 +617,8 @@ export async function getSentQuoteFinance(q: any, o: any, actorId: string) {
   const additionalFundsReviewRequired = await hasAdditionalFundsForReview(db, q.id);
   const a = await getPlatformAdminAccess(actorId);
   const user = await db.query.users.findFirst({ where: eq(users.id, actorId) });
-  const canVerify = user?.isActive === true && (a.activePlatformRole === "super_admin" && a.effectivePermissions.includes("*") ||
+  const obligationsAvailable = await adjustmentStorageReady(db);
+  const canVerify = obligationsAvailable && user?.isActive === true && (a.activePlatformRole === "super_admin" && a.effectivePermissions.includes("*") ||
     a.effectivePermissions.includes("capability:quotes:finance"));
   return {
     received: decimalMoney(totals.received), verified: decimalMoney(totals.verified), balance: decimalMoney(totals.balance),
@@ -626,7 +632,7 @@ export async function getSentQuoteFinance(q: any, o: any, actorId: string) {
     payable: administrativeUnsent(q) ? false : undefined,
     deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || o?.snapshot?.serviceTimezone || null,
     paymentLinkIncluded: !!(state?.paymentBinding as any)?.paymentRequest?.hostedUrl || !!o?.paymentRequest?.hostedUrl,
-    canOperate: true, canVerify,
+    canOperate: true, canVerify, obligationsAvailable,
   };
 }
 const inReversalTypes = () => sql`${quoteFinanceEvents.type} in ('toku.refunded','toku.chargeback','toku.chargeback_reversed')`;
@@ -665,11 +671,22 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
     (!totals.hasFunds && q.commercialStage !== "confirmed" && commercial.hasFundsOrUncertainty);
   const verifiedAt = totals.valid.reduce((latest: Date | null, r: any) => r.verifiedAt && (!latest || r.verifiedAt > latest) ? r.verifiedAt : latest, null);
   const fees = totals.valid.reduce((n: bigint, r: any) => n + moneyMinor(r.transactionFee)!, 0n);
-  const adjustments = await (await import("./quoteAdjustments")).getQuoteAdjustments(quoteId);
+  // Optional adjustment evidence must not erase the original-offer ledger.
+  // No empty history, zero balance or inferred authority is supplied on failure.
+  let adjustments: Awaited<ReturnType<typeof import("./quoteAdjustments").getQuoteAdjustments>> | null = null;
+  let adjustmentAvailability: ReturnType<typeof sentSectionFailure> | { status: "available" };
+  try {
+    if (!await adjustmentStorageReady(db)) throw { code: "42P01" };
+    adjustments = await (await import("./quoteAdjustments")).getQuoteAdjustments(quoteId);
+    adjustmentAvailability = { status: "available" };
+  } catch (error) {
+    adjustmentAvailability = sentSectionFailure(error, "quote-adjustments");
+  }
+  const obligationsAvailable = adjustmentAvailability.status === "available";
   const refundPreview = !cancellation && o ? {
     policy: (o.snapshot as any)?.paymentPolicy || null,
     calculation: q.commercialConfirmedAt && totals.verified === totals.total && !totals.unresolved &&
-      !providerReversals.length && !adjustments.items.some((x: any) => x.status === "settled" && x.kind !== "none") &&
+      obligationsAvailable && !providerReversals.length && !adjustments!.items.some((x: any) => x.status === "settled" && x.kind !== "none") &&
       w && now < w.serviceStart && (o.snapshot as any)?.paymentPolicy?.version === COMMERCIAL_POLICY.version
       ? refundCalculation({ paid: decimalMoney(totals.verified), total: o.amount, fee: decimalMoney(fees),
           alreadyReturned: decimalMoney(returned), taxes: (o.snapshot as any)?.taxes || "0.00", currency: o.currency,
@@ -682,34 +699,34 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
   const historicalUnsent = administrativeUnsent(q);
   const guidedVerificationReady = await settlementContractReady(db);
   const historicalPaymentEligible = historicalUnsent && await historicalTerms(db, q, o);
-  const canAmend = active && q.commercialStage === "confirmed" && !!q.commercialConfirmedAt && !cancellation && !adjustments.pending &&
+  const canAmend = obligationsAvailable && active && q.commercialStage === "confirmed" && !!q.commercialConfirmedAt && !cancellation && !adjustments!.pending &&
     await additionalChargeAuthority(actorId);
-  const canManageAdjustments = active && await additionalChargeAuthority(actorId);
+  const canManageAdjustments = obligationsAvailable && active && await additionalChargeAuthority(actorId);
   const paymentLinkIncluded = !!(state?.paymentBinding as any)?.paymentRequest?.hostedUrl || !!o?.paymentRequest?.hostedUrl;
   const paymentLinkReady = o && state && paymentLinkIncluded
     ? (await (await import("./finalOfferPayments")).paymentReadiness(db, o, state)).ready : false;
-  return { offer: o, paymentLinkIncluded, adjustments, canAmend, canManageAdjustments, quoteReviewVersion: q.quoteReviewVersion,
+  return { offer: o, paymentLinkIncluded, adjustments, adjustmentAvailability, obligationsAvailable, canAmend, canManageAdjustments, quoteReviewVersion: q.quoteReviewVersion,
     historicalUnsent, historicalPaymentEligible, guidedVerificationReady,
-    confirmation: { confirmed: q.commercialStage === "confirmed", eligible: q.commercialStage === "sent" && !confirmationBlock, blocker: confirmationBlock },
+    confirmation: { confirmed: q.commercialStage === "confirmed", eligible: obligationsAvailable && q.commercialStage === "sent" && !confirmationBlock, blocker: confirmationBlock },
     commercialStage: q.commercialStage, deadline: w?.expiresAt || o?.deadline || null, timezone: w?.timezone || (o?.snapshot as any)?.serviceTimezone || null,
-    canCancel: q.commercialStage === "confirmed" && !!q.commercialConfirmedAt &&
+    canCancel: obligationsAvailable && q.commercialStage === "confirmed" && !!q.commercialConfirmedAt &&
       !!await db.query.operationalServices.findFirst({ where: and(eq(operationalServices.quoteId, q.id),
         sql`${operationalServices.stage} not in ('in_progress','finished','completed','cancelled')`) }),
-    canCloseLost: ["submitted_new", "under_review", "sent"].includes(q.commercialStage || "") &&
+    canCloseLost: obligationsAvailable && ["submitted_new", "under_review", "sent"].includes(q.commercialStage || "") &&
       !commercial.hasFundsOrUncertainty &&
       !await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, q.id) }),
     refundPreview,
     state: state ? { deliveryState: state.deliveryState, acceptedAt: state.acceptedAt, supersededAt: state.supersededAt } : null,
     sentAt: state?.acceptedAt || w?.sentAt || null, verifiedAt,
     additionalFundsReviewRequired, fundsUnallocated,
-    remainingRefundable: !additionalFundsReviewRequired && cancellation?.status === "cancelled" && (cancellation.calculation as any)?.eligibility !== "pending_finance_review"
+    remainingRefundable: obligationsAvailable && !additionalFundsReviewRequired && cancellation?.status === "cancelled" && (cancellation.calculation as any)?.eligibility !== "pending_finance_review"
       ? obligation?.remainingRefundable ?? null : null,
-    canCreateCharge: active && ["sent", "confirmed"].includes(q.commercialStage || "") && !q.isPartial &&
+    canCreateCharge: obligationsAvailable && active && ["sent", "confirmed"].includes(q.commercialStage || "") && !q.isPartial &&
       !!state?.acceptedAt && !state.supersededAt && !cancellation && await additionalChargeAuthority(actorId),
-    charges: await additionalChargeRows(db, quoteId), refundPath: "evidence_based_manual",
+    charges: obligationsAvailable ? await additionalChargeRows(db, quoteId) : null, refundPath: "evidence_based_manual",
     refundProviderManaged: providerManaged, providerReversals: providerReversals.length > 0,
     refundNotice: "Cancellation and super-admin approval are required. Manual execution requires external bank evidence. Managed-provider refunds must use their existing authorized workspace.",
-    payable: q.commercialStage === "sent" && !!w && now >= w.sentAt && now < w.expiresAt && !cancellation &&
+    payable: obligationsAvailable && q.commercialStage === "sent" && !!w && now >= w.sentAt && now < w.expiresAt && !cancellation &&
       paymentLinkReady &&
       ["application_only", "external_unverified"].includes(w.deactivationStatus),
     paymentRequestStatus: w?.deactivationStatus || "missing_send_or_timing",
@@ -721,9 +738,10 @@ export async function getQuoteFinance(quoteId: string, actorId: string) {
     }), exceptions: totals.receipts.filter((r: any) => r.exception), followups, cancellation: obligation,
     refunds: refunds.map(r => ({ ...r, providerManaged: r.key.startsWith("toku:") })),
     nextFollowUpAt: q.commercialStage === "sent" ? w?.expiresAt || null : null,
-    canOperate: await additionalChargeAuthority(actorId),
-    canSupervise: active && (superAdmin || a.effectivePermissions.includes("capability:quotes:supervise")),
-    canVerify: active && (superAdmin || a.effectivePermissions.includes("capability:quotes:finance")), canApprove: superAdmin };
+    canRecordFollowup: await additionalChargeAuthority(actorId),
+    canOperate: obligationsAvailable && await additionalChargeAuthority(actorId),
+    canSupervise: obligationsAvailable && active && (superAdmin || a.effectivePermissions.includes("capability:quotes:supervise")),
+    canVerify: obligationsAvailable && active && (superAdmin || a.effectivePermissions.includes("capability:quotes:finance")), canApprove: obligationsAvailable && superAdmin };
 }
 /** Database scan is restart safe. Quote locks recheck payment and closure at execution. */
 export async function expireQuotePayments(now = new Date()) {

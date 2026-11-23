@@ -32,7 +32,7 @@ test("simple Enviada supports optional payment evidence, warning-based outcomes 
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const sentActions: any[] = [], financeActions: any[] = [], commercialActions: any[] = [];
   let receipt: any = null, reminder: any = null;
-  let historical = false, canVerify = true, coreStatus = 200, version = 6, missingOffer = false;
+  let historical = false, canVerify = true, coreStatus = 200, version = 6, missingOffer = false, missingPaymentSetup = true;
   let structured = false, commercialVersion = 42, previewVersionOffset = 0;
   const failures = new Set<SentFollowupSection>();
   let reopenHolds: ReopenHold[] = [], readinessStatus = 200, reopenConflict = false;
@@ -68,6 +68,10 @@ test("simple Enviada supports optional payment evidence, warning-based outcomes 
     if (route.request().method() === "POST") {
       const body = route.request().postDataJSON(); (isFinance ? financeActions : sentActions).push(body);
       if (isFinance && body.action === "mark_paid") {
+        if (missingPaymentSetup) return route.fulfill({ status: 503, json: {
+          code: "QUOTE_PAYMENT_SETUP_REQUIRED", supportReference: "11111111-1111-4111-8111-111111111111",
+          message: "Falta preparar la configuración de pagos. Solicita a soporte la instalación revisada; reintentar no la instala.",
+        } });
         receipt = { ...body, status: "verified" };
         return route.fulfill({ json: { id: body.receiptId || "receipt-fixture", status: "verified" } });
       }
@@ -141,7 +145,26 @@ test("simple Enviada supports optional payment evidence, warning-based outcomes 
     assert.equal(await page.getByLabel("Evidence or reference (optional)", { exact: true }).inputValue(), "");
     assert.equal(await page.getByTestId("mark-paid-submit").isEnabled(), true);
     await page.getByTestId("mark-paid-submit").click();
+    await page.getByRole("alert").filter({ hasText: "11111111-1111-4111-8111-111111111111" }).waitFor();
+    assert.equal(await page.getByTestId("mark-paid-submit").isDisabled(), true, "persistent setup errors do not invite blind payment retries");
+    assert.equal(receipt, null);
+    const setupAttemptKey = financeActions.at(-1).key;
+    coreStatus = 503;
+    await Promise.all([
+      page.waitForResponse(response => response.url().includes("/sent-followup") && response.status() === 503),
+      page.getByRole("button", { name: "Check setup", exact: true }).click(),
+    ]);
+    await page.getByText("Payment status could not be loaded.", { exact: true }).waitFor();
+    coreStatus = 200;
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await page.getByTestId("mark-paid-submit").waitFor();
+    assert.equal(await page.getByTestId("mark-paid-submit").isDisabled(), true, "a failed setup read cannot release the payment retry block");
+    assert.equal(financeActions.length, 1);
+    missingPaymentSetup = false;
+    await page.getByRole("button", { name: "Check setup", exact: true }).click();
+    await page.getByTestId("mark-paid-submit").click();
     await paymentDialog.waitFor({ state: "hidden" });
+    assert.equal(financeActions.at(-1).key, setupAttemptKey, "setup recovery preserves submission identity");
     assert.equal(financeActions.at(-1).action, "mark_paid");
     assert.equal(financeActions.at(-1).amount, undefined, "server derives the exact amount");
     assert.equal(financeActions.at(-1).evidenceReference, undefined);
@@ -222,6 +245,10 @@ test("simple Enviada supports optional payment evidence, warning-based outcomes 
     assert.equal(await returnDialog.getByRole("button", { name: "Confirmar regreso", exact: true }).isDisabled(), true);
     await returnDialog.getByRole("button", { name: "Actualizar requisitos", exact: true }).click();
     const beforeReturn = commercialActions.length;
+    // Refresh deliberately retires the old identity and disables confirmation.
+    // Wait for the refreshed command to become actionable before simulating
+    // repeated clicks; evaluate() itself bypasses Playwright's enabled wait.
+    await returnDialog.getByRole("button", { name: "Confirmar regreso", exact: true }).click({ trial: true });
     await returnDialog.getByRole("button", { name: "Confirmar regreso", exact: true }).evaluate(button => {
       (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click();
     });

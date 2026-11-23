@@ -3,6 +3,7 @@ import type { Response } from "express";
 import { logEvent, safeErrorMetadata } from "./privateLogging";
 import type { QuoteFeatureReadStage } from "./quoteReadContract";
 import type { SentSection } from "@shared/sentFollowupRead";
+import { databaseTargetReference } from "./db";
 
 export function sentSectionFailure(error: unknown, stage: QuoteFeatureReadStage): SentSection {
   // HTTP authority/identity errors are never advisory data.
@@ -10,7 +11,7 @@ export function sentSectionFailure(error: unknown, stage: QuoteFeatureReadStage)
   const code = safeErrorMetadata(error).code;
   const errorClass = ["42P01", "42703", "42883", "42501", "25006"].includes(String(code)) ? "setup" : "technical";
   const supportReference = randomUUID();
-  logEvent("quote.read_failed", { error, stage, supportReference, status: errorClass === "setup" ? 503 : 500, result: "failed" }, "error");
+  logEvent("quote.read_failed", { error, stage, supportReference, databaseTargetReference, status: errorClass === "setup" ? 503 : 500, result: "failed" }, "error");
   return { status: "unavailable", supportReference, errorClass, stage };
 }
 
@@ -26,7 +27,7 @@ export function quoteFeatureReadFailure(
   const setup = ["42P01", "42703", "42883", "42501", "25006"].includes(String(code));
   const supportReference = randomUUID();
   const status = setup || responseCode ? 503 : 500;
-  logEvent("quote.read_failed", { error, stage, supportReference, status, result: "failed" }, "error");
+  logEvent("quote.read_failed", { error, stage, supportReference, databaseTargetReference, status, result: "failed" }, "error");
   return res.set("Cache-Control", "no-store").status(status).json({
     code: responseCode || (setup ? "QUOTE_READ_SETUP_REQUIRED" : "QUOTE_READ_UNAVAILABLE"),
     supportReference,

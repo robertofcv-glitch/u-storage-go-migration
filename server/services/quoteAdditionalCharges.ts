@@ -68,6 +68,7 @@ export async function additionalChargeCommand(quoteId: string, input: unknown, a
   const execute = async (tx: any) => {
     const q = await financeQuoteLock(tx, quoteId);
     if (!await additionalChargeAuthority(actorId, tx)) fail("Active quote management authority required", 403);
+    await (await import("./quotePaymentReadiness")).requireAdjustmentStorage(tx);
     if (b.action === "verify") await requireFinanceAuthority(actorId, "verify", tx);
     await setAuditActor(tx, actorId, "additional_charge." + b.action);
     const fingerprint = createHash("sha256").update(canonical(b)).digest("hex");

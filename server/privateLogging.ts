@@ -127,7 +127,7 @@ export function logEvent(event: Event, metadata: {
     if (Number.isInteger(metadata.providerStatus) && metadata.providerStatus! >= 100 && metadata.providerStatus! <= 599)
       record.providerStatus = metadata.providerStatus;
   }
-  if (["lead_report.failed", "server.started"].includes(event) && metadata.databaseTargetReference &&
+  if (["lead_report.failed", "server.started", "quote.read_failed"].includes(event) && metadata.databaseTargetReference &&
       /^[0-9a-f-]{36}$/.test(metadata.databaseTargetReference)) record.databaseTargetReference = metadata.databaseTargetReference;
   if (metadata.method && /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(metadata.method)) record.method = metadata.method;
   if (metadata.route && (metadata.route === "/[unmatched]" || /^\/[a-zA-Z0-9_/:.*{}-]*$/.test(metadata.route))) record.route = metadata.route;

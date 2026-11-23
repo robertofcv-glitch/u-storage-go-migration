@@ -31,7 +31,7 @@ type Offer = {
   snapshot?: { paymentPolicy?: { version?: string }; policyVersion?: string; serviceTimezone?: string; appointmentContext?: { financialTimezone?: string; pickup?: { city?: string; timezone?: string } } };
 };
 type Finance = {
-  offer?: Offer | null; charges?: Charge[]; canOperate?: boolean; canVerify?: boolean; canApprove?: boolean; canSupervise?: boolean; canCreateCharge?: boolean;
+  offer?: Offer | null; charges?: Charge[] | null; canOperate?: boolean; canVerify?: boolean; canApprove?: boolean; canSupervise?: boolean; canCreateCharge?: boolean;
   state?: { deliveryState?: string; acceptedAt?: string; supersededAt?: string }; sentAt?: string; verifiedAt?: string;
   received?: string; verified?: string; balance?: string;
   payable?: boolean; deadline?: string | null; timezone?: string | null; paymentRequestStatus?: string; providerReversals?: boolean;
@@ -274,7 +274,7 @@ export function OfferFinanceWorkspace({
         <div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Cargos adicionales", "Additional charges")}</h3><p className="mt-1 text-xs text-[#6d6075]">{tx(lang, "Cobros manuales; no crean enlaces, mensajes ni débitos automáticamente.", "Manual collection; does not automatically create links, messages, or debits.")}</p></div>
         <Button size="sm" disabled={!finance?.canCreateCharge || !currentOffer} onClick={() => { setCharge({ ...initialCharge(), currency: currentOffer?.currency || "MXN" }); setError(""); setDialog("charge"); }}><Plus className="mr-1.5 h-4 w-4" />{tx(lang, "Cobro adicional", "Additional charge")}</Button>
       </header>
-      {charges.length === 0 ? <div className="p-4 text-sm text-[#6d6075]">{tx(lang, "Todavía no hay cargos adicionales.", "No additional charges yet.")}</div> : <div className="divide-y divide-[#eee8ef]">
+      {finance?.charges === null ? <div className="p-4 text-sm text-amber-950">{tx(lang, "Cargos adicionales no verificables: el historial de ajustes no está disponible.", "Additional charges cannot be verified: adjustment history is unavailable.")}</div> : charges.length === 0 ? <div className="p-4 text-sm text-[#6d6075]">{tx(lang, "Todavía no hay cargos adicionales.", "No additional charges yet.")}</div> : <div className="divide-y divide-[#eee8ef]">
         {charges.map(item => {
           const expired = chargeExpired(item);
           const closed = item.status === "closed";

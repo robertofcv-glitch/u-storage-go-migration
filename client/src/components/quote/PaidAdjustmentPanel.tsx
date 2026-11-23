@@ -29,7 +29,7 @@ type Adjustment = {
 };
 export type AdjustmentFinance = {
   adjustments?: { items: Adjustment[]; pending: Adjustment | null;
-    ledger?: { currency: string; verifiedPaid: string; executedRefunds: string } | null; reconciliationRequired?: boolean };
+    ledger?: { currency: string; verifiedPaid: string; executedRefunds: string } | null; reconciliationRequired?: boolean } | null;
   canAmend?: boolean; quoteReviewVersion?: number; canOperate?: boolean; canApprove?: boolean;
   canManageAdjustments?: boolean; timezone?: string | null;
 };

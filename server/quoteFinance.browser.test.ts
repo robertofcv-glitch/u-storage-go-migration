@@ -215,6 +215,30 @@ test("finance summaries and guided actions work bilingually on desktop/mobile wi
     await page.reload();
     await page.locator("summary").click();
     assert.equal(await page.getByRole("button", { name: "Request cancellation", exact: true }).isDisabled(), true);
+    finance = { ...finance, adjustments: null, charges: null, commercialStage: "under_review", canRecordFollowup: true,
+      canOperate: false, canVerify: false, canApprove: false,
+      canAmend: false, canManageAdjustments: false, canCreateCharge: false, canSupervise: false,
+      adjustmentAvailability: { status: "unavailable", errorClass: "setup", supportReference: "11111111-1111-4111-8111-111111111111" } };
+    const beforeUnavailable = attempts.length;
+    await page.goto(origin+"/__finance-fixture?lang=es");
+    await page.getByRole("alert").filter({ hasText: "No se puede verificar el historial de ajustes" }).waitFor();
+    await page.getByText("11111111-1111-4111-8111-111111111111", { exact: false }).waitFor();
+    await page.getByText("Cargos adicionales no verificables", { exact: false }).waitFor();
+    assert.equal(await page.getByText("Todavía no hay cargos adicionales.", { exact: true }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Cobro adicional", exact: true }).isDisabled(), true);
+    await page.locator("summary").click();
+    const followupPanel = page.getByRole("heading", { name: "Seguimiento comercial", exact: true }).locator("../..");
+    await followupPanel.getByRole("combobox").nth(1).click();
+    await page.getByRole("option", { name: "Contactado", exact: true }).click();
+    await followupPanel.getByRole("textbox").fill("Contacto sintético; no se envió ningún mensaje.");
+    assert.equal(await followupPanel.getByRole("button", { name: "Registrar seguimiento", exact: true }).isEnabled(), true,
+      "independent contact recording is not disabled by unavailable adjustment history");
+    assert.equal(attempts.length, beforeUnavailable);
+    finance.adjustmentAvailability = { status: "available" };
+    finance.charges = [];
+    await page.getByRole("button", { name: "Verificar disponibilidad", exact: true }).click();
+    await page.getByText("Todavía no hay cargos adicionales.", { exact: true }).waitFor();
+    assert.equal(await page.getByText("No se puede verificar el historial de ajustes", { exact: false }).count(), 0);
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error("Finance browser errors:", errors);

@@ -36,7 +36,9 @@ const request = async (path: string, body?: Record<string, unknown>) => {
   const response = await fetch(path, { method: body ? "POST" : "GET", credentials: "include", headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
   if (!response.ok) {
     const problem = await response.json().catch(() => null);
-    throw new Error(problem?.message || `Request failed (${response.status})`);
+    throw Object.assign(new Error([problem?.message || `Request failed (${response.status})`,
+      problem?.supportReference ? `Referencia de soporte: ${problem.supportReference}` : ""].filter(Boolean).join(" ")),
+      { code: problem?.code });
   }
   return response.json();
 };
@@ -58,6 +60,7 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
   const [openedOfferId, setOpenedOfferId] = useState("");
   const [preview, setPreview] = useState<{ payload: Preview; offerId: string; version: number | null; channel: "email" | "manual_whatsapp"; purpose: Purpose } | null>(null);
   const [error, setError] = useState("");
+  const [paymentSetupRequired, setPaymentSetupRequired] = useState(false);
   const [outcome, setOutcome] = useState("");
   const [previewLoading, setPreviewLoading] = useState(false);
   const [dispatching, setDispatching] = useState(false);
@@ -107,7 +110,11 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
         : tx(lang, "El estado de pago se actualizó.", "Payment status updated."));
       await refresh();
     },
-    onError: cause => setError((cause as Error).message),
+    onError: cause => {
+      setError((cause as Error).message);
+      setPaymentSetupRequired(["QUOTE_PAYMENT_SETUP_REQUIRED", "QUOTE_ADJUSTMENTS_SETUP_REQUIRED"]
+        .includes(String((cause as Error & { code?: string }).code)));
+    },
   });
   const ensureKey = (signature: string) => attemptKeys.current[signature] || (attemptKeys.current[signature] = crypto.randomUUID());
   const previewCurrent = !!preview && preview.offerId === offer?.id && preview.version === (offer?.version ?? null)
@@ -115,6 +122,7 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
   useEffect(() => {
     setPreview(null);
     setError("");
+    setPaymentSetupRequired(false);
     setOutcome("");
     setDialog(null);
   }, [quoteId]);
@@ -201,6 +209,7 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
     </div></CardHeader>
     <CardContent className="space-y-4 p-4 sm:p-5">
       {!financeReady && <div role="note" className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><span>{tx(lang, "El estado de pago no está disponible.", "Payment status is unavailable.")}</span><Button size="sm" variant="outline" onClick={() => finance.refetch()}>{tx(lang, "Reintentar", "Retry")}</Button></div>}
+      {data.finance.canVerify === false && (data.finance as { obligationsAvailable?: boolean }).obligationsAvailable === false && <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">{tx(lang, "El historial de ajustes no se puede verificar. Consulta Ofertas y pagos para ver la referencia de soporte; completar la configuración requiere soporte.", "Adjustment history cannot be verified. Open Offers & payments for the support reference; support must complete setup.")}</p>}
       <SentQuoteSettlement quoteId={quoteId} lang={lang} data={data} refresh={refresh} onOpenFinance={onOpenFinance} sendVerified={!historical && data.sendEvidence?.currentSend === true} historical={historical} />
       <div className="flex flex-wrap gap-2">
         <Button data-testid="mark-paid-open" disabled={!canMarkPaid || finance.isFetching || data.paymentState === "confirmed"} onClick={() => { setError(""); setEvidence(""); setDateInput(""); setOpenedOfferId(offer?.id || ""); setSelectedReceiptId(waitingReceipts[0]?.id || ""); setDialog("payment"); }}>
@@ -227,7 +236,11 @@ export function SentQuoteFollowup({ quoteId, lang, onOpenFinance, advancedWithou
           <div className="space-y-2"><Label htmlFor={`payment-date-${quoteId}`}>{tx(lang, "Fecha del pago (opcional)", "Payment date (optional)")} · {data.finance.timezone || tx(lang, "zona de la ciudad", "city timezone")}</Label><Input id={`payment-date-${quoteId}`} type="datetime-local" value={dateInput} onChange={event => setDateInput(event.target.value)} /></div>
           <div className="space-y-2"><Label htmlFor={`payment-evidence-${quoteId}`}>{tx(lang, "Comprobante o referencia (opcional)", "Evidence or reference (optional)")}</Label><Input id={`payment-evidence-${quoteId}`} value={evidence} maxLength={500} onChange={event => setEvidence(event.target.value)} placeholder={tx(lang, "Referencia de transferencia o nota", "Transfer reference or note")} /></div>
           {error && <p role="alert" className="rounded-md border border-[#e6b4ac] bg-[#fff3f0] p-2 text-sm text-[#8e352c]">{error}</p>}
-          <Button data-testid="mark-paid-submit" disabled={!canMarkPaid || offer.id !== openedOfferId || operation.isPending || finance.isFetching} onClick={() => {
+          {paymentSetupRequired && <Button variant="outline" disabled={finance.isFetching} onClick={async () => {
+            const result = await finance.refetch();
+            if (result.isSuccess) { setPaymentSetupRequired(false); setError(""); }
+          }}>{tx(lang, "Verificar configuración", "Check setup")}</Button>}
+          <Button data-testid="mark-paid-submit" disabled={paymentSetupRequired || !canMarkPaid || offer.id !== openedOfferId || operation.isPending || finance.isFetching} onClick={() => {
             markPaid(selectedReceiptId || undefined);
           }}>{operation.isPending ? tx(lang, "Guardando…", "Saving…") : tx(lang, "Confirmar pago recibido", "Confirm payment received")}</Button>
         </div>}

@@ -16,6 +16,7 @@ import { CommercialActionGuidance, CommercialFieldError } from "./CommercialActi
 type Lang = "es" | "en";
 type FinanceRow = { id: string; status?: string; exception?: string; amount?: string; currency?: string; reference?: string; evidenceReference?: string; providerManaged?: boolean };
 type FinanceData = AdjustmentFinance & {
+  adjustmentAvailability?: { status: string; errorClass?: string; supportReference?: string };
   canCancel?: boolean;
   commercialStage?: string | null;
   offer?: { id: string; amount: string; currency: string; deadline: string; snapshot?: any; paymentRequest?: { hostedUrl?: string }; deliveryState?: string; sentAt?: string; verifiedAt?: string } | null;
@@ -27,7 +28,7 @@ type FinanceData = AdjustmentFinance & {
   exceptions: FinanceRow[]; receipts: FinanceRow[]; followups: Array<{ id: string; channel: string; outcome: string; evidenceReference?: string; createdAt: string }>;
   nextFollowUpAt?: string | null; cancellation?: any; refunds: Array<{ id: string; status: string; amount: string; reference?: string; evidenceReference?: string; providerManaged?: boolean }>;
   charges?: Array<{ id: string; offerRevisionId: string; amount: string; currency: string; concept: string; expiresAt?: string; paymentInstructions?: string; hostedUrl?: string; status: "prepared" | "ready" | "sent" | "partially_paid" | "paid" | "expired" | "closed"; sentAt?: string; verifiedAt?: string; verified?: boolean | string; balance?: string; receipts?: Array<{ id: string; amount: string; currency: string; status: string; reference?: string; evidenceReference?: string; effectiveAt?: string; verifiedAt?: string }>; providerManaged?: boolean }>;
-  canVerify: boolean; canApprove: boolean; canOperate?: boolean; canSupervise?: boolean; canCreateCharge?: boolean; refundPath?: string; refundNotice?: string; remainingRefundable?: string; refundProviderManaged?: boolean;
+  canVerify: boolean; canApprove: boolean; canOperate?: boolean; canRecordFollowup?: boolean; canSupervise?: boolean; canCreateCharge?: boolean; refundPath?: string; refundNotice?: string; remainingRefundable?: string; refundProviderManaged?: boolean;
 };
 
 const tx = (lang: Lang, es: string, en: string) => lang === "es" ? es : en;
@@ -44,7 +45,8 @@ const request = async (url: string, body?: unknown) => {
   const response = await fetch(url, { method: body ? "POST" : "GET", credentials: "include", headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
   if (!response.ok) {
     const problem = await response.json().catch(() => null);
-    throw new Error(problem?.message || problem?.error || `Request failed (${response.status})`);
+    throw new Error([problem?.message || problem?.error || `Request failed (${response.status})`,
+      problem?.supportReference ? `Referencia de soporte: ${problem.supportReference}` : ""].filter(Boolean).join(" "));
   }
   return response.json();
 };
@@ -148,6 +150,12 @@ export function QuoteFinancePanel({ quoteId, lang, contextKey }: { quoteId: stri
       </div>
     </CardHeader>
     <CardContent className="space-y-5 p-4 sm:p-5">
+      {data?.adjustmentAvailability?.status === "unavailable" && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+        <p>{tx(lang, "No se puede verificar el historial de ajustes y reembolsos. Los importes visibles corresponden solo a la oferta original, no al saldo global. Los movimientos financieros están bloqueados hasta recuperar esta evidencia.", "Adjustment and refund history cannot be verified. Visible amounts refer only to the original offer, not the overall balance. Financial changes are blocked until this evidence is restored.")}</p>
+        <p>{data.adjustmentAvailability.errorClass === "setup" ? tx(lang, "Soporte debe completar la configuración; reintentar no la instala.", "Support must complete setup; retrying does not install it.") : tx(lang, "Ocurrió un fallo temporal al consultar la evidencia.", "The evidence request encountered a technical failure.")}</p>
+        <p>{tx(lang, "Referencia de soporte", "Support reference")}: {data.adjustmentAvailability.supportReference}</p>
+        <Button variant="outline" size="sm" onClick={() => finance.refetch()}>{tx(lang, "Verificar disponibilidad", "Check availability")}</Button>
+      </div>}
       {error && <div role="alert" className="flex items-start gap-2 rounded-lg border border-[#e6b4ac] bg-[#fff3f0] p-3 text-sm text-[#8e352c]"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{error}</div>}
       <OfferFinanceWorkspace quoteId={quoteId} lang={lang} finance={data} onRefresh={refresh} />
       {data && <PaidAdjustmentPanel key={quoteId} quoteId={quoteId} lang={lang} finance={data} onRefresh={refresh} />}
@@ -235,7 +243,7 @@ export function QuoteFinancePanel({ quoteId, lang, contextKey }: { quoteId: stri
       <section className="grid gap-4 lg:grid-cols-2">
         <div className="space-y-3 rounded-xl border border-[#e5dfe8] bg-white p-4"><div><h3 className="font-semibold text-[#24152e]">{tx(lang, "Seguimiento comercial", "Commercial follow-up")}</h3><p className="text-xs text-[#6d6075]">{tx(lang, "Registra canal, resultado y evidencia del contacto.", "Record the channel, outcome, and contact evidence.")}</p></div>
           {data?.commercialStage !== "sent" && <><div className="grid gap-2 sm:grid-cols-2"><div><Label>{tx(lang, "Canal", "Channel")}</Label><PlatformSelect className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={followup.channel} onChange={e => setFollowup({ ...followup, channel: e.target.value })}><option value="phone">{tx(lang, "Teléfono", "Phone")}</option><option value="email">{tx(lang, "Correo", "Email")}</option><option value="whatsapp">WhatsApp</option><option value="sms">SMS</option></PlatformSelect></div><div><Label>{tx(lang, "Resultado", "Outcome")}</Label><PlatformSelect className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={followup.outcome} onChange={e => setFollowup({ ...followup, outcome: e.target.value })}><option value="">{tx(lang, "Selecciona un resultado", "Select an outcome")}</option><option value="no_response">{tx(lang, "Sin respuesta", "No response")}</option><option value="contacted">{tx(lang, "Contactado", "Contacted")}</option><option value="declined">{tx(lang, "Rechazó", "Declined")}</option><option value="postponed">{tx(lang, "Pospuesto", "Postponed")}</option></PlatformSelect></div><div className="sm:col-span-2"><Label>{tx(lang, "Evidencia", "Evidence")}</Label><Input value={followup.evidenceReference} onChange={e => setFollowup({ ...followup, evidenceReference: e.target.value })} /></div></div>
-           <Button variant="outline" disabled={!data?.canOperate || !offerId || !followup.outcome || !followup.evidenceReference.trim() || action.isPending} onClick={() => submit(withIdempotencyKey({ action: "followup", offerRevisionId: offerId, channel: followup.channel, outcome: followup.outcome, evidenceReference: followup.evidenceReference.trim() }))}>{tx(lang, "Registrar seguimiento", "Record follow-up")}</Button></>}
+           <Button variant="outline" disabled={!(data?.canRecordFollowup ?? data?.canOperate) || !offerId || !followup.outcome || !followup.evidenceReference.trim() || action.isPending} onClick={() => submit(withIdempotencyKey({ action: "followup", offerRevisionId: offerId, channel: followup.channel, outcome: followup.outcome, evidenceReference: followup.evidenceReference.trim() }))}>{tx(lang, "Registrar seguimiento", "Record follow-up")}</Button></>}
           {!!data?.followups?.length && <div className="space-y-2 border-t pt-2">{data.followups.map(item => <p key={item.id} className="text-xs text-[#514657]"><b>{item.channel}</b> · {item.outcome} · {localDate(item.createdAt)} · {item.evidenceReference || "—"}</p>)}</div>}
         </div>
         <div className="rounded-xl border border-[#e5dfe8] bg-[#fbf9fc] p-4 text-sm">

@@ -10,6 +10,130 @@ Enviada displays the current revision, payment status, recent activity, and the 
 
 `migrations/0086_sent_quote_settlement.sql` updates the installed finance guards without backfilling historical records. It is exercised with guard-backed isolated PostgreSQL and is installed by the marker-verified local launch rehearsal. There is no production startup DDL. A separately approved database installation is required before using guided verification on another target. An older target still supports its existing record-only/legacy Finance paths; the new guided verification fails closed. Ordinary Publish does not install PostgreSQL functions.
 
+## Missing payment setup: bounded recovery
+
+### Available evidence and blocked commands
+
+`finance` returns `adjustmentAvailability` independently of the original-offer
+ledger. If either adjustment table or any declared column is absent, or its
+read fails, `adjustments` and dependent `charges` are **null**, not empty arrays.
+The original offer, original receipts, original-only totals and stored
+cancellation/refund evidence remain readable. These are not a current
+whole-agreement balance or a new refund entitlement.
+
+Every dependent finance capability is false, the current refundable amount is
+null, and the refund preview has no calculated entitlement. Manual financial
+commands recheck adjustment storage under the quote lock, after authorization.
+Booking eligibility also fails closed. Independent contact recording remains
+available. Missing optional readiness alone is not a new global permission
+gate: guided payment commands still authoritatively recheck the installed
+settlement contract.
+
+Missing settlement returns `QUOTE_PAYMENT_SETUP_REQUIRED` (503); incomplete
+adjustment storage returns `QUOTE_ADJUSTMENTS_SETUP_REQUIRED` (503).
+Spanish instructions explain that support must install reviewed setup and that
+retrying cannot install it. A UUID support reference correlates the response to
+`quote.read_failed`, its request ID, authored stage and the process-local
+`databaseTargetReference` also logged at server startup. This reference is opaque
+and contains no database URL, host, quote ID or customer information. Unexpected
+read failures remain `technical`, not assumed missing setup.
+
+The payment dialog retains the same idempotency key across setup recovery.
+Following a setup rejection it offers **Verificar configuración**, rather than
+inviting repeated payment submissions. A full payment never creates a booking;
+existing audit, provider, duplicate, currency, amount and immutability guards
+remain unchanged.
+
+### Development preparation
+
+`scripts/lib/quote-payment-preparation.mjs` builds one reviewed, bounded
+transaction for the supported **development** database operation. It has no
+connection-string CLI, startup invocation, Publish hook or production writer.
+Do not use `scripts/run-migrations.ts`: it replays the full migration directory,
+which is deliberately outside this repair.
+
+Before an authorized development preparation:
+
+1. Confirm the intended target with read-only catalogue metadata. The private
+   loopback launch preview, managed workspace database and published database
+   are distinct targets. Do not treat success in one as preparation of another.
+2. Review installed receipt/full-payment guard definitions and their
+   `md5(pg_get_functiondef(...))` hashes, enabled receipt trigger and the existing
+   current-role authorization contract. No quote or payment rows are needed.
+3. Only on the explicitly approved development target with these prerequisites,
+   provide the reviewed hashes to `quotePaymentPreparation` and execute the
+   resulting batch through the development database operation in one call.
+   It installs only `0080_quote_price_adjustments.sql` and
+   `0086_sent_quote_settlement.sql`; it never imports, updates or backfills
+   customer/business rows.
+4. The transaction rejects changed hashes, absent/changed authority contracts,
+   a disabled or misbound receipt guard, or preexisting adjustment storage.
+   The latter requires inspection, not blind overwriting of financial guards.
+   A failure rolls back the whole batch. Re-running after success is deliberately
+   refused rather than replacing existing guard definitions.
+5. Before commit it checks the historical function, both settlement extensions
+   and the two enabled adjustment guards. After commit, independently verify
+   both adjustment tables/columns and the settlement capability. No receipt,
+   payment verification, customer message or booking is a smoke test.
+
+**Observed target distinction during this repair:** catalogue-only checks of
+the workspace target found no historical settlement function, neither
+settlement extension, neither adjustment table, and no
+`platform_actor_has_permission(text,text)` helper; the base receipt trigger was
+enabled. The published target also lacked both tables and all three settlement
+capabilities, with its base receipt trigger enabled, but **did have** the
+authority helper. These matching missing objects explain reproducible failure
+paths; they do not identify the exact screenshot request. No screenshot
+request/support reference was available for that attribution.
+
+The bounded installer initially stopped on the workspace's missing
+authorization prerequisite instead of silently installing the wider current-role
+guard chain. The owner subsequently approved that **development-only** scope
+extension. Catalogue hashes matched the reviewed predecessor, including the
+exact commercial guard required by `0075`. A separate atomic, hash-checked
+development operation applied only `0075_assisted_initial_owner.sql`,
+`0076_current_platform_role_authority.sql` and
+`0077_current_platform_role_guards.sql`; its current-role contract verified
+before commit. No role allocations, grants or business records were changed.
+
+The bounded payment transaction then applied `0080` and `0086` against the newly
+verified authority contract and reviewed receipt/full-payment hashes. An
+independent post-install catalogue check on that workspace target verified:
+
+- all ORM-declared adjustment/refund columns;
+- the current-role authorization guard contract;
+- the historical-terms function and both settlement extensions;
+- the correctly bound, enabled base receipt trigger;
+- both correctly bound, enabled adjustment/refund triggers.
+
+Every check returned true. No real quote, receipt, payment command or customer
+message was used to verify preparation. The isolated guard-backed regressions
+also verify missing prerequisites, drift refusal, rollback, idempotent recovery,
+authorization and separation from booking.
+
+This proves preparation of the **task workspace development target**, not a
+future main-development target or production. Verify main-development schema
+parity after merge before relying on Publish to carry the adjustment tables.
+The local launch preview remains a separate rehearsal target; its existing
+authorization-installation warnings are not evidence of managed-development
+or published readiness and were not repaired by widening this task further.
+
+### Separate production handoff
+
+No production DDL or financial write was performed for this repair. Do not
+point the development preparation batch at production. Ordinary Publish can
+carry reviewed adjustment **tables/columns/indexes** from a prepared managed
+development database, but it never carries these functions and triggers.
+
+After separately confirming and approving the published target, technical
+support must review installation of the `0086` settlement contract and the
+`0080` adjustment guard function/triggers against that target's installed
+prerequisites. Adjustment triggers must be installed only after their tables
+exist. Support must verify exact guards/capabilities afterwards and preserve all
+financial records and current-role authority. Do not promise that merging this
+code, restarting the app or ordinary Publish alone repairs payment confirmation.
+The owner need not run queries or test with a real payment.
+
 ## Advisory section reads
 
 Enviada now reads the saved quote/current offer as required identity, then isolates
@@ -45,7 +169,7 @@ funds, expiry and provider guards. Retrying a section never sends or settles.
 Administrative **Enviada · sin enviar** remains unsent; it does not create
 delivery, acceptance, a payment window, verified funds or booking authority.
 
-### Production evidence and release handoff
+### Earlier Enviada-only evidence and release handoff
 
 The established code fault was all-or-nothing projection composition. A read-only
 investigation of production error logs for 2026-11-19T00:32:35Z through

@@ -19,7 +19,8 @@ import { quotes, users, userRoles, adminPermissions, quoteOfferRevisions, quoteF
   operationalServices, dispatchAssignments, assignmentReservations, partnerVehicles, moverProfiles, partnerParticipation, serviceCollections, quoteStatusHistory,
   serviceConfirmations, serviceTimelineEvents, assignmentVehicles, assignmentCrews, crewAssignmentReservations, partnerCrews, vehicleAvailabilityWindows, crewAvailabilityWindows, quoteIntakeAttachments, quoteServiceCompletions, serviceFeedbackRequests, servicePreparations, SERVICE_CHECKLIST_KEYS } from "@shared/schema";
 import { COMMERCIAL_POLICY } from "@shared/quoteFinance";
-import { financeCommand, getQuoteFinance, expireQuotePayments, confirmQuoteFromLedger } from "./quoteFinance";
+import { financeCommand, getQuoteFinance, expireQuotePayments, confirmQuoteFromLedger, settlementContractReady } from "./quoteFinance";
+import { adjustmentStorageReady } from "./quotePaymentReadiness";
 import { commercialEvidence, quoteCommand, applyCommercialStage, setAuditActor, quoteReopeningReadiness } from "./quoteLifecycle";
 import express from "express";
 import { registerFinalOfferRouter } from "../finalOfferRouter";
@@ -110,8 +111,136 @@ test("older settlement capabilities are reported without blocking Enviada ledger
     assert.equal(view.finance.historicalPaymentEligible, false);
     const receipt = await f.receive();
     await assert.rejects(f.command({ action: "verify", receiptId: receipt.id, reason: "not installed",
-      evidenceReference: "synthetic-bank", settlement: {} }), /no está habilitada/);
+      evidenceReference: "synthetic-bank", settlement: {} }), /Falta preparar/);
   } finally { await pool.query("ALTER FUNCTION sent_hidden_terms(quotes,quote_offer_revisions) RENAME TO quote_historical_payment_terms"); }
+});
+
+test("missing adjustment tables preserve original financial evidence without granting any financial authority", async () => {
+  const f = await fixture();
+  const receipt = await f.receive();
+  for (const table of ["quote_price_adjustments", "quote_adjustment_refunds"]) {
+    await pool.query(`ALTER TABLE ${table} RENAME TO payment_setup_hidden`);
+    try {
+      const view = await getQuoteFinance(f.q.id, f.admin.id);
+      assert.equal(view.offer?.id, f.offer.id);
+      assert.equal(view.receipts[0].id, receipt.id);
+      assert.equal(view.received, "10000.00");
+      assert.equal(view.adjustments, null, "unavailable is not empty history");
+      assert.equal(view.charges, null, "dependent evidence is not an empty charge list");
+      assert.equal(view.adjustmentAvailability.status, "unavailable");
+      assert.match((view.adjustmentAvailability as any).supportReference, /^[a-f0-9-]{36}$/);
+      assert.equal(view.remainingRefundable, null);
+      assert.equal(view.refundPreview?.calculation.eligible, null);
+      for (const flag of ["canAmend", "canManageAdjustments", "canCreateCharge", "canApprove", "canVerify",
+        "canCancel", "canSupervise", "canOperate", "payable"] as const) assert.equal(view[flag], false, flag);
+      assert.equal(view.canRecordFollowup, true, "independent contact recording retains its own authorized availability");
+      assert.equal(view.confirmation.eligible, false);
+      assert.equal((await getSentQuoteFollowup(f.q.id, f.admin.id)).finance.canVerify, false);
+      for (const body of [
+        { action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id, receiptId: receipt.id },
+        { action: "verify", receiptId: receipt.id, reason: "No authority from incomplete evidence", evidenceReference: "synthetic" },
+        { action: "confirm_booking", reason: "No booking from incomplete evidence" },
+        { action: "cancel", initiator: "customer", reasonCode: "other", reason: "synthetic", evidenceReference: "synthetic" },
+        { action: "refund", cancellationId: randomUUID(), key: randomUUID(), amount: "1.00" },
+      ]) await assert.rejects(f.command(body), (error: any) =>
+        error.status === 503 && error.details?.code === "QUOTE_ADJUSTMENTS_SETUP_REQUIRED");
+      await assert.rejects(f.command({ action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id }, f.operator.id),
+        (error: any) => error.status === 403, "authorization precedes setup disclosure");
+      await f.command({ action: "followup", key: randomUUID(), offerRevisionId: f.offer.id,
+        channel: "phone", outcome: "contacted", evidenceReference: randomUUID() });
+      assert.equal((await db.query.quotePaymentReceipts.findFirst({ where: eq(quotePaymentReceipts.id, receipt.id) }))?.status, "awaiting_validation");
+      assert.equal((await getPaidHandoff(f.q.id)).service, null);
+    } finally { await pool.query(`ALTER TABLE payment_setup_hidden RENAME TO ${table}`); }
+    assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).adjustmentAvailability.status, "available");
+  }
+});
+
+test("mark-paid missing settlement setup is actionable, rolls back and recovers idempotently without booking", async () => {
+  const f = await fixture({ ack: false });
+  const input = { action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id };
+  const before = await db.select().from(quoteFinanceEvents).where(eq(quoteFinanceEvents.quoteId, f.q.id));
+  await pool.query("ALTER FUNCTION quote_historical_payment_terms(quotes,quote_offer_revisions) RENAME TO payment_setup_hidden_terms");
+  try {
+    await assert.rejects(f.command(input), (error: any) => {
+      assert.equal(error.status, 503);
+      assert.equal(error.details?.code, "QUOTE_PAYMENT_SETUP_REQUIRED");
+      assert.match(error.details?.supportReference, /^[a-f0-9-]{36}$/);
+      assert.match(error.message, /soporte.*instalación revisada/);
+      assert.ok(!error.message.includes("Reintenta"));
+      return true;
+    });
+    assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, f.q.id))).length, 0);
+    assert.deepEqual(await db.select().from(quoteFinanceEvents).where(eq(quoteFinanceEvents.quoteId, f.q.id)), before);
+    assert.equal((await getQuoteFinance(f.q.id, f.admin.id)).guidedVerificationReady, false);
+  } finally {
+    await pool.query("ALTER FUNCTION payment_setup_hidden_terms(quotes,quote_offer_revisions) RENAME TO quote_historical_payment_terms");
+  }
+  const rows = await Promise.all([f.command(input), f.command(input)]);
+  assert.equal(rows[0].id, rows[1].id);
+  assert.equal(rows[0].status, "verified");
+  assert.equal((await getPaidHandoff(f.q.id)).service, null);
+  assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "sent");
+});
+
+test("bounded preparation atomically refuses drift and missing prerequisites, then installs both contracts", async () => {
+  const { quotePaymentPreparation } = await import("../../scripts/lib/quote-payment-preparation.mjs");
+  const client = await pool.connect();
+  // All destructive fixture changes stay inside a transaction on a disposable DB.
+  // Savepoints let the real BEGIN/COMMIT repair batch be exercised without losing
+  // the fixture's original, already-installed objects.
+  await client.query("BEGIN");
+  try {
+    await client.query("DROP TABLE quote_adjustment_refunds, quote_price_adjustments");
+    await client.query(await readFile("migrations/0020_quote_finance.sql", "utf8"));
+    await client.query(await readFile("migrations/0077_current_platform_role_guards.sql", "utf8"));
+    await client.query("ALTER FUNCTION quote_historical_payment_terms(quotes,quote_offer_revisions) RENAME TO preparation_original_terms");
+    const hashes = (await client.query(`select md5(pg_get_functiondef('guard_quote_receipt()'::regprocedure)) as "receiptGuardHash",
+      md5(pg_get_functiondef('quote_has_full_payment(quotes)'::regprocedure)) as "fullPaymentHash"`)).rows[0];
+    const batch = await quotePaymentPreparation(hashes);
+    // Invoke the same complete SQL body under a savepoint; the outer transaction
+    // is only test cleanup, never an alternative production installation path.
+    const body = batch.replace(/^BEGIN;/, "").replace(/COMMIT;$/, "");
+    await client.query("SAVEPOINT attempt");
+    await assert.rejects(client.query(body.replace(hashes.receiptGuardHash, "0".repeat(32))), /Financial guard drift/);
+    await client.query("ROLLBACK TO SAVEPOINT attempt");
+    assert.equal((await client.query("select to_regclass('quote_price_adjustments') is null as absent")).rows[0].absent, true);
+    await client.query("ALTER FUNCTION platform_actor_has_permission(text,text) RENAME TO preparation_hidden_authority");
+    await assert.rejects(client.query(body), /authority prerequisite/);
+    await client.query("ROLLBACK TO SAVEPOINT attempt");
+    await client.query(body);
+    const executor = { execute: async () => client.query(`select table_name,column_name from information_schema.columns
+      where table_schema='public' and table_name in ('quote_price_adjustments','quote_adjustment_refunds')`) };
+    assert.equal(await adjustmentStorageReady(executor), true);
+    assert.equal((await client.query("select to_regprocedure('quote_historical_payment_terms(quotes,quote_offer_revisions)') is not null as ready")).rows[0].ready, true);
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+  }
+  assert.equal(await settlementContractReady(db), true);
+});
+
+test("missing settlement extensions or disabled receipt guard reject mark-paid before writing evidence", async () => {
+  const f = await fixture();
+  for (const [signature, marker] of [
+    ["guard_quote_receipt()", "quote_historical_payment_terms"],
+    ["quote_has_full_payment(quotes)", "payment.commercial_acceptance"],
+  ]) {
+    const original = (await pool.query("select pg_get_functiondef(to_regprocedure($1)) as body", [signature])).rows[0].body;
+    await pool.query(original.replaceAll(marker, "uninstalled_settlement_extension"));
+    try {
+      assert.equal(await settlementContractReady(db), false);
+      await assert.rejects(f.command({ action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id }),
+        (e: any) => e.details?.code === "QUOTE_PAYMENT_SETUP_REQUIRED");
+    } finally { await pool.query(original); }
+  }
+  await pool.query("ALTER TABLE quote_payment_receipts DISABLE TRIGGER quote_receipt_guard");
+  try {
+    assert.equal(await settlementContractReady(db), false);
+    await assert.rejects(f.command({ action: "mark_paid", key: randomUUID(), offerRevisionId: f.offer.id }),
+      (e: any) => e.details?.code === "QUOTE_PAYMENT_SETUP_REQUIRED");
+  } finally { await pool.query("ALTER TABLE quote_payment_receipts ENABLE TRIGGER quote_receipt_guard"); }
+  assert.equal((await db.select().from(quotePaymentReceipts).where(eq(quotePaymentReceipts.quoteId, f.q.id))).length, 0);
+  assert.equal((await db.select().from(quoteFinanceEvents).where(eq(quoteFinanceEvents.quoteId, f.q.id))).length, 0);
 });
 
 test("missing numbering guard aborts commercial confirmation and every required handoff record", async () => {

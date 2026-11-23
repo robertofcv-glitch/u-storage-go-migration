@@ -11,6 +11,7 @@ import { decimalMoney } from "@shared/quoteFinance";
 import { adjustmentTermsSchema, adjustmentPreview, signedMoney, OPEN_ADJUSTMENT_STATUSES, REFUND_ACTIVE_STATUSES, type AdjustmentPreview } from "@shared/quoteAdjustment";
 import { financeQuoteLock, requireFinanceAuthority } from "./quoteFinance";
 import { QuoteLifecycleError, setAuditActor } from "./quoteLifecycle";
+import { requireAdjustmentStorage } from "./quotePaymentReadiness";
 
 function fail(message: string, status = 409): never { throw new QuoteLifecycleError(message, status); }
 const text = z.string().trim().min(1).max(2000);
@@ -119,6 +120,7 @@ async function adjustmentFunds(tx: any, adj: any) {
 export async function adjustmentCommand(quoteId: string, input: unknown, actorId: string) {
   const b = adjustmentInput.parse(input);
   await authority(actorId);
+  await requireAdjustmentStorage(db);
   if (["approve_refund", "deny_refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve");
   if (b.action === "request_charge") return requestCharge(quoteId, b, actorId);
   if (b.action === "send" || b.action === "reconcile_send") {
@@ -129,6 +131,7 @@ export async function adjustmentCommand(quoteId: string, input: unknown, actorId
   return db.transaction(async tx => {
     const q = await financeQuoteLock(tx, quoteId);
     await authority(actorId, tx);
+    await requireAdjustmentStorage(tx);
     if (["approve_refund", "deny_refund", "refund_status"].includes(b.action)) await requireFinanceAuthority(actorId, "approve", tx);
     await setAuditActor(tx, actorId, "price_adjustment." + b.action);
     const now = new Date();
