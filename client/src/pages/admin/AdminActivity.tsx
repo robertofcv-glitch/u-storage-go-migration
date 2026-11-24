@@ -12,7 +12,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Activity, Clock, User, FileCheck, Gavel, LogIn, UserPlus, Shield, FileText, Truck, ChevronDown, Calculator, Link2, X, ExternalLink } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { RecalculationLogCard } from "@/components/admin/RecalculationLogCard";
+import type { RecalculationLog } from "@shared/calculationLogs";
 import { formatDistanceToNow, format } from "date-fns";
 import { es, enUS } from "date-fns/locale";
 import { useState } from "react";
@@ -99,6 +101,22 @@ export default function AdminActivity() {
   const [quoteSearchQuery, setQuoteSearchQuery] = useState('');
   const [backfillResultsOpen, setBackfillResultsOpen] = useState(false);
   const [backfillResults, setBackfillResults] = useState<BackfillResult | null>(null);
+  const [activeTab, setActiveTab] = useState('all');
+
+  const calculations = useInfiniteQuery<{
+    logs: Array<RecalculationLog | (ActivityLog & { source: "activity" })>;
+    nextOffset: number | null;
+  }>({
+    queryKey: ['/api/admin/activity-logs/calculations'],
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) => {
+      const res = await apiRequest('GET', `/api/admin/activity-logs/calculations?limit=50&offset=${pageParam}`);
+      return res.json();
+    },
+    getNextPageParam: last => last.nextOffset ?? undefined,
+    staleTime: 0,
+    enabled: activeTab === 'calculations',
+  });
 
   const { data: activityData, isLoading } = useQuery<{ logs: ActivityLog[] }>({
     queryKey: ['/api/admin/activity-logs?limit=100'],
@@ -116,6 +134,7 @@ export default function AdminActivity() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/admin/activity-logs?limit=100'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/admin/activity-logs/calculations'] });
       setLinkDialogOpen(false);
       setSelectedLogId(null);
       toast.success(i18n.language === 'es' ? 'Cálculo vinculado a cotización' : 'Calculation linked to quote');
@@ -132,6 +151,7 @@ export default function AdminActivity() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/admin/activity-logs?limit=100'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/admin/activity-logs/calculations'] });
       toast.success(i18n.language === 'es' ? 'Vínculo removido' : 'Link removed');
     },
     onError: (error: any) => {
@@ -146,6 +166,7 @@ export default function AdminActivity() {
     },
     onSuccess: (data: BackfillResult) => {
       queryClient.invalidateQueries({ queryKey: ['/api/admin/activity-logs?limit=100'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/admin/activity-logs/calculations'] });
       setBackfillResults(data);
       setBackfillResultsOpen(true);
     },
@@ -177,10 +198,9 @@ export default function AdminActivity() {
   const uniqueActions = Array.from(new Set(activityLogs.map(log => log.action)));
 
   const sidebarLinks = getAdminSidebarLinks(i18n.language);
-  const [activeTab, setActiveTab] = useState('all');
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
 
-  const calculationLogs = activityLogs.filter(log => log.action === 'estimate.calculated');
+  const calculationLogs = calculations.data?.pages.flatMap(page => page.logs) || [];
 
   const getActionLabel = (action: string) => {
     const labels = actionLabels[action];
@@ -322,6 +342,9 @@ export default function AdminActivity() {
                   <Badge variant="secondary" className="ml-2">{calculationLogs.length}</Badge>
                 </CardTitle>
                 <div className="flex items-center gap-2">
+                  <Button variant="outline" size="sm" onClick={() => calculations.refetch()} disabled={calculations.isFetching}>
+                    {i18n.language === 'es' ? 'Actualizar cálculos' : 'Refresh calculations'}
+                  </Button>
                   <Button
                     variant="outline"
                     size="sm"
@@ -347,7 +370,14 @@ export default function AdminActivity() {
                 </div>
               </CardHeader>
               <CardContent>
-                {isLoading ? (
+                {calculations.isError ? (
+                  <div role="alert" className="space-y-2 text-sm text-red-700">
+                    <p>{i18n.language === 'es'
+                      ? 'No se pudieron cargar los cálculos. Se requiere acceso a Actividad y Cotizaciones.'
+                      : 'Calculations could not be loaded. Activity and Quotes access is required.'}</p>
+                    <Button variant="outline" onClick={() => calculations.refetch()}>{i18n.language === 'es' ? 'Reintentar' : 'Retry'}</Button>
+                  </div>
+                ) : calculations.isPending ? (
                   <div className="flex items-center justify-center h-64 text-slate-400">
                     {i18n.language === 'es' ? 'Cargando...' : 'Loading...'}
                   </div>
@@ -360,6 +390,7 @@ export default function AdminActivity() {
                 ) : (
                   <div className="space-y-4">
                     {calculationLogs.map((log) => {
+                      if (log.source === "quote") return <RecalculationLogCard key={log.id} log={log} language={i18n.language} />;
                       const details = log.details || {};
                       const isExpanded = expandedLogId === log.id;
                       
@@ -733,6 +764,9 @@ export default function AdminActivity() {
                         </Collapsible>
                       );
                     })}
+                    {calculations.hasNextPage && <Button variant="outline" onClick={() => calculations.fetchNextPage()} disabled={calculations.isFetchingNextPage}>
+                      {i18n.language === 'es' ? 'Cargar más cálculos' : 'Load more calculations'}
+                    </Button>}
                   </div>
                 )}
               </CardContent>

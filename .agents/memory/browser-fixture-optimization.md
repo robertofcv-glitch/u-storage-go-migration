@@ -12,3 +12,15 @@ make an isolated fixture fail independently of the production component.
 **How to apply:** Expose the fixture entry to dependency discovery and isolate its
 cache. Preserve permission, evidence and mutation assertions when adjusting the
 harness.
+
+For isolated pages that replace the authenticated dashboard shell, use explicit
+Vite resolver aliases for the fixture shell and sidebar dependencies rather than
+relying only on a virtual-module pre-plugin.
+
+**Why:** Dependency discovery can still traverse the real shell and its provider
+dependencies even when a runtime virtual-module replacement appears correct,
+leaving the fixture blank or timing out before the page controls render.
+
+**How to apply:** Keep replacements test-only, use the same aliases during
+dependency discovery and serving, and preserve separate tests of real endpoint
+authorization. Never replace or bypass authentication in the running app.

@@ -46,6 +46,10 @@ args = "typecheck"
 task = "workflow.run"
 args = "service-preparation-install"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "calculation-logs"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -451,6 +455,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "npm run test:service-preparation-install"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "calculation-logs"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run test:calculation-logs"
 
 [workflows.workflow.metadata]
 isValidation = true

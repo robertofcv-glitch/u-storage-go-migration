@@ -31,6 +31,7 @@ import { storage } from "./storage";
 import { getLastRecordedActivityByUserIds } from "./services/userRecordedActivity";
 import { isSalesDraft } from "@shared/quoteSalesWorkspace";
 import { requireQuoteViewing, requireQuoteOwnerOrViewing, requireQuoteOwnerOrManagement } from "./quoteViewingAccess";
+import { calculationLogsRouter } from "./calculationLogsRouter";
 import { reservationSummaryRouter } from "./reservationSummaryRouter";
 import { loadQuoteAssociations } from "./services/quoteAssociations";
 import { validCompanyName, validateCompanyName, validateCompanyTableName } from "./companyNameValidation";
@@ -11317,6 +11318,9 @@ ${customRules}
   });
 
   // ---------- ACTIVITY LOGS ROUTES (Admin) ----------
+
+  // Must precede the dynamic activity-logs/:entityType/:entityId route.
+  app.use("/api", calculationLogsRouter());
 
   // Get recent activity logs
   app.get("/api/admin/activity-logs", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
