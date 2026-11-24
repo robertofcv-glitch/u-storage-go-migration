@@ -35,6 +35,7 @@ test("full application and real preference cookies recover after actual duplicat
     next();
   });
   app.get("/__fixture/provider-session", (_req, res) => res.json({ isLoaded: true, isSignedIn: true, sessionId: "operations" }));
+  app.get("/", (_req, res) => res.type("html").send("<h1>Signed-out fixture home</h1>"));
   await registerRoutes(server, app);
   const directory = await mkdtemp(path.join(tmpdir(), "operations-full-app-"));
   const { createServer: createVite } = await import("vite");
@@ -130,15 +131,100 @@ test("full application and real preference cookies recover after actual duplicat
     await page.locator("aside").waitFor();
     assert.equal(await page.getByRole("alert").filter({ hasText: "Access changed" }).count(), 0);
     await page.goto(`${origin}/admin/dashboard/payments`);
-    await page.getByRole("alert").filter({ hasText: "Access changed" }).waitFor();
+    await page.waitForURL(`${origin}/admin/dashboard`);
+    await page.locator("aside").waitFor();
     assert.equal((await context.request.get(`${origin}/api/admin/platform-roles`)).status(), 403);
     assert.equal((await context.request.post(`${origin}/api/admin/active-platform-role`, { data: { role: "super_admin" } })).status(), 403);
+
+    const setPolicy = async (permissions: string[]) => {
+      await db.delete(platformRoleModules).where(eq(platformRoleModules.roleId, operations.id));
+      if (permissions.length) await db.insert(platformRoleModules).values(permissions.map(moduleKey => ({ roleId: operations.id, moduleKey })));
+    };
+    // Actual App, persistent layout, navigation definitions and guarded pages;
+    // policies remain selected-role-only even with another assigned role.
+    const [otherRole] = await db.insert(platformRoles).values({ slug: "other_redirect_role", name: "Other assigned role" }).returning();
+    await db.insert(platformRoleModules).values({ roleId: otherRole.id, moduleKey: "module:dashboard" });
+    await db.insert(userRoles).values({ userId: id, role: otherRole.slug });
+    for (const [permissions, destination] of [
+      [["module:quotes"], "/admin/dashboard/quotes"],
+      [["module:quotes", "policy:split:quotes:v1", "section:sales:stages"], "/admin/dashboard/quote-stages"],
+      [["capability:services:operations_prepare"], "/admin/dashboard/services"],
+      [["module:pricing"], "/admin/dashboard/pricing"],
+    ] as [string[], string][]) {
+      await setPolicy(permissions);
+      for (const entry of ["/admin/dashboard", "/admin/dashboard/roles/forbidden"]) {
+        await page.goto(origin + entry);
+        await page.waitForURL(origin + destination);
+        await page.locator("aside").waitFor();
+        await page.waitForFunction(destination => Array.from(document.querySelectorAll("aside a[href]"))
+          .some(link => new URL((link as HTMLAnchorElement).href).pathname === destination), destination);
+        assert.equal(await page.getByRole("heading", { name: "Selecciona un rol autorizado" }).count(), 0);
+        const verified = (await (await context.request.get(`${origin}/api/impersonate/current`)).json()).user;
+        assert.equal(verified.activePlatformRole, "operations", "redirect does not select the other assignment");
+        assert.deepEqual([...verified.effectivePermissions].sort(), [...permissions].sort());
+      }
+    }
+    // Live identity refresh retires the current page, not just direct links.
+    await setPolicy(["module:quotes"]);
+    await page.goto(origin + "/admin/dashboard/quotes");
+    await page.locator("aside").waitFor();
+    await setPolicy(["module:pricing"]);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForURL(origin + "/admin/dashboard/pricing", { timeout: 20_000 });
+    await page.locator("aside").waitFor();
+    assert.equal((await context.request.get(origin + "/api/admin/quotes")).status(), 403);
+
+    // The impersonated target's wildcard cannot supply operator permissions.
+    await page.route("**/api/impersonate/current", async route => {
+      const response = await route.fetch();
+      const identity = await response.json();
+      await route.fulfill({ json: { user: { ...identity.user, id: "synthetic-target", effectivePermissions: ["*"] },
+        isImpersonated: true, operatorAccess: identity.user } });
+    });
+    await page.goto(origin + "/admin/dashboard/roles");
+    await page.waitForURL(origin + "/admin/dashboard/pricing");
+    await page.locator("aside").waitFor();
+    await page.unroute("**/api/impersonate/current");
+
+    // A known selected role with no usable pages is distinct from stale role
+    // recovery. Retry reads identity; it never changes assignments.
+    // Keep this manual-retry assertion independent of policy-stream recovery,
+    // which is covered above and by currentRoleAuthority.browser.test.ts.
+    await page.route("**/api/platform-policy/stream", route => route.fulfill({
+      contentType: "text/event-stream", body: ": manual retry fixture\n\n",
+    }));
+    await setPolicy(["module:role_management"]);
+    await page.goto(origin + "/admin/dashboard");
+    await page.getByRole("heading", { name: "No hay secciones disponibles." }).waitFor();
+    assert.equal(await page.locator("aside").count(), 0);
+    assert.equal(await page.getByRole("combobox").count(), 0);
+    assert.equal(new URL(page.url()).pathname, "/admin/dashboard");
+    await setPolicy(["module:quotes"]);
+    // Trigger immediately: the real policy stream may independently restore
+    // access while Playwright waits for the card's entrance animation.
+    await page.getByRole("button", { name: "Comprobar acceso", exact: true }).click({ force: true });
+    await page.waitForURL(origin + "/admin/dashboard/quotes");
+    await page.locator("aside").waitFor();
+    await page.unroute("**/api/platform-policy/stream");
+    // The forbidden entry is replaced, not left as a Back-button trap.
+    await page.goto(origin + "/admin/dashboard/quotes");
+    await page.evaluate(() => { history.pushState(null, "", "/admin/dashboard/roles"); dispatchEvent(new PopStateEvent("popstate")); });
+    await page.waitForURL(origin + "/admin/dashboard/quotes");
+    await page.goBack();
+    await page.waitForURL(origin + "/admin/dashboard/quotes");
+
+    await db.update(userRoles).set({ isActive: false }).where(and(eq(userRoles.userId, id), eq(userRoles.role, otherRole.slug)));
     await db.update(userRoles).set({ isActive: false }).where(and(eq(userRoles.userId, id), eq(userRoles.role, "operations")));
     assert.equal((await context.request.get(`${origin}/api/admin/quotes`)).status(), 403);
     assert.equal((await context.request.post(`${origin}/api/admin/active-platform-role`, { data: { role: "operations" } })).status(), 403);
     await page.goto(`${origin}/admin/dashboard`);
-    await page.getByRole("alert").filter({ hasText: "Access changed" }).waitFor();
+    await page.getByRole("heading", { name: "No hay secciones disponibles." }).waitFor();
     assert.equal(await page.getByRole("combobox").count(), 0);
+    let signOuts = 0;
+    await page.route("**/__fixture/sign-out", route => { signOuts++; return route.fulfill({ json: {} }); });
+    await page.getByRole("button", { name: "Cerrar sesión", exact: true }).click();
+    await page.waitForURL(origin + "/", { waitUntil: "commit" });
+    assert.equal(signOuts, 1);
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error("Synthetic full-route browser failure", { errors, page: (await page.locator("body").innerText()).slice(0, 2000) });

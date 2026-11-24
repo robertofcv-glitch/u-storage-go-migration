@@ -5,8 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
 import { useCurrentIdentity } from "@/hooks/useAuth";
 import { apiRequest } from "@/lib/queryClient";
-import { adminSidebarLinks } from "@/lib/adminSidebar";
-import { canSeeAdminLink } from "@shared/adminPageAccess";
+import { allowedAdminDestination } from "@/lib/adminDestination";
 import { platformRoleLabel } from "@shared/platformAdmin";
 import { Button } from "@/components/ui/button";
 
@@ -22,8 +21,8 @@ export function AdminRoleRecovery({ roles }: { roles: { slug: string; name: stri
     mutationFn: async () => (await apiRequest("POST", "/api/admin/active-platform-role", { role: selected })).json(),
     onSuccess: async (data: { effectivePermissions: string[] }) => {
       await queryClient.invalidateQueries({ queryKey: identity.queryKey });
-      const destination = adminSidebarLinks.find(link => canSeeAdminLink(link, data.effectivePermissions));
-      if (destination) setLocation(destination.href);
+      const destination = allowedAdminDestination(data.effectivePermissions);
+      if (destination) setLocation(destination, { replace: true });
     },
   });
   return <div role="alert" className="mx-auto max-w-lg space-y-4 p-8">

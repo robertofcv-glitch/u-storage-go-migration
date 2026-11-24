@@ -365,7 +365,7 @@ test("production dashboard navigation fixture", { timeout: mobileAudit ? 900_000
         await page.getByText("Shared historical timeline", { exact: true }).waitFor();
         identityPermissions = [];
         await page.evaluate(() => (window as any).fixtureSession({ sessionId: "replacement-service-session" }));
-        await page.getByRole("alert").filter({ hasText: /Access changed/ }).waitFor();
+        await page.getByRole("heading", { name: /No sections available|No hay secciones disponibles/ }).waitFor();
         assert.equal(await page.getByText("Shared historical timeline", { exact: true }).count(), 0, "account change retires previous service data");
         await page.evaluate(() => (window as any).fixtureSession({ isSignedIn: false, sessionId: null }));
         await page.waitForURL(origin + "/");

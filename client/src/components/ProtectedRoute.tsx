@@ -10,6 +10,7 @@ import { IdentityAccessStatus } from "@/components/IdentityAccessStatus";
 import { roleDashboard } from "@/lib/authRedirect";
 import { partnerLanding, partnerPathAllowed, partnerProfileAccessRevoked } from "@shared/partnerAccess";
 import { AdminRoleRecovery } from "@/components/admin/AdminRoleRecovery";
+import { allowedAdminDestination } from "@/lib/adminDestination";
 
 interface UserWithRoles {
   id: string;
@@ -72,8 +73,9 @@ export function ProtectedRoute({ children, allowedRoles, redirectTo = "/", allow
     || (allowClientCompanyMembership && !!clientCompanies.data?.activeCompanyId);
 
   if (!hasAccess) {
+    if (isAdminPage && data.isImpersonated) return <IdentityAccessStatus noAdminPages />;
     const defaultPath = roleDashboard(data.user);
-    return <Redirect to={defaultPath} />;
+    return <Redirect to={defaultPath} replace />;
   }
 
   const modulePermissions = operatorAccess?.effectivePermissions || [];
@@ -84,8 +86,8 @@ export function ProtectedRoute({ children, allowedRoles, redirectTo = "/", allow
     isLegacyCommunicationSettingsLink(window.location.search, window.location.hash)
     ? COMMUNICATION_SETTINGS_ROUTE : location;
   if (isAdminPage && !canAccessAdminPage(accessLocation, modulePermissions)) {
-    // Do not redirect back to a dashboard the role may also be unable to see.
-    return <div role="alert" className="p-8">Access changed. Your current workspace role cannot access this module. Choose another permitted section from the menu.</div>;
+    const destination = allowedAdminDestination(modulePermissions, accessLocation);
+    return destination ? <Redirect to={destination} replace /> : <IdentityAccessStatus noAdminPages />;
   }
 
   return <>{children}</>;

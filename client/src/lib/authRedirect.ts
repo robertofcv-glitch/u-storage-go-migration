@@ -1,4 +1,5 @@
-import { ADMIN_PAGE_MODULES, canAccessAdminPage } from "@shared/adminPageAccess";
+import { canAccessAdminPage } from "@shared/adminPageAccess";
+import { allowedAdminDestination } from "./adminDestination";
 import { getSafePublicBackPath } from "./authBackNavigation";
 import { partnerLanding, partnerPathAllowed } from "@shared/partnerAccess";
 
@@ -11,8 +12,8 @@ export function roleDashboard(user: DashboardIdentity): string {
   const roles = user.roles?.filter(role => role.isActive !== false).map(role => role.role) || [];
   if (roles.includes("admin") || user.platformRoles?.length) {
     const permissions = user.effectivePermissions || [];
-    return ["/admin/dashboard", "/admin/dashboard/quotes", ...ADMIN_PAGE_MODULES.map(([path]) => path)]
-      .find(path => canAccessAdminPage(path, permissions)) || "/admin/dashboard";
+    // Root is a recovery entry when there are no permitted pages, not a grant.
+    return allowedAdminDestination(permissions) || "/admin/dashboard";
   }
   if (roles.includes("mover")) return "/mover/dashboard";
   return roles.includes("client") ? "/dashboard" : "/";

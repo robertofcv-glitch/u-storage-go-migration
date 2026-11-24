@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 const brandLogoPath = `${basePath}/brand/v1/logos/official-color.svg`;
 
-export function IdentityAccessStatus() {
+export function IdentityAccessStatus({ noAdminPages = false }: { noAdminPages?: boolean }) {
   const { i18n } = useTranslation();
   const isSpanish = (i18n.resolvedLanguage || i18n.language || "en").toLowerCase().startsWith("es");
   const { identityError, retryIdentity, logout, identityRecoveryState } = useAuth();
@@ -22,7 +22,23 @@ export function IdentityAccessStatus() {
   const requiresVerification = !requiresStaffSignup && errorInfo?.code === "EMAIL_VERIFICATION_REQUIRED";
   const connectionUnavailable = [429, 502, 503, 504].includes(errorInfo?.status || 0) || errorInfo?.code === "IDENTITY_BRIDGE_UNAVAILABLE";
 
-  const copy = isSpanish
+  const copy = noAdminPages
+    ? isSpanish
+      ? {
+          eyebrow: "ACCESO ADMINISTRATIVO",
+          title: "No hay secciones disponibles.",
+          description: "Tu rol seleccionado no tiene acceso a ninguna sección administrativa. No cambiamos tu rol ni tus permisos. Vuelve a comprobar el acceso o cierra sesión.",
+          retry: "Comprobar acceso",
+          account: "Volver al inicio",
+        }
+      : {
+          eyebrow: "ADMINISTRATIVE ACCESS",
+          title: "No sections available.",
+          description: "Your selected role has no accessible administrative sections. Your role and permissions have not changed. Check access again or sign out.",
+          retry: "Check access",
+          account: "Back to home",
+        }
+    : isSpanish
     ? requiresStaffSignup
       ? {
           eyebrow: "REGISTRO DE SOCIOS Y ADMINISTRADORES",
