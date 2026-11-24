@@ -178,6 +178,7 @@ import { quoteAuditContext } from "./quoteAuditContext";
 import { commercialEvidence, commercialQuoteState, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
 import { COMMERCIAL_STAGES } from "@shared/quoteLifecycle";
 import { getQuoteFunnel } from "./services/quoteFunnel";
+import { isSubmittedOpportunity, quoteReportingSummary } from "@shared/commercialReporting";
 import { getSalesAttribution } from "./services/quoteSalesAttribution";
 import { registerQuoteFunnelRouter } from "./quoteFunnelRouter";
 import { opportunityTimelineRouter } from "./opportunityTimelineRouter";
@@ -11090,10 +11091,11 @@ ${customRules}
 
   // Get analytics data for admin dashboard
   app.get("/api/admin/analytics", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store");
     try {
       // Get quotes data
       const discarded = await discardedDraftIds();
-      const allQuotes = (await storage.getAllQuotes()).filter(quote => !discarded.has(quote.id));
+      const allQuotes = (await storage.getAllQuotes()).filter(quote => !discarded.has(quote.id) && isSubmittedOpportunity(quote));
       const allUsers = await storage.getAllUsers();
       
       // Calculate quotes over time (last 30 days)
@@ -11136,14 +11138,10 @@ ${customRules}
         .map(([date, count]) => ({ date: date.slice(5), count }))
         .reverse();
       
-      // Quotes by status
-      const statusCounts: Record<string, number> = {};
-      allQuotes.forEach(quote => {
-        const status = quote.workflowStatus || 'intake';
-        statusCounts[status] = (statusCounts[status] || 0) + 1;
-      });
-      const quotesByStatus = Object.entries(statusCounts)
-        .map(([status, count]) => ({ status, count }));
+      // Current commercial placement and verified outcomes share the funnel's
+      // read model; legacy operational status is not a sales classification.
+      const funnel = await getQuoteFunnel();
+      const summary = quoteReportingSummary(funnel);
       
       // Partner leads
       const partnerCounts: Record<string, number> = {};
@@ -11191,18 +11189,7 @@ ${customRules}
         .sort((a, b) => b.count - a.count)
         .slice(0, 10);
       
-      // Calculate metrics
-      const completedMoves = allQuotes.filter(q => q.workflowStatus === 'completed').length;
-      // Compatibility fields share the canonical cohort/payment semantics.
-      // The old single-currency field is explicitly MXN net retained only.
-      const funnel = await getQuoteFunnel();
-      const totalRevenue = Number(funnel.revenue.find(r => r.currency === "MXN")?.netRetained || "0");
-      
-      const avgValue = allQuotes.length > 0 
-        ? allQuotes.filter(q => q.estimatedCost).reduce((sum, q) => sum + parseFloat(q.estimatedCost || '0'), 0) / allQuotes.filter(q => q.estimatedCost).length
-        : 0;
-      
-      const conversionRate = funnel.stages.find(s => s.stage === "confirmed")?.conversion || 0;
+      // A mixed-currency estimated average is intentionally not a sales metric.
       
       // Get ratings analytics
       const allRatings = await storage.getAllRatings();
@@ -11292,16 +11279,16 @@ ${customRules}
       res.json({
         quotesOverTime: quotesOverTimeArray,
         usersOverTime: usersOverTimeArray,
-        quotesByStatus,
+        quotesByStatus: summary.quotesByStatus,
         partnerLeads,
         utmSources,
         utmCampaigns,
         landingPages,
-        movesCompleted: completedMoves,
-        totalRevenue,
-        averageQuoteValue: Math.round(avgValue),
-        conversionRate,
-        totalQuotes: allQuotes.length,
+        movesCompleted: summary.movesCompleted,
+        totalRevenue: Number(summary.totalRevenue),
+        averageQuoteValue: summary.averageQuoteValue,
+        conversionRate: summary.conversionRate,
+        totalQuotes: summary.totalQuotes,
         totalUsers: allUsers.length,
         totalPartners: Object.keys(partnerCounts).length,
         ratingsOverTime,

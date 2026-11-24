@@ -6,6 +6,7 @@ import { Link } from "wouter";
 import { AlertCircle, ArrowUpRight, Clock3, RefreshCw, SlidersHorizontal } from "lucide-react";
 import type { FunnelFilters, FunnelStage, QuoteFunnelReport } from "@shared/quoteFunnel";
 import { CommercialOutcomeResults } from "./CommercialOutcomeResults";
+import { COMMERCIAL_LABELS, type CommercialState } from "@shared/quoteLifecycle";
 
 type Lang = "es" | "en";
 
@@ -32,14 +33,14 @@ const copy = {
     source: "Lead source",
     allSources: "All sources",
     stage: "Stage",
-    reached: "Unique reached",
+    reached: "Verified milestones",
     conversion: "Conversion",
     currentCount: "Current count",
     completedHours: "Completed hours",
     liveHours: "Live hours",
     intervals: "Intervals",
     stages: "Stage movement",
-    stageNote: "Reach and conversion are based on unique quotes; current count reflects current status.",
+    stageNote: "Current counts show work placement, including administrative advances. Milestones require evidence: sent = actual delivery; booked = verified paid conversion. A stage alone proves neither.",
     timing: "Time to milestone",
     metric: "Milestone",
     median: "Median hours",
@@ -109,14 +110,14 @@ const copy = {
     source: "Origen del lead",
     allSources: "Todos los orígenes",
     stage: "Etapa",
-    reached: "Alcance único",
+    reached: "Hitos acreditados",
     conversion: "Conversión",
     currentCount: "Cantidad actual",
     completedHours: "Horas completadas",
     liveHours: "Horas activas",
     intervals: "Intervalos",
     stages: "Avance por etapa",
-    stageNote: "El alcance y la conversión se calculan por cotización única; la cantidad actual refleja el estado actual.",
+    stageNote: "La cantidad actual muestra ubicación de trabajo, incluidos avances administrativos. Los hitos exigen evidencia: enviada = entrega real; programada = conversión con pago verificado. La etapa por sí sola no acredita ninguno.",
     timing: "Tiempo hasta el hito",
     metric: "Hito",
     median: "Mediana de horas",
@@ -225,7 +226,7 @@ export function QuoteFunnelPanel({ lang }: { lang: Lang }) {
       return next;
     });
   };
-  const stageName = (stage: string) => text.stagesMap[stage as FunnelStage] || stage;
+  const stageName = (stage: string) => COMMERCIAL_LABELS[stage as CommercialState]?.[lang] || stage;
   const percent = (value: number | null) => value === null ? "—" : `${value.toFixed(1)}%`;
   const number = (value: number) => formatQuantity(value, lang);
   const money = (value: string, currency: string) => `${currency} ${formatQuantity(value, lang)}`;
@@ -238,6 +239,9 @@ export function QuoteFunnelPanel({ lang }: { lang: Lang }) {
           <p className="mb-2 text-[10px] font-bold tracking-[0.2em] text-[#a36d2e]">{text.eyebrow}</p>
           <h2 className="font-display text-3xl font-semibold tracking-[-0.04em] sm:text-4xl">{text.title}</h2>
           <p className="mt-2 max-w-xl text-sm text-muted-foreground">{text.subtitle}</p>
+          <p className="mt-2 max-w-xl text-xs text-muted-foreground">{lang === "es"
+            ? "Cohorte por recepción · UTC. Resumen comercial usa meses de Ciudad de México y crédito al generador; compara sólo periodos y atribuciones equivalentes."
+            : "Submission cohort · UTC. Commercial overview uses Mexico City months and generator credit; compare only equivalent periods and attribution."}</p>
         </div>
         {report && <div className="shrink-0 rounded-lg border border-[#193b3c]/10 bg-white/60 px-4 py-2 text-xs dark:bg-muted">
           <span className="text-muted-foreground">{text.asOf} </span><span className="font-medium">{dateOnly(report.asOf)}</span>
@@ -274,6 +278,11 @@ export function QuoteFunnelPanel({ lang }: { lang: Lang }) {
 
         {report.salesResults && <CommercialOutcomeResults report={report.salesResults} spanish={lang === "es"} names={Object.fromEntries(report.ownerOptions.map(o => [o.id, o.name]))} />}
         <Section title={text.stages} note={text.stageNote}>
+          <p className="text-xs text-muted-foreground" data-testid="report-administrative-count">
+            {lang === "es" ? "Cotizaciones con ubicación administrativa" : "Quotes with administrative placement"}: {report.opportunities.filter(q => q.administrativePlacement).length}
+            {report.opportunities.some(q => q.administrativePlacement) && ` · ${report.opportunities.filter(q => q.administrativePlacement).map(q => q.number).join(", ")}`}
+          </p>
+          <p className="text-xs text-muted-foreground">{lang === "es" ? "Ubicación pendiente de verificar" : "Current placement needing verification"}: {report.opportunities.filter(q => q.stage === "needs_review").length}</p>
           <TableFrame minWidth="min-w-[820px]"><thead><tr><Head>{text.stage}</Head><Head>{text.reached}</Head><Head>{text.conversion}</Head><Head>{text.currentCount}</Head><Head>{text.completedHours}</Head><Head>{text.liveHours}</Head><Head>{text.intervals}</Head></tr></thead>
             <tbody>{stageOrder.map((stage) => {
               const row = report.stages.find((item) => item.stage === stage);

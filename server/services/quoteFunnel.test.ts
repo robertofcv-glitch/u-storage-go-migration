@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { aggregateQuoteFunnel, funnelFiltersSchema, type FunnelInput } from "./quoteFunnel";
 import { makeAcquisitionTouch } from "@shared/quoteAttribution";
+import { verifiedLeadConversion, type CohortLead } from "./leadGeneratorReport";
 
 test("normalized latest source filters and exports preserve cohort money and employee credit", () => {
   const input = fixture();
@@ -73,8 +74,61 @@ test("unique cohort retains paid cancellations, revision credit, reentry duratio
   assert.equal(r.owners.find(o => o.id === "closer")!.confirmed, 1);
   assert.equal(r.owners.find(o => o.id === "sender")!.sent, 1);
   assert.equal(r.times.find(t => t.metric === "first_payment")!.unknown, 3);
+  assert.equal(r.stages.find(s => s.stage === "confirmed")!.intervals, 0, "closed bookings do not accrue active stage duration");
   assert.equal(r.opportunities.find(o => o.id === "open")!.deadlineState, "expired");
   assert.equal(r.closures.filter(c => c.stage === "lost").reduce((n, c) => n + c.count, 0), 1);
+});
+
+test("paid commands reconcile with generator conversions without separate acceptance, including recovery and revised offers", () => {
+  for (const origin of ["manual_command", "provider_evidence", "ledger_recovery"]) {
+    const data = fixture();
+    const q = data.quotes[0];
+    q.commercialStage = "confirmed";
+    q.priceProposalVersion = 3; // A later draft revision must not erase original paid conversion.
+    data.decisions = [];
+    data.financeEvents = [{ quoteId: q.id, type: "payment.confirmed", reason: "full_verified_payment",
+      actorId: origin === "manual_command" ? "finance" : null, createdAt: at(5), data: { origin } }];
+    const before = JSON.stringify(data);
+    const r = aggregateQuoteFunnel(data, {}, at(10));
+    const lead = { ...q, quoteId: q.id } as unknown as CohortLead;
+    assert.equal(verifiedLeadConversion(lead, { ...data, events: data.financeEvents }, at(10)), true);
+    assert.equal(r.stages.find(s => s.stage === "confirmed")!.reached, 1);
+    assert.equal(r.unknownConfirmation, 0);
+    assert.equal(r.stages.find(s => s.stage === "sent")!.reached, 0, "no delivery evidence is invented");
+    assert.equal(JSON.stringify(data), before, "reporting never mutates retained records");
+  }
+});
+
+test("administrative placements reconcile current and closed totals without becoming verified milestones", () => {
+  const data = fixture();
+  data.quotes = ["sent", "confirmed", "lost"].map(target => ({
+    id: `admin-${target}`, commercialStage: "under_review", createdAt: at(0), followUpOwnerId: "owner",
+    finalReview: target === "sent" ? { administrativeProgression: { kind: "advanced_without_sending" } }
+      : { administrativeOutcome: { target, kind: "advanced_with_warnings", actorId: "staff", recordedAt: at(2) } },
+  }));
+  data.quotes.push({ id: "send-needs-confirmation", commercialStage: "sent", createdAt: at(0),
+    finalReview: { manualSendConfirmationRequired: true } });
+  data.quotes.push({ ...data.quotes[0] }); // duplicate joins do not inflate counts
+  const r = aggregateQuoteFunnel(data, {}, at(10));
+  assert.equal(r.submitted, 4);
+  for (const stage of ["sent", "confirmed", "lost", "under_review"]) {
+    assert.equal(r.stages.find(s => s.stage === stage)!.current, 1);
+    assert.equal(r.stages.find(s => s.stage === stage)!.reached, 0);
+  }
+  assert.equal(r.opportunities.filter(o => o.administrativePlacement).length, 4);
+  assert.deepEqual(r.salesResults!.closedOutcomes, { confirmed: 1, completed: 0, lost: 1, cancelled: 0, total: 2 });
+  assert.equal(r.salesResults!.bookings, 0);
+  assert.equal(r.salesResults!.completed, 0);
+  assert.equal(r.owners.find(o => o.id === "owner")!.followUp, 1);
+});
+
+test("explicit submitted stages override stale partial flags, while true drafts remain excluded", () => {
+  const data = fixture();
+  data.quotes[0].isPartial = true;
+  const report = aggregateQuoteFunnel(data, {}, at(10));
+  assert.equal(report.submitted, 4);
+  assert.equal(report.draftsExcluded, 1);
+  assert.equal(report.stages.find(s => s.stage === "confirmed")!.reached, 1);
 });
 test("guarded service_performed evidence reaches completed without accepting legacy labels or bare timestamps", () => {
   const data = fixture();
@@ -151,7 +205,8 @@ test("urgent expiry stays Sent, open followup belongs to current owner; refunds 
   const r = aggregateQuoteFunnel(data, {}, at(8));
   assert.equal(r.opportunities.find(q => q.id === "open")!.stage, "sent");
   assert.equal(r.opportunities.find(q => q.id === "open")!.deadlineState, "expiring_24h");
-  assert.equal(r.owners.find(o => o.id === "unassigned")!.followUp, 1);
+  assert.equal(r.owners.find(o => o.id === "unassigned")!.followUp, 2,
+    "the open sent quote and unresolved legacy Nueva both belong to the current work queue");
   data.refunds[0].status = "failed";
   assert.equal(aggregateQuoteFunnel(data, {}, at(10)).revenue.find(r => r.currency === "MXN")!.netRetained, "100.00");
 });

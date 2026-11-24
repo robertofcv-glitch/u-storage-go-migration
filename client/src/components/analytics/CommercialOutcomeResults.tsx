@@ -20,8 +20,8 @@ export function CommercialOutcomeResults({ report, spanish, names = {} }: {
   return <section className="space-y-3 rounded-xl border bg-card p-4" data-testid="commercial-outcome-results">
     <h3 className="font-semibold">{t("Resultados de venta · cohorte de solicitudes", "Sales results · submission cohort")}</h3>
     <p className="text-xs text-muted-foreground">{t(
-      "Misma cohorte de envío (fechas UTC) y filtros que el embudo. Crédito al responsable original de confirmación, no al responsable de seguimiento actual. No es un reporte por fecha de realización ni reconocimiento contable.",
-      "Same submission cohort (UTC dates) and filters as the funnel. Credit belongs to the original confirmation owner, not the current follow-up assignee. Not a completion-period or accounting-recognition report.")}</p>
+      "Misma cohorte de recepción (fechas UTC) y filtros que el embudo. Los cierres muestran ubicación comercial, incluidos avances administrativos: no acreditan pago ni ejecución. Crédito al responsable original de confirmación, no al responsable de seguimiento actual. No es reconocimiento contable.",
+      "Same submission cohort (UTC dates) and filters as the funnel. Closed counts show commercial placement, including administrative advances: not proof of payment or performance. Credit belongs to the original confirmation owner, not the current follow-up assignee. Not accounting recognition.")}</p>
     <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
       <div><dt>{t("Reservas confirmadas pendientes", "Confirmed bookings awaiting execution")}</dt><dd className="text-xl font-semibold">{report.bookings}</dd></div>
       <div><dt>{t("Servicios realizados", "Completed services")}</dt><dd className="text-xl font-semibold">{report.completed}</dd></div>

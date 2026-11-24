@@ -1,5 +1,6 @@
 import { moneyMinor } from "./quoteLifecycle";
 import { LOST_REASONS } from "./quoteFinance";
+import { reportingWorkStage } from "./commercialReporting";
 
 // Deliberately not a settings switch: a separately approved calculation and
 // reviewed activation change are required before positive cancellation credit.
@@ -43,6 +44,7 @@ export function hasVerifiedServiceCompletion(q: Row, evidence?: Row, service?: R
 export function commercialOutcomeReport(input: {
   quotes: Row[]; services: Row[]; completions: Row[]; offers: Row[]; receipts: Row[];
   cancellations: Row[]; refunds: Row[]; financeEvents: Row[]; additionalReceipts?: Row[]; collections?: Row[];
+  workStages?: Record<string, string>;
 }): CommercialOutcomeReport {
   const result: CommercialOutcomeReport = { basis: "submission_cohort_utc", attribution: "owner_at_original_confirmation",
     cancellationPolicy: CANCELLATION_SALES_POLICY, bookings: 0, completed: 0, creditedSales: 0,
@@ -60,13 +62,14 @@ export function commercialOutcomeReport(input: {
     const s = services.length === 1 ? services[0] : null;
     const evidence = input.completions.find(c => c.quoteId === q.id && c.serviceId === s?.id && c.actorId && c.evidenceReference && c.completedAt);
     const completed = hasVerifiedServiceCompletion(q, evidence, s);
+    const stage = input.workStages?.[q.id] ?? reportingWorkStage(q, completed ? "completed" : undefined);
     // Presentation counts are current unique-quote classifications, not a new
     // recognition formula. Missing completion evidence stays a review conflict.
-    if (["confirmed", "lost", "cancelled"].includes(q.commercialStage) || completed) {
-      result.closedOutcomes[q.commercialStage as "confirmed" | "completed" | "lost" | "cancelled"]++;
+    if (["confirmed", "lost", "cancelled"].includes(stage) || (stage === "completed" && completed)) {
+      result.closedOutcomes[stage as "confirmed" | "completed" | "lost" | "cancelled"]++;
       result.closedOutcomes.total++;
     }
-    if (q.commercialStage === "lost") {
+    if (stage === "lost") {
       const reason = (LOST_REASONS as readonly string[]).includes(q.commercialClosedReason) ? q.commercialClosedReason : "uncategorized";
       lossReasons.set(reason, (lossReasons.get(reason) || 0) + 1);
     }

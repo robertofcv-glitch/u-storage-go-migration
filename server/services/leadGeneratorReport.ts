@@ -2,7 +2,7 @@ import { and, inArray, lte, sql } from "drizzle-orm";
 import { db } from "../db";
 import { quoteOfferRevisions, quotePaymentReceipts, quoteCustomerDecisions, quoteFinanceEvents,
   operationalServices, serviceCollections, quoteServiceCompletions, servicePhysicalCompletions } from "@shared/schema";
-import { hasFullVerifiedPayment, hasReviewedFullPayment } from "@shared/quoteLifecycle";
+import { verifiedReportingConversion } from "@shared/commercialReporting";
 import { hasVerifiedServiceCompletion } from "@shared/commercialOutcome";
 import { leadCohort, type LeadReportFilters, type LeadCreditEvidence, type LeadGeneratorReport, type LeadMetrics } from "@shared/leadGeneratorReport";
 import { createLeadReportDiagnostics, leadReportDependencyReason } from "../leadReportDiagnostics";
@@ -22,27 +22,7 @@ export type LeadOutcomeInput = { completions: Row[]; physical: Row[] };
 /** Retain independently evidenced identities internally; the public projection
  * contains only employee generator aggregates, never quote IDs or closer rows. */
 export function verifiedLeadConversion(q: CohortLead, finance: LeadFinancialInput, now: Date) {
-  const observed = (value: unknown) => {
-    const time = value ? new Date(value as string).getTime() : NaN;
-    return Number.isFinite(time) && time <= now.getTime();
-  };
-  if (!observed(q.commercialConfirmedAt)) return false;
-  const commands = finance.events.filter(e => e.quoteId === q.quoteId && observed(e.createdAt) &&
-    e.type === "payment.confirmed" && e.reason === "full_verified_payment");
-  // A successful command ran the shared payment/acceptance gate. A later
-  // cancellation/refund does not erase this historical conversion.
-  if (commands.length) return true;
-  const offer = finance.offers.find(o => o.quoteId === q.quoteId && o.version === q.priceProposalVersion);
-  if (!offer) return false;
-  const receipts = finance.receipts.filter(r => r.quoteId === q.quoteId);
-  if (receipts.some(r => r.status === "verified" && !observed(r.verifiedAt))) return false;
-  if (offer.reviewed) return hasReviewedFullPayment(offer as any,
-    receipts as any,
-    !!q.userId && finance.decisions.some(d => d.quoteId === q.quoteId && d.offerRevisionId === offer.id &&
-      d.decision === "accepted" && d.actorId === q.userId));
-  return finance.services.filter(s => s.quoteId === q.quoteId).some(s => finance.collections.some(c =>
-    c.serviceId === s.id && c.offerRevisionId === offer.id && observed(c.verifiedAt) &&
-    hasFullVerifiedPayment({ priceProposalAmount: offer.amount, priceProposalCurrency: offer.currency }, c)));
+  return verifiedReportingConversion(q, finance, now);
 }
 
 export function aggregateLeadGeneratorReport(input: {

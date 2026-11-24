@@ -13,6 +13,7 @@ import {
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import type { MarketingAnalyticsSummary } from "@shared/schema";
 import { QuoteFunnelPanel } from "@/components/analytics/QuoteFunnelPanel";
+import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
 
 interface AnalyticsData {
   quotesOverTime: Array<{ date: string; count: number }>;
@@ -22,10 +23,10 @@ interface AnalyticsData {
   utmSources: Array<{ source: string; count: number }>;
   utmCampaigns: Array<{ campaign: string; count: number }>;
   landingPages: Array<{ page: string; count: number }>;
-  movesCompleted: number;
+  movesCompleted: number | null;
   totalRevenue: number;
-  averageQuoteValue: number;
-  conversionRate: number;
+  averageQuoteValue: number | null;
+  conversionRate: number | null;
   totalQuotes: number;
   totalUsers: number;
   totalPartners: number;
@@ -64,17 +65,7 @@ export default function AdminAnalytics() {
   const sidebarLinks = getAdminSidebarLinks(lang);
 
   const formatStatusLabel = (status: string) => {
-    const labels: Record<string, { en: string; es: string }> = {
-      intake: { en: 'New', es: 'Nueva' },
-      triage: { en: 'Review', es: 'Revisión' },
-      bidding_open: { en: 'Bidding', es: 'Subasta' },
-      selection: { en: 'Selection', es: 'Selección' },
-      confirmed: { en: 'Confirmed', es: 'Confirmada' },
-      scheduled: { en: 'Scheduled', es: 'Programada' },
-      in_progress: { en: 'In Progress', es: 'En Proceso' },
-      completed: { en: 'Completed', es: 'Completada' },
-      cancelled: { en: 'Cancelled', es: 'Cancelada' },
-    };
+    const labels: Record<string, { en: string; es: string }> = COMMERCIAL_LABELS;
     return labels[status]?.[lang === 'es' ? 'es' : 'en'] || status;
   };
 
@@ -122,24 +113,24 @@ export default function AdminAnalytics() {
         <section className="space-y-4">
         <div className="border-l-2 border-muted-foreground/30 pl-4">
           <h2 className="text-lg font-semibold text-foreground">
-            {lang === 'es' ? 'Resumen operativo y de plataforma heredado' : 'Legacy operational & platform overview'}
+            {lang === 'es' ? 'Resumen comercial y de plataforma' : 'Commercial & platform overview'}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             {lang === 'es'
-              ? `Estas métricas históricas no sustituyen el embudo canónico ni representan ingresos verificados.${isLoading ? ' Cargando actividad heredada…' : ''}`
-              : `These legacy metrics do not replace the canonical funnel and do not represent verified revenue.${isLoading ? ' Loading legacy activity…' : ''}`}
+              ? 'Totales históricos sin filtros del embudo. Etapas = ubicación de trabajo; los avances administrativos no acreditan envío, pago ni ejecución. Borradores excluidos.'
+              : 'All-time totals, independent of funnel filters. Stages show work placement; administrative advances do not prove delivery, payment or performance. Drafts excluded.'}
           </p>
         </div>
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">
-                {lang === 'es' ? 'Total Cotizaciones' : 'Total Quotes'}
+                {lang === 'es' ? 'Solicitudes recibidas' : 'Submitted requests'}
               </CardTitle>
               <FileText className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{data.totalQuotes}</div>
+              <div className="text-2xl font-bold" data-testid="analytics-submitted">{isLoading ? "—" : data.totalQuotes}</div>
             </CardContent>
           </Card>
           <Card>
@@ -156,12 +147,12 @@ export default function AdminAnalytics() {
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">
-                {lang === 'es' ? 'Mudanzas Completadas' : 'Completed Moves'}
+                {lang === 'es' ? 'Servicios realizados verificados' : 'Verified performed services'}
               </CardTitle>
               <Truck className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{data.movesCompleted}</div>
+              <div className="text-2xl font-bold" data-testid="analytics-performed">{isLoading ? "—" : data.movesCompleted ?? "—"}</div>
             </CardContent>
           </Card>
         </div>
@@ -198,7 +189,7 @@ export default function AdminAnalytics() {
                 <CardHeader>
                   <CardTitle>{lang === 'es' ? 'Cotizaciones por Día' : 'Quotes Over Time'}</CardTitle>
                   <CardDescription>
-                    {lang === 'es' ? 'Últimos 30 días' : 'Last 30 days'}
+                    {lang === 'es' ? 'Últimos 30 días · fecha de creación UTC · sin borradores' : 'Last 30 days · creation date UTC · excludes drafts'}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="h-[300px]">
@@ -217,6 +208,7 @@ export default function AdminAnalytics() {
               <Card>
                 <CardHeader>
                   <CardTitle>{lang === 'es' ? 'Estado de Cotizaciones' : 'Quote Status Distribution'}</CardTitle>
+                  <CardDescription>{lang === 'es' ? 'Ubicación comercial actual · no acredita pago' : 'Current commercial placement · not proof of payment'}</CardDescription>
                 </CardHeader>
                 <CardContent className="h-[300px]">
                   <ResponsiveContainer width="100%" height="100%">
@@ -345,12 +337,12 @@ export default function AdminAnalytics() {
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                   <CardTitle className="text-sm font-medium">
-                    {lang === 'es' ? 'Mudanzas Completadas' : 'Completed Moves'}
+                    {lang === 'es' ? 'Servicios realizados verificados' : 'Verified performed services'}
                   </CardTitle>
                   <Truck className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">{data.movesCompleted}</div>
+                  <div className="text-2xl font-bold">{isLoading ? "—" : data.movesCompleted ?? "—"}</div>
                 </CardContent>
               </Card>
             </div>
@@ -359,7 +351,7 @@ export default function AdminAnalytics() {
               <CardHeader>
                 <CardTitle>{lang === 'es' ? 'Distribución por Estado' : 'Status Distribution'}</CardTitle>
                 <CardDescription>
-                  {lang === 'es' ? 'Todas las cotizaciones por estado actual' : 'All quotes by current status'}
+                  {lang === 'es' ? 'Solicitudes recibidas por ubicación comercial; no son etapas operativas del servicio' : 'Submitted requests by commercial placement; these are not operational service stages'}
                 </CardDescription>
               </CardHeader>
               <CardContent className="h-[300px]">

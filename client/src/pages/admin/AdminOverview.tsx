@@ -10,6 +10,9 @@ import { useQuery } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import { es, enUS } from "date-fns/locale";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
+import { isSubmittedOpportunity, reportingWorkStage } from "@shared/commercialReporting";
+import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
+import { administrativePlacement } from "@shared/quoteAdministrativeProgression";
 
 interface ActivityLog {
   id: string;
@@ -33,6 +36,10 @@ interface Quote {
   fromAddress: string;
   toAddress: string;
   workflowStatus: string;
+  commercialState?: string;
+  commercialStage?: string | null;
+  isPartial?: boolean;
+  finalReview?: any;
   createdAt: string;
 }
 
@@ -48,15 +55,15 @@ const actionLabels: Record<string, { en: string; es: string }> = {
 };
 
 const statusColors: Record<string, string> = {
-  intake: 'bg-muted text-muted-foreground',
-  triage: 'bg-accent text-accent-foreground',
-  bidding_open: 'bg-primary/10 text-primary',
-  selection: 'bg-action/15 text-foreground',
+  submitted_new: 'bg-muted text-muted-foreground',
+  under_review: 'bg-accent text-accent-foreground',
+  sent: 'bg-action/15 text-foreground',
   confirmed: 'bg-[hsl(var(--success)/0.15)] text-[hsl(var(--success))]',
   scheduled: 'bg-secondary/15 text-secondary',
   in_progress: 'bg-primary/10 text-primary',
   completed: 'bg-[hsl(var(--success)/0.15)] text-[hsl(var(--success))]',
   cancelled: 'bg-destructive/15 text-destructive',
+  lost: 'bg-destructive/15 text-destructive',
 };
 
 export default function AdminOverview() {
@@ -64,7 +71,7 @@ export default function AdminOverview() {
   const [_, setLocation] = useLocation();
   const locale = i18n.language === 'es' ? es : enUS;
 
-  const { data: quotesData } = useQuery<{ quotes: Quote[] }>({
+  const { data: quotesData, error: quotesError } = useQuery<{ quotes: Quote[] }>({
     queryKey: ['/api/admin/quotes'],
   });
 
@@ -80,7 +87,7 @@ export default function AdminOverview() {
     queryKey: ['/api/admin/roles/mover/users'],
   });
 
-  const quotes = quotesData?.quotes || [];
+  const quotes = (quotesData?.quotes || []).filter(isSubmittedOpportunity);
   const recentQuotes = quotes.slice(0, 5);
   const activityLogs = activityData?.logs || [];
   const totalUsers = usersData?.users?.length || 0;
@@ -97,17 +104,7 @@ export default function AdminOverview() {
   };
 
   const getStatusLabel = (status: string) => {
-    const labels: Record<string, { en: string; es: string }> = {
-      intake: { en: 'New', es: 'Nueva' },
-      triage: { en: 'Review', es: 'Revisión' },
-      bidding_open: { en: 'Bidding', es: 'En subasta' },
-      selection: { en: 'Selection', es: 'Selección' },
-      confirmed: { en: 'Confirmed', es: 'Confirmada' },
-      scheduled: { en: 'Scheduled', es: 'Programada' },
-      in_progress: { en: 'In Progress', es: 'En progreso' },
-      completed: { en: 'Completed', es: 'Completada' },
-      cancelled: { en: 'Cancelled', es: 'Cancelada' },
-    };
+    const labels: Record<string, { en: string; es: string }> = COMMERCIAL_LABELS;
     const label = labels[status];
     return label ? (i18n.language === 'es' ? label.es : label.en) : status;
   };
@@ -137,8 +134,8 @@ export default function AdminOverview() {
               <FileText className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold" data-testid="text-quote-count">{quotes.length}</div>
-              <p className="text-xs text-muted-foreground">{t('dashboard.admin.totalQuotesSub')}</p>
+              <div className="text-2xl font-bold" data-testid="text-quote-count">{quotesError || !quotesData ? "—" : quotes.length}</div>
+              <p className="text-xs text-muted-foreground">{i18n.language === "es" ? "Solicitudes recibidas · sin borradores" : "Submitted requests · excludes drafts"}</p>
             </CardContent>
           </Card>
           <Card className="workspace-stat cursor-pointer" onClick={() => setLocation('/admin/dashboard/users')} data-testid="card-total-users">
@@ -182,7 +179,7 @@ export default function AdminOverview() {
               </Button>
             </CardHeader>
             <CardContent>
-              {recentQuotes.length === 0 ? (
+              {quotesError ? <p role="alert">{i18n.language === "es" ? "No se pudieron verificar las cotizaciones." : "Quotes could not be verified."}</p> : recentQuotes.length === 0 ? (
                 <div className="flex items-center justify-center h-40 text-muted-foreground border-2 border-dashed rounded-lg">
                   {i18n.language === 'es' ? 'No hay cotizaciones aún' : 'No quotes yet'}
                 </div>
@@ -198,13 +195,16 @@ export default function AdminOverview() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
                            <span className="font-medium text-foreground">{quote.quoteNumber || quote.id.slice(0, 8)}</span><ArrowUpRight className="h-4 w-4 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-                          <Badge className={statusColors[quote.workflowStatus || 'intake']}>
-                            {getStatusLabel(quote.workflowStatus || 'intake')}
+                          <Badge className={statusColors[reportingWorkStage(quote)]}>
+                            {getStatusLabel(reportingWorkStage(quote))}
                           </Badge>
                         </div>
                         <p className="text-sm text-muted-foreground truncate">
                           {quote.fromAddress} → {quote.toAddress}
                         </p>
+                         {administrativePlacement(quote) !== null && (
+                           <p className="text-xs text-muted-foreground">{i18n.language === "es" ? "Ubicación administrativa · no acredita envío, pago ni ejecución" : "Administrative placement · not proof of delivery, payment or performance"}</p>
+                         )}
                       </div>
                       <div className="flex items-center gap-2 text-sm text-muted-foreground">
                         <Clock className="h-3 w-3" />

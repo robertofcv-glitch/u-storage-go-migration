@@ -3,11 +3,13 @@ import { quotePrimarySource } from "@shared/quoteAttribution";
 import { db } from "../db";
 import { quotes, quoteAuditEvents, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions,
   quotePaymentReceipts, quoteOfferPaymentWindows, quoteCancellations, quoteRefunds,
-   operationalServices, serviceCollections, users, quoteActivityLog, quoteServiceCompletions, quoteFinanceEvents, quoteAdditionalChargeReceipts, servicePhysicalCompletions } from "@shared/schema";
+   operationalServices, serviceCollections, users, quoteActivityLog, quoteServiceCompletions, quoteFinanceEvents, quoteAdditionalChargeReceipts, servicePhysicalCompletions, assistedDraftClosures } from "@shared/schema";
 import { commercialOutcomeReport, hasVerifiedServiceCompletion } from "@shared/commercialOutcome";
-import { classifyHistoricalQuote, hasFullVerifiedPayment, hasReviewedFullPayment, moneyMinor } from "@shared/quoteLifecycle";
+import { classifyHistoricalQuote, hasFullVerifiedPayment, hasReviewedFullPayment, moneyMinor, CLOSED_COMMERCIAL_STAGES } from "@shared/quoteLifecycle";
 import { FUNNEL_STAGES, type FunnelFilters, type FunnelStage, type QuoteFunnelReport } from "@shared/quoteFunnel";
 import { z } from "zod";
+import { sql } from "drizzle-orm";
+import { isSubmittedOpportunity, reportingWorkStage, verifiedReportingConversion } from "@shared/commercialReporting";
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => {
   const d = new Date(`${v}T00:00:00Z`);
@@ -65,16 +67,17 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
     stages, times: [], revenue: [], owners: [], sources: [], ownerOptions: [], closures: [], opportunities: [], disclosures: [
       "Submission-date cohort (UTC, inclusive dates), observed through asOf; not an event-date revenue report. Drafts excluded. Missing submission dates use record creation only for cohort filtering, never timing; historical records are segmented, not inferred from legacy labels.",
       "Reached counts are unique opportunities with durable evidence. Reopens and resends never add opportunities. Confirmation requires verified full same-currency payment; customer acceptance, uploads, waivers and deferrals alone do not qualify.",
-      "Reviewed final offers require exact reconciled ledger coverage and customer acknowledgment; overpayments or unresolved receipts stay in finance review. Legacy collections use the shared full-payment rule and are never added to a reviewed-offer ledger.",
+      "Historical paid conversion uses successful payment-confirmation commands, including payment-implied acceptance and verified provider recovery. Without command evidence, reviewed offers require exact reconciled ledger coverage and acknowledgment. Administrative placement alone never proves payment.",
+      "Current counts show the Sales work queue, including explicit administrative placement. Reached counts require retained milestone evidence; moving forward with warnings does not prove delivery, verified payment or physical completion.",
       "Offered is the latest successfully sent revision per opportunity, not the sum of revisions. Collected includes verified receipts from every revision and currency; refunds reduce net retained, never historical conversion. Currencies are never summed or converted.",
       "First response means first durable human review, send or recorded follow-up, not assignment, an automated email or an inferred contact. Timing samples require a durable submission timestamp and valid ordered timestamps; missing samples are unknown.",
       "Stage duration sums each observed visit; reentry starts a new interval. Terminal stages stop duration. Only the latest matching nonterminal interval runs through asOf. Missing or inconsistent stage history is excluded, never backfilled.",
       "Attribution uses immutable creator and first-send/first-confirmation snapshots, independently from current assignee and marketing source. Unassigned and unknown identities remain explicit.",
     ] };
   const sourceOf = (q: Row) => quotePrimarySource(q);
-  report.sources = [...new Set(input.quotes.filter(q => !q.isPartial).map(sourceOf))].sort();
+   report.sources = [...new Set(input.quotes.filter(isSubmittedOpportunity).map(sourceOf))].sort();
   const closureMap = new Map<string, { stage: string; reason: string; count: number }>();
-  for (const q of input.quotes) {
+   for (const q of new Map(input.quotes.map(q => [q.id, q])).values()) {
     const identities = { creator: q.createdByAdminId || null, current: q.followUpOwnerId || null,
       send: q.ownerAtSendId || null, confirmation: q.ownerAtConfirmationId || null };
     Object.values(identities).forEach(id => owner(id));
@@ -90,7 +93,7 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
     if (filters.source && sourceOf(q) !== filters.source) continue;
     if (filters.from && (cohortDate === null || cohortDate < Date.parse(`${filters.from}T00:00:00Z`))) continue;
     if (filters.to && (cohortDate === null || cohortDate >= Date.parse(`${filters.to}T00:00:00Z`) + 86400000)) continue;
-    if (q.isPartial || q.commercialStage === "draft") { report.draftsExcluded++; continue; }
+    if (!isSubmittedOpportunity(q)) { report.draftsExcluded++; continue; }
     report.submitted++;
     const qo = offers(q.id);
     const ds = decisions(q.id);
@@ -105,7 +108,8 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
       return hasReviewedFullPayment(o as any, qr as any,
         ds.some(d => d.offerRevisionId === o.id && d.decision === "accepted" && !!q.userId && d.actorId === q.userId));
     };
-    const confirmed = !!stamp(q.commercialConfirmedAt) && !!currentOffer && paid(currentOffer);
+    const confirmed = verifiedReportingConversion(q, { offers: qo, receipts: qr, decisions: ds,
+      events: input.financeEvents || [], services: services(q.id), collections: sc }, now);
     if ((q.commercialStage === "confirmed" || q.commercialConfirmedAt) && !confirmed) report.unknownConfirmation++;
     const known = isStage(q.commercialStage);
     const classification = classifyHistoricalQuote(q, {
@@ -118,7 +122,8 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
       successfulServiceCompletion: input.completions?.some(c => services(q.id).some(s => hasVerifiedServiceCompletion(q, c, s))),
     });
     if (!known) report.historical++;
-    const currentStage = stages.find(s => s.stage === classification.stage);
+    const workStage = reportingWorkStage(q, classification.stage);
+    const currentStage = stages.find(s => s.stage === workStage);
     if (currentStage) currentStage.current++;
     const reached = new Set<FunnelStage>();
     if (known && !initialization) reached.add("submitted_new");
@@ -132,7 +137,7 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
     for (const s of stages) if (reached.has(s.stage)) s.reached++;
     for (let i = 0; i < history.length; i++) {
       const h = history[i];
-       if (!isStage(h.stage) || ["completed", "cancelled", "lost"].includes(h.stage)) continue;
+       if (!isStage(h.stage) || (CLOSED_COMMERCIAL_STAGES as readonly string[]).includes(h.stage)) continue;
       const next = history[i + 1];
       if (next?.before && next.before !== h.stage) continue;
       if (!next && q.commercialStage !== h.stage) continue;
@@ -183,16 +188,18 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
     owner(identities.current).assigned++;
     if (reached.has("sent")) owner(identities.send).sent++;
     if (confirmed) owner(identities.confirmation).confirmed++;
-    if (["submitted_new", "under_review", "sent"].includes(q.commercialStage)) owner(identities.current).followUp++;
-    if (["cancelled", "lost"].includes(q.commercialStage)) {
-      const reason = q.commercialClosedReason || "unknown", key = `${q.commercialStage}:${reason}`;
-      const c = closureMap.get(key) || { stage: q.commercialStage, reason, count: 0 };
+    if (["submitted_new", "under_review", "sent"].includes(workStage)) owner(identities.current).followUp++;
+    if (["cancelled", "lost"].includes(workStage)) {
+      const reason = workStage !== classification.stage ? "administrative_advance" : q.commercialClosedReason || "unknown", key = `${workStage}:${reason}`;
+      const c = closureMap.get(key) || { stage: workStage, reason, count: 0 };
       c.count++; closureMap.set(key, c);
     }
     const w = currentOffer ? windows(q.id).find(w => w.offerRevisionId === currentOffer.id) : null;
     const deadline = stamp(w?.expiresAt);
     const deadlineState = q.commercialStage !== "sent" ? "not_open" : deadline === null ? "unknown" : deadline <= asOf ? "expired" : deadline - asOf <= 86400000 ? "expiring_24h" : "open";
-    report.opportunities.push({ id: q.id, number: q.quoteNumber || q.id, stage: classification.stage, classificationFallback: !!classification.fallback || !!initialization, source: sourceOf(q),
+    report.opportunities.push({ id: q.id, number: q.quoteNumber || q.id, stage: workStage,
+      administrativePlacement: workStage !== classification.stage,
+      classificationFallback: !!classification.fallback || !!initialization, source: sourceOf(q),
       ...identities, deadline: deadline === null ? null : new Date(deadline).toISOString(), deadlineState,
       refundStatus: cancellations(q.id)[0]?.refundStatus || null });
   }
@@ -218,6 +225,7 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
    report.salesResults = commercialOutcomeReport({
      ...input, quotes: input.quotes.filter(q => report.opportunities.some(o => o.id === q.id)),
      completions: input.completions || [], financeEvents: input.financeEvents || [],
+      workStages: Object.fromEntries(report.opportunities.map(o => [o.id, o.stage])),
    });
    report.disclosures.push("Sales results use the same submission-date cohort and current verified service outcome, not completion-period recognition. Bookings are separate from completed-service sales. Completed contract value is not cash net of refunds, earnings, commission or statutory revenue. Credit stays with owner at original confirmation; unknown owners remain explicit. Team totals count quote identities, never the sum of duplicate attribution rows. Cancellation sales calculation is pending owner approval; null means undetermined, not zero. Refund pending is the remaining approved obligation (approved total minus successful returns), never subtracted twice.");
    return report;
@@ -228,7 +236,11 @@ export async function getQuoteFunnel(filters: FunnelFilters = {}): Promise<Quote
   // Request audit identity runs a SELECT after BEGIN; set isolation in BEGIN,
   // before that SELECT, rather than changing it inside the callback.
   return db.transaction(async tx => {
-    const qs = await tx.select().from(quotes);
+    const closureTable = await tx.execute(sql`select to_regclass('public.assisted_draft_closures') as name`);
+    const discarded = closureTable.rows[0]?.name
+      ? new Set((await tx.select({ quoteId: assistedDraftClosures.quoteId }).from(assistedDraftClosures)).map(c => c.quoteId))
+      : new Set<string>();
+    const qs = (await tx.select().from(quotes)).filter(q => !discarded.has(q.id));
     const ids = qs.map(q => q.id);
     const scoped = async (table: any) => ids.length ? tx.select().from(table).where(inArray(table.quoteId, ids)) : [];
      const [audits, offers, decisions, receipts, windows, cancellations, refunds, services, activities, completions, financeEvents, additionalReceipts, physicalCompletions] = await Promise.all(
