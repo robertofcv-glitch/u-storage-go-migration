@@ -7,6 +7,14 @@ type Row = Record<string, any>;
 export const isSubmittedOpportunity = (q: Row): boolean =>
   !isSalesDraft({ ...q, id: q.id ?? q.quoteId ?? "" });
 
+/** Commercial success is a Sales stage, not a claim of verified money or
+ * physical completion. Both closed-success substates count once. */
+export function commercialConversionStage(q: Row): "confirmed" | "completed" | null {
+  if (!isSubmittedOpportunity(q)) return null;
+  const stage = administrativeWorkStage(q.commercialState ?? q.commercialStage ?? "needs_review", q);
+  return stage === "confirmed" || stage === "completed" ? stage : null;
+}
+
 /** Compatibility summaries come from the same evidence-backed report, not a
  * second operational-status query. Currency totals are never averaged together. */
 export function quoteReportingSummary(report: QuoteFunnelReport) {
@@ -17,7 +25,9 @@ export function quoteReportingSummary(report: QuoteFunnelReport) {
     totalQuotes: report.submitted,
     quotesByStatus: [...counts].map(([status, count]) => ({ status, count })),
     movesCompleted: report.salesResults?.completed ?? null,
-    conversionRate: report.stages.find(s => s.stage === "confirmed")?.conversion ?? null,
+    conversionRate: report.submitted
+      ? (report.commercialConversions ?? ((counts.get("confirmed") || 0) +
+        (counts.get("completed") || 0))) / report.submitted * 100 : 0,
     totalRevenue: report.revenue.find(r => r.currency === "MXN")?.netRetained ?? "0.00",
     averageQuoteValue: null,
   };

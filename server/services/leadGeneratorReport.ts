@@ -2,7 +2,7 @@ import { and, inArray, lte, sql } from "drizzle-orm";
 import { db } from "../db";
 import { quoteOfferRevisions, quotePaymentReceipts, quoteCustomerDecisions, quoteFinanceEvents,
   operationalServices, serviceCollections, quoteServiceCompletions, servicePhysicalCompletions } from "@shared/schema";
-import { verifiedReportingConversion } from "@shared/commercialReporting";
+import { commercialConversionStage, verifiedReportingConversion } from "@shared/commercialReporting";
 import { hasVerifiedServiceCompletion } from "@shared/commercialOutcome";
 import { leadCohort, type LeadReportFilters, type LeadCreditEvidence, type LeadGeneratorReport, type LeadMetrics } from "@shared/leadGeneratorReport";
 import { createLeadReportDiagnostics, leadReportDependencyReason } from "../leadReportDiagnostics";
@@ -14,6 +14,8 @@ export type CohortLead = LeadCreditEvidence & {
   commercialConfirmedAt: Date | string | null;
   priceProposalVersion: number | null;
   userId: string | null;
+  finalReview?: Record<string, any> | null;
+  isPartial?: boolean | null;
 };
 export type LeadFinancialInput = { offers: Row[]; receipts: Row[]; decisions: Row[]; events: Row[];
   services: Row[]; collections: Row[] };
@@ -30,8 +32,8 @@ export function aggregateLeadGeneratorReport(input: {
   reason?: LeadGeneratorReport["coverage"]["reason"];
 }, viewerId: string, filters: LeadReportFilters = {}, now = new Date()): LeadGeneratorReport {
   const cohort = leadCohort(filters, now);
-  const empty = (): LeadMetrics => ({ leads: 0, confirmed: input.finance ? 0 : null,
-    conversionRate: input.finance ? 0 : null, currentConfirmed: input.finance ? 0 : null,
+  const empty = (): LeadMetrics => ({ leads: 0, confirmed: 0,
+    conversionRate: 0, currentConfirmed: 0,
     performed: input.finance && input.outcomes ? 0 : null,
     cancelledAfterConfirmation: input.finance ? 0 : null, confirmationNeedsReview: input.finance ? 0 : null });
   const report: LeadGeneratorReport = { asOf: now.toISOString(), cohort, personal: empty(), team: empty(), employees: [],
@@ -51,8 +53,10 @@ export function aggregateLeadGeneratorReport(input: {
     } else segment = report.excluded.find(s => s.segment === (q.generatorKind === "staff" ? "unresolved_staff" : q.generatorKind))!;
     const targets = [report.team, segment];
     if (q.generatorKind === "staff" && q.leadGeneratorId === viewerId) targets.push(report.personal);
-    const converted = !!input.finance && verifiedLeadConversion(q, input.finance, now);
-    const performed = converted && !!input.outcomes && input.outcomes.completions.some(c =>
+    const commercialStage = commercialConversionStage(q);
+    const converted = commercialStage !== null;
+    const verified = !!input.finance && verifiedLeadConversion(q, input.finance, now);
+    const performed = verified && !!input.outcomes && input.outcomes.completions.some(c =>
       c.quoteId === q.quoteId && new Date(c.completedAt).getTime() <= now.getTime() &&
       input.outcomes!.physical.some(p => p.quoteId === q.quoteId && p.serviceId === c.serviceId &&
         p.actorId === c.actorId && p.evidenceReference === c.evidenceReference &&
@@ -60,12 +64,12 @@ export function aggregateLeadGeneratorReport(input: {
       input.finance!.services.some(s => hasVerifiedServiceCompletion({ ...q, id: q.quoteId }, c, s)));
     for (const target of targets) {
       target.leads++;
-      if (!input.finance) continue;
       if (converted) target.confirmed!++;
-      if (converted && q.commercialStage === "confirmed") target.currentConfirmed!++;
+      if (commercialStage === "confirmed") target.currentConfirmed!++;
+      if (!input.finance) continue;
       if (performed) target.performed!++;
-      if (converted && q.commercialStage === "cancelled") target.cancelledAfterConfirmation!++;
-      if (q.commercialConfirmedAt && !converted) target.confirmationNeedsReview!++;
+      if (verified && q.commercialStage === "cancelled") target.cancelledAfterConfirmation!++;
+      if ((converted || q.commercialConfirmedAt) && !verified) target.confirmationNeedsReview!++;
     }
   }
   report.employees = [...employees.values()].sort((a, b) =>
@@ -117,6 +121,8 @@ export function cohortProjection(now: Date) {
         when f.actor_type in ('client','customer','mover','partner','automated','automation') then 'non_staff'
         else 'unattributed' end as "generatorKind",
       q.owner_at_confirmation_id as "bookingSalespersonId", q.commercial_stage as "commercialStage",
+      q.is_partial as "isPartial",
+      jsonb_build_object('administrativeOutcome', to_jsonb(q)->'final_review'->'administrativeOutcome') as "finalReview",
       q.commercial_confirmed_at at time zone 'UTC' as "commercialConfirmedAt", q.price_proposal_version as "priceProposalVersion",
       q.user_id as "userId"
     from quotes q left join first_submission f on f.quote_id = q.id

@@ -4,8 +4,8 @@ description: Cohort analytics intentionally separates cumulative money, immutabl
 ---
 
 Keep sales analytics as a submission-date cohort observed through report time,
-not as a settlement-period cash report. Preserve cancelled paid conversion and
-collections; refunds reduce retained money, not historical credit.
+not as a settlement-period cash report. Preserve verified paid milestones and
+collections after cancellation; refunds reduce retained money, not historical credit.
 
 **Why:** Reassignment, repeat sends/reopens and cancellation can otherwise
 inflate opportunities, rewrite employee credit or erase collected revenue.
@@ -42,3 +42,17 @@ without commissions or punitive scoring.
 never infer either from a payment actor or later reassignment. Preserve genuine
 zero activity separately from missing schema/evidence, and reconcile all
 unranked segments into overall team counts.
+
+Commercial conversion is **every quote currently in Cerrada – Programada or
+Cerrada – Realizada**, including administrative advances with warnings. It does
+not require payment or physical-completion evidence. Count each quote once;
+Programada becoming Realizada is not a second conversion.
+
+**Why:** The user corrected the zero-valued commercial-conversion report:
+“everything cerra-priogmada or cerrado- realziado is a convetsion.”
+
+**How to apply:** Use those current closed-success stages for commercial
+conversion, summaries and generator rankings. Keep historical verified-payment
+milestones (including later-cancelled paid quotes) and verified execution
+indicators separate. Do not use payment-evidence availability to hide commercial
+conversion, or treat a conversion as proof of money, sending or execution.

@@ -13,9 +13,18 @@ test("personal/team generator report: zero, ties, filters, bilingual keyboard/mo
   const directory = await mkdtemp(path.join(tmpdir(), "lead-report-browser-"));
   const app = express(), server = createServer(app);
   const { createServer: createVite } = await import("vite");
+  const entry = path.resolve("server/testSupport/quoteWorkspaceBrowser.tsx");
   const vite = await createVite({
+    configFile: false,
     cacheDir: path.join(directory, "cache"),
-    resolve: { alias: [{ find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") }] },
+    plugins: [(await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
+    css: { postcss: { plugins: [] } },
+    optimizeDeps: { entries: [entry] },
+    resolve: { alias: [
+      { find: /^@clerk\/react$/, replacement: path.resolve("server/testSupport/clerkBrowserFixture.tsx") },
+      { find: "@", replacement: path.resolve("client/src") },
+      { find: "@shared", replacement: path.resolve("shared") },
+    ] },
     server: { middlewareMode: true, hmr: { server } }, appType: "custom",
   });
   app.get(/^\/admin\/dashboard(?:\/.*)?$/, async (req, res) => res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
@@ -47,7 +56,7 @@ test("personal/team generator report: zero, ties, filters, bilingual keyboard/mo
         ...(partial ? { supportReference: "12345678-1234-4234-8234-123456789abc" } : {}) },
     };
     if (partial) for (const row of [result.personal, result.team, ...result.employees, ...result.excluded]) {
-      row.confirmed = row.conversionRate = row.currentConfirmed = row.performed = row.cancelledAfterConfirmation = row.confirmationNeedsReview = null;
+      row.performed = row.cancelledAfterConfirmation = row.confirmationNeedsReview = null;
     }
     return result;
   };
@@ -65,7 +74,11 @@ test("personal/team generator report: zero, ties, filters, bilingual keyboard/mo
       return route.fulfill({ status: failure || 200, json: failure ? { reason: "schema_or_access_required",
         supportReference: "12345678-1234-4234-8234-123456789abc" } : captured }).catch(() => {});
     }
-    if (["/api/admin/quotes", "/api/admin/quotes/sales-attribution", "/api/admin/quotes/my-sales-results", "/api/admin/assisted-quotes/drafts", "/api/admin/assisted-quotes/metrics"].includes(p)) forbiddenReads.push(p);
+    // The explicit capture CTA navigates to Quotes, which legitimately loads
+    // its own collections. Enforce the overview's narrow-read boundary only
+    // while that overview is the active page.
+    if (new URL(page.url()).pathname === "/admin/dashboard/commercial-overview" &&
+      ["/api/admin/quotes", "/api/admin/quotes/sales-attribution", "/api/admin/quotes/my-sales-results", "/api/admin/assisted-quotes/drafts", "/api/admin/assisted-quotes/metrics"].includes(p)) forbiddenReads.push(p);
     return route.fulfill({ json: {} });
   });
   page.on("pageerror", error => errors.push(error.message));
@@ -97,11 +110,14 @@ test("personal/team generator report: zero, ties, filters, bilingual keyboard/mo
     await page.getByRole("button", { name: "Create your first lead" }).waitFor();
     assert.equal(requests.at(-1)!.searchParams.get("from"), "2026-09-03");
     assert.equal(requests.at(-1)!.searchParams.get("to"), "2026-09-21");
+    assert.deepEqual(forbiddenReads, [], "overview reads remain narrow before the explicit navigation");
     await page.getByRole("button", { name: "Create your first lead" }).click();
-    assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes/assisted");
+    assert.equal(new URL(page.url()).pathname, "/admin/dashboard/quotes");
     create = false; await visit();
     assert.equal(await page.getByRole("button", { name: "Create your first lead" }).count(), 0);
     user = "ana"; await visit();
+    assert.match(await page.getByTestId("commercial-conversion-definition").innerText(), /Closed – Booked \+ Closed – Performed/);
+    assert.match(await personal.innerText(), /50%/);
     await page.getByRole("button", { name: "Find my ranking" }).focus(); await page.keyboard.press("Enter");
     assert.equal(await page.getByTestId("my-generator-row").evaluate(node => node === document.activeElement), true);
     assert.match(await page.getByTestId("my-generator-row").innerText(), /4/);
@@ -119,9 +135,9 @@ test("personal/team generator report: zero, ties, filters, bilingual keyboard/mo
     partial = true; await refresh();
     await page.getByRole("heading", { name: "Outcome coverage" }).waitFor();
     await page.getByText("Support reference: 12345678-1234-4234-8234-123456789abc", { exact: true }).waitFor();
-    assert.equal(await page.getByLabel("Rank 1", { exact: true }).count(), 0);
-    assert.match(await personal.innerText(), /Data unavailable/);
-    assert.equal(await personal.getByText("0%").count(), 0, "unavailable evidence is not measured zero");
+    assert.equal(await page.getByLabel("Rank 1", { exact: true }).count(), 2);
+    assert.match(await personal.innerText(), /Unavailable/, "missing financial indicators remain unknown");
+    assert.match(await personal.innerText(), /0% · No leads yet/, "financial outages do not suppress measured commercial conversion");
     partial = false; failure = 503; await refresh();
     await page.getByText("Database schema or access needs review.", { exact: false }).waitFor();
     await page.getByText("Support reference: 12345678-1234-4234-8234-123456789abc", { exact: true }).waitFor();
@@ -147,7 +163,7 @@ test("personal/team generator report: zero, ties, filters, bilingual keyboard/mo
     }
     permissions = []; role = "restricted";
     await page.evaluate(() => (window as any).fixtureRefreshIdentity());
-    await page.getByRole("alert").filter({ hasText: /Access (?:denied|changed)/ }).waitFor();
+    await page.getByText("Your selected role has no accessible administrative sections.", { exact: false }).waitFor();
     assert.equal(await page.getByTestId("my-generator-row").count(), 0);
     assert.deepEqual(forbiddenReads, [], "overview never downloads raw quotes, colleague results or draft history");
     assert.deepEqual(errors, []);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isSubmittedOpportunity, reportingWorkStage, verifiedReportingConversion, quoteReportingSummary, type ReportingFinance } from "./commercialReporting";
+import { commercialConversionStage, isSubmittedOpportunity, reportingWorkStage, verifiedReportingConversion, quoteReportingSummary, type ReportingFinance } from "./commercialReporting";
 import type { QuoteFunnelReport } from "./quoteFunnel";
 
 const now = new Date("2026-11-24T12:00:00Z");
@@ -69,8 +69,28 @@ test("compatibility totals reconcile current placements but never turn them into
   assert.equal(summary.totalQuotes, 2);
   assert.equal(summary.quotesByStatus.reduce((sum, c) => sum + c.count, 0), 2);
   assert.equal(summary.movesCompleted, 0);
-  assert.equal(summary.conversionRate, 0);
+  assert.equal(summary.conversionRate, 50);
+  assert.equal(quoteReportingSummary({ ...report, commercialConversions: 2 }).conversionRate, 100);
   assert.equal(summary.totalRevenue, "100.00");
   assert.equal(summary.averageQuoteValue, null);
   assert.equal(quoteReportingSummary({ ...report, salesResults: undefined }).movesCompleted, null);
+});
+
+test("commercial conversion follows both closed-success substates and never legacy workflow labels or payment evidence", () => {
+  for (const stage of ["confirmed", "completed"]) {
+    assert.equal(commercialConversionStage({ commercialStage: stage }), stage);
+    assert.equal(commercialConversionStage({ commercialStage: stage, isPartial: true }), stage);
+  }
+  const admin = { commercialStage: "under_review", finalReview: {
+    administrativeOutcome: { kind: "advanced_with_warnings", target: "confirmed", actorId: "staff", recordedAt: at },
+  } };
+  assert.equal(commercialConversionStage(admin), "confirmed");
+  for (const stage of ["submitted_new", "under_review", "sent", "cancelled", "lost", "draft"])
+    assert.equal(commercialConversionStage({ commercialStage: stage, commercialConfirmedAt: at }), null);
+  assert.equal(commercialConversionStage({ workflowStatus: "completed" }), null);
+  assert.equal(commercialConversionStage({ ...admin, commercialStage: "cancelled" }), null);
+  assert.equal(commercialConversionStage({ ...admin, commercialStage: "lost" }), null);
+  assert.equal(commercialConversionStage({ ...admin, isPartial: true, commercialStage: "draft" }), null);
+  assert.equal(verifiedReportingConversion({ ...admin, id: "q" }, finance(), now), false,
+    "counting commercial conversion creates no payment evidence");
 });

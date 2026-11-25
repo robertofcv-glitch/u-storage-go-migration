@@ -7,6 +7,7 @@ import { AlertCircle, ArrowUpRight, Clock3, RefreshCw, SlidersHorizontal } from 
 import type { FunnelFilters, FunnelStage, QuoteFunnelReport } from "@shared/quoteFunnel";
 import { CommercialOutcomeResults } from "./CommercialOutcomeResults";
 import { COMMERCIAL_LABELS, type CommercialState } from "@shared/quoteLifecycle";
+import { quoteReportingSummary } from "@shared/commercialReporting";
 
 type Lang = "es" | "en";
 
@@ -34,7 +35,7 @@ const copy = {
     allSources: "All sources",
     stage: "Stage",
     reached: "Verified milestones",
-    conversion: "Conversion",
+    conversion: "Milestone rate",
     currentCount: "Current count",
     completedHours: "Completed hours",
     liveHours: "Live hours",
@@ -111,7 +112,7 @@ const copy = {
     allSources: "Todos los orígenes",
     stage: "Etapa",
     reached: "Hitos acreditados",
-    conversion: "Conversión",
+    conversion: "Tasa del hito",
     currentCount: "Cantidad actual",
     completedHours: "Horas completadas",
     liveHours: "Horas activas",
@@ -265,6 +266,10 @@ export function QuoteFunnelPanel({ lang }: { lang: Lang }) {
         <button onClick={() => void query.refetch()} disabled={query.isFetching} className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-[#1e6260] px-4 text-sm font-semibold text-white disabled:opacity-60"><RefreshCw className={`h-4 w-4 ${query.isFetching ? "animate-spin" : ""}`} />{text.retry}</button>
       </div>}
       {report && <>
+          <p data-testid="report-commercial-conversion" className="rounded-xl border bg-card p-4 text-sm">
+            {lang === "es" ? "Conversión comercial" : "Commercial conversion"}: <strong>{percent(quoteReportingSummary(report).conversionRate)}</strong>
+            {" · "}{lang === "es" ? "Cerrada – Programada + Cerrada – Realizada; incluye avances con advertencias, sin exigir pago verificado." : "Closed – Booked + Closed – Performed; includes advances with warnings, without requiring verified payment."}
+          </p>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[
             { label: text.submitted, value: report.submitted, accent: "border-l-[#1e6260]" },

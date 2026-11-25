@@ -9,7 +9,7 @@ import { classifyHistoricalQuote, hasFullVerifiedPayment, hasReviewedFullPayment
 import { FUNNEL_STAGES, type FunnelFilters, type FunnelStage, type QuoteFunnelReport } from "@shared/quoteFunnel";
 import { z } from "zod";
 import { sql } from "drizzle-orm";
-import { isSubmittedOpportunity, reportingWorkStage, verifiedReportingConversion } from "@shared/commercialReporting";
+import { commercialConversionStage, isSubmittedOpportunity, reportingWorkStage, verifiedReportingConversion } from "@shared/commercialReporting";
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => {
   const d = new Date(`${v}T00:00:00Z`);
@@ -63,12 +63,13 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
     if (!money.has(currency)) money.set(currency, { currency, offered: 0n, collected: 0n, refunded: 0n, refundPending: 0n });
     return money.get(currency)!;
   };
-  const report: QuoteFunnelReport = { asOf: now.toISOString(), submitted: 0, historical: 0, draftsExcluded: 0, unknownConfirmation: 0,
+  const report: QuoteFunnelReport = { asOf: now.toISOString(), submitted: 0, commercialConversions: 0, historical: 0, draftsExcluded: 0, unknownConfirmation: 0,
     stages, times: [], revenue: [], owners: [], sources: [], ownerOptions: [], closures: [], opportunities: [], disclosures: [
       "Submission-date cohort (UTC, inclusive dates), observed through asOf; not an event-date revenue report. Drafts excluded. Missing submission dates use record creation only for cohort filtering, never timing; historical records are segmented, not inferred from legacy labels.",
       "Reached counts are unique opportunities with durable evidence. Reopens and resends never add opportunities. Confirmation requires verified full same-currency payment; customer acceptance, uploads, waivers and deferrals alone do not qualify.",
       "Historical paid conversion uses successful payment-confirmation commands, including payment-implied acceptance and verified provider recovery. Without command evidence, reviewed offers require exact reconciled ledger coverage and acknowledgment. Administrative placement alone never proves payment.",
       "Current counts show the Sales work queue, including explicit administrative placement. Reached counts require retained milestone evidence; moving forward with warnings does not prove delivery, verified payment or physical completion.",
+      "Commercial conversion counts current Cerrada–Programada plus Cerrada–Realizada, once per opportunity, including administrative advances. Lost, cancelled and reopened quotes are not current commercial conversions. Payment-backed historical milestones remain separate.",
       "Offered is the latest successfully sent revision per opportunity, not the sum of revisions. Collected includes verified receipts from every revision and currency; refunds reduce net retained, never historical conversion. Currencies are never summed or converted.",
       "First response means first durable human review, send or recorded follow-up, not assignment, an automated email or an inferred contact. Timing samples require a durable submission timestamp and valid ordered timestamps; missing samples are unknown.",
       "Stage duration sums each observed visit; reentry starts a new interval. Terminal stages stop duration. Only the latest matching nonterminal interval runs through asOf. Missing or inconsistent stage history is excluded, never backfilled.",
@@ -95,6 +96,7 @@ export function aggregateQuoteFunnel(input: FunnelInput, filters: FunnelFilters 
     if (filters.to && (cohortDate === null || cohortDate >= Date.parse(`${filters.to}T00:00:00Z`) + 86400000)) continue;
     if (!isSubmittedOpportunity(q)) { report.draftsExcluded++; continue; }
     report.submitted++;
+    if (commercialConversionStage(q)) report.commercialConversions!++;
     const qo = offers(q.id);
     const ds = decisions(q.id);
     const qr = receipts(q.id);

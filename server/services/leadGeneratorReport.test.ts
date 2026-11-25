@@ -16,7 +16,7 @@ const financial = (ids: string[] = []): LeadFinancialInput => ({
 const outcomes = { completions: [], physical: [] };
 const confirmed = { commercialConfirmedAt: "2026-10-02", commercialStage: "confirmed" };
 
-test("generator-only credit, shared ties, true request identities, reconciliation and cancellation conversion", () => {
+test("generator-only credit, true request identities and cancellation financial history stay distinct", () => {
   const leads = [lead("a", "ana", confirmed), lead("a", "ana", confirmed),
     lead("b", "bea", { ...confirmed, commercialStage: "cancelled" }),
     lead("second-genuine-request-same-customer"), lead("unknown", "", { generatorKind: "unattributed", leadGeneratorId: null }),
@@ -26,11 +26,11 @@ test("generator-only credit, shared ties, true request identities, reconciliatio
   assert.equal(report.personal.leads, 2);
   assert.equal(report.personal.confirmed, 1);
   assert.equal(report.personal.conversionRate, 50);
-  assert.deepEqual(report.employees.map(e => [e.name, e.rank, e.confirmed]), [["Ana", 1, 1], ["Beatriz", 1, 1]]);
+  assert.deepEqual(report.employees.map(e => [e.name, e.rank, e.confirmed]), [["Ana", 1, 1], ["Beatriz", 2, 0]]);
   assert.equal(report.employees[1].cancelledAfterConfirmation, 1);
   assert.equal(report.employees[1].currentConfirmed, 0);
   assert.equal(report.team.leads, 6);
-  assert.equal(report.team.confirmed, 3);
+  assert.equal(report.team.confirmed, 2);
   assert.equal(report.team.confirmed, [...report.employees, ...report.excluded].reduce((n, e) => n + e.confirmed!, 0));
   assert.equal(report.team.leads, [...report.employees, ...report.excluded].reduce((n, e) => n + e.leads, 0));
   assert.equal(report.coverage.undatedSubmitted, 3);
@@ -39,7 +39,7 @@ test("generator-only credit, shared ties, true request identities, reconciliatio
   assert.equal(JSON.stringify(report).includes("quoteId"), false);
 });
 
-test("cohort start inclusive/end exclusive, asOf shared, unknown/payment labels are not conversions", () => {
+test("cohort start inclusive/end exclusive, asOf shared, closed stages convert without requiring payment", () => {
   const report = aggregateLeadGeneratorReport({ leads: [
     lead("before", "ana", { submittedAt: "2026-10-01T05:59:59Z", ...confirmed }),
     lead("start", "ana", confirmed),
@@ -49,9 +49,9 @@ test("cohort start inclusive/end exclusive, asOf shared, unknown/payment labels 
     lead("partial-money", "ana", confirmed),
   ], undatedSubmitted: 0, finance: financial(["before", "start"]), outcomes }, "ana", {}, now);
   assert.equal(report.team.leads, 3);
-  assert.equal(report.team.confirmed, 1);
+  assert.equal(report.team.confirmed, 3);
   assert.equal(report.team.confirmationNeedsReview, 2);
-  assert.ok(Math.abs(report.team.conversionRate! - 100 / 3) < 1e-10);
+  assert.equal(report.team.conversionRate, 100);
 });
 
 test("completed is not a second conversion and requires matching immutable physical evidence", () => {
@@ -86,7 +86,7 @@ test("legacy reviewed and collection payments reuse shared gates, not verifier/p
   assert.equal(verifiedLeadConversion(q, finance, now), false);
 });
 
-test("genuine zero keeps team/ranking, failed dependencies retain leads without fake ranks or zeros", () => {
+test("genuine zero keeps team/ranking and finance failures do not hide commercial conversions", () => {
   const input = { leads: [lead("peer", "bea", confirmed)], undatedSubmitted: 0, finance: financial(["peer"]), outcomes };
   const zero = aggregateLeadGeneratorReport(input, "new-person", {}, now);
   assert.equal(zero.personal.leads, 0);
@@ -95,10 +95,34 @@ test("genuine zero keeps team/ranking, failed dependencies retain leads without 
   assert.equal(zero.employees.some(e => e.isCurrentPerson), false);
   const failed = aggregateLeadGeneratorReport({ ...input, finance: null, reason: "schema_or_access_required" }, "bea", {}, now);
   assert.equal(failed.personal.leads, 1);
-  assert.equal(failed.personal.confirmed, null);
-  assert.equal(failed.team.conversionRate, null);
-  assert.equal(failed.employees[0].rank, null);
+  assert.equal(failed.personal.confirmed, 1);
+  assert.equal(failed.team.conversionRate, 100);
+  assert.equal(failed.employees[0].rank, 1);
+  assert.equal(failed.team.performed, null);
   assert.equal(failed.coverage.reason, "schema_or_access_required");
   const empty = aggregateLeadGeneratorReport({ ...input, leads: [] }, "new-person", {}, now);
   assert.equal(empty.team.leads, 0); assert.deepEqual(empty.employees, []);
+});
+
+test("all closed-success substates count once, including administrative advances without financial evidence", () => {
+  const q = lead("admin", "ana", { commercialStage: "under_review", finalReview: {
+    administrativeOutcome: { kind: "advanced_with_warnings", target: "confirmed", actorId: "staff", recordedAt: now.toISOString() },
+  } });
+  const leads = [q, q, lead("done", "bea", { commercialStage: "completed" }),
+    lead("cancelled", "ana", { commercialStage: "cancelled" }), lead("lost", "ana", { commercialStage: "lost" }),
+    lead("reopened", "ana", { commercialStage: "under_review", commercialConfirmedAt: "2026-10-02" }),
+    lead("new", "ana")];
+  const report = aggregateLeadGeneratorReport({ leads, undatedSubmitted: 0, finance: null, outcomes: null }, "ana", {}, now);
+  assert.equal(report.team.leads, 6);
+  assert.equal(report.team.confirmed, 2);
+  assert.equal(report.team.currentConfirmed, 1);
+  assert.ok(Math.abs(report.team.conversionRate! - 100 / 3) < 1e-10);
+  assert.deepEqual(report.employees.map(e => [e.employeeId, e.rank, e.confirmed]), [["ana", 1, 1], ["bea", 1, 1]]);
+  assert.equal(report.personal.confirmed, 1);
+  assert.equal(report.team.performed, null, "commercial success never fabricates verified execution");
+  const performed = aggregateLeadGeneratorReport({ leads: [{ ...q, commercialStage: "completed" }],
+    undatedSubmitted: 0, finance: financial(), outcomes }, "ana", {}, now);
+  assert.equal(performed.team.confirmed, 1, "Programada to Realizada remains one conversion");
+  assert.equal(performed.team.currentConfirmed, 0);
+  assert.equal(performed.team.performed, 0, "no physical completion evidence was created");
 });

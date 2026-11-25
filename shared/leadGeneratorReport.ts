@@ -32,6 +32,7 @@ export function leadCohort(filters: LeadReportFilters, now = new Date()): LeadCo
 
 export type LeadMetrics = {
   leads: number;
+  /** Commercial conversions: current closed-booked or closed-performed, not paid evidence. */
   confirmed: number | null;
   conversionRate: number | null;
   currentConfirmed: number | null;

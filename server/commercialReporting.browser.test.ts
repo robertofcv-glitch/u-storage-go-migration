@@ -83,6 +83,7 @@ test("real overview and analytics show commercial outcomes, administrative discl
       await page.getByTestId("report-administrative-count").waitFor();
       assert.equal(await page.getByTestId("analytics-submitted").innerText(), "7");
       assert.equal(await page.getByTestId("analytics-performed").innerText(), "1");
+      assert.match(await page.getByTestId("report-commercial-conversion").innerText(), /42\.9%/);
       assert.match(await page.getByTestId("report-administrative-count").innerText(), /3.*TEST-admin-booked/);
       await page.getByText(lang === "es" ? "Hitos acreditados" : "Verified milestones", { exact: true }).waitFor();
       await page.setViewportSize({ width: 390, height: 844 });

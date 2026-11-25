@@ -111,6 +111,7 @@ test("administrative placements reconcile current and closed totals without beco
   data.quotes.push({ ...data.quotes[0] }); // duplicate joins do not inflate counts
   const r = aggregateQuoteFunnel(data, {}, at(10));
   assert.equal(r.submitted, 4);
+  assert.equal(r.commercialConversions, 1, "administrative Programada counts commercially, without paid milestone evidence");
   for (const stage of ["sent", "confirmed", "lost", "under_review"]) {
     assert.equal(r.stages.find(s => s.stage === stage)!.current, 1);
     assert.equal(r.stages.find(s => s.stage === stage)!.reached, 0);

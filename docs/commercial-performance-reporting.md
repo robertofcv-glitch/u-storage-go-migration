@@ -23,16 +23,30 @@ No report is a settlement-period cash report or accounting revenue statement.
 - Duplicate quote identities, resends and offer revisions never multiply opportunities or conversions.
 - Drafts are excluded; discarded drafts are filtered by existing retained closure records. No historical records are rewritten or backfilled.
 
-## Paid conversion
+## Commercial conversion
 
-Both reports use one read-only evidence predicate. A retained successful
+The owner clarified that commercial conversion means every quote currently in
+**Cerrada – Programada or Cerrada – Realizada**, including administrative advances
+with warnings. Count each submitted quote once. The rate is that count divided by
+the submitted leads in the same cohort. Lost, cancelled or reopened quotes do not
+count as current commercial conversions, even if they have historical payments.
+
+This is the numerator used by the generator ranking, personal/team summaries,
+analytics compatibility summary and the explicitly labelled commercial-conversion
+figure in the funnel. Financial or physical-evidence outages must not suppress
+these stage-based results. The existing API field `confirmed` in the generator
+report now carries this commercial-conversion count; it does not attest payment.
+
+## Verified paid milestones
+
+Financial indicators use one read-only evidence predicate. A retained successful
 `payment.confirmed` / `full_verified_payment` command and an observed commercial
 confirmation timestamp establish historical paid conversion. The command already
 ran the existing financial/acceptance checks, including payment-implied acceptance
 and authorized verified-provider recovery; reporting does not demand a second
 customer acknowledgment.
 
-Successful conversion survives later offer revisions, completed service, refunds
+Successful paid milestone evidence survives later offer revisions, completed service, refunds
 and cancellation. A manual attestation, administrative placement, status label or
 bare timestamp alone does not qualify. Without a successful-command record, the
 legacy fallback retains exact same-currency verified receipt coverage and
@@ -69,8 +83,15 @@ are part of this correction.
 
 ## Verification outcome
 
-`npm run test:commercial-reporting` passed all 44 checks across ten isolated
-test files; `npm run check` and `git diff --check` passed. The application
+The original correction passed all 44 checks across ten isolated test files.
+The commercial-conversion follow-up added coverage for stage-based conversion,
+administrative booking projection, deduplication, financial outages and the
+generator-ranking UI. All 47 checks passed across eleven files. The first ten
+files passed 46 checks; the generator browser check passed independently to keep
+the batch below the shell's time limit. It covers bilingual desktop/mobile
+rankings, financial outages, session retirement and the overview's narrow-read
+boundary. Its fixture uses the actual browser entry and current navigation/access
+wording. `npm run check` and `git diff --check` passed. The application
 started and its unauthenticated route rendered. Private dashboard rendering was
 checked with the real components in synthetic browser fixtures, not a real
 signed-in account.

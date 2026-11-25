@@ -34,10 +34,12 @@ test("aggregate report: independent credit, bounded privacy, selected-role acces
   await db.insert(quotes).values([
     { ...base, id: "assisted", quoteOrigin: "assisted", createdByAdminId: "generator", followUpOwnerId: "closer",
       ownerAtConfirmationId: "closer", commercialConfirmedAt: confirmedAt, commercialStage: "cancelled" },
-    { ...base, id: "separate-genuine-request", commercialStage: "submitted_new", followUpOwnerId: "closer" },
-    { ...base, id: "unknown-first", commercialStage: "submitted_new", followUpOwnerId: "generator" },
+    { ...base, id: "separate-genuine-request", commercialStage: "confirmed", followUpOwnerId: "closer" },
+    { ...base, id: "unknown-first", commercialStage: "under_review", followUpOwnerId: "generator",
+      finalReview: { administrativeOutcome: { kind: "advanced_with_warnings", target: "confirmed",
+        actorId: "closer", recordedAt: confirmedAt.toISOString() } } },
     { ...base, id: "nonstaff", commercialStage: "submitted_new", userId: "generator" },
-    { ...base, id: "revision-evidenced", commercialStage: "submitted_new" },
+    { ...base, id: "revision-evidenced", commercialStage: "completed" },
     { ...base, id: "undated", createdAt: now, commercialStage: "submitted_new", quoteOrigin: "assisted", createdByAdminId: "generator" },
     { ...base, id: "initialized", commercialStage: "under_review", commercialVersion: 7 },
     { ...base, id: "draft", quoteOrigin: "assisted", createdByAdminId: "generator", commercialStage: "draft", isPartial: true },
@@ -69,7 +71,9 @@ test("aggregate report: independent credit, bounded privacy, selected-role acces
   await quoteAuditContext.run({ actorId: "generator" }, async () => {
     const report = await getLeadGeneratorReport("generator");
     assert.equal(report.personal.leads, 3);
-    assert.equal(report.personal.confirmed, 1);
+    assert.equal(report.personal.confirmed, 2, "both closed-success stages convert without payment evidence");
+    assert.equal(report.team.confirmed, 3, "SQL projects administrative placement into commercial conversion");
+    assert.equal(report.team.performed, 0, "stage alone does not fabricate verified performance");
     assert.equal(report.personal.cancelledAfterConfirmation, 1);
     assert.equal(report.team.leads, 5);
     assert.equal(report.coverage.undatedSubmitted, 2);
@@ -156,11 +160,12 @@ test("aggregate report: independent credit, bounded privacy, selected-role acces
     await db.execute(sql`alter table quote_payment_receipts rename to synthetic_missing_receipts`);
     const partial = await (await request(path)).json();
     assert.equal(partial.personal.leads, 0);
-    assert.equal(partial.personal.confirmed, null);
+    assert.equal(partial.personal.confirmed, 0);
+    assert.equal(partial.team.confirmed, 3);
     assert.equal(partial.team.leads, 5);
     assert.equal(partial.coverage.finance, "unavailable");
     assert.equal(partial.coverage.reason, "schema_or_access_required");
-    assert.equal(partial.employees[0].rank, null);
+    assert.equal(partial.employees[0].rank, 1);
     assert.match(partial.coverage.supportReference, /^[0-9a-f-]{36}$/);
     const receiptFailure = logLines.map(line => JSON.parse(line)).find(entry => entry.supportReference === partial.coverage.supportReference);
     assert.equal(receiptFailure.stage, "lead-report-receipts");
@@ -170,7 +175,7 @@ test("aggregate report: independent credit, bounded privacy, selected-role acces
     await db.execute(sql`alter table synthetic_missing_receipts rename to quote_payment_receipts`);
     await db.execute(sql`alter table service_physical_completions rename to synthetic_missing_outcomes`);
     const incomplete = await (await request(path)).json();
-    assert.equal(incomplete.team.confirmed, 1);
+    assert.equal(incomplete.team.confirmed, 3);
     assert.equal(incomplete.team.performed, null);
     assert.equal(incomplete.coverage.outcomes, "unavailable");
     await db.execute(sql`alter table synthetic_missing_outcomes rename to service_physical_completions`);
@@ -228,9 +233,9 @@ test("aggregate report: independent credit, bounded privacy, selected-role acces
     assert.equal(additiveReport.team.leads, 5, "retained activity/status evidence is not deleted or backfilled");
     assert.equal(additiveReport.coverage.finance, "unavailable");
     assert.equal(additiveReport.coverage.outcomes, "unavailable");
-    assert.equal(additiveReport.team.confirmed, null);
+    assert.equal(additiveReport.team.confirmed, 3);
     assert.equal(additiveReport.team.performed, null);
-    assert.ok(additiveReport.employees.every((row: { rank: number | null }) => row.rank === null));
+    assert.ok(additiveReport.employees.every((row: { rank: number | null }) => row.rank === 1));
     const newAuditRows = await db.execute(sql`select count(*)::int as count from quote_audit_events`);
     assert.equal(newAuditRows.rows[0].count, 0, "the structural repair creates no historical evidence");
     await db.execute(sql`drop table quote_audit_events`);

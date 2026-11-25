@@ -52,7 +52,7 @@
 - [Invitation verification scope](invitation-verification-scope.md) — admin allocation activates through matching verified auth without separate acceptance; keep delivery and live-provider evidence distinct.
 - [Startup guard installation](startup-guard-install.md) — owner-approved Publish-time guard installs; atomic, drift-stopping; one-time grants use a never-reapply marker.
 - [Database guard migrations](database-guard-migrations.md) — ORM schema export omits database triggers; explicitly test reviewed guard migrations and classify new history tables for launch isolation.
-- [Quote funnel semantics](quote-funnel-semantics.md) — submission cohorts retain paid cancellation revenue and historical employee credit; legacy evidence gaps stay explicit.
+- [Quote funnel semantics](quote-funnel-semantics.md) — commercial conversion is Programada + Realizada; verified paid milestones and historical credit stay separate.
 - [Quote saving boundary](quote-saving-boundary.md) — restore quote capture without globally releasing read-only, outbound or commercial-launch safeguards.
 - [Public quote allowances](public-quote-limit-policy.md) — internal assisted work is separate from public quotas; customer sign-in policy and global safety remain independent.
 - [Superadmin test cleanup](admin-deletion-policy.md) — only superadmin deletes; identify and delete linked quotes separately before users/companies; allow fresh registration.

@@ -11,6 +11,8 @@ export interface QuoteFunnelReport {
   salesResults?: import("./commercialOutcome").CommercialOutcomeReport;
   asOf: string;
   submitted: number;
+  /** Current Cerrada–Programada + Cerrada–Realizada; not verified-paid milestones. */
+  commercialConversions?: number;
   historical: number;
   draftsExcluded: number;
   unknownConfirmation: number;
