@@ -9,6 +9,8 @@ import { AdminCommercialLifecycle } from "../../client/src/components/quote/Admi
 import AdminServiceDetails from "../../client/src/pages/admin/AdminServiceDetails";
 import AdminServices, { AdminServiceOverview, AdminServiceStages } from "../../client/src/pages/admin/AdminServices";
 import { PartnerCompanyProvider } from "../../client/src/contexts/PartnerCompanyContext";
+import { DashboardLayout } from "../../client/src/components/layout/DashboardLayout";
+import { getAdminSidebarLinks } from "../../client/src/lib/adminSidebar";
 import "../../client/src/index.css";
 
 const fixtureLanguage = new URLSearchParams(location.search).get("lang") || sessionStorage.getItem("fixture-language") || "en";
@@ -30,6 +32,12 @@ function App() {
     : <main className="p-4"><AdminCommercialLifecycle quoteId="handoff-quote" lang={i18n.language === "es" ? "es" : "en"}
       quote={{ id: "handoff-quote", commercialStage: "confirmed", workflowStatus: "closed_won", workflowMode: "dispatch" }} /></main>;
 }
-createRoot(document.getElementById("root")!).render(
-  <ClerkProvider><QueryClientProvider client={qc}><PartnerCompanyProvider><App /></PartnerCompanyProvider></QueryClientProvider></ClerkProvider>,
+const root = document.getElementById("root")!;
+const app = root.hasAttribute("data-persistent-dashboard")
+  ? <DashboardLayout userType="admin" links={getAdminSidebarLinks(i18n.language)}><App /></DashboardLayout>
+  : <App />;
+createRoot(root).render(
+  <ClerkProvider><QueryClientProvider client={qc}><PartnerCompanyProvider>
+    {app}
+  </PartnerCompanyProvider></QueryClientProvider></ClerkProvider>,
 );

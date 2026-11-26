@@ -1,8 +1,8 @@
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, CalendarDays, ClipboardList, Clock3, GitBranch, Search, Truck } from "lucide-react";
+import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Clock3, GitBranch, Search, Truck } from "lucide-react";
 import { serviceWorkspaceHref, originatingQuoteHref } from "@shared/adminWorkspaces";
 import { SERVICE_LIFECYCLE, serviceLifecycleForRecord } from "@shared/serviceLifecycle";
 import { serviceReference } from "@shared/serviceIdentity";
@@ -107,18 +107,79 @@ function ServiceRows({ services, lang, open, workspace, quoteWorkspace }: { serv
   </WorkspaceTableViewport></WorkspaceTableShell>;
 }
 function ServiceBoard({ services, lang, open }: { services: Service[]; lang: Lang; open: (id: string) => void }) {
+  const board = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ previous: false, next: false });
+  const updateEdges = useCallback(() => {
+    const element = board.current;
+    if (!element) return;
+    const next = {
+      previous: element.scrollLeft > 2,
+      next: element.scrollLeft + element.clientWidth < element.scrollWidth - 2,
+    };
+    setEdges(current => current.previous === next.previous && current.next === next.next ? current : next);
+  }, []);
+  useEffect(() => {
+    const element = board.current;
+    if (!element) return;
+    updateEdges();
+    const observer = new ResizeObserver(updateEdges);
+    observer.observe(element);
+    element.addEventListener("scroll", updateEdges, { passive: true });
+    return () => {
+      observer.disconnect();
+      element.removeEventListener("scroll", updateEdges);
+    };
+  }, [updateEdges, services.length]);
+  const scrollStages = (direction: number) => {
+    const element = board.current;
+    if (!element) return;
+    element.scrollBy({
+      left: direction * Math.max(160, element.clientWidth - 32),
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  };
   const groups = [...SERVICE_LIFECYCLE.map(stage => ({ id: stage.key, label: stage[lang], items: services.filter(service => serviceLifecycleForRecord(service).stage === stage.key) })),
     { id: "unclassified", label: lang === "es" ? "Sin clasificar / histórico" : "Unclassified / historical", items: services.filter(service => !serviceLifecycleForRecord(service).stage) }];
-  return <WorkspaceBoardShell className="flex snap-x gap-3 overflow-x-auto pb-3" role="region" tabIndex={0} ariaLabel={lang === "es" ? "Tablero de servicios de solo lectura" : "Read-only services board"}>
-    {groups.map(group => <WorkspaceBoardColumn key={group.id} id={`service-column-${group.id}`} title={group.label} count={group.items.length}
-      countLabel={`${group.items.length} ${lang === "es" ? "servicios" : "services"}`} color="#b85631">
-      {group.items.length ? group.items.map(service => <button key={service.id} type="button" onClick={() => open(service.id)} className="rounded-lg border bg-card p-3 text-left shadow-sm hover:border-[#4e2069]/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
-        <span className="font-mono text-xs font-semibold text-[#4e2069]">{serviceReference(service.serviceNumber, lang)}</span><p className="mt-1 font-semibold">{service.customerName || service.customerEmail || "—"}</p>
-        {!serviceLifecycleForRecord(service).stage && serviceLifecycleForRecord(service).rawStage && <p className="mt-1 text-xs text-muted-foreground">{lang === "es" ? "Etapa original" : "Raw stage"}: {serviceLifecycleForRecord(service).rawStage}</p>}
-        <p className="mt-2 text-xs text-muted-foreground"><CalendarDays className="mr-1 inline h-3 w-3" />{dateOf(service) ? pickupLabel(service.snapshot?.commercialTerms?.snapshot || service.snapshot, lang) : (lang === "es" ? "Fecha pendiente" : "Date pending")}</p>
-        {service.alerts?.length ? <p className="mt-2 text-xs text-amber-800"><AlertTriangle className="mr-1 inline h-3 w-3" />{service.alerts.length} {lang === "es" ? "alertas" : "alerts"}</p> : null}
-      </button>) : <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">{lang === "es" ? "Sin servicios en esta etapa." : "No services in this stage."}</p>}
-    </WorkspaceBoardColumn>)}
+  return <WorkspaceBoardShell className="services-kanban-workspace flex min-h-0 min-w-0 max-w-full flex-1 flex-col" ariaLabel={lang === "es" ? "Tablero de servicios de solo lectura" : "Read-only services board"}>
+    <div className="services-board-browse flex shrink-0 flex-wrap items-center justify-between gap-2 px-0.5 pb-2">
+      <p className="text-xs text-muted-foreground">{lang === "es" ? "Abre una tarjeta para consultar el expediente · recorre las etapas horizontalmente" : "Open a card to view its record · browse stages horizontally"}</p>
+      <div className="flex items-center gap-1.5">
+        <span className="mr-1 text-[11px] text-muted-foreground">{lang === "es" ? "Recorrer etapas" : "Browse stages"}</span>
+        <Button type="button" variant="outline" size="icon" className="h-8 w-8" disabled={!edges.previous}
+          aria-label={lang === "es" ? "Etapas anteriores" : "Previous stages"} onClick={() => scrollStages(-1)}>
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+        <Button type="button" variant="outline" size="icon" className="h-8 w-8" disabled={!edges.next}
+          aria-label={lang === "es" ? "Etapas siguientes" : "Next stages"} onClick={() => scrollStages(1)}>
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+      </div>
+    </div>
+    <div ref={board} className="services-kanban-scroll min-h-0 min-w-0 max-w-full flex-1 snap-x snap-proximity overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-xl pb-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069] focus-visible:ring-offset-2"
+      tabIndex={0} role="region" aria-label={lang === "es" ? "Etapas del servicio, desplazamiento horizontal. Usa las flechas izquierda y derecha." : "Service stages, horizontal scrolling. Use the left and right arrow keys."}
+      onKeyDown={event => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          event.preventDefault();
+          scrollStages(event.key === "ArrowRight" ? 1 : -1);
+        } else if (event.key === "Home" || event.key === "End") {
+          event.preventDefault();
+          const element = board.current;
+          element?.scrollTo({ left: event.key === "Home" ? 0 : element.scrollWidth, behavior: "auto" });
+        }
+      }}>
+      <div className="services-kanban-columns flex h-full w-max min-w-full items-stretch gap-3 px-0.5 pb-1">
+        {groups.map(group => <WorkspaceBoardColumn key={group.id} id={`service-column-${group.id}`} title={group.label} count={group.items.length}
+          countLabel={`${group.items.length} ${lang === "es" ? "servicios" : "services"}`} color="#b85631">
+          {group.items.length ? group.items.map(service => <button key={service.id} type="button" onClick={() => open(service.id)} className="min-w-0 break-words [overflow-wrap:anywhere] rounded-lg border bg-card p-3 text-left shadow-sm hover:border-[#4e2069]/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
+            <span className="font-mono text-xs font-semibold text-[#4e2069]">{serviceReference(service.serviceNumber, lang)}</span><p className="mt-1 font-semibold">{service.customerName || service.customerEmail || "—"}</p>
+            {!serviceLifecycleForRecord(service).stage && serviceLifecycleForRecord(service).rawStage && <p className="mt-1 text-xs text-muted-foreground">{lang === "es" ? "Etapa original" : "Raw stage"}: {serviceLifecycleForRecord(service).rawStage}</p>}
+            <p className="mt-2 text-xs text-muted-foreground"><CalendarDays className="mr-1 inline h-3 w-3" />{dateOf(service) ? pickupLabel(service.snapshot?.commercialTerms?.snapshot || service.snapshot, lang) : (lang === "es" ? "Fecha pendiente" : "Date pending")}</p>
+            {service.alerts?.length ? <p className="mt-2 text-xs text-amber-800"><AlertTriangle className="mr-1 inline h-3 w-3" />{service.alerts.length} {lang === "es" ? "alertas" : "alerts"}</p> : null}
+          </button>) : <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">{lang === "es" ? "Sin servicios en esta etapa." : "No services in this stage."}</p>}
+        </WorkspaceBoardColumn>)}
+      </div>
+    </div>
   </WorkspaceBoardShell>;
 }
 function ServiceList({ overview = false }: { overview?: boolean }) {
@@ -163,6 +224,7 @@ function ServiceList({ overview = false }: { overview?: boolean }) {
       (!state.alerts || !!service.alerts?.length);
   }), [query.data, state.term, state.filter, state.assignment, state.alerts, dateScopedView, scopedDateIds]);
   const title = overview ? (lang === "es" ? "Resumen de servicios" : "Service overview") : (lang === "es" ? "Servicios" : "Services");
+  const boardPage = !overview && state.view === "board";
   const counts = useMemo(() => {
     const all = query.data || [];
     return { total: all.length, preparing: all.filter(s => serviceLifecycleForRecord(s).stage === "preparing").length,
@@ -170,16 +232,16 @@ function ServiceList({ overview = false }: { overview?: boolean }) {
       unclassified: all.filter(s => !serviceLifecycleForRecord(s).stage).length,
       stages: SERVICE_LIFECYCLE.map(item => ({ ...item, count: all.filter(s => serviceLifecycleForRecord(s).stage === item.key).length })) };
   }, [query.data]);
-  const dashboard = <div className="space-y-5">
-    <header className="flex flex-wrap items-end justify-between gap-3"><div><p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[.16em] text-[#b85631]"><ClipboardList className="h-4 w-4" />{state.workspace === "admin-customer-care" ? (lang === "es" ? "Atención al cliente" : "Customer Care") : (lang === "es" ? "Operaciones" : "Operations")}</p><h1 className="mt-1 text-3xl font-semibold tracking-tight text-[#351d3d]">{title}</h1><p className="mt-1 text-sm text-muted-foreground">{lang === "es" ? "La preparación y asignación operativa se muestran separadas del estado financiero." : "Operational readiness and assignment stay distinct from financial state."}</p></div>
+  const dashboard = <div className={boardPage ? "services-board-page" : "space-y-5"}>
+    <header className={`flex flex-wrap items-end justify-between gap-3${boardPage ? " services-board-heading" : ""}`}><div><p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[.16em] text-[#b85631]"><ClipboardList className="h-4 w-4" />{state.workspace === "admin-customer-care" ? (lang === "es" ? "Atención al cliente" : "Customer Care") : (lang === "es" ? "Operaciones" : "Operations")}</p><h1 className="mt-1 text-3xl font-semibold tracking-tight text-[#351d3d]">{title}</h1><p className="mt-1 text-sm text-muted-foreground">{lang === "es" ? "La preparación y asignación operativa se muestran separadas del estado financiero." : "Operational readiness and assignment stay distinct from financial state."}</p></div>
       {!overview && <WorkspaceViewToggle view={state.view} lang={lang} onChange={view => state.update("view", view)} />}
     </header>
-    {!overview && compatibility.data && <p role="status" className="text-sm text-muted-foreground">
+    {!overview && compatibility.data && <p role="status" className={`text-sm text-muted-foreground${boardPage ? " services-board-notice" : ""}`}>
       {lang === "es" ? "Servicios históricos sin número" : "Historical services without a number"}: {compatibility.data.historical_unnumbered}.
       {" "}{lang === "es" ? "No se asignan números históricos automáticamente." : "Historical numbers are never assigned automatically."}
       {(!compatibility.data.installed || !compatibility.data.sequence_installed) && (lang === "es" ? " La nueva numeración requiere instalación aprobada." : " New numbering requires approved installation.")}
     </p>}
-    {!overview && compatibility.isError && <p role="alert" className="text-sm text-amber-800">{lang === "es" ? "No se pudo verificar la compatibilidad de numeración." : "Numbering compatibility could not be verified."}</p>}
+    {!overview && compatibility.isError && <p role="alert" className={`text-sm text-amber-800${boardPage ? " services-board-notice" : ""}`}>{lang === "es" ? "No se pudo verificar la compatibilidad de numeración." : "Numbering compatibility could not be verified."}</p>}
     {overview ? <section aria-label={lang === "es" ? "Indicadores de servicios autorizados" : "Authorized service indicators"} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       {[{ label: lang === "es" ? "Servicios accesibles" : "Accessible services", count: counts.total, filter: "all", icon: ClipboardList },
         { label: lang === "es" ? "En preparación" : "Preparing", count: counts.preparing, filter: "preparing", icon: Clock3 },
@@ -201,22 +263,22 @@ function ServiceList({ overview = false }: { overview?: boolean }) {
       </div>
       <p className="mt-3 text-xs text-muted-foreground">{lang === "es" ? "Las cantidades reflejan únicamente servicios devueltos con tu acceso actual. La disponibilidad no implica que el pago esté confirmado." : "Counts include only services returned for your current access. Operational availability does not imply payment confirmation."}</p>
     </section>}
-    {!overview && <div className="flex flex-wrap gap-2"><div className="relative min-w-[min(100%,240px)] flex-1"><Search aria-hidden className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" value={state.term} onChange={event => state.update("search", event.target.value)} placeholder={lang === "es" ? "Buscar cliente, cotización o sucursal" : "Search customer, quote or branch"} aria-label={lang === "es" ? "Buscar servicios" : "Search services"} /></div>
+    {!overview && <div className={`${boardPage ? "services-board-filters services-board-toolbar " : ""}flex flex-wrap gap-2`}><div className="relative min-w-[min(100%,240px)] flex-1"><Search aria-hidden className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input className={boardPage ? "h-9 pl-9" : "pl-9"} value={state.term} onChange={event => state.update("search", event.target.value)} placeholder={lang === "es" ? "Buscar cliente, cotización o sucursal" : "Search customer, quote or branch"} aria-label={lang === "es" ? "Buscar servicios" : "Search services"} /></div>
       <Select value={state.filter} onValueChange={value => state.update("stage", value)}><SelectTrigger className="w-full sm:w-[240px]" aria-label={lang === "es" ? "Filtrar servicios" : "Filter services"}><SelectValue /></SelectTrigger><SelectContent>{filterOptions.map(option => <SelectItem key={option} value={option}>{filterName(option, lang)}</SelectItem>)}<SelectItem value="unknown">{lang === "es" ? "Sin clasificar / histórico" : "Unclassified / historical"}</SelectItem></SelectContent></Select></div>}
-     {!overview && (state.assignment === "unassigned" || state.alerts) && <div className="flex flex-wrap gap-2" aria-label={lang === "es" ? "Filtros de pendientes" : "Pending filters"}>
+      {!overview && (state.assignment === "unassigned" || state.alerts) && <div className={`flex flex-wrap gap-2${boardPage ? " services-board-pending-filters" : ""}`} aria-label={lang === "es" ? "Filtros de pendientes" : "Pending filters"}>
        {state.assignment === "unassigned" && <Button variant="outline" size="sm" onClick={() => state.update("assignment", "")}>{lang === "es" ? "Quitar sin asignación" : "Clear unassigned"}</Button>}
        {state.alerts && <Button variant="outline" size="sm" onClick={() => state.update("alerts", "")}>{lang === "es" ? "Quitar alertas" : "Clear alerts"}</Button>}
      </div>}
-     {query.identity.isPending || query.isLoading || dateScope.isLoading ? <Card><CardContent className="space-y-3 p-5" aria-label={lang === "es" ? "Cargando servicios" : "Loading services"}><div className="workspace-skeleton h-12" /><div className="workspace-skeleton h-12" /><div className="workspace-skeleton h-12" /></CardContent></Card> :
+      <section className={boardPage ? "services-board-results" : undefined}>{query.identity.isPending || query.isLoading || dateScope.isLoading ? <Card><CardContent className="space-y-3 p-5" aria-label={lang === "es" ? "Cargando servicios" : "Loading services"}><div className="workspace-skeleton h-12" /><div className="workspace-skeleton h-12" /><div className="workspace-skeleton h-12" /></CardContent></Card> :
        query.identity.isError || query.isError || dateScope.isError ? <Card><CardContent className="flex flex-wrap items-center justify-between gap-3 p-6" role="alert" data-testid="services-load-error">
          <div><p className="font-semibold">{query.identity.isError ? (lang === "es" ? "No se pudo confirmar la identidad activa." : "The active identity could not be confirmed.") : dateScope.isError ? (lang === "es" ? "No se pudo verificar el conjunto de fechas para este filtro." : "The server-scoped date set could not be verified for this filter.") : (lang === "es" ? "No se pudieron cargar los servicios." : "Services could not be loaded.")}</p>
            <p className="text-sm text-muted-foreground">{lang === "es" ? "No se debe interpretar como una lista vacía." : "This should not be interpreted as an empty list."}</p></div>
          <Button variant="outline" data-testid="services-retry" disabled={query.isFetching || dateScope.isFetching || query.identity.isFetching}
            onClick={() => query.identity.isError ? query.identity.refetch() : dateScope.isError ? dateScope.refetch() : query.refetch()}>{lang === "es" ? "Reintentar" : "Retry"}</Button></CardContent></Card> :
-      overview ? (query.data?.length === 0 ? <p role="status" className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground">{lang === "es" ? "Todavía no hay servicios accesibles con tu acceso actual." : "There are no accessible services for your current access yet."}</p> : null) : <Card className="overflow-hidden"><CardHeader className="border-b bg-[#f9f7fa] py-3"><CardTitle className="flex items-center gap-2 text-base"><ClipboardList className="h-4 w-4 text-[#4e2069]" />{lang === "es" ? "Registro de servicios" : "Service worklist"}<Badge data-testid="tab-services" variant="outline">{services.length}</Badge></CardTitle></CardHeader><CardContent className="p-3 sm:p-4">
+       overview ? (query.data?.length === 0 ? <p role="status" className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground">{lang === "es" ? "Todavía no hay servicios accesibles con tu acceso actual." : "There are no accessible services for your current access yet."}</p> : null) : <Card className={`overflow-hidden${boardPage ? " services-board-results-card" : ""}`}><CardHeader className="border-b bg-[#f9f7fa] py-3"><CardTitle className="flex items-center gap-2 text-base"><ClipboardList className="h-4 w-4 text-[#4e2069]" />{lang === "es" ? "Registro de servicios" : "Service worklist"}<Badge data-testid="tab-services" variant="outline">{services.length}</Badge></CardTitle></CardHeader><CardContent className={`p-3 sm:p-4${boardPage ? " services-board-results-content" : ""}`}>
          {services.length === 0 ? <div className="rounded-lg border border-dashed p-10 text-center"><p className="font-semibold">{lang === "es" ? "No hay servicios para este filtro." : "No services match this filter."}</p><p className="mt-1 text-sm text-muted-foreground">{lang === "es" ? "Prueba otra etapa o búsqueda." : "Try another stage or search."}</p></div> :
           state.view === "list" ? <ServiceRows services={services} lang={lang} open={open} workspace={state.workspace} quoteWorkspace={state.quoteWorkspace} /> : <ServiceBoard services={services} lang={lang} open={open} />}
-      </CardContent></Card>}
+       </CardContent></Card>}</section>
   </div>;
   return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin">{dashboard}</DashboardLayout>;
 }

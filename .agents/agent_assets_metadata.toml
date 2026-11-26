@@ -350,3 +350,17 @@ mtime_ms = 1795143434865
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/66fbae0d-9f4f-4180-9675-dcff515c3af6/e00d4896-87a9-42ea-ac28-f48c0023cc02"
 storage_version_token = "1795143463438692"
 content_type = "text/markdown"
+
+[[outputs]]
+id = "nylBE8IGZPVCLpWzRvfaZ"
+uri = "file://generated-artifacts/services-board-desktop.png"
+type = "image"
+title = "Services Kanban layout"
+description = "Verified desktop layout with synthetic service records in the persistent dashboard shell."
+logical_id = "0a70e6b9-aed1-471b-afaa-961b32d9338e"
+content_hash = "sha256:c4091e4ec6e5b83f7655abc6d3ff5a8b2b819a1748c51e2906336f07551eb408"
+size = 134688
+mtime_ms = 1795732977756
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/0a70e6b9-aed1-471b-afaa-961b32d9338e/863968e1-f873-46cb-95fd-b9321a08c44a"
+storage_version_token = "1795733091808310"
+content_type = "image/png"

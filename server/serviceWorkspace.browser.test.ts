@@ -17,7 +17,7 @@ test("Services destinations, restored views, four spaces and shared finance reta
     server: { middlewareMode: true, hmr: { server } }, appType: "custom" });
   app.get(["/admin/dashboard/service-overview", "/admin/dashboard/service-stages", "/admin/dashboard/services", "/admin/dashboard/services/:serviceId", "/admin/dashboard/quotes/source"], async (req, res) =>
     res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
-      `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/paidHandoffBrowser.tsx")}"></script></body></html>`)));
+      `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root" data-persistent-dashboard></div><script type="module" src="/@fs/${path.resolve("server/testSupport/paidHandoffBrowser.tsx")}"></script></body></html>`)));
   app.use(vite.middlewares);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
@@ -94,7 +94,7 @@ test("Services destinations, restored views, four spaces and shared finance reta
       if (workspace === "admin-operations") await page.screenshot({ path: "generated-artifacts/services-overview.jpg" });
       for (const label of ["Resumen", "Servicios", "Etapas del servicio"]) {
         const link = page.getByRole("link", { name: label, exact: true });
-        assert.ok(await link.count(), `shared destination ${label}`);
+        await link.waitFor();
       }
       await page.goto(`${origin}/admin/dashboard/service-stages?lang=es&workspace=${workspace}`);
       await page.getByRole("heading", { name: "Etapas del servicio", exact: true }).first().waitFor();

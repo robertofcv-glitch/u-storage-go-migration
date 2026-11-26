@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useContext, useState, useEffect, useRef } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { serviceWorkspaceHref, isSharedServiceDestination } from "@shared/adminWorkspaces";
 import { PLATFORM_PHONE, PLATFORM_PHONE_HREF } from "@shared/platformContact";
@@ -107,6 +107,40 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
     location === "/admin/dashboard/quotes" ||
     location === "/admin/dashboard/quote-stages");
   const search = useSearch();
+  const servicesBoardWorkspace = userType === "admin" &&
+    location === "/admin/dashboard/services" && new URLSearchParams(search).get("view") === "board";
+  const servicesBoardFrame = useRef<HTMLDivElement>(null);
+  const [servicesBoardFallback, setServicesBoardFallback] = useState(false);
+  useEffect(() => {
+    setServicesBoardFallback(false);
+    if (!servicesBoardWorkspace) return;
+    const frame = servicesBoardFrame.current;
+    if (!frame) return;
+    // Measure hypothetical remaining viewport space, not the fallback board's
+    // own height. This lets enlarging the window restore the bounded canvas.
+    const checkAvailableSpace = () => {
+      const results = frame.querySelector<HTMLElement>(".services-board-results");
+      if (results) setServicesBoardFallback(
+        window.innerHeight - (results.getBoundingClientRect().top + window.scrollY) - 12 < 220,
+      );
+    };
+    const observer = new ResizeObserver(checkAvailableSpace);
+    observer.observe(frame);
+    // Children may arrive later through the persistent shell's lazy boundary.
+    const observeControls = () => {
+      frame.querySelectorAll<HTMLElement>(".services-board-page > *").forEach(element => observer.observe(element));
+      checkAvailableSpace();
+    };
+    const mutations = new MutationObserver(observeControls);
+    mutations.observe(frame, { childList: true, subtree: true });
+    window.addEventListener("resize", checkAvailableSpace);
+    observeControls();
+    return () => {
+      observer.disconnect();
+      mutations.disconnect();
+      window.removeEventListener("resize", checkAvailableSpace);
+    };
+  }, [servicesBoardWorkspace]);
   const { t, i18n } = useTranslation();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -477,7 +511,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
       </aside>
       {/* Reserve the fixed header's height while keeping the document as the
           primary vertical scroller; wide data tables scroll in their own region. */}
-      <div className={cn("flex min-h-[100dvh] flex-col min-w-0 pt-[calc(4rem+env(safe-area-inset-top,0px))] transition-[margin] duration-300", isSidebarOpen ? "lg:ml-64" : "lg:ml-16", quotesWorkspace && "h-[100dvh] overflow-hidden")}>
+      <div ref={servicesBoardFrame} className={cn("flex min-h-[100dvh] flex-col min-w-0 pt-[calc(4rem+env(safe-area-inset-top,0px))] transition-[margin] duration-300", isSidebarOpen ? "lg:ml-64" : "lg:ml-16", quotesWorkspace && "h-[100dvh] overflow-hidden", servicesBoardWorkspace && "services-board-frame h-[100dvh] overflow-hidden", servicesBoardWorkspace && servicesBoardFallback && "services-board-document-fallback")}>
         <header className={cn("fixed top-0 left-0 right-0 flex h-[calc(4rem+env(safe-area-inset-top,0px))] min-w-0 shrink-0 items-center gap-1 pt-[env(safe-area-inset-top,0px)] sm:gap-4 border-b border-white/10 bg-primary px-2 sm:px-3 lg:px-7 z-30 shadow-[0_4px_18px_rgba(36,21,46,.14)] transition-[left] duration-300", isSidebarOpen ? "lg:left-64" : "lg:left-16")}>
           <div className="flex min-w-0 shrink items-center gap-1 lg:mr-4">
              <Link href="/" className="flex min-w-0 items-center gap-2 transition-opacity hover:opacity-80">
@@ -602,7 +636,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
             </DropdownMenu>
           </div>
         </header>
-        <main className={cn("dashboard-content flex min-w-0 w-full flex-1 flex-col gap-4 pb-44 md:pb-28 lg:gap-6 lg:pb-28 bg-background isolate", isSalesWorkspace ? "sales-dashboard-content" : "p-4 lg:p-6", quotesWorkspace && "sales-quotes-layout min-h-0 overflow-hidden !pb-3")}>
+        <main className={cn("dashboard-content flex min-w-0 w-full flex-1 flex-col gap-4 pb-44 md:pb-28 lg:gap-6 lg:pb-28 bg-background isolate", isSalesWorkspace ? "sales-dashboard-content" : "p-4 lg:p-6", quotesWorkspace && "sales-quotes-layout min-h-0 overflow-hidden !pb-3", servicesBoardWorkspace && "services-board-layout min-h-0 overflow-hidden !pb-3")}>
            {userType !== "admin" && <div className="flex justify-end text-sm">
              <a href={PLATFORM_PHONE_HREF} className="rounded-md px-2 py-2 font-semibold text-go-purple underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="dashboard-support-phone">
                {i18n.language.startsWith("es") ? "Ayuda" : "Support"} · {PLATFORM_PHONE}
@@ -610,7 +644,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
            </div>}
            {/* Sales owns the entire available area, not the generic centered
                max-width page. This persistent shell reserves no sidebar space. */}
-            <div className={cn("min-w-0", isSalesWorkspace ? "sales-dashboard-shell" : isWebsiteAnalytics ? "w-full" : "workspace-page", quotesWorkspace && "sales-quotes-shell flex min-h-0 flex-1 flex-col")}>{children}</div>
+             <div className={cn("min-w-0", isSalesWorkspace ? "sales-dashboard-shell" : isWebsiteAnalytics ? "w-full" : "workspace-page", quotesWorkspace && "sales-quotes-shell flex min-h-0 flex-1 flex-col", servicesBoardWorkspace && "services-board-shell flex min-h-0 flex-1 flex-col")}>{children}</div>
         </main>
         <ClaraFloatingChat />
       </div>

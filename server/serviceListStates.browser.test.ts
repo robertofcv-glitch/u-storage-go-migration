@@ -17,7 +17,7 @@ test("Servicios distinguishes a failed load from zero services and retries delib
     server: { middlewareMode: true, hmr: { server } }, appType: "custom" });
   app.get(["/admin/dashboard/services/:serviceId", "/admin/dashboard/services"], async (req, res) => {
     res.type("html").send(await vite.transformIndexHtml(req.originalUrl,
-      `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/@fs/${path.resolve("server/testSupport/paidHandoffBrowser.tsx")}"></script></body></html>`));
+      `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root" data-persistent-dashboard></div><script type="module" src="/@fs/${path.resolve("server/testSupport/paidHandoffBrowser.tsx")}"></script></body></html>`));
   });
   app.use(vite.middlewares);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));

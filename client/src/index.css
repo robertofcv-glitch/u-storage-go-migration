@@ -627,3 +627,231 @@
     padding-inline: 10px;
   }
 }
+
+/* Services Kanban lives inside the persistent dashboard shell only when the
+   exact services route requests board view. Keep the toolbar fixed while the
+   board owns both horizontal navigation and per-stage vertical scrolling. */
+.services-board-frame {
+  min-height: 0;
+}
+.dashboard-content.services-board-layout {
+  min-height: 0;
+  padding: 12px 16px !important;
+  gap: 0;
+}
+.services-board-shell {
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  overflow: hidden;
+}
+.services-board-page {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  flex: 1 1 0%;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+}
+.services-board-heading {
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--usg-purple) 14%, var(--usg-border));
+}
+.services-board-heading h1 {
+  margin-top: 0;
+  font-size: 1.25rem;
+  line-height: 1.35;
+}
+.services-board-heading > div > p:last-child {
+  margin-top: 1px;
+  font-size: .75rem;
+  line-height: 1.35;
+}
+.services-board-heading > div > p:first-child {
+  font-size: .65rem;
+  line-height: 1.2;
+}
+.services-board-heading [role="group"] {
+  flex: 0 0 auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.services-board-heading [role="group"] button {
+  height: auto;
+  min-width: 0;
+  white-space: normal;
+}
+.services-board-notice {
+  flex: 0 0 auto;
+  margin-top: 5px;
+  font-size: .7rem;
+  line-height: 1.35;
+}
+.services-board-filters {
+  flex: 0 0 auto;
+  align-items: center;
+  margin-top: 7px;
+  gap: 6px;
+}
+.services-board-filters > div:first-child {
+  min-width: min(100%, 240px);
+}
+.services-board-filters input {
+  height: 2.25rem;
+}
+.services-board-filters [data-radix-select-trigger] {
+  height: 2.25rem;
+}
+.services-board-pending-filters {
+  flex: 0 0 auto;
+  margin-top: 5px;
+}
+.services-board-results {
+  display: flex;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  padding-top: 8px;
+}
+.services-board-results-card {
+  display: flex;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+.services-board-results-card > div:first-child {
+  flex: 0 0 auto;
+  padding-block: 7px;
+}
+.services-board-results-card > div:first-child > div {
+  flex-wrap: wrap;
+}
+.services-board-results-content {
+  display: flex;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 8px !important;
+}
+.services-kanban-workspace {
+  min-height: 0;
+  min-width: 0;
+}
+.services-board-browse {
+  align-items: center;
+  gap: 4px 10px;
+}
+.services-kanban-scroll {
+  scrollbar-gutter: stable;
+}
+.services-kanban-scroll:focus-visible {
+  outline: 2px solid #4e2069;
+  outline-offset: 2px;
+}
+.services-kanban-columns {
+  min-height: 0;
+  align-items: stretch;
+}
+.services-kanban-workspace .sales-kanban-column {
+  height: 100%;
+  min-height: 0;
+}
+.services-kanban-workspace .sales-kanban-cards {
+  min-height: 0;
+  scrollbar-gutter: stable;
+  padding-bottom: 12px;
+  scroll-padding-block: 4px;
+}
+.services-kanban-workspace .sales-kanban-cards > button {
+  /* Focus reveal includes the ring, not just the button's border box. */
+  scroll-margin: 4px;
+}
+.services-board-document-fallback {
+  height: auto !important;
+  min-height: 100dvh;
+  overflow: visible !important;
+}
+.services-board-document-fallback .services-board-layout,
+.services-board-document-fallback .services-board-shell,
+.services-board-document-fallback .services-board-page,
+.services-board-document-fallback .services-board-results,
+.services-board-document-fallback .services-board-results-card,
+.services-board-document-fallback .services-board-results-content {
+  height: auto;
+  min-height: 0;
+  overflow: visible;
+}
+.services-board-document-fallback .services-board-page {
+  flex: 0 0 auto;
+}
+.services-board-document-fallback .services-kanban-workspace {
+  min-height: 0;
+}
+.services-board-document-fallback .services-kanban-scroll {
+  flex: 0 0 auto;
+  height: max(20rem, min(58dvh, 560px));
+  min-height: 20rem;
+}
+.services-board-document-fallback .services-kanban-columns {
+  height: 100%;
+}
+
+/* Short viewports and narrow layouts use normal document scrolling from the
+   outset. A ResizeObserver on the persistent shell adds the same fallback
+   when enlarged text leaves less than 220px for the results region. */
+@media (max-height: 480px), (max-width: 767px) {
+  .services-board-frame {
+    height: auto !important;
+    min-height: 100dvh;
+    overflow: visible !important;
+  }
+  .services-board-layout,
+  .services-board-shell,
+  .services-board-page,
+  .services-board-results,
+  .services-board-results-card,
+  .services-board-results-content {
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  .services-board-page {
+    flex: 0 0 auto;
+  }
+  .services-kanban-scroll {
+    flex: 0 0 auto;
+    height: max(20rem, min(58dvh, 560px));
+    min-height: 20rem;
+  }
+  .services-kanban-columns {
+    height: 100%;
+  }
+}
+
+@media (max-width: 767px) {
+  .dashboard-content.services-board-layout {
+    padding-inline: 10px !important;
+  }
+  .services-board-heading {
+    align-items: flex-start;
+  }
+  .services-board-heading > div {
+    min-width: 0;
+    flex: 1 1 12rem;
+  }
+  .services-board-filters > div:first-child {
+    flex-basis: 100%;
+  }
+  .services-board-filters > [data-radix-select-trigger] {
+    min-width: 0;
+    flex: 1 1 11rem;
+  }
+}

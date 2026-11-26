@@ -61,6 +61,19 @@ region, without removing accessible labels or globally disabling page scrolling.
 Browser regressions must attempt actual document scrolling, reach the last card
 by keyboard, and use standards-mode HTML like the real application.
 
+Keep smooth scrolling on explicit stage-navigation actions rather than as the
+default behavior of a nested board scroller. Keyboard Home/End should jump
+directly to the edge.
+
+**Why:** Enlarged-text and resize checks exposed focus reveal competing with
+horizontal smooth scrolling, and interrupted animated edge jumps could leave
+the final stage off screen even though the target received focus.
+
+**How to apply:** Verify focus geometry after resizing and navigation, not just
+the active element or a positive scroll offset. Allow subpixel tolerance for
+browser-rounded scroll extents, while still requiring the final stage's content
+to be visible.
+
 The owner rejected the reduced-height Cotizaciones results and repeated that
 the top controls must be substantially compressed so list/Kanban reach the
 bottom of the available page, not stop in a small panel.
