@@ -1,4 +1,23 @@
 /** Category averages are estimates, never physical measurements or vehicle fit. */
+export const INVENTORY_LOAD_METHODOLOGY = "configured-category-load-v2" as const;
+
+/** Strip untrusted AI/client measurements at capture boundaries, not staff fit dimensions. */
+export function captureInventoryItem(item: any) {
+  return { name: item.name ?? item.itemName, room: item.room, category: item.category,
+    quantity: item.quantity, ...(item.notes != null ? { notes: item.notes } : {}) };
+}
+
+/** Calculators must not price a partial sum or invent missing category values. */
+export function completeInventoryLoad(items: any[], categories: LoadCategory[], calculatedAt = new Date().toISOString()) {
+  const load = estimateInventoryLoad(items.map(item => ({ ...item, itemName: item.itemName ?? item.name })),
+    categories, calculatedAt, "saved");
+  if (!load.weightComplete || !load.volumeComplete || load.weightKg === null || load.volumeM3 === null) {
+    throw Object.assign(new Error("Faltan peso o volumen configurados para el inventario. Revisa las categorías antes de calcular."),
+      { code: "ESTIMATE_LOAD_UNAVAILABLE", status: 409, inventoryLoad: load });
+  }
+  return { inventoryLoad: load, totalWeight: load.weightKg!, totalVolume: load.volumeM3! };
+}
+
 export type LoadInventoryItem = {
   itemName: string; quantity?: number | null; category?: string | null;
   room?: string | null; notes?: string | null;

@@ -215,6 +215,7 @@ import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation"
 import { estimateInputs } from "@shared/estimateEvidence";
 import { canonical as canonicalEstimateEvidence } from "@shared/finalOffer";
 import { quoteInventoryLoad } from "./services/inventoryLoad";
+import { completeInventoryLoad, captureInventoryItem, INVENTORY_LOAD_METHODOLOGY } from "@shared/inventoryLoad";
 import { db, getAccountDatabase, inDatabaseTransaction, inQuoteCommercialTransaction } from "./db";
 import { accountNameParts } from "@shared/accountNames";
 import { prospectAdminMetadata, prospectIntakeContext } from "./services/clientProspects";
@@ -2770,12 +2771,6 @@ export async function registerRoutes(
               // Get location-based pricing
               const pricing = await storage.getResolvedPricing(fromAddress || quote?.fromAddress, 'MX');
               const categories = await storage.getInventoryCategories();
-              const categoryWeights: Record<string, number> = {};
-              const categoryVolumes: Record<string, number> = {};
-              categories.forEach(c => {
-                categoryWeights[c.key] = parseFloat(c.avgWeightKg?.toString() || '20');
-                categoryVolumes[c.key] = parseFloat(c.avgVolumeM3?.toString() || '0.5');
-              });
 
               // Get distance from quote or calculate it (use city's default as fallback)
               let quoteDistanceKm = pricing.defaultDistanceKm || 20;
@@ -2799,15 +2794,7 @@ export async function registerRoutes(
               }
 
               // Calculate total weight and volume
-              let totalWeight = 0;
-              let totalVolume = 0;
-              for (const item of inventoryItems) {
-                const weight = item.estimatedWeightKg || categoryWeights[item.category] || 20;
-                const volume = item.estimatedVolumeM3 || categoryVolumes[item.category] || 0.5;
-                const qty = item.quantity || 1;
-                totalWeight += weight * qty;
-                totalVolume += volume * qty;
-              }
+              const { totalWeight, totalVolume, inventoryLoad } = completeInventoryLoad(inventoryItems, categories);
 
               // Get usable volume helper
               const getUsableVolume = (truck: any) => {
@@ -2943,7 +2930,7 @@ export async function registerRoutes(
                     linkedQuoteId: id, quoteSessionId: quoteSessionId || null,
                     estimateInputs: estimateInputs(quote, inventoryItems),
                     input: { itemCount: inventoryItems.reduce((sum: number, item: any) => sum + (item.quantity || 1), 0) },
-                    loadRequirements: { totalWeight, totalVolume },
+                    loadRequirements: { totalWeight, totalVolume, methodology: INVENTORY_LOAD_METHODOLOGY, inventoryLoad },
                     selectedFleet: selectedTrucks.map(truck => truck.name),
                     selectionMethodology: SIZE_AWARE_METHODOLOGY,
                     result: { recommendedTruck, truckCount: selectedTrucks.length,
@@ -2954,7 +2941,7 @@ export async function registerRoutes(
               }
             } catch (calcError) {
               console.error('[Quote] Server-side recalculation failed:', calcError);
-              if (["CITY_TRUCKS_UNAVAILABLE", "CITY_PRICING_UNAVAILABLE", "NO_SIZE_VALID_FLEET"].includes((calcError as any)?.code)) {
+              if (["ESTIMATE_LOAD_UNAVAILABLE", "CITY_TRUCKS_UNAVAILABLE", "CITY_PRICING_UNAVAILABLE", "NO_SIZE_VALID_FLEET"].includes((calcError as any)?.code)) {
                 // The draft and its inventory were saved above, but no authoritative
                 // price exists: never leave a caller-supplied estimate on the draft.
                 await storage.updateQuote(id, { estimatedCost: null, estimatedCostHigh: null } as any);
@@ -3189,7 +3176,15 @@ export async function registerRoutes(
         }
       }
       const pricing = await storage.getResolvedPricing(originCity || routeFromAddress, originCountry);
-      if (await reuseQuoteCalculation(req, res, { pricing, routeFromAddress, routeToAddress, ...routePlaceIds })) return;
+      const categories = await storage.getInventoryCategories();
+      let load;
+      try { load = completeInventoryLoad(items, categories); }
+      catch (error: any) {
+        return res.status(409).json({ code: error.code, message: error.message, inventoryLoad: error.inventoryLoad });
+      }
+      const { totalWeight, totalVolume, inventoryLoad } = load;
+      if (await reuseQuoteCalculation(req, res, { pricing, categories, loadMethodology: INVENTORY_LOAD_METHODOLOGY,
+        routeFromAddress, routeToAddress, ...routePlaceIds })) return;
       {
         const distanceResult = await calculateDistance(routeFromAddress, routeToAddress, routePlaceIds);
         if (!distanceResult.success) {
@@ -3227,25 +3222,6 @@ export async function registerRoutes(
       })));
       
       // Get inventory categories for weight and volume lookup
-      const categories = await storage.getInventoryCategories();
-      const categoryWeights: Record<string, number> = {};
-      const categoryVolumes: Record<string, number> = {};
-      categories.forEach(c => {
-        categoryWeights[c.key] = parseFloat(c.avgWeightKg?.toString() || '20');
-        categoryVolumes[c.key] = parseFloat(c.avgVolumeM3?.toString() || '0.5');
-      });
-
-      // Calculate total weight and volume from items
-      let totalWeight = 0;
-      let totalVolume = 0;
-      for (const item of items) {
-        const weight = item.estimatedWeightKg || categoryWeights[item.category] || 20;
-        const volume = item.estimatedVolumeM3 || categoryVolumes[item.category] || 0.5;
-        const qty = item.quantity || 1;
-        totalWeight += weight * qty;
-        totalVolume += volume * qty;
-      }
-
       if (!Number.isFinite(totalWeight) || !Number.isFinite(totalVolume) ||
           totalWeight < 0 || totalVolume < 0 || (totalWeight === 0 && totalVolume === 0)) {
         return res.status(400).json({ code: "ESTIMATE_LOAD_UNAVAILABLE", fields: ["items"],
@@ -3505,8 +3481,9 @@ export async function registerRoutes(
           currency: pricing.currency || 'MXN'
         },
         truckRecommendation: {
-          totalWeightKg: Math.round(totalWeight),
-          totalVolumeM3: Math.round(totalVolume * 100) / 100,
+          totalWeightKg: totalWeight,
+          totalVolumeM3: totalVolume,
+          loadMethodology: INVENTORY_LOAD_METHODOLOGY, inventoryLoad,
           truckUsableVolumeM3: Math.round(truckUsableVolumeM3 * 100) / 100,
           totalItemCount,
           recommendedTruck: truckBreakdown.map(t => `${t.count}x ${t.name}`).join(' + '),
@@ -3595,7 +3572,7 @@ export async function registerRoutes(
               usableVolumeFactor: t.usableVolumeFactor,
               usableVolumeCalc: parseFloat(t.capacityM3?.toString() || '0') * parseFloat(t.usableVolumeFactor?.toString() || '0.85')
             })),
-            loadRequirements: { totalWeight, totalVolume },
+            loadRequirements: { totalWeight, totalVolume, methodology: INVENTORY_LOAD_METHODOLOGY, inventoryLoad },
             availableTrucks: allTrucks.map((t: any) => ({
               name: t.name, usableVolume: t.usableVolume, weightCapacity: t.weightCapacity
             })),
@@ -6446,24 +6423,10 @@ export async function registerRoutes(
       
       // Get inventory categories for weight lookup
       const categories = await storage.getInventoryCategories();
-      const categoryWeights: Record<string, number> = {};
-      categories.forEach(c => {
-        categoryWeights[c.key] = parseFloat(c.avgWeightKg?.toString() || '20');
-      });
-
-      const categoryVolumes: Record<string, number> = {};
-      categories.forEach(c => {
-        categoryVolumes[c.key] = parseFloat(c.avgVolumeM3?.toString() || '0.5');
-      });
-
-      // Calculate total weight and volume from items
-      let totalWeight = 0;
-      let totalVolume = 0;
-      for (const item of items) {
-        const weight = categoryWeights[item.category || 'other'] || 20;
-        totalWeight += weight * (item.quantity || 1);
-        totalVolume += (categoryVolumes[item.category || 'other'] || 0.5) * (item.quantity || 1);
-      }
+      let load;
+      try { load = completeInventoryLoad(items, categories); }
+      catch (error: any) { return res.status(409).json({ code: error.code, message: error.message, inventoryLoad: error.inventoryLoad }); }
+      const { totalWeight, totalVolume, inventoryLoad } = load;
 
       // One truck type that carries weight, usable volume and every oversized
       // item (saved inventory may hold staff-entered real measurements).
@@ -6517,9 +6480,10 @@ export async function registerRoutes(
           reviewVersion: quote.quoteReviewVersion,
           estimate: { low: lowEstimate, high: highEstimate, currency: pricing.currency || "MXN" },
           totalWeightKg: totalWeight,
-          totalVolumeM3: Math.round(totalVolume * 100) / 100,
+          totalVolumeM3: totalVolume,
           recommendedTruck: fleet.length ? fleetLabel(fleet) : null, truckCount,
           methodology: LEGACY_RECALC_METHODOLOGY,
+          loadMethodology: INVENTORY_LOAD_METHODOLOGY, inventoryLoad,
           sizeConstraint: sizeEvidence,
           recalculatedAt: new Date().toISOString(),
         },
@@ -6534,7 +6498,8 @@ export async function registerRoutes(
         },
         truckRecommendation: {
           totalWeightKg: totalWeight,
-          totalVolumeM3: Math.round(totalVolume * 100) / 100,
+          totalVolumeM3: totalVolume,
+          loadMethodology: INVENTORY_LOAD_METHODOLOGY, inventoryLoad,
           recommendedTruck: fleet.length ? fleetLabel(fleet) : 'Standard Truck',
           truckCount,
           includedMovers: movers,
@@ -8596,8 +8561,7 @@ ${roomsText || `- sala: Sala / Living room
 CURRENT INVENTORY STATUS (THIS IS THE ONLY SOURCE OF TRUTH):
 Total unique items: ${(inventory || []).length}
 Total quantity (sum of all items): ${(inventory || []).reduce((sum: number, item: any) => sum + (item.quantity || 1), 0)}
-Total estimated weight: ${(inventory || []).reduce((sum: number, item: any) => sum + ((item.estimatedWeightKg || 20) * (item.quantity || 1)), 0)}kg
-Total estimated volume: ${Math.round((inventory || []).reduce((sum: number, item: any) => sum + ((item.estimatedVolumeM3 || 0.5) * (item.quantity || 1)), 0) * 100) / 100}m³
+Weight and volume are resolved by the server from configured category averages, not AI measurements.
 
 CRITICAL RULE - SOURCE OF TRUTH:
 The inventory list below is the ONLY real inventory. It comes directly from the UI.
@@ -8614,7 +8578,7 @@ IMPORTANT RESPONSE FORMAT:
 You MUST respond with a valid JSON object containing:
 {
   "message": "Your conversational response to the user",
-  "newItems": [{"name": "Sofá 3 plazas", "room": "sala", "category": "sofas", "quantity": 1, "estimatedWeightKg": 65, "estimatedVolumeM3": 1.5}] or [],
+  "newItems": [{"name": "Sofá 3 plazas", "room": "sala", "category": "sofas", "quantity": 1}] or [],
   "removeItems": [] or [{"name": "Sofá 3 plazas"}] or "all" (to clear entire inventory),
   "truckRecommendation": {
     "totalWeightKg": 500,
@@ -8653,8 +8617,7 @@ TRUCK-BASED COST ESTIMATION:
 - Update estimates after EVERY inventory change
 
 WEIGHT AND VOLUME ESTIMATION FOR newItems:
-- ALWAYS include "estimatedWeightKg" for each new item (use avgWeightKg from category)
-- ALWAYS include "estimatedVolumeM3" for each new item (use avgVolumeM3 from category)
+- Do not invent item weight or volume. The server resolves configured category averages.
 - Example: sofá 3 plazas (sofa_3seat category) = ~65kg, ~1.5m³
 
 RULES FOR newItems (CRITICAL - READ CAREFULLY):
@@ -8740,7 +8703,7 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
           return item;
         }),
       });
-      const validatedItems = parsed.newItems || [];
+      const validatedItems = (parsed.newItems || []).map(captureInventoryItem);
 
       // Log AI response details for debugging
       console.log(`[Clara] AI returned: newItems=${validatedItems.length}, removeItems=${JSON.stringify(parsed.removeItems || [])}, isComplete=${parsed.isComplete}`);
@@ -8821,27 +8784,8 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
       
       if (validSubmissionInventory(finalInventory)) {
         try {
-          // Get category data for weight/volume calculations
-          const categoryWeights: Record<string, {weight: number, volume: number}> = {};
-          for (const cat of categories) {
-            categoryWeights[cat.key] = {
-              weight: parseFloat(cat.avgWeightKg?.toString() || '20'),
-              volume: parseFloat(cat.avgVolumeM3?.toString() || '0.3')
-            };
-          }
-          
-          // Calculate total weight and volume
-          let totalWeight = 0;
-          let totalVolume = 0;
-          let totalItemCount = 0;
-          
-          for (const item of finalInventory) {
-            const qty = item.quantity || 1;
-            const catData = categoryWeights[item.category] || { weight: 20, volume: 0.3 };
-            totalWeight += qty * catData.weight;
-            totalVolume += qty * catData.volume;
-            totalItemCount += qty;
-          }
+          const { totalWeight, totalVolume } = completeInventoryLoad(finalInventory, categories);
+          const totalItemCount = finalInventory.reduce((sum, item) => sum + item.quantity, 0);
           
           // Use the same truck selection logic as calculate-estimate
           const getUsableVolume = (truck: any) => {
@@ -8930,8 +8874,9 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
           const complicatedMultiplier = pricing.complicatedMoveMultiplier || 1.3;
           
           realTruckRecommendation = {
-            totalWeightKg: Math.round(totalWeight),
-            totalVolumeM3: Math.round(totalVolume * 100) / 100,
+            totalWeightKg: totalWeight,
+            totalVolumeM3: totalVolume,
+            loadMethodology: INVENTORY_LOAD_METHODOLOGY,
             totalItemCount,
             recommendedTruck: truckBreakdown.map(t => `${t.count}x ${t.name}`).join(' + '),
             truckBreakdown,
@@ -8953,10 +8898,10 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
         } catch (calcError) {
           // No size-valid fleet is an explicit failure, never replaced by the AI's unverified recommendation.
           if ((calcError as any)?.code === "NO_SIZE_VALID_FLEET") throw calcError;
-          console.error('[Clara] Real calculation failed, using AI estimate:', calcError);
-          // Fall back to AI's estimate if calculation fails
-          realTruckRecommendation = parsed.truckRecommendation;
-          realEstimatedCost = parsed.estimatedCost;
+          // Keep the inventory reply usable, but never substitute an AI price.
+          console.error('[Clara] Configured calculation unavailable:', calcError);
+          realTruckRecommendation = null;
+          realEstimatedCost = null;
         }
       }
 
@@ -8970,6 +8915,8 @@ Language: Respond in ${isSpanish ? 'Spanish' : 'English'}.`;
         removeItems: parsed.removeItems || null,
         truckRecommendation: realTruckRecommendation,
         estimatedCost: realEstimatedCost,
+        estimateUnavailable: validSubmissionInventory(finalInventory) && !realEstimatedCost
+          ? { code: "ESTIMATE_LOAD_UNAVAILABLE", message: "No se pudo calcular el rango con los valores configurados. Revisa el catálogo y vuelve a calcular." } : null,
         isComplete: parsed.isComplete || false
       });
     } catch (error: any) {
@@ -9603,19 +9550,12 @@ Return [] if no items found. Return ONLY the JSON array.`;
                 room = 'sin_habitacion';
               }
               
-              // Get weight/volume from the matched category
-              const categoryData = categories.find(c => c.key === category);
-              const estimatedWeightKg = categoryData?.avgWeightKg || 20;
-              const estimatedVolumeM3 = categoryData?.avgVolumeM3 || 0.5;
-              
               return {
                 id: `upload-${Date.now()}-${index}`,
                 name: item.name,
                 quantity: Math.max(1, parseInt(item.quantity) || 1),
                 room,
                 category,
-                estimatedWeightKg,
-                estimatedVolumeM3
               };
             });
 

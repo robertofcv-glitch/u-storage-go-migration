@@ -69,13 +69,14 @@ test("oversized items never ride in trucks they do not fit, in every quoting pat
   ]);
   await db.insert(aiAgentConfig).values({ active: true, greeting: "Hola", greetingEs: "Hola",
     systemPrompt: "Synthetic size test", systemPromptEs: "Prueba de tamaño" });
+  let additions: any[] = [];
   const localFetch = globalThis.fetch;
   const transport = mock.method(globalThis, "fetch", async (input: any, init: any) => {
     const url = String(input);
     if (url.includes("routes.googleapis.com")) return Response.json({ routes: [{ distanceMeters: 10000, duration: "1200s" }] });
     if (url === "https://api.anthropic.com/v1/messages")
       return Response.json({ id: "fixture", type: "message", role: "assistant", model: "claude-sonnet-4-6",
-        content: [{ type: "text", text: JSON.stringify({ message: "Inventario revisado.", newItems: [], removeItems: [],
+        content: [{ type: "text", text: JSON.stringify({ message: "Inventario revisado.", newItems: additions, removeItems: [],
           isComplete: false, truckRecommendation: null, estimatedCost: null }) }],
         stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 10 } });
     if (url.startsWith("http://127.0.0.1:")) return localFetch(input, init);
@@ -159,6 +160,59 @@ test("oversized items never ride in trucks they do not fit, in every quoting pat
     assert.equal(chat.truckRecommendation.recommendedTruck, "1x 1.5 Ton");
     assert.deepEqual(sizeDriverLines(chat.truckRecommendation.sizeConstraint), ["Se requiere camión de 1.5 Ton por: Sofá grande (largo)"]);
 
+    // Hidden overrides must never affect public/assisted estimates or Clara additions.
+    const hidden = { ...sofa, estimatedWeightKg: 999, estimatedVolumeM3: .0001 };
+    for (const actor of [null, "root"]) {
+      const clean = await estimate([sofa, chairs], actor);
+      const dirty = await estimate([hidden, { ...chairs, estimatedWeightKg: 200, estimatedVolumeM3: .0001 }], actor);
+      assert.equal(dirty.truckRecommendation.totalWeightKg, 100);
+      assert.equal(dirty.truckRecommendation.totalVolumeM3, 2.3);
+      assert.deepEqual(dirty.estimatedCost, clean.estimatedCost);
+    }
+    additions = [hidden];
+    const added = await ok(await request("/api/clara/chat", "POST", { message: "Agrega un sofá grande.",
+      inventory: [chairs], originCity: origin, originCountry: "MX", language: "es" }, null));
+    additions = [];
+    assert.equal(added.newItems[0].estimatedWeightKg, undefined);
+    assert.equal(added.newItems[0].estimatedVolumeM3, undefined);
+    assert.equal(added.truckRecommendation.totalWeightKg, 100);
+    assert.equal(added.truckRecommendation.totalVolumeM3, 2.3);
+    const mixedEdits = [{ ...hidden, quantity: 2 }, { ...chairs, quantity: 3 }];
+    const beforeSave = await estimate(mixedEdits);
+    const editedSaved = (await ok(await request("/api/quotes/partial", "POST", { ...partialInput,
+      id: created.id, inventoryItems: mixedEdits }, null))).quote;
+    const reopenedRows = await storage.getInventoryByQuote(editedSaved.id);
+    const reopenedEstimate = await estimate(reopenedRows);
+    assert.equal(beforeSave.truckRecommendation.totalWeightKg, 175);
+    assert.equal(beforeSave.truckRecommendation.totalVolumeM3, 3.6);
+    assert.deepEqual(reopenedEstimate.estimatedCost, beforeSave.estimatedCost);
+    assert.equal(reopenedEstimate.truckRecommendation.totalVolumeM3, beforeSave.truckRecommendation.totalVolumeM3);
+    // Restore this synthetic draft for the unchanged saved-price assertions below.
+    await ok(await request("/api/quotes/partial", "POST", { ...partialInput, id: created.id }, null));
+    const missing = await request("/api/quotes/calculate-estimate", "POST", {
+      items: [{ ...chairs, category: "missing", estimatedWeightKg: 1, estimatedVolumeM3: .001 }],
+      fromAddress: origin, toAddress: "Destino de prueba", originCity: origin }, null);
+    assert.equal(missing.status, 409);
+    assert.equal((await missing.json()).code, "ESTIMATE_LOAD_UNAVAILABLE");
+    const noCategoryChat = await ok(await request("/api/clara/chat", "POST", { message: "Revisa el inventario.",
+      inventory: [{ ...chairs, category: "missing", estimatedWeightKg: 1, estimatedVolumeM3: .001 }],
+      originCity: origin, originCountry: "MX", language: "es" }, null));
+    assert.equal(noCategoryChat.estimatedCost, null);
+    assert.equal(noCategoryChat.truckRecommendation, null);
+    assert.equal(noCategoryChat.estimateUnavailable.code, "ESTIMATE_LOAD_UNAVAILABLE");
+    // The reuse fingerprint includes current category values, not just the visible inventory.
+    await db.update(inventoryCategories).set({ avgVolumeM3: ".3", avgWeightKg: "6" }).where(eq(inventoryCategories.key, "chairs"));
+    const changedCatalog = await estimate([chairs]);
+    assert.equal(changedCatalog.truckRecommendation.totalWeightKg, 24);
+    assert.equal(changedCatalog.truckRecommendation.totalVolumeM3, 1.2);
+    await db.update(inventoryCategories).set({ avgVolumeM3: ".2", avgWeightKg: "5" }).where(eq(inventoryCategories.key, "chairs"));
+    const invalidSave = await request("/api/quotes/partial", "POST", { ...partialInput, id: created.id,
+      inventoryItems: [{ ...chairs, category: "missing" }], estimatedCost: 123, estimatedCostHigh: 456 }, null);
+    assert.equal(invalidSave.status, 409);
+    assert.equal((await invalidSave.json()).code, "ESTIMATE_LOAD_UNAVAILABLE");
+    assert.equal((await storage.getQuote(created.id))!.estimatedCost, null);
+    await ok(await request("/api/quotes/partial", "POST", { ...partialInput, id: created.id }, null));
+
     // Inventory-editor recalculation: weight, usable volume and size together.
     const [draft] = await db.insert(quotes).values({ isPartial: true, quoteSessionId: "qs_size_legacy", fromAddress: origin,
       toAddress: "Destino de prueba", homeSize: "medium", serviceMode: "general_point_to_point", createdByAdminId: root.id,
@@ -168,6 +222,9 @@ test("oversized items never ride in trucks they do not fit, in every quoting pat
     const byVolume = await ok(await request(`/api/quotes/${draft.id}/recalculate`, "POST", {}));
     assert.equal(byVolume.truckRecommendation.recommendedTruck, "1.5 Ton");
     assert.equal(byVolume.truckRecommendation.totalVolumeM3, 7);
+    assert.equal(byVolume.truckRecommendation.totalWeightKg, 140);
+    const persistedLoad = await estimate(await storage.getInventoryByQuote(draft.id));
+    assert.equal(persistedLoad.truckRecommendation.totalVolumeM3, byVolume.truckRecommendation.totalVolumeM3);
     assert.equal(byVolume.truckRecommendation.sizeConstraint, undefined);
     await db.update(inventoryItems).set({ quantity: 1 }).where(eq(inventoryItems.id, boxes.id));
     const [legacySofa] = await db.insert(inventoryItems).values({ quoteId: draft.id, itemName: "Sofá grande", category: "sofas_large", quantity: 1 }).returning();
@@ -183,6 +240,8 @@ test("oversized items never ride in trucks they do not fit, in every quoting pat
     const measured = await ok(await request(`/api/quotes/${draft.id}/recalculate`, "POST", {}));
     assert.equal(measured.truckRecommendation.recommendedTruck, "0.75 Ton");
     assert.equal(measured.truckRecommendation.sizeConstraint, undefined);
+    assert.equal(measured.truckRecommendation.totalWeightKg, 90, "staff size affects fit, not configured weight");
+    assert.equal(measured.truckRecommendation.totalVolumeM3, 2, "staff size affects fit, not configured volume");
 
     // En revisión: staff save real measurements through the authorised review workspace.
     const [reviewed] = await db.insert(quotes).values({ fromAddress: "Origin test address", toAddress: "Destination test address",
@@ -201,6 +260,9 @@ test("oversized items never ride in trucks they do not fit, in every quoting pat
     assert.equal(first.pricingProvenance.methodology, REVIEW_RECALC_METHODOLOGY);
     assert.deepEqual(sizeDriverLines(first.metrics.sizeConstraint), ["Se requiere camión de 1.5 Ton por: Sofá grande (largo)"]);
     assert.ok(first.inputs.totalVolumeM3 > 0);
+    assert.equal(first.inputs.totalWeightKg, 80);
+    assert.equal(first.inputs.totalVolumeM3, 1.5);
+    assert.equal(first.inputs.loadMethodology, "configured-category-load-v2");
     assert.equal(first.result.low, Math.round(2000 * 0.9));
 
     const workspace = `/api/admin/quotes/${reviewed.id}/review-workspace`;

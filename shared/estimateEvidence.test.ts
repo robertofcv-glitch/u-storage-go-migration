@@ -4,6 +4,13 @@ import { estimateInputs, estimateApplicability, estimateChanges, estimateStatusT
 
 const q = { fromAddress: "Pickup", toAddress: "Destination" };
 const items = [{ id: "old", itemName: "Sofa", quantity: 2, category: "furniture", room: "Living", notes: null }];
+test("saved metrics identify new category authority without inventing a methodology on historical results", () => {
+  const historical = { totalWeightKg: 612, totalVolumeM3: 8.355 };
+  assert.deepEqual(savedEstimateMetrics(historical), historical);
+  const current = { ...historical, loadMethodology: "configured-category-load-v2" };
+  assert.deepEqual(savedEstimateMetrics(current), current);
+  assert.deepEqual(savedEstimateMetrics({ ...historical, loadMethodology: "unknown" }), historical);
+});
 const inputs = estimateInputs(q, items)!;
 const original = { low: 100, high: 200, currency: "MXN", inputs, evidenceId: "original" };
 test("ineligible current inventory cannot approve a historical range; dimensions are optional", () => {

@@ -1,6 +1,7 @@
 import { canonical } from "./finalOffer";
 import { validSubmissionInventory } from "./quoteSubmission";
 import { savedSizeConstraint, type SizeConstraintEvidence } from "./truckSizeConstraint";
+import { INVENTORY_LOAD_METHODOLOGY } from "./inventoryLoad";
 
 export type EstimateRange = { low: string | number; high: string | number; currency: string };
 export type EstimateMetrics = {
@@ -8,6 +9,8 @@ export type EstimateMetrics = {
   truckBreakdown?: Array<{ name: string; count: number }>;
   includedMovers?: number; estimatedHours?: number; totalItemCount?: number;
   totalWeightKg?: number; totalVolumeM3?: number;
+  /** Absent on legacy results; never infer a historical load methodology. */
+  loadMethodology?: typeof INVENTORY_LOAD_METHODOLOGY;
   /** Saved size-rule explanation and oversized-review flag, when the calculation recorded one. */
   sizeConstraint?: SizeConstraintEvidence;
 };
@@ -15,6 +18,7 @@ export type EstimateMetrics = {
 export function savedEstimateMetrics(value: any): EstimateMetrics | undefined {
   if (!value || typeof value !== "object") return undefined;
   const metrics: EstimateMetrics = {};
+  if (value.loadMethodology === INVENTORY_LOAD_METHODOLOGY) metrics.loadMethodology = value.loadMethodology;
   if (typeof value.recommendedTruck === "string" && value.recommendedTruck.trim())
     metrics.recommendedTruck = value.recommendedTruck;
   for (const key of ["truckCount", "includedMovers", "estimatedHours", "totalItemCount", "totalWeightKg", "totalVolumeM3"] as const)

@@ -36,6 +36,7 @@ import { reviewEstimateEvidence } from "./reviewEstimateEvidence";
 import { routeCityReview } from "./routeCityReview";
 
 import { buildSizeConstraint, fleetLabel, selectSingleTypeFleet, sizeInventoryRows, REVIEW_RECALC_METHODOLOGY } from "@shared/truckSizeConstraint";
+import { completeInventoryLoad, INVENTORY_LOAD_METHODOLOGY } from "@shared/inventoryLoad";
 import { loadTruckDimensionRows } from "./truckSizeConstraint";
 
 export class ServiceOperationError extends Error {
@@ -311,11 +312,10 @@ export async function calculateReviewedInventoryRange(
   categories: Awaited<ReturnType<typeof storage.getInventoryCategories>>,
   totals?: { weight: number; volume: number },
 ) {
-  const categoryWeights = new Map(categories.map(category => [
-    category.key, Number.parseFloat(category.avgWeightKg?.toString() || "20"),
-  ]));
-  const totalWeight = totals?.weight ?? items.reduce((sum, item) =>
-    sum + (categoryWeights.get(item.category || "other") || 20) * (item.quantity || 1), 0);
+  // Operational service callers may supply their separately validated load.
+  const load = totals ? null : completeInventoryLoad(items, categories);
+  const categoryWeights = new Map(categories.map(category => [category.key, Number(category.avgWeightKg)]));
+  const totalWeight = totals?.weight ?? load!.totalWeight;
   const sortedTrucks = [...pricing.truckPricing].sort((a, b) => a.capacityKg - b.capacityKg);
   if (!sortedTrucks.length || sortedTrucks.some(t =>
     !Number.isFinite(t.capacityKg) || t.capacityKg <= 0 ||
@@ -323,11 +323,8 @@ export async function calculateReviewedInventoryRange(
     !Number.isFinite(t.hourlyRate) || t.hourlyRate < 0 ||
     !Number.isFinite(t.baseServiceHours) || t.baseServiceHours <= 0))
     throw new ServiceOperationError("Resolved truck pricing is incomplete. Review city pricing before recalculating.", 409);
-  const categoryVolumes = new Map(categories.map(category => [
-    category.key, Number.parseFloat(category.avgVolumeM3?.toString() || "0.5"),
-  ]));
-  const totalVolume = totals?.volume ?? items.reduce((sum, item) =>
-    sum + (categoryVolumes.get(item.category || "other") ?? 0.5) * (item.quantity || 1), 0);
+  const categoryVolumes = new Map(categories.map(category => [category.key, Number(category.avgVolumeM3)]));
+  const totalVolume = totals?.volume ?? load!.totalVolume;
   const sizeTrucks = sortedTrucks.map(truck => ({ ...truck, weightCapacity: truck.capacityKg,
     usableVolume: Number(truck.capacityM3 || 0) * Number(truck.usableVolumeFactor ?? 0.85) }));
   const sizeConstraint = buildSizeConstraint(sizeInventoryRows(items, true), categories as any, sizeTrucks,
@@ -431,7 +428,7 @@ export async function recalculateReviewedQuoteEstimate(input: {
       inventoryFingerprint: reviewContext.fingerprints.inventory,
       actorId: input.actorId, at: now.toISOString(),
        previous: savedEvidence.displayed || history.previous,
-      metrics: { recommendedTruck, truckCount,
+      metrics: { recommendedTruck, truckCount, loadMethodology: INVENTORY_LOAD_METHODOLOGY,
         includedMovers,
         estimatedHours: selectedTruck.baseServiceHours, totalItemCount: inventoryLoad.totalUnits,
         totalWeightKg: totalWeight,
@@ -441,7 +438,8 @@ export async function recalculateReviewedQuoteEstimate(input: {
         hours: selectedTruck.baseServiceHours, itemCount: inventoryLoad.totalUnits,
         volumeM3: inventoryLoad.volumeM3, weightKg: inventoryLoad.weightKg,
         ...(sizeEvidence ? { sizeConstraint: sizeEvidence } : {}) },
-      inputs: { inventory: items, totalWeightKg: totalWeight, totalVolumeM3: totalVolume, selectedTruck, truckCount,
+      inputs: { inventory: items, inventoryLoad, loadMethodology: INVENTORY_LOAD_METHODOLOGY,
+        totalWeightKg: totalWeight, totalVolumeM3: totalVolume, selectedTruck, truckCount,
         fleet: fleet.map(truck => ({ truckTypeId: truck.truckTypeId, name: truck.name })),
         categoryWeights: Object.fromEntries(categoryWeights), categoryVolumes: Object.fromEntries(categoryVolumes) },
       pricingProvenance: { resolved: pricing, originCity, cityTruckRates: cityRates,

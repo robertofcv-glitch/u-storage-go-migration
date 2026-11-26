@@ -342,7 +342,7 @@ export async function reuseQuoteCalculation(req: Request, res: Response, pricing
   // Retire pre-contract entries that could contain default/stored distances.
   // Fingerprint the actual resolved inputs, not a process-local revision: saves
   // on another instance must also retire the old one-minute estimate.
-  const key = digest(`reuse:verified-route:v3:${visitor}:${(req as any).clerkLocalUserId || "guest"}:${JSON.stringify(req.body)}:${JSON.stringify(pricingSnapshot)}`);
+  const key = digest(`reuse:configured-category-load:v4:${visitor}:${(req as any).clerkLocalUserId || "guest"}:${JSON.stringify(req.body)}:${JSON.stringify(pricingSnapshot)}`);
   const now = Date.now();
    const cached = await budgetStage("budget-reuse", () => ledgerTransaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 27))`);

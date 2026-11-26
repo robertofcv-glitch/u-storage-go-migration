@@ -15,6 +15,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { getInventoryUploadKind, INVENTORY_UPLOAD_EXTENSIONS, INVENTORY_UPLOAD_LIMIT_MB } from "@shared/inventoryUpload";
 import { claraUnavailableResponse, claraFailureResponse, type PublicClaraConfig } from "@shared/claraAvailability";
 import { reviewInventoryItem } from "@shared/reviewInventory";
+import { captureInventoryItem } from "@shared/inventoryLoad";
 import { z } from "zod";
 
 class ClaraRequestError extends Error {
@@ -293,7 +294,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       if (data.items && data.items.length > 0) {
         // Immediately add items to inventory
         const newItems = data.items.map((item: InventoryItem, index: number) => ({
-          ...item,
+          ...captureInventoryItem(item),
           id: `upload-${Date.now()}-${index}`
         }));
         
@@ -626,7 +627,7 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       // Handle item additions
       if (data.newItems && data.newItems.length > 0) {
         const newItems = data.newItems.map((item: any, index: number) => ({
-          ...item,
+          ...captureInventoryItem(item),
           id: `${Date.now()}-${index}`
         }));
         finalItems = [...finalItems, ...newItems];
@@ -642,15 +643,10 @@ export function InventoryChat({ onComplete, onItemsChange, onEstimateChange, ext
       }
 
       // Update cost estimate if provided
-      const finalCost = data.estimatedCost || estimatedCost || undefined;
-      if (data.estimatedCost) {
-        setEstimatedCost(data.estimatedCost);
-      }
-
-      // Update truck recommendation if provided
-      if (data.truckRecommendation) {
-        setTruckRecommendation(data.truckRecommendation);
-      }
+      const finalCost = data.estimatedCost || undefined;
+      setEstimatedCost(data.estimatedCost || null);
+      setTruckRecommendation(data.truckRecommendation || null);
+      if (data.estimateUnavailable) setError(data.estimateUnavailable.message);
 
       // Check if inventory is complete - use computed finalItems, not stale state
       if (data.isComplete) {

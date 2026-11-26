@@ -1,9 +1,54 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { estimateInventoryLoad, positiveLoadNumber, savedInventoryLoad } from "./inventoryLoad";
+import { estimateInventoryLoad, positiveLoadNumber, savedInventoryLoad, completeInventoryLoad, captureInventoryItem } from "./inventoryLoad";
 
 const categories = [{ key: "seating", avgWeightKg: "25", avgVolumeM3: ".8" }];
 const items = [{ itemName: "Sofá", category: "seating", quantity: 3, notes: "Fragile" }];
+test("manual, Clara, mixed quantity edits and persisted capture share category authority", () => {
+  const ai = { name: "Sofá", category: "seating", room: "sala", quantity: 3,
+    estimatedWeightKg: 99, estimatedVolumeM3: .001, weightKg: 1, volumeM3: .001,
+    measuredLengthM: ".1" };
+  const manual = captureInventoryItem(ai);
+  assert.deepEqual(Object.keys(manual).sort(), ["category", "name", "quantity", "room"]);
+  const expected = completeInventoryLoad([manual], categories);
+  for (const row of [ai, manual, { ...manual, itemName: manual.name }]) {
+    const actual = completeInventoryLoad([row], categories);
+    assert.equal(actual.totalWeight, expected.totalWeight);
+    assert.equal(actual.totalVolume, expected.totalVolume);
+  }
+  const edited = [{ ...ai, quantity: 2 }, { ...manual, quantity: 4 }];
+  const reopened = edited.map(({ name, category, room, quantity }) => ({ itemName: name, category, room, quantity }));
+  assert.equal(completeInventoryLoad(edited, categories).totalWeight, 150);
+  assert.ok(Math.abs(completeInventoryLoad(reopened, categories).totalVolume - 4.8) < 1e-9);
+  assert.throws(() => completeInventoryLoad([...edited, { ...ai, category: "missing" }], categories),
+    { code: "ESTIMATE_LOAD_UNAVAILABLE" });
+  assert.throws(() => completeInventoryLoad([ai], [{ key: "seating", avgWeightKg: 25 }]),
+    { code: "ESTIMATE_LOAD_UNAVAILABLE" });
+});
+
+test("synthetic aggregate reproduction explains 25 to 28 units without claiming historical category values", () => {
+  // Synthetic aggregate rows, NOT the actual quote's rows or a proposed catalog.
+  const catalog = [{ key: "synthetic-main", avgWeightKg: 21.12, avgVolumeM3: .5218 },
+    { key: "synthetic-added", avgWeightKg: 20, avgVolumeM3: .145 }];
+  const earlier = { name: "Synthetic aggregate", quantity: 25, category: "synthetic-main",
+    estimatedWeightKg: 22.08, estimatedVolumeM3: .3168 };
+  const later = [earlier, { name: "Synthetic additions", quantity: 3, category: "synthetic-added",
+    estimatedWeightKg: 20, estimatedVolumeM3: .145 }];
+  const old = (rows: typeof later) => ({
+    weight: rows.reduce((sum, row) => sum + row.quantity * row.estimatedWeightKg, 0),
+    volume: rows.reduce((sum, row) => sum + row.quantity * row.estimatedVolumeM3, 0),
+  });
+  const close = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-9);
+  close(old([earlier]).weight, 552); close(old([earlier]).volume, 7.92);
+  close(old(later).weight, 612); close(old(later).volume, 8.355);
+  for (const rows of [later, later.map(captureInventoryItem), later.map(row => ({
+    itemName: row.name, category: row.category, quantity: row.quantity,
+  }))]) {
+    const load = completeInventoryLoad(rows, catalog);
+    close(load.totalWeight, 588); close(load.totalVolume, 13.480);
+    assert.equal(load.inventoryLoad.totalUnits, 28);
+  }
+});
 test("configured load uses quantities, exact category provenance, not item names or guessed defaults", () => {
   const load = estimateInventoryLoad(items, categories);
   assert.equal(load.weightKg, 75);
