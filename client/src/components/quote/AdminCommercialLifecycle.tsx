@@ -55,6 +55,7 @@ import { reviewRouteEndpoints } from "@shared/reviewRouteEndpoints";
 import { formatDimensionTriple } from "@shared/catalogDimensions";
 import { useManualSourcing } from "./ManualSourcingPanel";
 import { QuoteDetailRecord, type DetailContent } from "./QuoteDetailRecord";
+import { SharedDossier } from "@/components/quote/SharedDossier";
 
 type Props = {
   quoteId: string;
@@ -111,6 +112,7 @@ const emptyBranchDetails = {
 
 const terminalStages: QuoteStage[] = [QUOTE_STAGE.CLOSED_LOST, QUOTE_STAGE.CANCELLED, QUOTE_STAGE.EXPIRED];
 const t = (lang: "es" | "en", es: string, en: string) => lang === "es" ? es : en;
+const newDossierKey = () => crypto.randomUUID();
 const money = (value?: string | null, currency = "MXN") => `${formatAmount(value, "en-US")} ${currency}`;
 const snapshotAddOnQuantities = (source: any): Record<string, Record<string, number>> => Object.fromEntries(
   (source?.finalReview?.ancillarySelections || [])
@@ -229,6 +231,7 @@ export function AdminCommercialLifecycle({ quoteId, reference, quote, lang, stat
   }));
   const [attachmentError, setAttachmentError] = useState("");
   const [uploading, setUploading] = useState(false);
+  const attachmentRequestKey = useRef<{ fingerprint: string; key: string } | null>(null);
   const [inventoryDraft, setInventoryDraft] = useState<any[]>(quote?.inventoryItems || []);
   const [selectedAddOnIds, setSelectedAddOnIds] = useState<string[]>(quote?.quoteAddOns?.map(item => item.addOn?.id).filter(Boolean) as string[] || []);
   const [selectedAddOnQuantities, setSelectedAddOnQuantities] = useState<Record<string, Record<string, number>>>(() => snapshotAddOnQuantities(quote));
@@ -503,20 +506,26 @@ export function AdminCommercialLifecycle({ quoteId, reference, quote, lang, stat
     if (file.size > 10 * 1024 * 1024) { setAttachmentError(t(lang, "El archivo supera el límite de 10 MB.", "File exceeds the 10 MB limit.")); return; }
     const extension = file.name.split(".").pop()?.toLowerCase();
     const mimeByExtension: Record<string, string> = {
-      csv: "text/csv", doc: "application/msword",
+      csv: "text/csv",
       docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-      xls: "application/vnd.ms-excel",
       xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     };
     const mimeType = (extension && mimeByExtension[extension]) || file.type;
-    const accepted = /^(image\/(jpeg|png|webp)|application\/pdf|text\/plain|text\/csv|application\/msword|application\/vnd\.ms-excel|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet))$/.test(mimeType);
+    const accepted = /^(image\/(jpeg|png|webp)|application\/pdf|text\/plain|text\/csv|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet))$/.test(mimeType);
     try {
       if (!accepted) { setAttachmentError(t(lang, "Tipo de archivo no compatible.", "Unsupported file type.")); return; }
       setUploading(true);
       const dataBase64 = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(",")[1] || ""); reader.onerror = () => reject(new Error("Could not read file")); reader.readAsDataURL(file); });
-      const response = await fetch(`/api/admin/quotes/${quoteId}/attachments`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fileName: file.name, mimeType, fileSize: file.size, dataBase64 }) });
+      const fingerprint = `${file.name}:${file.size}:${file.lastModified}:${mimeType}`;
+      const requestKey = attachmentRequestKey.current?.fingerprint === fingerprint
+        ? attachmentRequestKey.current.key : newDossierKey();
+      attachmentRequestKey.current = { fingerprint, key: requestKey };
+      const response = await fetch(`/api/admin/quotes/${quoteId}/attachments`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fileName: file.name, mimeType, fileSize: file.size, dataBase64, key: requestKey, expectedReviewVersion: quote?.quoteReviewVersion ?? draftReviewVersion.current }) });
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Upload failed");
+      attachmentRequestKey.current = null;
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/attachments`] });
+      queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/dossier`] });
+      queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/timeline`] });
     } catch (error) { setAttachmentError((error as Error).message); } finally { setUploading(false); }
   };
   const deleteAttachment = async (id: string) => {
@@ -796,7 +805,7 @@ export function AdminCommercialLifecycle({ quoteId, reference, quote, lang, stat
             type="file"
             className="sr-only"
             disabled={!editable || uploading}
-            accept="image/*,.pdf,.txt,.doc,.docx,.csv,.xls,.xlsx"
+            accept="image/jpeg,image/png,image/webp,.pdf,.txt,.docx,.csv,.xlsx"
             onChange={event => { const file = event.target.files?.[0]; if (file) void uploadAttachment(file); event.currentTarget.value = ""; }}
           />
         </label>
@@ -997,6 +1006,11 @@ export function AdminCommercialLifecycle({ quoteId, reference, quote, lang, stat
                 <Button variant="outline" onClick={() => { resetWorkspaceDraft(); setWorkspaceEditorMode("services"); setWorkspaceOpen(true); }} disabled={!editable || workspaceConflict}><Pencil className="mr-2 h-4 w-4" />{t(lang, "Editar adicionales", "Edit add-ons")}</Button>
               </div>
               <FinalQuoteReview key={`${quoteId}:inventory`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="inventory" inventoryContext={quote} />
+              <SharedDossier quoteId={quoteId} accessKey={JSON.stringify({ user, sessionData })} lang={lang} active={activeTab === "stage"} section="inventory" expectedReviewVersion={quote?.quoteReviewVersion} onChanged={() => {
+                void queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
+                void queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] });
+                void queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/review-workspace`] });
+              }} />
             </div>;
             if (stepId === "estimate") return <FinalQuoteReview key={`${quoteId}:estimate`} quoteId={quoteId} lang={lang} canPrepare={canReview} blocker={reviewBlocker} linkedService={!!service.data?.id} guidedStep="estimate" />;
             if (stepId === "allocation") return quote?.workflowMode === "dispatch"

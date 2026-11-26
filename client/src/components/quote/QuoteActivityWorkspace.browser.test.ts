@@ -41,10 +41,18 @@ test("composed activity tab preserves manual evidence and customer-wide email wi
    let failSave = false;
    const activities: any[] = [];
    app.get("/api/admin/quotes/activity-fixture/timeline", (_req, res) => res.json({
-     events: activities.map(item => ({ id: item.id, occurredAt: item.metadata.occurredAt,
+      events: [...activities.map(item => ({ id: item.id, occurredAt: item.metadata.occurredAt,
        actor: { kind: "staff", name: "Fixture staff", availability: "resolved" },
        title: { en: "Manual evidence", es: "Evidencia manual" }, details: [{ en: item.metadata.notes, es: item.metadata.notes }],
-       category: "activity", sources: [] })),
+        category: "activity", sources: [] })),
+        ...(new URL(_req.headers.referer || "http://fixture/").searchParams.has("dossierItem") ? [{
+          id: "dossier-link", occurredAt: "2025-01-03T12:00:00.000Z",
+          actor: { kind: "staff", name: "Fixture staff", availability: "resolved" },
+          title: { en: "Source evidence attached", es: "Evidencia de origen adjunta" },
+          details: [], category: "activity", sources: [],
+          dossierItem: { source: "intake", sourceId: "source-17" },
+        }] : []),
+      ],
      sources: { activity: "ok", history: "ok", audit: "ok", platform: "ok", actors: "ok" },
    }));
    app.get("/api/admin/quotes/activity-fixture/manual-activities", (_req, res) => res.json({
@@ -147,10 +155,12 @@ test("composed activity tab preserves manual evidence and customer-wide email wi
        } });
        return route.fulfill({ json: { tickets: [ticket], hasMore: false } });
      });
-     await page.goto(`http://127.0.0.1:${address.port}/?inbox=1`);
+      await page.goto(`http://127.0.0.1:${address.port}/?inbox=1&dossierItem=1`);
      await page.getByRole("button", { name: /Another quote conversation/ }).waitFor();
      await page.getByText("All conversations for this customer", { exact: true }).waitFor();
      assert.ok(await page.getByText(/Customer-wide view: includes conversations/).isVisible());
+      assert.equal(await page.getByTestId("timeline-event-dossier-link").getByRole("link", { name: "Open linked file" }).getAttribute("href"),
+        "/api/admin/quotes/activity-fixture/dossier/intake/source-17/content");
      assert.equal(await page.getByTestId("activity-working-area").locator("ol").count(), 0, "no historical list precedes the working panels");
      assert.ok(await page.getByTestId("activity-final-timeline").evaluate(el => el === el.parentElement?.lastElementChild), "timeline is the final subsection");
      assert.equal(await page.getByTestId("activity-final-timeline").getByText("Called to confirm the preferred move date.", { exact: true }).count(), 1, "manual evidence is not duplicated in the timeline");

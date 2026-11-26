@@ -6,9 +6,9 @@ import sharp from 'sharp';
 import { storage } from './storage';
 import type { Quote, InventoryItem, QuoteDocument } from '@shared/schema';
 import { getStorageMoveContext, type StorageMoveContext } from '@shared/storageMoveContext';
-import { db } from "./db";
+import { db, inDatabaseTransaction } from "./db";
 import { quoteOfferRevisions } from "@shared/schema";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import type { AncillaryService } from "@shared/ancillaryServices";
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { deliveryLanguage, requireSpanish } from "./services/communicationLanguage";
@@ -571,6 +571,8 @@ function addFooter(doc: PDFKit.PDFDocument, t: Translations) {
 }
 
 export async function saveQuotePdf(quoteId: string, language: 'es' | 'en' = 'es'): Promise<QuoteDocument> {
+  return inDatabaseTransaction(async () => {
+  await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + quoteId}, 0))`);
   language = deliveryLanguage(language);
   const pdfBuffer = await generateQuotePdf(quoteId, language);
   
@@ -594,6 +596,7 @@ export async function saveQuotePdf(quoteId: string, language: 'es' | 'en' = 'es'
   });
   
   return doc;
+  });
 }
 
 export function getPdfBuffer(base64Data: string): Buffer {

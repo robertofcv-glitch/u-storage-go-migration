@@ -6,6 +6,7 @@ export type TimelineActor = {
   availability: "resolved" | "recorded" | "unavailable" | "unknown";
 };
 export type TimelineEvent = {
+  dossierItem?: { source: string; sourceId: string };
   id: string;
   occurredAt: string;
   actor: TimelineActor;

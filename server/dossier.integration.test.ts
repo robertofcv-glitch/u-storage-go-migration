@@ -1,0 +1,252 @@
+import test, { mock } from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+import { createServer } from "node:http";
+import { clerkClient } from "@clerk/express";
+import { eq, sql } from "drizzle-orm";
+import { db, pool } from "./db";
+import { registerRoutes } from "./routes";
+import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
+import { freshLaunchState, users, userRoles, platformRoles, platformRoleModules, quotes, operationalServices,
+  quoteDocuments, quoteIntakeAttachments, dossierEntries, serviceEvidenceFiles, quoteActivityLog, quoteOfferRevisions, quoteFinalOfferStates } from "@shared/schema";
+import { PLATFORM_CAPABILITIES as C } from "@shared/platformAdmin";
+import { SALES_SECTIONS } from "@shared/sectionPermissions";
+import { validateDossierFile } from "./services/dossierFiles";
+import { readFile } from "node:fs/promises";
+import { storage } from "./storage";
+import sharp from "sharp";
+import PDFDocument from "pdfkit";
+import JSZip from "jszip";
+import { recordDossierEntry } from "./services/dossier";
+
+test("shared dossier retains server provenance, cross-source security, originals, retries and missing-schema reads", { timeout: 120000 }, async t => {
+  process.env.FRESH_LAUNCH_MODE = "true";
+  process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
+  process.env.SESSION_SECRET = "synthetic_dossier_test_secret";
+  await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" }).onConflictDoNothing();
+  mock.method(clerkClient.sessions, "getSession", async (subject: string) => ({ status: "active", userId: subject }));
+  mock.method(clerkClient.users, "getUser", async (subject: string) => ({
+    id: subject, primaryEmailAddressId: "primary",
+    emailAddresses: [{ id: "primary", emailAddress: subject === "root" ? INITIAL_ADMIN_EMAIL : `dossier-${subject}@u-storagelogistics.com`, verification: { status: "verified" } }],
+  }));
+  const app = express(); app.use(express.json({ limit: "15mb" }));
+  app.use((req, _res, next) => {
+    const subject = /fixture_provider=(\w+)/.exec(req.headers.cookie || "")?.[1];
+    (req as any).auth = Object.assign(() => ({ tokenType: "session_token", userId: subject || null, sessionId: subject || null }),
+      { [Symbol.for("@clerk/express.auth")]: true }); next();
+  });
+  const server = createServer(app);
+  await registerRoutes(server, app);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const cookies: Record<string, string> = {};
+  const request = async (actor: string, path: string, method = "GET", body?: unknown) => {
+    const response = await fetch(`http://127.0.0.1:${address.port}/api${path}`, {
+      method, headers: { "Content-Type": "application/json", Origin: `http://127.0.0.1:${address.port}`,
+        Cookie: `fixture_provider=${actor}; ${cookies[actor] || ""}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const cookie = response.headers.getSetCookie().find(value => value.startsWith("launch.preferences="));
+    if (cookie) cookies[actor] = cookie.split(";")[0];
+    return response;
+  };
+  const json = async (actor: string, path: string) => {
+    const response = await request(actor, path); assert.equal(response.status, 200, await response.clone().text()); return response.json();
+  };
+  try {
+    const policies: Record<string, string[]> = {
+      reader: ["module:quotes"], ops: [C.SERVICE_READ, C.SERVICE_OPERATIONS_EXECUTE],
+      both: ["module:quotes", C.SERVICE_READ], denied: [],
+    };
+    for (const actor of ["root", ...Object.keys(policies)]) {
+      const response = await request(actor, "/impersonate/current");
+      assert.equal(response.status, 200, await response.clone().text());
+      if (actor === "root") continue;
+      const user = (await response.json()).user;
+      const [role] = await db.insert(platformRoles).values({ slug: `dossier_${actor}`, name: actor }).returning();
+      await db.insert(userRoles).values([{ userId: user.id, role: "admin" }, { userId: user.id, role: role.slug }]);
+      if (policies[actor].length) await db.insert(platformRoleModules).values(policies[actor].map(moduleKey => ({ roleId: role.id, moduleKey })));
+    }
+    const [q] = await db.insert(quotes).values({ fromAddress: "Origin", toAddress: "Destination", homeSize: "studio", serviceMode: "general_point_to_point",
+      commercialStage: "under_review", workflowMode: "dispatch", workflowStatus: "under_review",
+      finalReview: { preparationDraft: { serviceTimezone: "America/Mexico_City" } } }).returning();
+    const base = `/admin/quotes/${q.id}/dossier`;
+    const file = { fileName: "../notes.txt", mimeType: "text/plain", fileSize: 5,
+      dataBase64: Buffer.from("hello").toString("base64"), key: "dossier-review-key", expectedReviewVersion: 0,
+      materialOrigin: "Recibido por teléfono" };
+    let uploadedId: string;
+    await t.test("strict provenance and type validation, no unauthorized uploads", async () => {
+      assert.equal((await request("root", base + "/review", "POST", { ...file, commercialStage: "confirmed" })).status, 400);
+      assert.equal((await request("reader", base, "POST", file)).status, 403);
+      assert.equal((await request("root", base, "POST", { ...file, mimeType: "image/jpeg" })).status, 415);
+      assert.equal((await request("root", base, "POST", { ...file, fileSize: 7 })).status, 400);
+      assert.equal((await request("root", base, "POST", { ...file, expectedReviewVersion: 5 })).status, 409);
+      const response = await request("root", base + "/review", "POST", file);
+      assert.equal(response.status, 201, await response.clone().text()); uploadedId = (await response.json()).id;
+      const page = await json("root", base);
+      assert.equal(page.items.length, 1);
+      const p = page.items[0].provenance;
+      assert.equal(p.commercialStage, "under_review"); assert.equal(p.section, "inventory");
+      assert.equal(p.module, "quote"); assert.ok(p.actorId); assert.equal(p.system, false);
+      assert.equal(p.timezone, "America/Mexico_City"); assert.equal(p.materialOrigin, file.materialOrigin);
+      assert.equal(page.items[0].fileName, ".._notes.txt");
+      assert.equal(JSON.stringify(page).includes("aGVsbG8="), false);
+      assert.equal((await request("root", page.items[0].contentUrl.replace(/^\/api/, ""))).status, 200);
+    });
+    await t.test("retries and concurrent writes produce one file and one activity", async () => {
+      const retry = await request("root", base + "/review", "POST", file);
+      assert.equal(retry.status, 201); assert.equal((await retry.json()).duplicate, true);
+      assert.equal((await request("root", base + "/review", "POST", { ...file, dataBase64: Buffer.from("other").toString("base64") })).status, 409);
+      const concurrent = await Promise.all(["parallel-a", "parallel-b"].map(key =>
+        request("root", base, "POST", { ...file, key, expectedReviewVersion: 1 })));
+      assert.deepEqual(concurrent.map(r => r.status).sort(), [201, 409]);
+      const activity = await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id));
+      assert.equal(activity.filter(a => a.actionType === "dossier.uploaded").length, 2);
+    });
+    const [service] = await db.insert(operationalServices).values({ quoteId: q.id, stage: "in_progress", snapshot: { timezone: "America/Mexico_City" } }).returning();
+    const serviceBase = `/admin/services/${service.id}/dossier`;
+    await t.test("continuity has no byte copies and service evidence cannot alter frozen inputs", async () => {
+      await db.update(quotes).set({ commercialStage: "confirmed", workflowStatus: "confirmed" }).where(eq(quotes.id, q.id));
+      assert.equal((await request("root", base, "POST", { ...file, key: "after-service" })).status, 409);
+      const before = await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) });
+      const response = await request("root", serviceBase, "POST", { ...file, key: "service-file-key" });
+      assert.equal(response.status, 201, await response.clone().text());
+      const id = (await response.json()).id;
+      assert.equal((await db.select().from(quoteIntakeAttachments).where(eq(quoteIntakeAttachments.quoteId, q.id))).length, 2);
+      const fromQuote = await json("root", base), fromService = await json("root", serviceBase);
+      assert.deepEqual(fromQuote.items, fromService.items.map((item: any) => ({
+        ...item, contentUrl: item.contentUrl.replace(`/services/${service.id}`, `/quotes/${q.id}`),
+        thumbnailUrl: item.thumbnailUrl?.replace(`/services/${service.id}`, `/quotes/${q.id}`) || null,
+      })));
+      const added = fromQuote.items.find((i: any) => i.sourceId === id);
+      assert.equal(added.provenance.section, "history"); assert.equal(added.provenance.serviceStage, "in_progress");
+      assert.equal(added.provenance.module, "service");
+      assert.deepEqual(await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }), before);
+      await db.update(operationalServices).set({ stage: "service_performed" }).where(eq(operationalServices.id, service.id));
+      const after = await json("root", base);
+      assert.equal(after.items.find((i: any) => i.sourceId === id).provenance.serviceStage, "in_progress");
+      assert.equal(after.items.find((i: any) => i.sourceId === uploadedId).provenance.commercialStage, "under_review");
+      assert.equal((await json("root", base + "?module=service&section=history")).items.length, 1);
+      assert.equal((await json("root", base + "?stage=in_progress")).items.length, 1);
+    });
+    await t.test("each content path enforces both context and original source access", async () => {
+      const page = await json("root", base), operational = page.items.find((i: any) => i.source === "service_file");
+      // Existing policy deliberately gives quote-module readers service reads,
+      // not service writes. The dossier must preserve that policy.
+      assert.equal((await request("reader", serviceBase)).status, 200);
+      assert.equal((await request("ops", serviceBase)).status, 403);
+      assert.equal((await request("denied", base)).status, 403);
+      assert.equal((await request("ops", operational.contentUrl.replace("/api", ""))).status, 403);
+      assert.equal((await request("ops", operational.contentUrl.replace("/api", "") + "?thumbnail=1")).status, 403);
+      assert.equal((await json("reader", base)).items.some((i: any) => i.source === "service_file"), true);
+      assert.equal((await request("both", serviceBase, "POST", { ...file, key: "reader-service-upload" })).status, 403);
+      const [other] = await db.insert(quotes).values({ fromAddress: "Other", toAddress: "Other", homeSize: "studio", serviceMode: "general_point_to_point" }).returning();
+      assert.equal((await request("root", `/admin/quotes/${other.id}/dossier/intake/${uploadedId}/content`)).status, 404);
+      const timeline = await json("root", `/admin/quotes/${q.id}/timeline`);
+      assert.equal(timeline.events.filter((e: any) => e.dossierItem).length, 3);
+      const restrictedTimeline = await json("reader", `/admin/quotes/${q.id}/timeline`);
+      assert.equal(restrictedTimeline.events.some((e: any) => e.dossierItem?.source === "service_file"), true);
+    });
+    await t.test("historical and prepared/sent PDFs remain original, unknown provenance is explicit", async () => {
+      const pdf = Buffer.from("%PDF-1.4\noriginal\n%%EOF");
+      const [old] = await db.insert(quoteDocuments).values({ quoteId: q.id, fileName: "old.pdf", pdfData: pdf.toString("base64"), version: 1 }).returning();
+      const [offer] = await db.insert(quoteOfferRevisions).values({ quoteId: q.id, version: 1, amount: "100", snapshot: {}, preparedAt: new Date() }).returning();
+      await db.insert(quoteFinalOfferStates).values({ quoteId: q.id, offerRevisionId: offer.id, sendKey: "test-offer-dossier",
+        pdfEs: pdf.toString("base64"), pdfEn: pdf.toString("base64") });
+      const beforeCount = (await db.select().from(dossierEntries)).length;
+      let page = await json("root", base + "?kind=documents");
+      assert.equal(page.items.length, 2); assert.ok(page.items.every((i: any) => i.provenance === null));
+      for (const item of page.items) {
+        const response = await request("root", item.contentUrl.replace("/api", ""));
+        assert.equal(response.status, 200); assert.deepEqual(Buffer.from(await response.arrayBuffer()), pdf);
+      }
+      assert.equal((await db.select().from(dossierEntries)).length, beforeCount, "reading is not generation");
+      await db.update(quoteFinalOfferStates).set({ acceptedAt: new Date(), deliveryState: "sent" }).where(eq(quoteFinalOfferStates.offerRevisionId, offer.id));
+      page = await json("root", base + "?kind=documents");
+      assert.equal(page.items.find((i: any) => i.source === "final_offer").documentState, "sent");
+      assert.equal((await json("reader", base + "?kind=documents")).items.length, 1);
+      assert.equal((await request("reader", base + `/final_offer/${offer.id}/content`)).status, 403);
+      await storage.createQuoteDocument({ quoteId: q.id, fileName: "new.pdf", pdfData: pdf.toString("base64") });
+      assert.equal((await db.select().from(dossierEntries)).length, beforeCount + 1);
+      assert.ok((await json("root", base + "?kind=documents")).items.find((i: any) => i.sourceId !== old.id && i.source === "legacy_pdf").provenance.system);
+      assert.equal((await json("root", base + "?limit=1")).nextOffset, 1);
+    });
+    await t.test("optional schema absence does not hide old sources or open-record reads", async () => {
+      await pool.query("ALTER TABLE dossier_entries RENAME TO dossier_entries_unavailable");
+      try {
+        const page = await json("root", base);
+        assert.ok(page.unavailable.includes("dossier_storage")); assert.equal(page.canUpload, false);
+        assert.ok(page.items.some((i: any) => i.source === "intake"));
+        assert.equal((await request("root", serviceBase, "POST", { ...file, key: "missing-schema" })).status, 503);
+        assert.equal((await request("root", `/admin/quotes/${q.id}`)).status, 200);
+      } finally { await pool.query("ALTER TABLE dossier_entries_unavailable RENAME TO dossier_entries"); }
+      const migration = await readFile("migrations/0093_shared_dossier.sql", "utf8");
+      await pool.query(migration); await pool.query(migration);
+      assert.equal((await db.select().from(serviceEvidenceFiles).where(eq(serviceEvidenceFiles.quoteId, q.id))).length, 1);
+    });
+    await t.test("invalid bytes, active payloads and bogus encodings are rejected", async () => {
+      await assert.rejects(validateDossierFile({ ...file, dataBase64: "!!!!" }));
+      await assert.rejects(validateDossierFile({ ...file, mimeType: "image/svg+xml" }));
+      await assert.rejects(validateDossierFile({ ...file, mimeType: "application/pdf" }));
+      await assert.rejects(validateDossierFile({ ...file, mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }));
+      await assert.rejects(validateDossierFile({ ...file, dataBase64: Buffer.from([0, 1, 2, 3, 4]).toString("base64") }));
+      const fakePdf = Buffer.from("%PDF-1.7\nnot an actual PDF\n%%EOF");
+      await assert.rejects(validateDossierFile({ ...file, mimeType: "application/pdf", fileSize: fakePdf.length, dataBase64: fakePdf.toString("base64") }));
+      const zip = new JSZip();
+      zip.file("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
+      zip.file("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>');
+      const office = await zip.generateAsync({ type: "nodebuffer" });
+      const officeFile = { ...file, mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        fileSize: office.length, dataBase64: office.toString("base64") };
+      await validateDossierFile(officeFile);
+      zip.file("word/document.xml", "<invalid>");
+      const corruptOffice = await zip.generateAsync({ type: "nodebuffer" });
+      await assert.rejects(validateDossierFile({ ...officeFile, fileSize: corruptOffice.length, dataBase64: corruptOffice.toString("base64") }));
+    });
+    await t.test("safe image thumbnails, genuine PDFs, generation variants and audit rollback", async () => {
+      const image = await sharp({ create: { width: 10, height: 10, channels: 3, background: "#abcdef" } }).jpeg().toBuffer();
+      const response = await request("root", serviceBase, "POST", { ...file, key: "safe-image-key", fileName: "photo.jpg",
+        mimeType: "image/jpeg", fileSize: image.length, dataBase64: image.toString("base64") });
+      assert.equal(response.status, 201, await response.clone().text());
+      const imageId = (await response.json()).id;
+      const page = await json("root", base + "?type=image&module=service");
+      assert.equal(page.items.length, 1); assert.equal(page.items[0].sourceId, imageId);
+      const thumbnail = await request("root", page.items[0].thumbnailUrl.replace("/api", ""));
+      assert.equal(thumbnail.status, 200); assert.equal(thumbnail.headers.get("content-type"), "image/jpeg");
+      assert.equal((await sharp(Buffer.from(await thumbnail.arrayBuffer())).metadata()).format, "jpeg");
+      const pdf = await new Promise<Buffer>(resolve => {
+        const doc = new PDFDocument(); const chunks: Buffer[] = [];
+        doc.on("data", chunk => chunks.push(chunk)); doc.on("end", () => resolve(Buffer.concat(chunks)));
+        doc.text("Synthetic document"); doc.end();
+      });
+      assert.equal((await validateDossierFile({ ...file, mimeType: "application/pdf", fileSize: pdf.length, dataBase64: pdf.toString("base64") })).bytes.length, pdf.length);
+      const offer = (await db.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, q.id)))[0];
+      await db.update(quoteFinalOfferStates).set({ paymentBinding: { pdfEs: pdf.toString("base64"), pdfEn: pdf.toString("base64") } })
+        .where(eq(quoteFinalOfferStates.offerRevisionId, offer.id));
+      await db.transaction(tx => recordDossierEntry(tx, { quote: q, source: "final_offer_bound", sourceId: offer.id,
+        actorId: null, section: "preview", operation: "generation", system: true }));
+      const docs = await json("root", base + "?kind=documents");
+      const bound = docs.items.find((i: any) => i.source === "final_offer_bound");
+      assert.ok(bound); assert.equal(bound.provenance.system, true);
+      assert.equal(docs.items.find((i: any) => i.source === "final_offer").documentState, "prepared_original");
+      const originalBytes = await request("root", bound.contentUrl.replace("/api", ""));
+      assert.deepEqual(Buffer.from(await originalBytes.arrayBuffer()), pdf);
+      const entriesBefore = (await db.select().from(dossierEntries)).length;
+      const filesBefore = (await db.select().from(serviceEvidenceFiles)).length;
+      await pool.query(`CREATE FUNCTION dossier_fixture_reject_activity() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN IF NEW.action_type='dossier.uploaded' THEN RAISE EXCEPTION 'fixture failure'; END IF; RETURN NEW; END $$;
+        CREATE TRIGGER dossier_fixture_reject BEFORE INSERT ON quote_activity_log FOR EACH ROW EXECUTE FUNCTION dossier_fixture_reject_activity()`);
+      try {
+        assert.equal((await request("root", serviceBase, "POST", { ...file, key: "rollback-file-key" })).status, 503);
+        assert.equal((await db.select().from(dossierEntries)).length, entriesBefore);
+        assert.equal((await db.select().from(serviceEvidenceFiles)).length, filesBefore);
+      } finally { await pool.query("DROP TRIGGER dossier_fixture_reject ON quote_activity_log; DROP FUNCTION dossier_fixture_reject_activity()"); }
+    });
+  } catch (error: any) {
+    t.diagnostic(String(error?.cause?.message || error?.message));
+    throw error;
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    mock.restoreAll(); await pool.end();
+  }
+});

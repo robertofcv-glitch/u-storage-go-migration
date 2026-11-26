@@ -7,6 +7,7 @@ import { useCurrentIdentity } from "@/hooks/useAuth";
 import { canReadCommunicationInbox } from "@shared/communicationAccess";
 import { EmailInbox } from "@/components/admin/email-inbox/EmailInbox";
 import { OpportunityTimeline } from "@/components/quote/OpportunityTimeline";
+import { SharedDossier } from "@/components/quote/SharedDossier";
 import "./quote-activity-layout.css";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -74,6 +75,7 @@ interface Props {
   active: boolean;
   onNavigateToStage: () => void;
   documents?: ReactNode;
+  serviceId?: string;
   compact?: boolean;
   onOpenHistory?: () => void;
 }
@@ -253,7 +255,7 @@ export function QuoteActivityWorkspace(props: Props) {
   return <ActivityWorkspace key={`${props.quoteId}:${JSON.stringify(identity.data)}`} {...props} />;
 }
 
-function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, documents, compact, onOpenHistory }: Props) {
+function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, compact, onOpenHistory, serviceId }: Props) {
   const es = lang === "es";
   const queryClient = useQueryClient();
   const identity = useCurrentIdentity();
@@ -413,7 +415,9 @@ function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, documents
       </section>
       </div>
 
-      {documents && <section className="min-w-0" data-testid="activity-documents">{documents}</section>}
+      <section className="min-w-0" data-testid="activity-documents">
+        <SharedDossier quoteId={quoteId} accessKey={JSON.stringify(identity.data)} serviceId={serviceId} lang={lang} active={active && identity.isSuccess} section="history" />
+      </section>
 
       <details className="min-w-0 rounded-xl border bg-card p-4" data-testid="activity-manual-history">
         <summary className="cursor-pointer font-semibold">{es ? "Gestionar registros manuales" : "Manage manual records"} ({rows.length})</summary>

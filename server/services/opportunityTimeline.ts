@@ -214,6 +214,14 @@ export function normalizeTimeline(quote: QuoteEvidence, input: TimelineSources, 
   for (const row of input.activity) {
     const key = row.actionType || "";
     const m = object(row.metadata);
+    if ((key === "dossier.uploaded" || key === "dossier.generated") &&
+      ["intake", "service_file", "legacy_pdf", "final_offer", "final_offer_bound"].includes(String(m.source)) &&
+      typeof m.sourceId === "string") {
+      const event = add("activity", row, key === "dossier.uploaded"
+        ? text("Cargó un archivo", "Uploaded a file") : text("Generó un documento", "Generated a document"));
+      event.dossierItem = { source: String(m.source), sourceId: m.sourceId };
+      continue;
+    }
     const event = add("activity", row, labels[key] || text("Se registró otra actividad en la oportunidad", "Another opportunity activity was recorded"),
       key.startsWith("dispatch.") || key.startsWith("service.") ? "operational" : "activity");
     if (key.startsWith("service.")) {

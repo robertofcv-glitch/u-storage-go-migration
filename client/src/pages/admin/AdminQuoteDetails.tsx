@@ -1191,63 +1191,7 @@ function ManagedQuoteDetails() {
           aria-hidden={quoteWorkspaceTab !== "activity"}
           className={`${quoteWorkspaceTab === "activity" ? "block" : "hidden"} min-w-0`}
         >
-          {quoteId && <QuoteActivityWorkspace quoteId={quoteId} lang={lang} active={quoteWorkspaceTab === "activity"} onNavigateToStage={() => setQuoteWorkspaceTab("stage")} documents={
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <FileDown className="h-5 w-5" />
-                {lang === 'es' ? 'Documentos PDF' : 'PDF Documents'}
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {documents.length === 0 ? (
-                <div className="text-center py-8">
-                  <p className="text-muted-foreground mb-4">
-                    {lang === 'es' ? 'No hay documentos generados' : 'No documents generated'}
-                  </p>
-                  <Button variant="outline" onClick={handleSendPdf} disabled={sendingPdf} data-testid="button-generate-send-pdf">
-                    {sendingPdf ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <FileText className="h-4 w-4 mr-2" />}
-                    {lang === 'es' ? 'Generar y enviar PDF' : 'Generate and send PDF'}
-                  </Button>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {documents.map((doc) => (
-                    <div key={doc.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-lg" data-testid={`document-${doc.id}`}>
-                      <div className="flex items-center gap-3">
-                        <FileText className="h-5 w-5 text-red-500" />
-                        <div>
-                          <p className="font-medium">{doc.fileName}</p>
-                          <p className="text-xs text-muted-foreground">
-                            v{doc.version} - {(doc.fileSize / 1024).toFixed(1)} KB - {format(new Date(doc.createdAt), 'PP', { locale })}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex gap-2">
-                        <Button 
-                          variant="ghost" 
-                          size="icon"
-                          onClick={() => window.open(`/api/quotes/${quoteId}/pdf/${doc.id}/preview`, '_blank')}
-                          data-testid={`button-preview-doc-${doc.id}`}
-                        >
-                          <Eye className="h-4 w-4" />
-                        </Button>
-                        <Button 
-                          variant="ghost" 
-                          size="icon"
-                          onClick={() => window.open(`/api/quotes/${quoteId}/pdf/${doc.id}/download`, '_blank')}
-                          data-testid={`button-download-doc-${doc.id}`}
-                        >
-                          <Download className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-          } />}
+          {quoteId && <QuoteActivityWorkspace quoteId={quoteId} lang={lang} active={quoteWorkspaceTab === "activity"} onNavigateToStage={() => setQuoteWorkspaceTab("stage")} />}
         </div>
 
       </div>

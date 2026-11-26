@@ -38,7 +38,7 @@ export const tableSql = (schema: string, table: string) => `${ident(schema)}.${i
 
 const quoteChildren = new Set([
   "inventory_items", "quote_services", "quote_add_ons", "quote_invitations", "quote_bids",
-  "quote_intake_attachments",
+  "quote_intake_attachments", "service_evidence_files",
   "guest_quote_submissions", "pre_quote_notifications", "quote_calculations", "quote_documents", "crm_outbox",
 ]);
 const companyChildren = new Set([

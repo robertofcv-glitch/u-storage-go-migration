@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { enUS, es } from "date-fns/locale";
-import { AlertTriangle, ArrowDownRight, Briefcase, History, RefreshCw, Settings2 } from "lucide-react";
+import { AlertTriangle, ArrowDownRight, Briefcase, History, Paperclip, RefreshCw, Settings2 } from "lucide-react";
 import type { OpportunityTimeline as OpportunityTimelineData, TimelineEvent } from "@shared/opportunityTimeline";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,12 @@ interface OpportunityTimelineProps {
   active: boolean;
   compact?: boolean;
 }
+
+type DossierTimelineEvent = TimelineEvent & { dossierItem?: { source: string; sourceId: string } };
+type DossierTimelineData = Omit<OpportunityTimelineData, "events"> & { events: DossierTimelineEvent[] };
+const dossierContentHref = (quoteId: string, item: DossierTimelineEvent["dossierItem"]) => item
+  ? `/api/admin/quotes/${encodeURIComponent(quoteId)}/dossier/${encodeURIComponent(item.source)}/${encodeURIComponent(item.sourceId)}/content`
+  : null;
 
 const sourceLabels: Record<string, { es: string; en: string }> = {
   activity: { es: "actividad", en: "activity" },
@@ -92,9 +98,9 @@ function TimelineSkeleton({ lang }: { lang: "es" | "en" }) {
   );
 }
 
-function validateTimeline(value: unknown): value is OpportunityTimelineData {
+function validateTimeline(value: unknown): value is DossierTimelineData {
   if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<OpportunityTimelineData>;
+  const candidate = value as Partial<DossierTimelineData>;
   return Array.isArray(candidate.events) && !!candidate.sources && typeof candidate.sources === "object";
 }
 
@@ -105,7 +111,7 @@ export function OpportunityTimeline({ quoteId, lang, active, compact }: Opportun
   queryKeyRef.current = timelineKey;
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const timelineQuery = useQuery<OpportunityTimelineData>({
+  const timelineQuery = useQuery<DossierTimelineData>({
     queryKey: timelineKey,
     enabled: !!quoteId && active,
     staleTime: 0,
@@ -183,9 +189,10 @@ export function OpportunityTimeline({ quoteId, lang, active, compact }: Opportun
     <h3 className="text-sm font-semibold">{lang === "es" ? "Actividad reciente" : "Recent activity"}</h3>
     {timelineQuery.isError || unavailableSources.length > 0 ? <p className="text-sm text-muted-foreground">{lang === "es" ? "Parte del historial no está disponible." : "Some history is unavailable."}</p> : null}
     {timelineQuery.isLoading ? <p className="text-sm text-muted-foreground">{lang === "es" ? "Cargando…" : "Loading…"}</p> :
-      sortedEvents.length ? <ul className="space-y-1 text-sm">{sortedEvents.slice(0, 4).map(item => <li key={item.id}>
-        {item.title[lang]} <span className="text-xs text-muted-foreground">· {actorLabel(item, lang)} · {eventTimestamp(item.occurredAt, lang)}</span>
-      </li>)}</ul> : !timelineQuery.isError && <p className="text-sm text-muted-foreground">{lang === "es" ? "Sin actividad registrada." : "No activity recorded."}</p>}
+       sortedEvents.length ? <ul className="space-y-1 text-sm">{sortedEvents.slice(0, 4).map(item => <li key={item.id}>
+         {item.title[lang]} <span className="text-xs text-muted-foreground">· {actorLabel(item, lang)} · {eventTimestamp(item.occurredAt, lang)}</span>
+         {item.dossierItem && <a className="ml-2 inline-flex min-h-8 items-center gap-1 rounded px-2 text-xs font-medium text-[#55435c] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#714e79]" href={dossierContentHref(quoteId, item.dossierItem) || undefined} target="_blank" rel="noreferrer"><Paperclip className="h-3.5 w-3.5" />{lang === "es" ? "Abrir archivo vinculado" : "Open linked file"}</a>}
+       </li>)}</ul> : !timelineQuery.isError && <p className="text-sm text-muted-foreground">{lang === "es" ? "Sin actividad registrada." : "No activity recorded."}</p>}
   </section>;
 
   const copy = lang === "es"
@@ -360,6 +367,15 @@ export function OpportunityTimeline({ quoteId, lang, active, compact }: Opportun
                         ) : (
                           <p className="mt-2 text-sm text-[#8a808c]">{copy.noDetails}</p>
                         )}
+                        {event.dossierItem && <a
+                          className="mt-2 inline-flex min-h-10 items-center gap-2 rounded-md border border-[#d9ced9] px-3 text-sm font-medium text-[#55435c] hover:bg-[#f7f1f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#714e79]"
+                          href={dossierContentHref(quoteId, event.dossierItem) || undefined}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <Paperclip className="h-4 w-4" />
+                          {lang === "es" ? "Abrir archivo vinculado" : "Open linked file"}
+                        </a>}
                       </article>
                     </li>
                   );

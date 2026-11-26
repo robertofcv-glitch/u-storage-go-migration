@@ -409,7 +409,7 @@ function ServiceDetailsRecord() {
        {service.quoteId && canViewQuoteActivity ? activeTab === "activity" && <section data-testid="shared-service-activity">
          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{lang === "es" ? "Actividad compartida de cotización y servicio" : "Shared quote and service activity"}</p>
          <p className="mb-4 text-sm text-muted-foreground">{lang === "es" ? "Un mismo historial y las conversaciones del cliente vinculado, con tu acceso actual." : "One shared history and the linked customer's conversations, with your current access."}</p>
-         <QuoteActivityWorkspace key={`${service.id}:${service.quoteId}:activity`} quoteId={String(service.quoteId)} lang={lang} active onNavigateToStage={() => navigateTab("stage")} />
+          <QuoteActivityWorkspace key={`${service.id}:${service.quoteId}:activity`} quoteId={String(service.quoteId)} serviceId={service.id} lang={lang} active onNavigateToStage={() => navigateTab("stage")} />
        </section> : <>
          <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{service.quoteId ? (lang === "es" ? "La actividad de cotización no está disponible con el acceso actual." : "Quote activity is unavailable with the current access.") : (lang === "es" ? "Este servicio no tiene una cotización vinculada." : "This service has no linked quote.")}</p>
          <Card><CardHeader><CardTitle>{lang === "es" ? "Historial del servicio" : "Service history"}</CardTitle></CardHeader><CardContent className="space-y-3">

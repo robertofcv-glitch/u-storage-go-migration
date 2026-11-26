@@ -9,6 +9,7 @@ import { createLink, hashPayload, providerHostedUrl, tokuConfig } from "./toku/l
 import { canonicalOrigin, runtimeGate } from "./toku/adapter";
 import { finalOfferPdf } from "../finalOfferPdf";
 import { quoteActivityLog } from "@shared/schema";
+import { recordDossierEntry } from "./dossier";
 
 export function verifyBindingTerms(o: any, link: any) {
   const c = o.snapshot.quote;
@@ -78,6 +79,8 @@ export async function offerPayment(quoteId: string, offerId: string, actorId: st
     await setAuditActor(tx, actorId, "quote.payment_bound");
     await tx.update(quoteFinalOfferStates).set({ paymentBinding: manifest, updatedAt: new Date() })
       .where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
+    await recordDossierEntry(tx, { quote: q, source: "final_offer_bound", sourceId: o.id,
+      actorId, section: "preview", operation: "generation", system: true });
     await tx.insert(quoteActivityLog).values({ quoteId, actorId, actorType: "admin",
       actionType: "quote.payment_bound", description: "One-time managed payment binding before dispatch",
       metadata: { linkId: link.id, operationId: op.id, offerRevisionId: o.id, snapshotHash: manifest.snapshotHash,

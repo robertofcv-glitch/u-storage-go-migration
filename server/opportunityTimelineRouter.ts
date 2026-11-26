@@ -7,6 +7,7 @@ import { requireAuth, requireAdmin, requireAdminPermission, requirePlatformPermi
 import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
 import { buildOpportunityTimeline } from "./services/opportunityTimeline";
 import { requireQuoteViewing } from "./quoteViewingAccess";
+import { canReadServices, hasPlatformPermission } from "@shared/platformAdmin";
 
 export function opportunityTimelineRouter() {
   const router = Router();
@@ -19,7 +20,14 @@ export function opportunityTimelineRouter() {
         const quote = await storage.getQuote(quoteId);
         if (!quote) return res.status(404).json({ message: "Quote not found" });
         const timeline = await buildOpportunityTimeline(quote, {
-          activity: () => storage.getQuoteActivityLog(quoteId),
+          activity: async () => {
+            const p = (req as any).platformAdminAccess?.effectivePermissions || [];
+            return (await storage.getQuoteActivityLog(quoteId)).filter(row => {
+              if (!row.actionType?.startsWith("dossier.")) return true;
+              const source = (row.metadata as any)?.source;
+              return source !== "service_file" || canReadServices(p);
+            }).filter(row => !String((row.metadata as any)?.source).startsWith("final_offer") || hasPlatformPermission(p, "action:quotes:manage"));
+          },
           history: () => storage.getQuoteStatusHistory(quoteId),
           audit: () => db.select().from(quoteAuditEvents).where(eq(quoteAuditEvents.quoteId, quoteId)),
           platform: () => db.select().from(activityLogs).where(and(eq(activityLogs.entityType, "quote"), eq(activityLogs.entityId, quoteId))),

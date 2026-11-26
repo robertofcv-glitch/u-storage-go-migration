@@ -1,4 +1,6 @@
 import { validCompanyName } from "./companyNameValidation";
+import { recordDossierEntry } from "./services/dossier";
+import { quoteAuditContext } from "./quoteAuditContext";
 import { pricingCityAlias } from "./services/pricingCityAliases";
 import { prepareAccountEmail, isAccountEmailConflict, AccountEmailConflict } from "./accountEmail";
 import { recordMoverApplication } from "./services/moverLifecycle";
@@ -545,7 +547,7 @@ export interface IStorage {
   getQuoteDocument(id: string): Promise<QuoteDocument | undefined>;
   getQuoteDocuments(quoteId: string): Promise<QuoteDocument[]>;
   getLatestQuoteDocument(quoteId: string): Promise<QuoteDocument | undefined>;
-  createQuoteDocument(doc: InsertQuoteDocument): Promise<QuoteDocument>;
+  createQuoteDocument(doc: InsertQuoteDocument, section?: "preview" | "summary"): Promise<QuoteDocument>;
   deleteQuoteDocument(id: string): Promise<void>;
   
   // Preset inventory sets
@@ -3712,9 +3714,16 @@ export class DatabaseStorage implements IStorage {
     return doc || undefined;
   }
   
-  async createQuoteDocument(doc: InsertQuoteDocument): Promise<QuoteDocument> {
-    const [newDoc] = await db.insert(quoteDocuments).values(doc).returning();
-    return newDoc;
+  async createQuoteDocument(doc: InsertQuoteDocument, section: "preview" | "summary" = "preview"): Promise<QuoteDocument> {
+    return inDatabaseTransaction(async () => {
+      await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + doc.quoteId}, 0))`);
+      const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, doc.quoteId) });
+      if (!quote) throw new Error("Quote not found");
+      const [newDoc] = await db.insert(quoteDocuments).values(doc).returning();
+      await recordDossierEntry(db, { quote, source: "legacy_pdf", sourceId: newDoc.id,
+        actorId: quoteAuditContext.getStore()?.actorId || null, system: true, section, operation: "generation" });
+      return newDoc;
+    });
   }
   
   async deleteQuoteDocument(id: string): Promise<void> {

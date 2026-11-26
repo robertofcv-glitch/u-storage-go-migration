@@ -1,5 +1,9 @@
 import { collectWebsiteView, websiteAnalyticsReport, websiteAnalyticsCollection, websiteTrackingLimit } from "./websiteAnalytics";
 import { campaignLinksRouter } from "./campaignLinksRouter";
+import { dossierRouter } from "./dossierRouter";
+import { ensureDossier } from "./services/dossierInstall";
+import { uploadDossierFile } from "./services/dossier";
+import { DossierError } from "./services/dossierFiles";
 import { CAMPAIGN_API } from "@shared/campaignLinks";
 import { blogActionHandler } from "./blogActionHandlers";
 import { requireCommunicationAccess } from "./communicationAuthorization";
@@ -363,6 +367,7 @@ export async function registerRoutes(
   // never prepared). Failure stops startup clearly, like the city-truck install.
   if (process.env.NODE_ENV !== "test") await ensureItemTruckDimensions();
   if (process.env.NODE_ENV !== "test") await ensureServiceAllocation();
+  if (process.env.NODE_ENV !== "test") await ensureDossier();
   await inspectQuoteBudgetReadiness();
   await initializeQuotePersistence();
   await initializePreQuoteNotifications();
@@ -471,6 +476,7 @@ export async function registerRoutes(
   });
   app.use("/api", registerPartnerJobsRouter());
   app.use("/api", registerServiceOperationsRouter());
+  app.use("/api", dossierRouter());
   app.use("/api", registerTokuRouter());
   whenOutboundReleased(() => startTokuWorker());
   app.use("/api", registerFinalOfferRouter());
@@ -5929,23 +5935,11 @@ export async function registerRoutes(
 
   app.post("/api/admin/quotes/:quoteId/attachments", ...reviewAdmin, async (req, res) => {
     try {
-      const body = z.object({ fileName: z.string().trim().min(1).max(255), mimeType: z.string().min(1).max(150), fileSize: z.coerce.number().int().positive().max(10 * 1024 * 1024), dataBase64: z.string().min(1) }).strict().parse(req.body);
-      if (!supportedIntakeMime.has(body.mimeType.toLowerCase())) return res.status(415).json({ message: "Unsupported attachment type" });
-      const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
-      if (!quote) return res.status(404).json({ message: "Quote not found" });
-      const stage = normalizeQuoteStage(quote.workflowStatus);
-      const operational = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
-      if (operational || !([QUOTE_STAGE.DRAFT, QUOTE_STAGE.UNDER_REVIEW] as string[]).includes(stage)) return res.status(409).json({ message: operational ? "Quote has an operational service" : "Quote attachments are locked at this stage" });
-      const encoded = body.dataBase64.replace(/^data:[^;]+;base64,/, "");
-      const bytes = Buffer.from(encoded, "base64");
-      if (!bytes.length || bytes.length > 10 * 1024 * 1024 || bytes.length !== body.fileSize) return res.status(400).json({ message: "Attachment data does not match the declared size" });
-      const safeName = body.fileName.replace(/[\\/\r\n"]/g, "_");
-      const [row] = await db.insert(quoteIntakeAttachments).values({ quoteId: quote.id, fileName: safeName, mimeType: body.mimeType.toLowerCase(), fileSize: bytes.length, fileData: bytes.toString("base64"), status: "ready", uploadedBy: getActiveUserId(req) || null }).returning();
-      const actorId = getActiveUserId(req);
-      const actor = actorId ? await storage.getUser(actorId) : null;
-      await storage.createQuoteActivityLog({ quoteId: quote.id, actionType: "quote.review_attachment_uploaded", actorType: "admin", actorId: actorId || null, actorName: actor?.fullName || actor?.email || null, description: "Admin uploaded customer intake attachment", descriptionEs: "Administrador cargó un archivo de intake", metadata: { attachmentId: row.id, fileName: row.fileName, mimeType: row.mimeType, fileSize: row.fileSize } });
-      res.status(201).json({ attachment: attachmentSummary(row) });
-    } catch (error: any) { res.status(error instanceof z.ZodError ? 400 : 500).json({ message: error.message }); }
+      const result = await uploadDossierFile({ quoteId: req.params.quoteId, actorId: getCallerUserId(req)!,
+        section: "history", body: req.body });
+      const row = await db.query.quoteIntakeAttachments.findFirst({ where: eq(quoteIntakeAttachments.id, result.id) });
+      res.status(201).json({ ...result, attachment: row ? attachmentSummary(row) : null });
+    } catch (error: any) { res.status(error instanceof z.ZodError ? 400 : error instanceof DossierError ? error.status : 503).json({ message: error instanceof DossierError ? error.message : "File upload could not be saved" }); }
   });
 
   app.get("/api/admin/quotes/:quoteId/attachments/:attachmentId/content", isAuthenticated, requireAdmin, requireQuoteViewing, async (req, res) => {
@@ -5953,9 +5947,13 @@ export async function registerRoutes(
       const [row] = await db.select().from(quoteIntakeAttachments).where(and(eq(quoteIntakeAttachments.id, req.params.attachmentId), eq(quoteIntakeAttachments.quoteId, req.params.quoteId))).limit(1);
       if (!row) return res.status(404).json({ message: "Attachment not found" });
       if (row.status !== "ready" || !row.fileData) return res.status(410).json({ message: "Attachment is unavailable" });
-      res.setHeader("Content-Type", row.mimeType); res.setHeader("Content-Length", String(row.fileSize));
-      const disposition = req.query.download === "1" ? "attachment" : "inline";
-      res.setHeader("Content-Disposition", `${disposition}; filename="${row.fileName.replace(/[\\r\n"]/g, "_")}"`);
+      res.setHeader("Content-Type", row.mimeType);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
+      const inline = ["image/jpeg", "image/png", "image/webp", "application/pdf"].includes(row.mimeType);
+      const disposition = req.query.download === "1" || !inline ? "attachment" : "inline";
+      res.setHeader("Content-Disposition", `${disposition}; filename="archivo"; filename*=UTF-8''${encodeURIComponent(row.fileName)}`);
       res.send(Buffer.from(row.fileData, "base64"));
     } catch (error: any) { res.status(500).json({ message: error.message }); }
   });
