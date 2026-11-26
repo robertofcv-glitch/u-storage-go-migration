@@ -32,7 +32,7 @@ test("restricted Sales opens direct details without management helpers, with dis
   const quote = { id: "view-fixture", quoteNumber: "VIEW-001", commercialState: "submitted_new", isPartial: false,
     contactName: "Synthetic viewing customer", fromAddress: "Synthetic pickup", toAddress: "Synthetic delivery",
     inventoryItems: [{ id: "chair", itemName: "Synthetic chair", quantity: 2 }], services: [], addOns: [],
-    createdAt: "2026-10-01T12:00:00Z" };
+    createdAt: "2026-10-01T12:00:00Z", utmCampaign: "Distinct saved campaign" };
   await context.route("**/*", async route => {
     const p = new URL(route.request().url()).pathname;
     if (p === "/__fixture/provider-session") return route.fulfill({ json: { isLoaded: true, isSignedIn: true, sessionId: "fixture-session" } });
@@ -60,6 +60,10 @@ test("restricted Sales opens direct details without management helpers, with dis
     if (p.endsWith("/my-sales-results")) return route.fulfill({ json: {} });
     if (p.endsWith("/drafts")) return route.fulfill({ json: { drafts: [] } });
     if (p.endsWith("/commercial")) return route.fulfill({ json: { stage: "submitted_new" } });
+     if (p.endsWith("/record-evidence")) return route.fulfill({ json: {
+       review: { state: "available", data: {} }, documents: { state: "available", data: [] },
+       outcomes: { state: "available", data: { services: [], cancellations: [], refunds: [], completions: [] } },
+     } });
     if (p.endsWith("/documents")) return route.fulfill({ status: documentFailure ? 503 : 200, json: { documents: [{ id: "doc", fileName: "Synthetic document.pdf" }] } });
     if (p.endsWith("/attachments")) return route.fulfill({ json: { attachments: [{ id: "file", fileName: "Synthetic intake.txt" }] } });
     if (p.endsWith("/timeline")) return route.fulfill({ json: { events: [], sources: { activity: "ok", history: "ok", audit: "ok", platform: "ok", actors: "ok" } } });
@@ -80,7 +84,10 @@ test("restricted Sales opens direct details without management helpers, with dis
       await page.reload();
       await page.getByTestId("quote-read-only").waitFor();
       await page.getByRole("heading", { name: "VIEW-001" }).waitFor();
+       await page.locator('[data-record-section="inventory"] > summary').click();
       await page.getByText("Synthetic chair · 2", { exact: true }).waitFor();
+       await page.locator('[data-record-section="attribution"] > summary').click();
+       await page.getByText("Distinct saved campaign", { exact: true }).waitFor();
       await page.getByRole("link", { name: "Synthetic document.pdf" }).waitFor();
       await page.getByRole("link", { name: "Synthetic intake.txt" }).waitFor();
       await page.setViewportSize({ width: 375, height: 812 });
@@ -114,7 +121,7 @@ test("restricted Sales opens direct details without management helpers, with dis
     for (const deniedRole of ["excluded", "stale-selected-role"]) {
       role = deniedRole; permission = []; status = 403; await page.reload();
       // The outer AdminRoute can reject the module before the quote boundary mounts.
-      await page.getByRole("alert").filter({ hasText: /Your active role cannot view this quote|Access (?:denied|changed)/ }).waitFor();
+      await page.getByRole("alert").filter({ hasText: /Your active role cannot view this quote|Access (?:denied|changed)|No sections available/ }).waitFor();
       assert.equal(await page.getByText("Synthetic viewing customer", { exact: true }).count(), 0);
     }
     role = "operaciones_custom"; permission = ["module:quotes"]; status = 503; await page.reload();
@@ -123,7 +130,7 @@ test("restricted Sales opens direct details without management helpers, with dis
     await page.getByText("Could not load quotes.", { exact: true }).waitFor();
     role = "excluded"; permission = []; status = 403;
     await page.reload();
-    await page.getByRole("alert").filter({ hasText: /Your active role cannot view quotes|Access (?:denied|changed)/ }).waitFor();
+    await page.getByRole("alert").filter({ hasText: /Your active role cannot view quotes|Access (?:denied|changed)|No sections available/ }).waitFor();
     role = "operaciones_custom"; permission = ["module:quotes"]; status = 200;
     await page.goto(`${base}/admin/dashboard/quotes/view-fixture?lang=en`);
     await page.getByRole("heading", { name: "VIEW-001" }).waitFor();
@@ -137,7 +144,7 @@ test("restricted Sales opens direct details without management helpers, with dis
     // may be needed to retire the previous role's visible quote.
     role = "excluded"; permission = []; status = 403;
     await page.evaluate(() => (window as any).fixtureRefreshIdentity());
-    await page.getByRole("alert").filter({ hasText: /Your active role cannot view this quote|Access (?:denied|changed)/ }).waitFor({ timeout: 25_000 });
+    await page.getByRole("alert").filter({ hasText: /Your active role cannot view this quote|Access (?:denied|changed)|No sections available/ }).waitFor({ timeout: 25_000 });
     await page.waitForTimeout(1100);
     assert.equal(staleDownloads, 0, "workspace change retires the in-flight download");
     assert.equal(await page.getByText("Synthetic viewing customer", { exact: true }).count(), 0);

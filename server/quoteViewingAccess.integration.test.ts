@@ -12,6 +12,7 @@ import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { storage } from "./storage";
 import { generateQuotePdf } from "./pdfService";
 import { PDFParse } from "pdf-parse";
+import { quoteVehicleSelections } from "@shared/serviceAllocationSchema";
 
 test("restricted custom Operaciones reads Sales without acquiring action or customer authority", { timeout: 120_000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -66,9 +67,19 @@ test("restricted custom Operaciones reads Sales without acquiring action or cust
     ]).returning();
     const activate = (role: string) => request("/api/admin/active-platform-role", "viewer", "POST", { role });
     assert.equal((await activate(role.slug)).status, 200);
+    await db.update(quotes).set({ finalReview: {
+      details: { originAccess: "Distinct saved pickup access", destinationAccess: "Distinct saved destination access", agreedHours: "4", specialRequirements: "Distinct saved access requirement" },
+      calculation: { id: "distinct-saved-calculation", at: "2030-01-01T12:00:00Z", outcome: "distinct-calculation-outcome", summary: { truckCount: 2, loaders: 5, hours: 7 } },
+      callSummary: { text: "Distinct saved call conversation", actorName: "Distinct saved actor", at: "2030-01-02T12:00:00Z" },
+      preparationDraft: { serviceDisambiguation: "later" },
+    } }).where(eq(quotes.id, submitted.id));
+    await db.insert(quoteVehicleSelections).values({ quoteId: submitted.id, version: 3,
+      selection: { vehicleIds: ["distinct-selected-unit"], moverProfileId: "distinct-selection-mover",
+        startsAt: "2030-01-03T12:00:00Z", endsAt: "2030-01-03T16:00:00Z", reason: "Distinct saved selection reason",
+        actorId: identities.root, at: "2030-01-02T12:00:00Z", jobKey: "PRIVATE_JOB_KEY", resourceKey: "PRIVATE_RESOURCE_KEY" } });
     const base = `/api/admin/quotes/${submitted.id}`;
     const reads = ["/api/admin/quotes", "/api/admin/quotes/viewing-access", base,
-      `${base}/summary.pdf`,
+      `${base}/summary.pdf`, `${base}/record-evidence`,
       `${base}/history`, `${base}/activity-log`, `${base}/documents`, `${base}/attachments`, `${base}/timeline`, `${base}/commercial`,
       `/api/quotes/${submitted.id}`, `/api/quotes/${submitted.id}/pdf`];
     for (const path of reads) assert.equal((await request(path)).status, 200, path);
@@ -81,6 +92,29 @@ test("restricted custom Operaciones reads Sales without acquiring action or cust
     assert.equal((await request(`/api/quotes/${submitted.id}`, "client")).status, 200, "real customer ownership is independent");
     assert.equal((await activate(role.slug)).status, 200);
     const beforeSummary = await db.query.quotes.findFirst({ where: eq(quotes.id, submitted.id) });
+    const readRecord = await request(`${base}/record-evidence?language=es`);
+    assert.equal(readRecord.status, 200);
+    assert.equal(readRecord.headers.get("cache-control"), "no-store");
+    const record = await readRecord.json();
+    assert.equal(record.review.state, "available");
+    assert.equal(record.documents.state, "available");
+    assert.equal(record.outcomes.state, "available");
+    assert.equal(record.ledger.state, "available");
+    assert.equal(record.review.data.details.originAccess, "Distinct saved pickup access");
+    assert.equal(record.review.data.callSummary.text, "Distinct saved call conversation");
+    assert.deepEqual(record.review.data.lastCalculation.summary, { truckCount: 2, loaders: 5, hours: 7 });
+    assert.equal(record.review.data.preparationDraft.serviceDisambiguation, "later");
+    assert.equal(record.vehicleSelection.data.reason, "Distinct saved selection reason");
+    assert.deepEqual(record.vehicleSelection.data.vehicleIds, ["distinct-selected-unit"]);
+    assert.equal(record.rosters.state, "restricted", "quote reading alone does not acquire service roster authority");
+    assert.equal(record.rosters.data, null);
+    assert.doesNotMatch(JSON.stringify(record), /PRIVATE_JOB_KEY|PRIVATE_RESOURCE_KEY/);
+    const operatorRecord = await request(`${base}/record-evidence`, "root");
+    assert.equal(operatorRecord.status, 200);
+    assert.equal((await operatorRecord.json()).rosters.state, "available");
+    assert.deepEqual(record.outcomes.data.services, []);
+    assert.equal((await request(`${base}/record-evidence?language=fr`)).status, 400);
+    assert.equal((await request(`/api/admin/quotes/${draft.id}/record-evidence`, "client")).status, 403);
     for (const language of ["es", "en"]) {
       const response = await request(`${base}/summary.pdf?language=${language}`);
       assert.equal(response.status, 200);
@@ -117,9 +151,23 @@ test("restricted custom Operaciones reads Sales without acquiring action or cust
     await assert.rejects(() => generateQuotePdf(submitted.id), (error: any) => error.status === 409);
     // A failed essential source is unavailable, not a summary falsely claiming no charges.
     await db.execute(sql`ALTER TABLE quote_additional_charges RENAME TO summary_unavailable_fixture`);
-    try { assert.equal((await request(`${base}/summary.pdf`)).status, 503); }
+    try {
+      assert.equal((await request(`${base}/summary.pdf`)).status, 503);
+      const unavailableRecord = await request(`${base}/record-evidence`);
+      assert.equal(unavailableRecord.status, 200);
+      const body = await unavailableRecord.json();
+      assert.equal(body.documents.state, "unavailable");
+      assert.equal(body.documents.data, null, "missing financial evidence is not an empty or retained current ledger");
+    }
     finally { await db.execute(sql`ALTER TABLE summary_unavailable_fixture RENAME TO quote_additional_charges`); }
     assert.equal((await request(`${base}/summary.pdf`)).status, 200, "retry recovers without mutation");
+    const frozenRecordResponse = await request(`${base}/record-evidence?language=en`);
+    assert.equal(frozenRecordResponse.status, 200);
+    const frozenRecord = await frozenRecordResponse.json();
+    assert.equal(frozenRecord.review.data.offers[0].snapshot.quote.fromAddress, "Frozen pickup");
+    assert.equal(frozenRecord.review.data.offers[0].snapshot.terms, "Frozen terms unchanged");
+    assert.ok(frozenRecord.documents.data.some((section: any) => section.lines.some((line: string) => line.includes("Frozen pickup"))));
+    assert.doesNotMatch(JSON.stringify(frozenRecord), /CONTRACT_ES_UNCHANGED|CONTRACT_EN_UNCHANGED|summary-frozen-fixture/);
     // Amendment documents are exact, owned, and undisclosed until actually sent.
     const exactAmendmentPdf = Buffer.from("%PDF-1.4 synthetic frozen amendment");
     const [amendment] = await db.insert(quotePriceAdjustments).values({

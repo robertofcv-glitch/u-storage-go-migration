@@ -46,6 +46,7 @@ const queryClient = new QueryClient({ defaultOptions: { queries: {
   },
 } } });
 (window as any).fixtureRefreshIdentity = () => queryClient.invalidateQueries({ queryKey: ["/api/impersonate/current"] });
+(window as any).fixtureRefreshQuote = (id: string) => queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${id}`] });
 function AdminQuoteRoutes() {
   useAssistedCaptureNavigation();
   const [, navigate] = useLocation();

@@ -54,7 +54,7 @@ test("preserved ranges, frozen revisions, supplemental payments and long invento
       preparedAt: new Date("2030-01-01T00:00:00Z"), deadline: new Date("2030-02-01T00:00:00Z"),
       paymentRequest: { authorization: "SECRET_PAYMENT", hostedUrl: "SECRET_TOKEN" },
       snapshot: { quote: frozenQuote, details: { originAccess: "Floor 1; elevator", destinationAccess: "Ground floor" },
-        inventory: [{ itemName: "Frozen desk", quantity: 1, notes: "Original scope" }], services: [], addOns: [],
+        inventory: [{ itemName: "Frozen desk", quantity: 1, notes: "Original scope", measuredLengthM: "1.37", measuredWidthM: "0.83", measuredHeightM: "2.19" }], services: [], addOns: [],
         subtotal: "3000", taxes: "400", fees: "100", terms: "Saved exact terms", exclusions: "Saved exclusions",
         agreedServiceStart: "2030-02-03T16:00:00Z", serviceTimezone: "America/Mexico_City",
         appointmentContext: { destination: { timezone: "America/Tijuana" } },
@@ -70,7 +70,7 @@ test("preserved ranges, frozen revisions, supplemental payments and long invento
       const parsed = await parser.getText();
       assert.ok(parsed.total > 5);
       for (const word of ["END-129", "Frozen origin", "Current origin", "Frozen desk", "Saved exact terms", "Saved exclusions",
-        "UNIT-7", "Separate additional stairs", "America/Mexico_City", "America/Tijuana"]) assert.ok(parsed.text.includes(word), word);
+        "UNIT-7", "Separate additional stairs", "America/Mexico_City", "America/Tijuana", "1.37", "0.83", "2.19"]) assert.ok(parsed.text.includes(word), word);
       assert.match(parsed.text, lang === "es" ? /Hay diferencias/ : /current request differs/);
       assert.match(parsed.text, lang === "es" ? /Vencida/ : /Expired/);
       assert.match(parsed.text, lang === "es" ? /Sustituida/ : /Superseded/);

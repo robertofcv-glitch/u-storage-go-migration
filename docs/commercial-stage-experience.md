@@ -1,5 +1,9 @@
 # Commercial stage experience and integration contract
 
+Expediente de consulta implementado y reconciliado campo por campo:
+[Todos los detalles — inventario de campos](quote-detail-field-inventory.md).
+Este expediente no constituye un segundo flujo comercial.
+
 Implemented outcome extension and release gates:
 [Commercial outcomes](commercial-outcome-contract.md). The forward lifecycle is
 Nueva → En revisión → Enviada → Confirmada (booking) → Cerrada (performed).

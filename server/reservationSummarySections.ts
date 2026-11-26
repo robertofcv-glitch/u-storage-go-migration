@@ -61,7 +61,12 @@ export function reservationSummarySections(data: ReservationSummaryData, lang: "
     line(t("Requisitos especiales", "Special requirements"), details?.specialRequirements);
     line(t("Notas del cliente", "Customer notes"), quote.clientNotes);
     line(t("Inventario", "Inventory"), inventory.length ? t("Detalle completo:", "Complete list:") : t("Sin artículos guardados", "No saved items"));
-    for (const item of inventory) line(item.itemName, `${formatQuantity(item.quantity, lang)} · ${item.room || "—"} · ${item.category || "—"} · ${item.notes || ""}`);
+    for (const item of inventory) {
+      line(item.itemName, `${formatQuantity(item.quantity, lang)} · ${item.room || "—"} · ${item.category || "—"} · ${item.notes || ""}`);
+      if ([item.measuredLengthM, item.measuredWidthM, item.measuredHeightM].some(value => value != null))
+        line(t("Medidas guardadas · largo × ancho × alto · m", "Saved measurements · length × width × height · m"),
+          [item.measuredLengthM, item.measuredWidthM, item.measuredHeightM].map(value => value == null ? missing : formatQuantity(value, lang)).join(" × "));
+    }
     line(t("Servicios", "Services"), services.map(s => es ? s.nameEs || s.name : s.name).join("; "));
     line(t("Adicionales solicitados (no cargos finales)", "Requested add-ons (not final charges)"), addOns.map(s => es ? s.nameEs || s.name : s.name).join("; "));
     for (const addon of addOns) for (const [id, qty] of Object.entries(addon.itemQuantities || {})) {

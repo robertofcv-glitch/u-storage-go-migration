@@ -146,6 +146,45 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
      if (p.endsWith("/paid-handoff")) return route.fulfill({ json: {
        service: null, confirmation: null, receipts: [], verified: stage === "confirmed" ? "10000.00" : "0.00",
      } });
+     if (p.endsWith("/record-evidence")) return route.fulfill({ json: {
+       review: { state: recordReadError ? "unavailable" : "available", data: recordReadError ? null : {
+         details: { originAccess: "Fixture origin access", destinationAccess: "Fixture destination access", specialRequirements: "Fixture access requirement" },
+         ...(detailEvidence ? {
+           displayedEstimate: { low: "1000", high: "2000", currency: "MXN",
+             metrics: { recommendedTruck: "Distinct calculated truck", truckCount: 3, includedMovers: 7, estimatedHours: 8, totalVolumeM3: 42, totalWeightKg: 2345 } },
+           estimateApplicability: { state: "recalculated_current", changes: [], range: { low: "1000", high: "2000", currency: "MXN" } },
+           preparationDraft: { amount: "9876.00", currency: "MXN", agreedServiceStart: "2030-07-15T23:30", serviceTimezone: "America/Tijuana", terms: "Retained historical terms", pricingReason: "Distinct pricing explanation" },
+           guidedPriceEvidence: { id: "agreement", amount: "9876.00", currency: "MXN", appointmentInstant: "2030-07-16T06:30:00.000Z" },
+           lastCalculation: { id: "distinct-calculation", at: "2030-07-01T12:34:00Z", outcome: "succeeded" },
+         } : {}),
+         offers: detailEvidence && ["sent", "confirmed", "needs_review", "completed", "cancelled"].includes(stage) ? [{
+           id: "sent-record", version: 2, amount: "9876.00", currency: "MXN", acceptedAt: "2030-01-01T12:00:00Z",
+           snapshot: { agreedServiceStart: "2030-07-16T06:30:00.000Z", serviceTimezone: "America/Tijuana", sourcingCommitmentId: "original-mover",
+             quote: { contactName: "Distinct frozen recipient", contactEmail: "frozen@example.test", contactPhone: "5551234567" } },
+         }] : [],
+       } },
+       documents: { state: "available", data: [{ title: "Frozen scope · v2", lines: ["Distinct frozen address", "Distinct financial receipt · verified · 1234 MXN"] }] },
+       outcomes: { state: "available", data: {
+         services: stage === "confirmed" ? [{ id: "distinct-service", serviceNumber: "SRV-000123", stage: "preparation" }] : [],
+         cancellations: stage === "cancelled" ? [{ status: "cancelled", reason: "Distinct cancellation reason" }] : [],
+         refunds: [], completions: stage === "completed" ? [{ serviceId: "distinct-service", evidenceReference: "Distinct performance evidence", completedAt: "2030-08-01T12:00:00Z" }] : [],
+       } },
+       manualAssignments: { state: "available", data: [{ id: "manual", reason: "Distinct saved manual note", actorId: "admin-fixture", createdAt: "2030-07-01T12:00:00Z" }] },
+       vehicleSelection: { state: recordReadError ? "unavailable" : "available", data: { version: 3, vehicleIds: ["Distinct selected vehicle"],
+         reason: "Distinct saved vehicle reason", moverProfileId: "distinct-mover-reference", actorId: "distinct-selection-actor",
+         startsAt: "2030-07-15T10:00:00Z", endsAt: "2030-07-15T14:00:00Z", at: "2030-07-01T12:00:00Z" } },
+       rosters: { state: recordReadError ? "unavailable" : "available", data: [{ assignmentId: "Distinct roster assignment", version: 2,
+         confirmedAt: "2030-07-02T12:00:00Z", confirmedBy: "distinct-confirming-actor",
+         draft: [{ crewId: "Distinct draft person", vehicleId: "Distinct draft vehicle", function: "driver" }],
+         confirmed: [{ crewId: "Distinct confirmed person", vehicleId: "Distinct confirmed vehicle", function: "helper" }] }] },
+       ledger: { state: recordReadError ? "unavailable" : "available", data: {
+         receipts: [{ id: "distinct-receipt", offerRevisionId: "frozen-fixture", amount: "2213", currency: "MXN", status: "verified",
+           reference: "Distinct bank reference", evidenceReference: "Distinct receipt evidence", transactionFee: "31", feeEvidence: "Distinct fee evidence",
+           verifiedAt: "2030-07-02T12:00:00Z", effectiveAt: "2030-07-01T12:00:00Z" }],
+         adjustments: [{ id: "distinct-adjustment", status: "draft", reason: "Distinct saved adjustment", originalTotal: "9876", revisedTotal: "9889",
+           difference: "13", currency: "MXN", changes: "Distinct saved adjustment changes" }],
+       } },
+     } });
      if (p.endsWith("/final-review")) return route.fulfill({ status: recordReadError ? 503 : 200, json: {
        details: { originAccess: "Fixture origin access", destinationAccess: "Fixture destination access", agreedHours: "09:00-12:00", specialRequirements: "Fixture access requirement" },
        contactOutcome: "contact_confirmed", quoteReviewVersion: quote().quoteReviewVersion, checklist: {}, missing: ["pricing"], calculated: false,
@@ -311,19 +350,19 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
              await page.screenshot({ path: `generated-artifacts/quote-reference-${width}.png` });
            }
            assert.deepEqual(await record.locator(":scope > details > summary").allTextContents(), lang === "es"
-             ? ["Cliente", "Ruta y bodega", "Inventario y adicionales", "Estimación", "Asignación", "Precio y fecha", "Cotización y envío"]
-             : ["Customer", "Route & storage", "Inventory & add-ons", "Estimate", "Assignment", "Price & date", "Quotation & delivery"]);
+             ? ["Cliente", "Ruta y bodega", "Inventario y adicionales", "Estimación", "Asignación", "Precio y fecha", "Vista previa y envío", "Ofertas y pagos · hechos guardados", "Confirmación, servicio y desenlace"]
+             : ["Customer", "Route & storage", "Inventory & add-ons", "Estimate", "Assignment", "Price & date", "Preview & send", "Offers & payments · saved facts", "Confirmation, service & outcome"]);
            assert.equal(await page.locator("#quote-workspace-details").count(), 1);
            assert.equal(await page.getByTestId("card-key-details").count(), 0);
            assert.equal(await record.getByTestId("review-pending-checklist").count(), 0);
            assert.equal(await record.locator(':scope > details [role="checkbox"]').count(), 0, "primary reference sections have no approval checkboxes");
-           for (const section of ["route", "inventory", "estimate", "assignment", "price", "delivery", "files", "editors"]) {
+           for (const section of ["route", "inventory", "estimate", "assignment", "price", "delivery", "finance-evidence", "outcomes", "files", "editors"]) {
              await record.locator(`[data-record-section="${section}"] > summary`).focus();
              await page.keyboard.press("Enter");
              assert.equal(await record.locator(`[data-record-section="${section}"]`).getAttribute("open"), "", `${section} opens by keyboard`);
            }
            await record.getByText("Fixture attachment.pdf", { exact: true }).waitFor();
-           await record.getByRole("button", { name: lang === "es" ? "Reasignar cliente" : "Reassign customer", exact: true }).waitFor();
+           await record.getByRole("button", { name: lang === "es" ? "Reasignar cuenta" : "Reassign account", exact: true }).waitFor();
            if (detailEvidence) {
              await record.getByText("9,876 MXN", { exact: true }).waitFor();
              assert.match(await record.locator('[data-record-section="price"]').innerText(), /23:30.*America\/Tijuana/);
@@ -331,6 +370,12 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
              if (["sent", "confirmed", "needs_review"].includes(stage))
                assert.match(await record.locator('[data-record-section="assignment"]').innerText(), /Original commercial Mover/);
              assert.equal(await record.getByTestId("archived-quote-contract").count(), 1);
+              for (const text of ["Distinct calculated truck", "distinct-calculation", "Distinct pricing explanation", "Distinct saved manual note",
+                "Distinct selected vehicle", "Distinct saved vehicle reason", "Distinct draft person", "Distinct confirmed person",
+                "Distinct bank reference", "Distinct receipt evidence", "Distinct fee evidence", "Distinct saved adjustment changes"])
+                assert.ok((await record.innerText()).includes(text), text);
+              if (stage === "completed") await record.getByText("Distinct performance evidence", { exact: true }).waitFor();
+              if (stage === "cancelled") await record.getByText("Distinct cancellation reason", { exact: true }).waitFor();
            } else {
              assert.match(await record.locator('[data-record-section="route"]').innerText(), lang === "es" ? /Origen no proporcionado/ : /Origin not provided/);
              assert.match(await record.locator('[data-record-section="price"]').innerText(), lang === "es" ? /Sin acuerdo final verificable/ : /No verifiable final agreement/);
@@ -348,7 +393,35 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
            await page.locator("#quote-workspace-finance").waitFor();
          }
        }
-       incomplete = false; detailEvidence = false; stage = "under_review";
+       incomplete = false; detailEvidence = true; stage = "sent";
+       for (const lang of ["es", "en"] as const) {
+         origin = { userId: null, user: null, contactName: "Distinct moving contact", contactEmail: "moving-contact@example.test", contactPhone: "5559876543",
+           storageExistingAreaM2: "13.7", storageExistingHeightM: "2.9", storageRentalIntent: "no_reservation",
+           storageSelectedUnitSnapshot: { code: "DISTINCT-UNIT", usableSizeM2: "18.2", dimensions: "4.55 × 4", floor: "3", priceMxn: "1743", promotion: "Distinct saved promotion", characteristics: ["Distinct unit access"] },
+           inventoryItems: [{ id: "distinct-inventory", itemName: "Distinct measured cabinet", quantity: 4, room: "Distinct study", category: "Distinct cabinets",
+             notes: "Distinct fragile note", measuredLengthM: "1.37", measuredWidthM: "0.83", measuredHeightM: "2.19" }] };
+         await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=${lang}`);
+         await page.locator('[data-quote-tab="details"]').click();
+         const customerRecord = page.getByTestId("record-customer");
+         await customerRecord.getByText("Distinct moving contact", { exact: true }).waitFor();
+         await customerRecord.getByText(lang === "es" ? "Sin cuenta vinculada. El contacto principal se conserva." : "No linked account. The primary contact is preserved.", { exact: true }).waitFor();
+         assert.doesNotMatch(await customerRecord.innerText(), /Sin cliente asociado|No customer associated/);
+         await page.getByText("Distinct frozen recipient", { exact: true }).waitFor();
+         for (const section of ["route", "inventory"]) await page.locator(`[data-record-section="${section}"] > summary`).click();
+         const routeFacts = await page.locator('[data-record-section="route"]').innerText();
+         for (const value of ["13.7", "2.9", "DISTINCT-UNIT", "18.2", "4.55 × 4", "1743", "Distinct saved promotion", "Distinct unit access"])
+           assert.ok(routeFacts.includes(value), value);
+         const inventoryFacts = await page.locator('[data-record-section="inventory"]').innerText();
+         for (const value of ["Distinct measured cabinet", "Distinct study", "Distinct cabinets", "Distinct fragile note", "1.37", "0.83", "2.19"])
+           assert.ok(inventoryFacts.includes(value), value);
+         origin = { ...origin, userId: "verified-linked", user: { id: "verified-linked", fullName: "Distinct account owner", email: "account-owner@example.test", phone: "5551112233" } };
+         await page.evaluate(() => (window as any).fixtureRefreshQuote("workspace-fixture"));
+         await customerRecord.getByText("Distinct account owner", { exact: true }).waitFor();
+         await customerRecord.getByText("Distinct moving contact", { exact: true }).waitFor();
+         await page.getByText("Distinct frozen recipient", { exact: true }).waitFor();
+         assert.equal(await customerRecord.getByText("account-owner@example.test", { exact: true }).count(), 1);
+       }
+       origin = {}; incomplete = false; detailEvidence = false; stage = "under_review";
        await page.goto(`${base}/admin/dashboard/quotes/workspace-fixture?lang=en`);
        const callDraft = page.getByRole("textbox", { name: "General call comment", exact: true });
        await callDraft.fill("Retain this unsaved conversation across workspace changes");

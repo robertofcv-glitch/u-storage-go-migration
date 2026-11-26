@@ -13,6 +13,10 @@ import { StorageMoveContext } from "./StorageMoveContext";
 import { AncillarySelectionSummary } from "./AncillarySelectionSummary";
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { ReservationSummaryDownload } from "./ReservationSummaryDownload";
+import { QuoteDetailRecord, RecordSection } from "./QuoteDetailRecord";
+import { RecordFacts } from "./QuoteRecordFacts";
+import { IntakeOperationalDetails } from "./IntakeOperationalDetails";
+import { AdminLeadOrigin } from "./AdminLeadOrigin";
 
 async function read(path: string, signal: AbortSignal) {
   const response = await fetch(path, { credentials: "include", cache: "no-store", signal });
@@ -82,29 +86,18 @@ function ReadOnlyQuote({ context }: { context: string }) {
             <h1 className="text-2xl font-bold">{q.quoteNumber || q.id}</h1>
             <ReservationSummaryDownload quoteId={q.id} lang={lang} />
           </div>
-          <section className="rounded-xl border p-4 space-y-2">
-            <h2 className="font-semibold">{es ? "Detalles de cotización" : "Quote details"}</h2>
-            <p>{q.contactName || q.user?.fullName || "—"}</p>
-            <p>{q.contactEmail || q.user?.email || "—"} · {q.contactPhone || q.user?.phone || "—"}</p>
-            <p>{q.fromAddress} → {q.toAddress}</p>
-            <p>{es ? "Responsable" : "Follow-up owner"}: {q.followUpOwner?.fullName || q.followUpOwnerUser?.fullName || "—"}</p>
-            <p>{es ? "Estimación" : "Estimate"}: {formatQuantity(q.estimatedCost, lang)} {q.estimatedCurrency || ""}</p>
-            <p>{es ? "Fecha solicitada" : "Requested date"}: {requestedDayLabel(q, lang)}</p>
-            <p>{q.clientNotes}</p>
-          </section>
-          <StorageMoveContext quote={q} lang={lang} />
-          <section className="rounded-xl border p-4 space-y-2">
-            <h2 className="font-semibold">{es ? "Servicios adicionales" : "Add-on services"}</h2>
-            <AncillarySelectionSummary quote={q} isSpanish={es} includeUnavailable />
-          </section>
+          <QuoteDetailRecord quoteId={q.id} quote={q} lang={lang}
+            inventoryEvidence={<IntakeOperationalDetails quoteId={q.id} quote={q} lang={lang} section="measurements" />}
+            content={{ supporting: <RecordFacts source={q} lang={lang} fields={[["clientNotes", "Notas del cliente", "Customer notes"], ["adminNotes", "Notas internas", "Internal notes"]]} />,
+              attribution: <><AdminLeadOrigin quote={q} lang={lang} /><RecordFacts source={{ ...q, creator: q.creator?.fullName || q.createdBy?.fullName,
+                owner: q.followUpOwner?.fullName || q.followUpOwnerUser?.fullName }} lang={lang}
+                fields={[["quoteOrigin", "Origen", "Origin"], ["creator", "Creado por", "Created by"], ["owner", "Seguimiento", "Follow-up"],
+                  ["createdAt", "Creada", "Created"], ["updatedAt", "Actualizada", "Updated"]]} /></> }} />
           {commercial.isError ? <Failure error={commercial.error} es={es} retry={() => void commercial.refetch()} />
             : <p>{es ? "Etapa" : "Stage"}: {COMMERCIAL_LABELS[(commercial.data?.workQueueStage || commercial.data?.stage) as CommercialStage]?.[lang] || "—"}
               {commercial.data?.advancedWithoutSending && (commercial.data?.workQueueStage || commercial.data?.stage) === "sent" && <span> · {es ? "Avanzada sin enviar" : "Advanced without sending"}</span>}
               {commercial.data?.safeguards?.evidenceUnavailable && <span role="alert"> · {es ? "Evidencia no disponible" : "Evidence unavailable"}</span>}</p>}
-          <section className="rounded-xl border p-4"><h2 className="font-semibold">{es ? "Inventario" : "Inventory"}</h2>
-            <ul>{q.inventoryItems?.map((item: any) => <li key={item.id}>{item.name || item.itemName} · {item.quantity}</li>)}</ul>
-          </section>
-          <section className="rounded-xl border p-4 space-y-2"><h2 className="font-semibold">{es ? "Documentos y archivos" : "Documents & attachments"}</h2>
+          <RecordSection id="files" title={es ? "Documentos y archivos" : "Documents & attachments"} open>
             {documents.isError ? <Failure error={documents.error} es={es} retry={() => void documents.refetch()} />
               : documents.isLoading ? <p>{es ? "Cargando documentos…" : "Loading documents…"}</p>
               : documents.data?.documents?.length ? documents.data.documents.map((doc: any) =>
@@ -115,7 +108,7 @@ function ReadOnlyQuote({ context }: { context: string }) {
               : attachments.data?.attachments?.length ? attachments.data.attachments.map((file: any) =>
                 <p key={file.id}><a className="underline" href={`${base}/attachments/${encodeURIComponent(file.id)}/content?download=1`}>{file.fileName}</a></p>)
                 : <p>{es ? "No hay archivos adjuntos." : "No attachments."}</p>}
-          </section>
+          </RecordSection>
           <OpportunityTimeline quoteId={id!} lang={lang} active />
         </>}
     </div>

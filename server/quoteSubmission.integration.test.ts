@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
-import { companies, companyMemberships, countries, cities, truckTypes, cityTruckPricing, freshLaunchState, guestQuoteSubmissions, preQuoteNotifications, quotes, users, quoteProspects, clientProspects, services, quoteServices, inventoryItems } from "@shared/schema";
+import { companies, companyMemberships, countries, cities, truckTypes, cityTruckPricing, freshLaunchState, guestQuoteSubmissions, preQuoteNotifications, quotes, users, quoteProspects, clientProspects, services, quoteServices, inventoryItems, operationalServices, serviceCollections } from "@shared/schema";
 import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 import { createHmac } from "node:crypto";
@@ -386,6 +386,14 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       assert.equal((await request("/api/quotes", guest.input)).status, 401);
     });
     await t.test("cross-device verified identity claims only this newly submitted quote; repeat claims are idempotent", async () => {
+      // Existing service/move lineage is recovered through ownership of the same
+      // quote, not by rewriting the contact or duplicating a service on signup.
+      const beforeContact = await storage.getQuote(guest.id);
+      const [service] = await db.insert(operationalServices).values({ quoteId: guest.id,
+        stage: "confirmed", snapshot: { reference: "distinct-pre-registration-service" } }).returning();
+      await db.insert(serviceCollections).values({ serviceId: service.id, method: "bank_transfer",
+        status: "pending", amount: "4321", currency: "MXN" });
+      assert.ok([403, 404].includes((await request(`/api/client/dispatch/quotes/${guest.id}/detail`, undefined, "other")).status));
       const claims = await Promise.all([0, 1].map(() => request("/api/quote-access/claim", { reference, email: provider.owner.email }, "owner")));
       assert.ok(claims.every(response => response.status === 200));
       for (const response of claims) assert.deepEqual(await response.json(), { quoteId: guest.id });
@@ -399,6 +407,17 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       assert.equal((await request(`/api/quotes/${guest.id}`, undefined, "owner")).status, 200);
       assert.equal((await request(`/api/inventory/${guest.id}`, undefined, "owner")).status, 200);
       assert.equal((await request(`/api/quotes/${guest.id}`, undefined, "other")).status, 403);
+      const moveList = await request("/api/client/quotes", undefined, "owner");
+      assert.equal(moveList.status, 200);
+      assert.equal((await moveList.json()).quotes.filter((row: any) => row.id === guest.id).length, 1);
+      const linkedService = await request(`/api/client/dispatch/quotes/${guest.id}/detail`, undefined, "owner");
+      assert.equal(linkedService.status, 200);
+      assert.equal((await linkedService.json()).quote.collectionStatus, "pending", "existing service collection remains reachable through the recovered move");
+      assert.ok([403, 404].includes((await request(`/api/client/dispatch/quotes/${guest.id}/detail`, undefined, "other")).status));
+      assert.deepEqual(await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, service.id) }), service);
+      assert.equal((await db.select().from(operationalServices).where(eq(operationalServices.quoteId, guest.id))).length, 1);
+      assert.deepEqual([quote?.contactName, quote?.contactEmail, quote?.contactPhone],
+        [beforeContact?.contactName, beforeContact?.contactEmail, beforeContact?.contactPhone], "verified registration does not replace the moving contact");
       assert.equal((await request("/api/quote-access/claim", { reference, email: provider.owner.email }, "other")).status, 403);
       revoked = true;
       assert.equal((await request(`/api/quotes/${guest.id}`, undefined, "owner")).status, 401);

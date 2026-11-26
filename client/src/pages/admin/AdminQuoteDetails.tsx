@@ -17,7 +17,6 @@ import {
   AlertCircle, Eye, FileDown, Loader2, FileText, Star, MessageSquare, ThumbsUp, ThumbsDown,
   Warehouse
 } from "lucide-react";
-import { InventoryEditor } from "@/components/quote/InventoryEditor";
 import { QuoteLifecycleSummary } from "@/components/quote/QuoteLifecycleSummary";
 import { useManualSourcing } from "@/components/quote/ManualSourcingPanel";
 import { useTranslation } from "react-i18next";
@@ -39,7 +38,6 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { useWorkflowStatuses } from "@/hooks/useWorkflowStatuses";
-import { StorageMoveContext } from "@/components/quote/StorageMoveContext";
 import { getStorageMoveContext } from "@shared/storageMoveContext";
 import { AdminCommercialLifecycle } from "@/components/quote/AdminCommercialLifecycle";
 import { quoteStageForRecord, QUOTE_STAGE } from "@shared/workflowStages";
@@ -49,7 +47,6 @@ import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { deletionReturnPath } from "@/lib/adminDeletion";
 import { AdminLeadOrigin } from "@/components/quote/AdminLeadOrigin";
 import { QuoteActivityWorkspace } from "@/components/quote/QuoteActivityWorkspace";
-import { AncillarySelectionSummary } from "@/components/quote/AncillarySelectionSummary";
 import { QuoteViewingBoundary } from "@/components/quote/QuoteViewingBoundary";
 import { ReservationSummaryDownload } from "@/components/quote/ReservationSummaryDownload";
 import { WorkspaceRecordHeader, WorkspaceSectionNav, type WorkspaceTab } from "@/components/services/WorkspacePresentation";
@@ -879,33 +876,22 @@ function ManagedQuoteDetails() {
       ? (lang === "es" ? "No se pudo verificar la etapa comercial" : "Commercial stage could not be verified")
       : (lang === "es" ? "Verificando etapa comercial" : "Verifying commercial stage");
   const pendingQuoteAction = quotePendingAction({ ...quote, commercialState: commercialStage }, lang);
-  const homeLabel = homeSizeLabels[quote.homeSize]?.[lang] || quote.homeSize;
   const isStartedDraft = commercialStage === "draft";
   const draftOrigin = (quote.quoteOrigin || "").toLowerCase();
   const customerDetails: ReactNode = (
-    <Card className="border-[#4e2069]/15 bg-[#fffdfa]">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2"><User className="h-5 w-5" />{lang === "es" ? "Cliente" : "Customer"}</CardTitle>
-      </CardHeader>
-      <CardContent className="grid gap-5 md:grid-cols-2">
+    <div className="border-t pt-3">
         <div>
-          <p className="text-sm font-medium text-muted-foreground">{lang === "es" ? "Cliente asociado" : "Associated customer"}</p>
-          {quote.user ? (
-            <div className="mt-1 flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-muted"><User className="h-4 w-4 text-primary" /></div>
-              <div><p className="font-medium">{quote.user.fullName || quote.user.email}</p><p className="text-sm text-muted-foreground">{quote.user.email}</p></div>
-            </div>
-          ) : <p className="mt-1 text-amber-600">{lang === "es" ? "Sin cliente asociado" : "No customer associated"}</p>}
+          <p className="text-xs text-muted-foreground">{lang === "es" ? "Administración de la cuenta vinculada; no sustituye al contacto principal." : "Linked-account administration; does not replace the primary contact."}</p>
           <Dialog open={reassignDialogOpen} onOpenChange={setReassignDialogOpen}>
-            <DialogTrigger asChild><Button variant="link" size="sm" className="h-auto px-0 text-action" data-testid="button-reassign-quote">{lang === "es" ? "Reasignar cliente" : "Reassign customer"}</Button></DialogTrigger>
+            <DialogTrigger asChild><Button variant="link" size="sm" className="h-auto px-0 text-action" data-testid="button-reassign-quote">{lang === "es" ? "Reasignar cuenta" : "Reassign account"}</Button></DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>{lang === "es" ? "Reasignar cotización" : "Reassign quote"}</DialogTitle>
-                <DialogDescription>{lang === "es" ? "Selecciona el cliente asociado a esta cotización." : "Select the customer associated with this quote."}</DialogDescription>
+                <DialogTitle>{lang === "es" ? "Reasignar cuenta vinculada" : "Reassign linked account"}</DialogTitle>
+                <DialogDescription>{lang === "es" ? "Selecciona la cuenta propietaria de esta cotización. Esta relación administrativa es independiente del contacto principal." : "Select the account that owns this quote. This administrative relationship is separate from the primary contact."}</DialogDescription>
               </DialogHeader>
               <div className="space-y-4 pt-2">
                 <Select value={selectedClient} onValueChange={setSelectedClient}>
-                  <SelectTrigger data-testid="select-new-client"><SelectValue placeholder={lang === "es" ? "Seleccionar cliente" : "Select customer"} /></SelectTrigger>
+                  <SelectTrigger data-testid="select-new-client"><SelectValue placeholder={lang === "es" ? "Seleccionar cuenta" : "Select account"} /></SelectTrigger>
                   <SelectContent>{clients.map(client => <SelectItem key={client.id} value={client.id} data-testid={`select-item-client-${client.id}`}>{client.fullName || client.email} ({client.email})</SelectItem>)}</SelectContent>
                 </Select>
                 <div className="flex justify-end gap-2">
@@ -918,80 +904,10 @@ function ManagedQuoteDetails() {
             </DialogContent>
           </Dialog>
         </div>
-        <div>
-          <p className="text-sm font-medium text-muted-foreground">{lang === "es" ? "Contacto" : "Contact"}</p>
-          <div className="mt-1 space-y-1 text-sm">
-            <p className="flex items-center gap-2"><User className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 break-all">{quote.contactName?.trim() || quote.user?.fullName?.trim() || (lang === "es" ? "Nombre no proporcionado" : "Name not provided")}</span></p>
-            <p className="flex items-center gap-2"><Mail className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 break-all">{quote.contactEmail?.trim() || quote.user?.email?.trim() || (lang === "es" ? "Correo no proporcionado" : "Email not provided")}</span></p>
-            <p className="flex items-center gap-2"><Phone className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 break-all">{quote.contactPhone?.trim() || quote.user?.phone?.trim() || (lang === "es" ? "Teléfono no proporcionado" : "Phone not provided")}</span></p>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  );
-  const routeStorageDetails: ReactNode = (
-    <div className="space-y-4">
-      <Card className="border-[#4e2069]/15 bg-[#fffdfa]">
-        <CardHeader><CardTitle className="flex items-center gap-2"><MapPin className="h-5 w-5" />{lang === "es" ? "Ruta y vivienda" : "Route & home"}</CardTitle></CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2">
-          <div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{lang === "es" ? "Origen" : "Origin"}</p><p className="mt-1 break-words font-medium">{quote.fromAddress?.trim() || (lang === "es" ? "Origen no proporcionado" : "Origin not provided")}</p></div>
-          <div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{lang === "es" ? "Destino" : "Destination"}</p><p className="mt-1 break-words font-medium">{quote.toAddress?.trim() || (lang === "es" ? "Destino no proporcionado" : "Destination not provided")}</p></div>
-          <div className="sm:col-span-2 flex flex-wrap items-center gap-2 border-t pt-3">
-            <Home className="h-4 w-4 text-muted-foreground" />
-            <span className="text-sm font-medium">{lang === "es" ? "Tamaño de vivienda" : "Home size"}:</span><Badge variant="secondary">{homeLabel || "—"}</Badge>
-          </div>
-        </CardContent>
-      </Card>
-      {Boolean(quote.storageOption && quote.storageOption !== "none" || quote.storageBranchId || quote.storageMoveType || quote.storageAccepted != null || quote.storageContractStatus || quote.storageSizeLabel || quote.storageSizeM2 || quote.storageSelectedUnitSnapshot) && <Card className="border-[#4e2069]/15 bg-[#fffdfa]" data-testid="storage-recommendation-section">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2"><Warehouse className="h-5 w-5 text-action" />{lang === "es" ? "Contexto de bodega" : "Storage context"}</CardTitle>
-          <CardDescription>{lang === "es" ? "Datos guardados al reservar, independientes del catálogo actual." : "Booking-time facts, independent of the current catalog."}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <StorageMoveContext quote={quote} lang={lang} />
-          {(quote.storageBranchDistanceKm || getStorageMoveContext(quote).branch?.googlePlaceId) && <dl className="grid gap-3 text-xs sm:grid-cols-2">
-            {quote.storageBranchDistanceKm && <div><dt className="text-muted-foreground">{lang === "es" ? "Distancia guardada" : "Saved distance"}</dt><dd>{formatQuantity(quote.storageBranchDistanceKm, lang)} km</dd></div>}
-            {getStorageMoveContext(quote).branch?.googlePlaceId && <div><dt className="text-muted-foreground">Google Place ID</dt><dd className="break-all">{getStorageMoveContext(quote).branch?.googlePlaceId}</dd></div>}
-          </dl>}
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className={quote.storageAccepted ? "border-green-200 bg-green-100 text-green-800" : quote.storageAccepted === false ? "border-slate-200 bg-slate-100 text-slate-700" : "border-amber-200 bg-amber-100 text-amber-800"} data-testid="status-storage-decision">
-              {quote.storageAccepted ? (lang === "es" ? "Aceptada" : "Accepted") : quote.storageAccepted === false ? (lang === "es" ? "No aceptada" : "Declined") : (lang === "es" ? "Sin respuesta" : "No response")}
-            </Badge>
-            {quote.storageContractStatus && <Badge variant="secondary">{quote.storageContractStatus === "existing" ? (lang === "es" ? "Contrato existente" : "Existing contract") : (lang === "es" ? "Requiere unidad" : "Unit needed")}</Badge>}
-            {quote.storageOption && quote.storageOption !== "none" && <Badge variant="outline">{quote.storageOption}</Badge>}
-          </div>
-          <div className="grid gap-3 text-sm sm:grid-cols-2">
-            <div><p className="text-muted-foreground">{lang === "es" ? "Tamaño sugerido" : "Suggested size"}</p><p className="font-medium" data-testid="text-storage-size">{quote.storageSizeLabel || "—"}{quote.storageSizeM2 ? ` · ${formatQuantity(quote.storageSizeM2, lang)} m²` : ""}</p></div>
-            <div><p className="text-muted-foreground">{lang === "es" ? "Decisión registrada" : "Decision recorded"}</p><p className="font-medium">{quote.storageAcceptedAt ? format(new Date(quote.storageAcceptedAt), "PPp", { locale }) : "—"}</p></div>
-            {quote.storageSelectedUnitSnapshot && <div className="rounded-md border border-[#ead9d0] bg-[#fffaf6] p-3 sm:col-span-2" data-testid="text-storage-unit-snapshot">
-              <p className="text-muted-foreground">{lang === "es" ? "Unidad seleccionada al reservar" : "Unit selected at booking"}</p>
-              <p className="font-medium">{formatQuantity(quote.storageSelectedUnitSnapshot.usableSizeM2, lang)} m² · {quote.storageSelectedUnitSnapshot.dimensions || "—"} · {lang === "es" ? "Piso" : "Floor"} {quote.storageSelectedUnitSnapshot.floor ?? "—"}{quote.storageSelectedUnitSnapshot.priceMxn != null ? ` · $${formatQuantity(quote.storageSelectedUnitSnapshot.priceMxn, lang)} MXN/${lang === "es" ? "mes" : "mo"}` : ""}</p>
-              {quote.storageSelectedUnitSnapshot.code && <p className="text-xs text-muted-foreground">{lang === "es" ? "Código" : "Code"}: {quote.storageSelectedUnitSnapshot.code}</p>}
-              {quote.storageSelectedUnitSnapshot.promotion && <p className="text-xs text-green-700">{quote.storageSelectedUnitSnapshot.promotion}</p>}
-              {quote.storageAvailabilityCheckedAt && <p className="text-xs text-muted-foreground">{lang === "es" ? "Disponibilidad consultada" : "Availability checked"}: {format(new Date(quote.storageAvailabilityCheckedAt), "PPp", { locale })}</p>}
-            </div>}
-          </div>
-        </CardContent>
-      </Card>}
     </div>
   );
   const inventoryServicesDetails: ReactNode = (
     <div className="space-y-4">
-      <InventoryEditor
-        quoteId={quote.id}
-        items={quote.inventoryItems.map(item => ({ id: item.id, quoteId: quote.id, itemName: item.itemName, category: item.category, room: item.room, quantity: item.quantity, notes: item.notes, measuredLengthM: item.measuredLengthM, measuredWidthM: item.measuredWidthM, measuredHeightM: item.measuredHeightM }))}
-        isLocked
-        allowMeasurements
-        onItemsChange={() => refetch()}
-        onRecalculate={() => refetch()}
-        defaultCollapsed
-      />
-      {quote.inventoryItems.some(item => item.notes) && <dl className="space-y-2 text-sm">{quote.inventoryItems.filter(item => item.notes).map(item =>
-        <div key={item.id}><dt className="font-semibold">{item.itemName}</dt><dd className="whitespace-pre-wrap">{item.notes}</dd></div>)}</dl>}
-      <Card>
-        <CardHeader><CardTitle className="flex items-center gap-2"><Package className="h-5 w-5" />{lang === "es" ? "Adicionales y servicios" : "Add-ons & services"}</CardTitle></CardHeader>
-        <CardContent className="space-y-4">
-          <div><p className="mb-2 text-sm font-medium">{lang === "es" ? "Selecciones adicionales" : "Additional selections"}</p><AncillarySelectionSummary quote={quote} isSpanish={lang === "es"} /></div>
           {quote.quoteServices?.length > 0 && <div className="space-y-2 border-t pt-3">
             {quote.quoteServices.map(item => {
               const serviceKey = item.id || item.service.id;
@@ -1007,8 +923,6 @@ function ManagedQuoteDetails() {
               </div>;
             })}
           </div>}
-        </CardContent>
-      </Card>
     </div>
   );
   const assignmentLegacyDetails: ReactNode = quote.workflowMode === "dispatch" ? null : isWon ? (
@@ -1148,7 +1062,6 @@ function ManagedQuoteDetails() {
   ) : null;
   const detailsContent = {
     customer: customerDetails,
-    routeStorage: routeStorageDetails,
     inventoryServices: inventoryServicesDetails,
     assignmentLegacy: assignmentLegacyDetails,
     supporting: supportingDetails,
