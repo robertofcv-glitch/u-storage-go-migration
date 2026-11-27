@@ -3,6 +3,7 @@ import { campaignLinksRouter } from "./campaignLinksRouter";
 import { dossierRouter } from "./dossierRouter";
 import { ensureDossier } from "./services/dossierInstall";
 import { uploadDossierFile } from "./services/dossier";
+import { readDossierBinary } from "./services/dossierBinaryPersistence";
 import { DossierError } from "./services/dossierFiles";
 import { CAMPAIGN_API } from "@shared/campaignLinks";
 import { blogActionHandler } from "./blogActionHandlers";
@@ -5923,7 +5924,9 @@ export async function registerRoutes(
     try {
       const [row] = await db.select().from(quoteIntakeAttachments).where(and(eq(quoteIntakeAttachments.id, req.params.attachmentId), eq(quoteIntakeAttachments.quoteId, req.params.quoteId))).limit(1);
       if (!row) return res.status(404).json({ message: "Attachment not found" });
-      if (row.status !== "ready" || !row.fileData) return res.status(410).json({ message: "Attachment is unavailable" });
+      if (row.status !== "ready") return res.status(410).json({ message: "Attachment is unavailable" });
+      const bytes = await readDossierBinary({ quoteId: row.quoteId, source: "intake", sourceId: row.id, legacyData: row.fileData });
+      if (!bytes) return res.status(410).json({ message: "Attachment is unavailable" });
       res.setHeader("Content-Type", row.mimeType);
       res.setHeader("Cache-Control", "private, no-store");
       res.setHeader("X-Content-Type-Options", "nosniff");
@@ -5931,7 +5934,7 @@ export async function registerRoutes(
       const inline = ["image/jpeg", "image/png", "image/webp", "application/pdf"].includes(row.mimeType);
       const disposition = req.query.download === "1" || !inline ? "attachment" : "inline";
       res.setHeader("Content-Disposition", `${disposition}; filename="archivo"; filename*=UTF-8''${encodeURIComponent(row.fileName)}`);
-      res.send(Buffer.from(row.fileData, "base64"));
+      res.send(bytes);
     } catch (error: any) { res.status(500).json({ message: error.message }); }
   });
 

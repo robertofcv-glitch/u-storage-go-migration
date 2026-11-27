@@ -15,3 +15,13 @@ without rewriting sent documents or inventing historical attribution.
 context. A later category selection, service handoff or administrative queue
 placement must not reclassify the original evidence. Preserve read-only reference
 downloads rather than turning consultation into a new saved artifact implicitly.
+
+Ordinary uploading must not ask staff to declare external material origin.
+External authorship/channel remain unknown without independent evidence;
+historical declarations are not independently verified attribution.
+
+**Why:** The owner explicitly chose automatic context instead of manual upload
+provenance, while preserving original module/stage/section and real actor evidence.
+
+**How to apply:** Keep browsing filters separate from upload context. Do not
+derive material origin from filenames, browser metadata or EXIF.

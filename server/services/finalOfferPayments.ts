@@ -80,7 +80,9 @@ export async function offerPayment(quoteId: string, offerId: string, actorId: st
     await tx.update(quoteFinalOfferStates).set({ paymentBinding: manifest, updatedAt: new Date() })
       .where(eq(quoteFinalOfferStates.offerRevisionId, o.id));
     await recordDossierEntry(tx, { quote: q, source: "final_offer_bound", sourceId: o.id,
-      actorId, section: "preview", operation: "generation", system: true });
+      actorId, section: "preview", operation: "generation", system: true,
+      binary: { bytes: es, mimeType: "application/pdf" },
+      variants: { es: { bytes: es, mimeType: "application/pdf" }, en: { bytes: en, mimeType: "application/pdf" } } });
     await tx.insert(quoteActivityLog).values({ quoteId, actorId, actorType: "admin",
       actionType: "quote.payment_bound", description: "One-time managed payment binding before dispatch",
       metadata: { linkId: link.id, operationId: op.id, offerRevisionId: o.id, snapshotHash: manifest.snapshotHash,

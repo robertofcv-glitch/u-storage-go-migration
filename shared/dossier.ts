@@ -14,6 +14,11 @@ export type DossierProvenance = {
   timezone: string;
   materialOrigin: string | null;
   originRecordId: string;
+  /** Absent on historical evidence; hash covers exact binary, not base64 or snapshots. */
+  verifiedMime?: string;
+  byteSize?: number;
+  sha256?: string;
+  variants?: Record<string, { verifiedMime: string; byteSize: number; sha256: string }>;
 };
 export type DossierItem = {
   id: string;

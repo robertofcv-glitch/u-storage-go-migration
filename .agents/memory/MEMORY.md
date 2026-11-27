@@ -124,4 +124,5 @@
 - [Quote reference intent](quote-reference-intent.md) — details is the complete reference record, not a competing workflow; preserve unique legacy tools and distinguish saved/frozen evidence.
 - [Deployed schema replica checks](deployed-schema-replica.md) — fixtures hide absent declared tables; prove with a schema-only replica and guard optional reads.
 - [Shared file provenance](shared-file-provenance.md) — keep original stage/section and real uploader separate from present context or declared external material origin.
+- [Private dossier storage](private-dossier-storage-approval.md) — provider activation and historical transfer need target approval; binary hashes never replace sent-document integrity contracts.
 - [Quote load evidence](quote-load-evidence.md) — current category averages do not prove historical values; synthetic reproduction proves a mechanism, not exact historical inputs.

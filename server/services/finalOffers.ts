@@ -736,7 +736,9 @@ export async function prepareFinalOffer(quoteId: string, input: unknown, actorId
     await tx.insert(quoteFinalOfferStates).values({ quoteId, offerRevisionId: offer.id,
       sendKey: `final-offer:${offer.id}`, pdfEs: pdfEs.toString("base64"), pdfEn: pdfEn.toString("base64") });
     await recordDossierEntry(tx, { quote: q, source: "final_offer", sourceId: offer.id,
-      actorId, section: "preview", operation: "generation", system: true });
+      actorId, section: "preview", operation: "generation", system: true,
+      binary: { bytes: pdfEs, mimeType: "application/pdf" },
+      variants: { es: { bytes: pdfEs, mimeType: "application/pdf" }, en: { bytes: pdfEn, mimeType: "application/pdf" } } });
     const [preparedQuote] = await tx.update(quotes).set({ priceProposalAmount: b.amount, priceProposalCurrency: b.currency, priceProposalVersion: version,
       priceProposalNote: b.terms, priceProposedAt: null, priceProposedBy: actorId,
       priceClientResponse: null, priceClientRespondedAt: null, priceClientChangeRequest: null, updatedAt: new Date() }).where(eq(quotes.id, quoteId)).returning();

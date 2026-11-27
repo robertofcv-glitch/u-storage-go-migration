@@ -1,12 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, FileText, Image as ImageIcon, LockKeyhole, Paperclip, RefreshCw, Upload } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, FileText, Image as ImageIcon, LockKeyhole, Paperclip, RefreshCw, Upload, X } from "lucide-react";
 import type { DossierItem, DossierPage, DossierProvenance } from "@shared/dossier";
 import { DOSSIER_SECTIONS } from "@shared/dossier";
 import { SERVICE_LIFECYCLE } from "@shared/serviceLifecycle";
 import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { PlatformSelect } from "@/components/ui/platform-select";
 
 type Lang = "es" | "en";
@@ -23,6 +22,18 @@ type Props = {
 type Filters = { type: string; origin: string; stage: string; section: string; module: string; kind: "files" | "documents" };
 const defaultFilters: Filters = { type: "", origin: "", stage: "", section: "", module: "", kind: "files" };
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
+function uploadMime(file: File) {
+  const extensions: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp",
+    pdf: "application/pdf", txt: "text/plain", csv: "text/csv",
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
+  return file.type || extensions[file.name.split(".").pop()?.toLowerCase() || ""] || "application/octet-stream";
+}
+const allowedMimes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain", "text/csv",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]);
+const MAX_QUEUE_FILES = 10;
+const MAX_QUEUE_SIZE = 50 * 1024 * 1024;
+type QueuedFile = { id: string; file: File; previewUrl?: string; progress: number; status: "ready" | "uploading" | "done" | "failed" | "invalid"; error?: string };
 
 function makeKey() {
   return crypto.randomUUID();
@@ -99,6 +110,37 @@ function accessScope(value: string) {
   return hash.toString(36);
 }
 
+function uploadBinary(base: string, entry: QueuedFile, expectedReviewVersion: number | undefined, onProgress: (value: number) => void) {
+  return new Promise<{ quoteReviewVersion?: number }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", base);
+    xhr.withCredentials = true;
+    xhr.timeout = 120_000;
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("Accept", "application/json");
+    xhr.setRequestHeader("X-Dossier-Metadata", encodeURIComponent(JSON.stringify({
+      fileName: entry.file.name, mimeType: uploadMime(entry.file), fileSize: entry.file.size,
+      key: entry.id, expectedReviewVersion,
+    })));
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable) onProgress(Math.round(event.loaded / event.total * 100));
+    };
+    xhr.onerror = () => reject(new Error("NETWORK"));
+    xhr.ontimeout = () => reject(new Error("NETWORK"));
+    xhr.onabort = () => reject(new Error("NETWORK"));
+    xhr.onload = () => {
+      let body: Record<string, unknown> = {};
+      try { body = JSON.parse(xhr.responseText || "{}"); } catch { /* response may be empty */ }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const error = new Error(typeof body.message === "string" ? body.message : xhr.statusText);
+        (error as Error & { status?: number }).status = xhr.status;
+        reject(error);
+      } else resolve({ quoteReviewVersion: typeof body.quoteReviewVersion === "number" ? body.quoteReviewVersion : undefined });
+    };
+    xhr.send(entry.file);
+  });
+}
+
 export function SharedDossier(props: Props) {
   return <Dossier key={`${props.quoteId}:${accessScope(props.accessKey)}`} {...props} />;
 }
@@ -118,12 +160,15 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
   });
   const kind = filters.kind;
   const [offset, setOffset] = useState(0);
-  const [file, setFile] = useState<File | null>(null);
-  const [materialOrigin, setMaterialOrigin] = useState("");
-  const [uploadError, setUploadError] = useState("");
+  const [queue, setQueue] = useState<QueuedFile[]>([]);
+  const [queueNotice, setQueueNotice] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [requestKey, setRequestKey] = useState("");
-  const [fileInputKey, setFileInputKey] = useState(0);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const reviewVersionRef = useRef<number | undefined>(expectedReviewVersion);
+  useEffect(() => () => queueRef.current.forEach(entry => entry.previewUrl && URL.revokeObjectURL(entry.previewUrl)), []);
   const base = section === "inventory" ? `/api/admin/quotes/${encodeURIComponent(quoteId)}/dossier/review`
     : serviceId ? `/api/admin/services/${encodeURIComponent(serviceId)}/dossier`
       : `/api/admin/quotes/${encodeURIComponent(quoteId)}/dossier`;
@@ -162,53 +207,71 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
       setStorageUnavailable(false);
     } catch { setStorageUnavailable(true); }
   };
-  const chooseFile = (next: File | null) => {
-    setFile(next);
-    setRequestKey(next ? makeKey() : "");
-    setUploadError("");
+  const addFiles = (files: FileList | File[]) => {
+    const incoming = Array.from(files);
+    const current = queueRef.current;
+    const room = Math.max(0, MAX_QUEUE_FILES - current.length);
+    const accepted = incoming.slice(0, room);
+    let total = current.reduce((sum, entry) => sum + entry.file.size, 0);
+    const additions = accepted.map(file => {
+        const issue = !allowedMimes.has(uploadMime(file))
+          ? (es ? "Formato no compatible. Usa JPG, PNG, WebP, PDF, DOCX, XLSX, TXT o CSV." : "Unsupported format. Use JPG, PNG, WebP, PDF, DOCX, XLSX, TXT or CSV.")
+          : !file.size ? (es ? "El archivo está vacío." : "The file is empty.")
+          : file.size > MAX_FILE_SIZE
+          ? (es ? "Supera el límite de 10 MB por archivo." : "Exceeds the 10 MB per-file limit.")
+          : total + file.size > MAX_QUEUE_SIZE
+            ? (es ? "La cola supera el límite total de 50 MB." : "Queue exceeds the 50 MB total limit.")
+            : undefined;
+        total += file.size;
+        const previewUrl = !issue && file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined;
+        return { id: makeKey(), file, previewUrl, progress: 0, status: issue ? "invalid" as const : "ready" as const, error: issue };
+    });
+    setQueue([...current, ...additions]);
+    setQueueNotice(incoming.length > room ? (es ? "La cola admite hasta 10 archivos. Se omitieron los archivos adicionales." : "The queue holds up to 10 files. Additional files were skipped.") : "");
+    if (fileInput.current) fileInput.current.value = "";
   };
-  const upload = async () => {
-    const pageData = query.data;
-    if (!file || !pageData?.canUpload) return;
-    if (file.size > MAX_FILE_SIZE) {
-      setUploadError(es ? "El archivo supera el límite de 10 MB." : "The file exceeds the 10 MB limit.");
-      return;
-    }
+  const removeFile = (id: string) => setQueue(current => {
+    const entry = current.find(item => item.id === id);
+    if (entry?.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+    return current.filter(item => item.id !== id);
+  });
+  const setEntry = (id: string, patch: Partial<QueuedFile>) => setQueue(current => current.map(entry => entry.id === id ? { ...entry, ...patch } : entry));
+  const upload = async (retryOnlyFailed = false) => {
+    if (!query.data?.canUpload || uploading) return;
+    const candidates = queueRef.current.filter(entry => retryOnlyFailed ? entry.status === "failed" : entry.status === "ready");
+    if (!candidates.length) return;
     setUploading(true);
-    setUploadError("");
-    try {
-      const dataBase64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error(es ? "No se pudo leer el archivo." : "Could not read the file."));
-        reader.onload = () => {
-          const result = String(reader.result || "");
-          resolve(result.slice(result.indexOf(",") + 1));
-        };
-        reader.readAsDataURL(file);
-      });
-      const payload: Record<string, unknown> = {
-        fileName: file.name, mimeType: file.type || "application/octet-stream", fileSize: file.size, dataBase64,
-        key: requestKey || makeKey(),
-      };
-      if (!serviceId || section === "inventory") payload.expectedReviewVersion = expectedReviewVersion ?? pageData.quoteReviewVersion;
-      if (materialOrigin.trim()) payload.materialOrigin = materialOrigin.trim();
-      const response = await fetch(base, {
-        method: "POST", credentials: "include",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.message || (es ? "No se pudo guardar el archivo." : "Could not save the file."));
-      chooseFile(null);
-      setMaterialOrigin("");
-      setFileInputKey(value => value + 1);
-      await queryClient.invalidateQueries({ predicate: query => typeof query.queryKey[0] === "string" &&
-        (query.queryKey[0].includes("/dossier") || query.queryKey[0] === `/api/admin/quotes/${quoteId}/timeline`) });
+    let savedAny = false;
+    let version = reviewVersionRef.current ?? expectedReviewVersion ?? query.data.quoteReviewVersion;
+    for (const entry of candidates) {
+      setEntry(entry.id, { status: "uploading", progress: 0, error: undefined });
+      try {
+        const result = await uploadBinary(base, entry, version,
+          progress => setEntry(entry.id, { progress }));
+        setEntry(entry.id, { status: "done", progress: 100 });
+        savedAny = true;
+        if (result.quoteReviewVersion != null) version = result.quoteReviewVersion;
+        else if (version != null) version += 1;
+        reviewVersionRef.current = version;
+      } catch (error) {
+        const status = (error as Error & { status?: number }).status;
+        const message = error instanceof Error && error.message && error.message !== "NETWORK"
+          ? error.message : (es ? "No se pudo guardar el archivo. Reintenta este archivo." : "Could not save this file. Retry this file.");
+        setEntry(entry.id, { status: "failed", error: message });
+        if (status === 409 || status === 412) {
+          const refreshed = await query.refetch();
+          if (refreshed.data?.quoteReviewVersion != null) reviewVersionRef.current = refreshed.data.quoteReviewVersion;
+          break;
+        }
+      }
+    }
+    setUploading(false);
+    if (savedAny) {
+      await queryClient.invalidateQueries({ predicate: cached => typeof cached.queryKey[0] === "string" &&
+        (cached.queryKey[0].includes("/dossier") || cached.queryKey[0] === `/api/admin/quotes/${quoteId}/timeline`) });
       if (!serviceId) await queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
       onChanged?.();
-    } catch (error) {
-      setUploadError(error instanceof Error ? error.message : (es ? "No se pudo guardar el archivo." : "Could not save the file."));
-    } finally { setUploading(false); }
+    }
   };
   const shownItems = items;
   const filter = (label: string, value: string, options: string[], onValue: (value: string) => void) => (
@@ -235,18 +298,76 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
       <Button type="button" role="tab" aria-selected={kind === "files"} variant={kind === "files" ? "default" : "outline"} onClick={() => updateFilters({ ...filters, kind: "files" })}><ImageIcon className="mr-2 h-4 w-4" />{es ? "Fotos y archivos" : "Photos & files"}</Button>
       <Button type="button" role="tab" aria-selected={kind === "documents"} variant={kind === "documents" ? "default" : "outline"} onClick={() => updateFilters({ ...filters, kind: "documents" })}><FileText className="mr-2 h-4 w-4" />{es ? "Documentos" : "Documents"}</Button>
     </div>
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {filter(es ? "Tipo" : "Type", filters.type, ["image", "other"], value => updateFilters({ ...filters, type: value }))}
-      {filter(es ? "Origen material" : "Material origin", filters.origin, origins, value => updateFilters({ ...filters, origin: value }))}
-      {filter(es ? "Etapa almacenada" : "Stored stage", filters.stage, stages, value => updateFilters({ ...filters, stage: value }))}
-      {filter(es ? "Sección registrada" : "Recorded section", filters.section, sections, value => updateFilters({ ...filters, section: value }))}
-      <label className="grid min-w-0 gap-1 text-xs font-medium text-[#625765]">
-        <span>{es ? "Módulo" : "Module"}</span>
-        <PlatformSelect className="h-10 rounded-md border border-[#d9ced9] bg-white px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#714e79]" value={filters.module} onChange={event => updateFilters({ ...filters, module: event.target.value })}>
-          <option value="">{es ? "Todos" : "All"}</option><option value="quote">{es ? "Cotización" : "Quote"}</option><option value="service">{es ? "Servicio" : "Service"}</option>
-        </PlatformSelect>
-      </label>
-    </div>
+    {query.data?.canUpload && <section className="rounded-lg border border-[#d9ced9] bg-[#fbf9fb] p-4" aria-labelledby="dossier-upload-title">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div><h3 id="dossier-upload-title" className="font-semibold text-[#493d4d]">{es ? "Agregar evidencia" : "Add evidence"}</h3>
+          <p className="mt-1 text-xs text-[#776a79]">{es ? "Hasta 10 archivos · 10 MB cada uno · 50 MB en total. El servidor valida el formato y registra automáticamente la procedencia." : "Up to 10 files · 10 MB each · 50 MB total. The server validates formats and records provenance automatically."}</p></div>
+        <span className="rounded-full bg-[#f1eaf2] px-2.5 py-1 text-xs font-semibold text-[#60496a]">{queue.length}/10</span>
+      </div>
+      <p className="mt-3 rounded-md border-l-2 border-[#9c829f] bg-white px-3 py-2 text-xs leading-relaxed text-[#625765]">
+        {es ? "El contexto de origen se registra desde la cotización, el usuario y la hora del servidor. No es editable desde esta vista." : "Origin context is recorded from the quote, staff member, and server time. It cannot be edited from this view."}
+      </p>
+      {queueNotice && <p role="alert" className="mt-2 rounded-md border border-[#e7c5bd] bg-[#fbefeb] p-2 text-sm text-[#713b33]">{queueNotice}</p>}
+      <div
+        className="mt-3 grid min-h-28 place-items-center rounded-lg border border-dashed border-[#a995aa] bg-[#fffdfa] px-4 py-5 text-center transition-colors hover:bg-[#f7f1f8] focus-within:ring-2 focus-within:ring-[#714e79]"
+        onDragOver={event => { event.preventDefault(); }}
+        onDrop={event => { event.preventDefault(); if (!uploading) addFiles(event.dataTransfer.files); }}
+        data-testid="dossier-dropzone"
+      >
+        <div><Upload className="mx-auto h-5 w-5 text-[#755f7b]" aria-hidden="true" />
+          <p className="mt-2 text-sm font-medium text-[#493d4d]">{es ? "Arrastra archivos aquí" : "Drop files here"}</p>
+          <p className="mt-1 text-xs text-[#776a79]">{es ? "o selecciónalos desde tu dispositivo" : "or choose them from your device"}</p>
+          <input ref={fileInput} className="sr-only" type="file" multiple disabled={uploading || queue.length >= MAX_QUEUE_FILES}
+            accept="image/jpeg,image/png,image/webp,application/pdf,text/plain,text/csv,.docx,.xlsx"
+            aria-label={es ? "Archivos para cargar" : "Files to upload"}
+            onChange={event => { if (event.target.files) addFiles(event.target.files); }} />
+          <Button type="button" variant="outline" className="mt-3" disabled={uploading || queue.length >= MAX_QUEUE_FILES}
+            onClick={() => fileInput.current?.click()}>{es ? "Seleccionar archivos" : "Select files"}</Button>
+        </div>
+      </div>
+      {!!queue.length && <div className="mt-3 space-y-2" aria-label={es ? "Cola de archivos" : "File queue"}>
+        {queue.map(entry => {
+          const esStatus = entry.status === "done" ? "Guardado" : entry.status === "uploading" ? "Subiendo" : entry.status === "failed" ? "Falló" : entry.status === "invalid" ? "No válido" : "Listo";
+          const enStatus = entry.status === "done" ? "Saved" : entry.status === "uploading" ? "Uploading" : entry.status === "failed" ? "Failed" : entry.status === "invalid" ? "Invalid" : "Ready";
+          return <article key={entry.id} className="flex min-w-0 items-center gap-3 rounded-md border border-[#e1d9e2] bg-white p-2.5" data-testid={`upload-queue-${entry.id}`}>
+            {entry.previewUrl ? <img src={entry.previewUrl} alt="" className="h-11 w-11 shrink-0 rounded object-cover" /> : <span className="grid h-11 w-11 shrink-0 place-items-center rounded bg-[#f1eaf2] text-[#755f7b]"><FileText className="h-5 w-5" /></span>}
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2"><p className="min-w-0 break-all text-sm font-semibold text-[#493d4d]">{entry.file.name}</p><span className="text-xs text-[#776a79]">{bytesLabel(entry.file.size, lang)}</span></div>
+              <p role={entry.status === "failed" || entry.status === "invalid" ? "alert" : "status"} className={`mt-0.5 text-xs ${entry.status === "failed" || entry.status === "invalid" ? "text-[#8a4338]" : "text-[#776a79]"}`}>{es ? esStatus : enStatus}{entry.error ? ` · ${entry.error}` : ""}</p>
+              {entry.status === "uploading" && <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#eee7ef]" role="progressbar" aria-label={`${entry.file.name} ${es ? "progreso de carga" : "upload progress"}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={entry.progress}><div className="h-full rounded-full bg-[#715279] transition-[width]" style={{ width: `${entry.progress}%` }} /></div>}
+            </div>
+            {entry.status === "done" && <Check className="h-4 w-4 shrink-0 text-[#4f725d]" aria-label={es ? "Guardado" : "Saved"} />}
+            <Button type="button" variant="ghost" size="sm" aria-label={`${es ? "Quitar" : "Remove"} ${entry.file.name}`} disabled={uploading || entry.status === "uploading"} onClick={() => removeFile(entry.id)}><X className="h-4 w-4" /></Button>
+          </article>;
+        })}
+      </div>}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button type="button" onClick={() => void upload()} disabled={uploading || !queue.some(entry => entry.status === "ready") || ((!serviceId || section === "inventory") && expectedReviewVersion == null && query.data?.quoteReviewVersion == null)}>
+          {uploading ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}{uploading ? (es ? "Subiendo…" : "Uploading…") : (es ? "Subir archivos listos" : "Upload ready files")}
+        </Button>
+        {queue.some(entry => entry.status === "failed") && <Button type="button" variant="outline" disabled={uploading} onClick={() => void upload(true)}><RefreshCw className="mr-2 h-4 w-4" />{es ? "Reintentar fallidos" : "Retry failed"}</Button>}
+      </div>
+    </section>}
+    <section className="rounded-lg border border-[#e1d9e2] bg-white" aria-labelledby="dossier-filter-title">
+      <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+        <div><h3 id="dossier-filter-title" className="font-semibold text-[#493d4d]">{es ? "Filtrar archivos" : "Filter files"}</h3>
+          <p className="mt-0.5 text-xs text-[#776a79]">{es ? "Los filtros solo afectan los resultados de abajo." : "Filters only affect the results below."}</p></div>
+        <Button type="button" variant="outline" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen(open => !open)}><ChevronDown className={`mr-2 h-4 w-4 transition-transform ${advancedOpen ? "rotate-180" : ""}`} />{es ? "Filtros avanzados" : "Advanced filters"}<span className="ml-2 rounded-full bg-[#f1eaf2] px-2 py-0.5 text-xs">{[filters.type, filters.origin, filters.stage, filters.section, filters.module].filter(Boolean).length}</span></Button>
+      </div>
+      {advancedOpen && <div className="grid gap-3 border-t border-[#eee7ef] p-3 sm:grid-cols-2 lg:grid-cols-4">
+        {filter(es ? "Tipo" : "Type", filters.type, ["image", "other"], value => updateFilters({ ...filters, type: value }))}
+        {filter(es ? "Origen material" : "Material origin", filters.origin, origins, value => updateFilters({ ...filters, origin: value }))}
+        {filter(es ? "Etapa almacenada" : "Stored stage", filters.stage, stages, value => updateFilters({ ...filters, stage: value }))}
+        {filter(es ? "Sección registrada" : "Recorded section", filters.section, sections, value => updateFilters({ ...filters, section: value }))}
+        <label className="grid min-w-0 gap-1 text-xs font-medium text-[#625765]">
+          <span>{es ? "Módulo" : "Module"}</span>
+          <PlatformSelect className="h-10 rounded-md border border-[#d9ced9] bg-white px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#714e79]" value={filters.module} onChange={event => updateFilters({ ...filters, module: event.target.value })}>
+            <option value="">{es ? "Todos" : "All"}</option><option value="quote">{es ? "Cotización" : "Quote"}</option><option value="service">{es ? "Servicio" : "Service"}</option>
+          </PlatformSelect>
+        </label>
+        <Button type="button" variant="ghost" className="self-end sm:col-span-2 lg:col-span-4 lg:justify-self-start" disabled={!filters.type && !filters.origin && !filters.stage && !filters.section && !filters.module} onClick={() => updateFilters({ ...filters, type: "", origin: "", stage: "", section: "", module: "" })}>{es ? "Restablecer filtros" : "Reset filters"}</Button>
+      </div>}
+    </section>
     {storageUnavailable && <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-950">{es ? "El almacenamiento de sesión no está disponible; los filtros solo se conservarán mientras esta vista permanezca abierta." : "Session storage is unavailable; filters will only persist while this view remains open."}</p>}
     {query.isLoading ? <div aria-label={es ? "Cargando expediente" : "Loading dossier"} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {[0, 1, 2].map(value => <div key={value} className="h-36 animate-pulse rounded-lg bg-[#f1eaf2]" />)}
@@ -292,23 +413,6 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
         <div className="flex gap-2"><Button type="button" variant="outline" size="sm" onClick={() => setOffset(Math.max(0, offset - 24))} disabled={!offset}>{es ? "Anterior" : "Previous"}</Button><Button type="button" variant="outline" size="sm" onClick={() => setOffset(query.data?.nextOffset ?? offset)} disabled={query.data?.nextOffset == null}>{es ? "Siguiente" : "Next"}</Button></div>
       </div>
     </>}
-    {query.data?.canUpload && <div className="rounded-lg border border-[#d9ced9] bg-[#fbf9fb] p-4">
-      <h3 className="font-semibold text-[#493d4d]">{es ? "Agregar evidencia" : "Add evidence"}</h3>
-      <p className="mt-1 text-xs text-[#776a79]">{es ? "Un archivo de hasta 10 MB. El servidor valida el formato y registra la procedencia." : "One file up to 10 MB. The server validates its format and records provenance."}</p>
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1 text-sm font-medium text-[#493d4d]">{es ? "Archivo" : "File"}
-          <Input key={fileInputKey} type="file" disabled={uploading} accept="image/jpeg,image/png,image/webp,application/pdf,text/plain,text/csv,.docx,.xlsx" onChange={event => chooseFile(event.target.files?.[0] || null)} />
-        </label>
-        <label className="grid gap-1 text-sm font-medium text-[#493d4d]">{es ? "Origen material (opcional)" : "Material origin (optional)"}
-          <Input value={materialOrigin} disabled={uploading} maxLength={120} onChange={event => { setMaterialOrigin(event.target.value); setRequestKey(makeKey()); }} placeholder={es ? "Ej. fotos recibidas por correo" : "e.g. photos received by email"} />
-        </label>
-      </div>
-      {file && <p className="mt-2 break-words text-xs text-[#776a79]">{file.name} · {bytesLabel(file.size, lang)}</p>}
-      {uploadError && <div role="alert" className="mt-3 rounded-md border border-[#e7c5bd] bg-[#fbefeb] p-3 text-sm text-[#713b33]">{uploadError}</div>}
-      <Button type="button" className="mt-3" onClick={() => void upload()} disabled={!file || uploading || ((!serviceId || section === "inventory") && expectedReviewVersion == null && query.data?.quoteReviewVersion == null)}>
-        {uploading ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}{uploading ? (es ? "Guardando…" : "Saving…") : (es ? "Guardar archivo" : "Save file")}
-      </Button>
-    </div>}
   </section>;
 }
 

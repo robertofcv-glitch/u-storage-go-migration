@@ -63,6 +63,10 @@ before(async () => {
   historicalCatchup.enabled = false;
   await seedCityTimeFixture(pool);
   await seedReviewPricingFixture(pool);
+  await pool.query(`INSERT INTO inventory_categories
+    (id,key,label_es,label_en,avg_weight_kg,avg_volume_m3)
+    VALUES ('final-offer-load-fixture','final-offer-load-fixture','Inventario sintético','Synthetic inventory',45,2)
+    ON CONFLICT (key) DO NOTHING`);
   // Only injected transports below can send: module-level migration isolation
   // remains active. Dynamic runtime gates are exercised explicitly per test.
   process.env.MIGRATION_MODE = "false";
@@ -89,7 +93,8 @@ async function fixture() {
     moveDate: new Date(Date.now() + 10 * 86400_000), contactName: "Synthetic Customer", contactEmail: customer.email,
     contactPhone: "+525512345678", followUpOwnerId: actor.id }).returning();
   const [q] = await db.update(quotes).set({ commercialStage: "under_review", workflowStatus: "under_review" }).where(eq(quotes.id, inserted.id)).returning();
-  await db.insert(inventoryItems).values({ quoteId: q.id, itemName: "Sofa <special>", quantity: 2, room: "Living room", notes: "Wrap carefully" });
+  await db.insert(inventoryItems).values({ quoteId: q.id, itemName: "Sofa <special>", category: "final-offer-load-fixture",
+    quantity: 2, room: "Living room", notes: "Wrap carefully" });
   await seedChangedEstimateEvidence(db, q);
   q.finalReview = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!.finalReview;
   return { actor: actor.id, customer: customer.id, q };

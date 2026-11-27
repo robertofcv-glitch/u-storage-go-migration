@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, varchar, text, timestamp, jsonb, integer, uniqueIndex, index } from "drizzle-orm/pg-core";
+import { pgTable, varchar, text, timestamp, jsonb, integer, uniqueIndex, index, primaryKey, check } from "drizzle-orm/pg-core";
 import type { DossierProvenance } from "./dossier";
 import { quotes } from "./schema";
 
@@ -28,3 +28,21 @@ export const serviceEvidenceFiles = pgTable("service_evidence_files", {
   fileData: text("file_data").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, t => [index("service_evidence_quote").on(t.quoteId)]);
+
+export const dossierBinaryObjects = pgTable("dossier_binary_objects", {
+  quoteId: varchar("quote_id").notNull(),
+  source: text("source").notNull(),
+  sourceId: varchar("source_id").notNull(),
+  target: text("target").notNull(),
+  objectKey: text("object_key").notNull(),
+  byteSize: integer("byte_size").notNull(),
+  sha256: text("sha256").notNull(),
+  fingerprint: text("fingerprint").notNull(),
+  state: text("state").notNull().default("pending"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  primaryKey({ name: "dossier_binary_objects_pkey", columns: [t.source, t.sourceId] }),
+  uniqueIndex("dossier_binary_target_key").on(t.target, t.objectKey),
+  check("dossier_binary_size", sql`${t.byteSize} > 0 AND ${t.byteSize} <= 10485760`),
+  check("dossier_binary_state", sql`${t.state} IN ('pending','committed')`),
+]);

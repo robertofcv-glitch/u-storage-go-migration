@@ -20,11 +20,15 @@ export function safeDossierName(name: string) {
 }
 /** MIME is an assertion, not evidence. Validate bytes before persistence. */
 export async function validateDossierFile(raw: unknown) {
-  const body = dossierUploadInput.parse(raw);
+  const binary = (raw as any)?.bytes;
+  const { bytes: _bytes, ...metadata } = (raw && typeof raw === "object" ? raw : {}) as any;
+  const body = dossierUploadInput.parse(Buffer.isBuffer(binary)
+    ? { ...metadata, dataBase64: "YQ==" }
+    : raw);
   const encoded = body.dataBase64;
   if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))
     throw new DossierError("Invalid base64 file", 400);
-  const bytes = Buffer.from(encoded, "base64");
+  const bytes = Buffer.isBuffer(binary) ? binary : Buffer.from(encoded, "base64");
   if (bytes.length !== body.fileSize || !bytes.length || bytes.length > 10 * 1024 * 1024)
     throw new DossierError("File size does not match", 400);
   const mime = body.mimeType.toLowerCase();

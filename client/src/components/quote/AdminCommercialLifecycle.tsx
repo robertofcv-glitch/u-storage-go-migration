@@ -515,12 +515,14 @@ export function AdminCommercialLifecycle({ quoteId, reference, quote, lang, stat
     try {
       if (!accepted) { setAttachmentError(t(lang, "Tipo de archivo no compatible.", "Unsupported file type.")); return; }
       setUploading(true);
-      const dataBase64 = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(",")[1] || ""); reader.onerror = () => reject(new Error("Could not read file")); reader.readAsDataURL(file); });
       const fingerprint = `${file.name}:${file.size}:${file.lastModified}:${mimeType}`;
       const requestKey = attachmentRequestKey.current?.fingerprint === fingerprint
         ? attachmentRequestKey.current.key : newDossierKey();
       attachmentRequestKey.current = { fingerprint, key: requestKey };
-      const response = await fetch(`/api/admin/quotes/${quoteId}/attachments`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fileName: file.name, mimeType, fileSize: file.size, dataBase64, key: requestKey, expectedReviewVersion: quote?.quoteReviewVersion ?? draftReviewVersion.current }) });
+      const response = await fetch(`/api/admin/quotes/${quoteId}/dossier/summary`, { method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/octet-stream", "X-Dossier-Metadata": encodeURIComponent(JSON.stringify({
+          fileName: file.name, mimeType, fileSize: file.size, key: requestKey,
+          expectedReviewVersion: quote?.quoteReviewVersion ?? draftReviewVersion.current })) }, body: file });
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || "Upload failed");
       attachmentRequestKey.current = null;
       queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/attachments`] });

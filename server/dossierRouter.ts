@@ -1,14 +1,15 @@
-import { Router } from "express";
+import { Router, raw } from "express";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import sharp from "sharp";
+import { dossierThumbnail } from "./services/dossierThumbnails";
+import { readDossierBinary } from "./services/dossierBinaryPersistence";
 import { db } from "./db";
 import { operationalServices, quotes } from "@shared/schema";
 import type { DossierItem, DossierPage } from "@shared/dossier";
 import { requireAdmin, getCallerUserId, requireAdminPermission } from "./authMiddleware";
 import { requireQuoteViewing } from "./quoteViewingAccess";
 import { canReadServices, hasPlatformPermission, PLATFORM_CAPABILITIES as C } from "@shared/platformAdmin";
-import { privateHeaders, tokuCsrf } from "./tokuRouter";
+import { privateHeaders } from "./tokuRouter";
 import { dossierReady, uploadDossierFile } from "./services/dossier";
 import { DossierError, safeDossierName } from "./services/dossierFiles";
 
@@ -25,6 +26,25 @@ const errorResponse = (res: any, e: unknown) => {
   return res.status(status).json({ code: status === 503 ? "DOSSIER_UNAVAILABLE" : "DOSSIER_REQUEST_FAILED",
     message: e instanceof DossierError ? e.message : status === 400 ? "Invalid file request" : "File storage is unavailable; please retry" });
 };
+let activeBinaryUploads = 0;
+function binaryCapacity(req: any, res: any, next: any) {
+  if (!req.is("application/octet-stream")) return next();
+  if (activeBinaryUploads >= 4) return res.status(429).json({ message: "Upload capacity reached; retry this file" });
+  activeBinaryUploads++;
+  let released = false;
+  const release = () => { if (!released) { released = true; activeBinaryUploads--; } };
+  res.once("finish", release); res.once("close", release);
+  next();
+}
+function dossierCsrf(req: any, res: any, next: any) {
+  try {
+    const origin = req.get("origin");
+    if (!origin || new URL(origin).host !== req.get("host") || req.get("sec-fetch-site") === "cross-site" ||
+      !(req.is("application/json") || req.is("application/octet-stream") && req.get("X-Dossier-Metadata")))
+      throw new Error();
+    next();
+  } catch { res.status(403).json({ message: "Origen inválido / Invalid origin" }); }
+}
 function rights(req: any) {
   const p = req.platformAdminAccess?.effectivePermissions || [];
   return { service: canReadServices(p),
@@ -129,7 +149,7 @@ export function dossierRouter() {
           items = result.rows.map((row: any) => {
             const contentUrl = `${req.baseUrl || "/api"}${req.path}/${row.source}/${encodeURIComponent(row.id)}/content`;
             return { id: `${row.source}:${row.id}`, source: row.source, sourceId: row.id,
-              fileName: row.file_name, mimeType: row.mime_type, fileSize: row.file_size,
+              fileName: row.file_name, mimeType: row.mime_type, fileSize: row.file_size ?? row.provenance?.byteSize ?? null,
               createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
               version: row.version, documentState: row.document_state, provenance: row.provenance,
               historicalActorId: row.historical_actor_id, contentUrl,
@@ -141,21 +161,31 @@ export function dossierRouter() {
         res.json(page);
       } catch (e) { errorResponse(res, e); }
     });
-    const upload = (section: "history" | "inventory") => async (req: any, res: any) => {
+    const upload = (section: "history" | "inventory" | "summary") => async (req: any, res: any) => {
       try {
         const access = rights(req);
         if (!(req.dossierServiceId ? access.uploadService : access.uploadQuote))
           return res.status(403).json({ message: "File upload authority required" });
         // Preserve the existing quote action boundary and audit evidence.
+        let body = req.body;
+        if (req.is("application/octet-stream")) {
+          try {
+            const header = req.get("X-Dossier-Metadata");
+            if (!header || header.length > 4096 || !Buffer.isBuffer(req.body)) throw new Error();
+            body = { ...JSON.parse(decodeURIComponent(header)), bytes: req.body };
+          } catch { throw new DossierError("Invalid binary upload metadata", 400); }
+        }
         const run = async () => res.status(201).json(await uploadDossierFile({
           quoteId: req.dossierQuoteId, serviceId: req.dossierServiceId,
-          actorId: getCallerUserId(req)!, section, body: req.body }));
+          actorId: getCallerUserId(req)!, section, body }));
         if (!req.dossierServiceId) return requireAdminPermission("canManageQuotes")(req, res, () => { void run().catch(e => errorResponse(res, e)); });
         await run();
       } catch (e) { errorResponse(res, e); }
     };
-    r.post(base, tokuCsrf, upload("history"));
-    if (!base.includes("services")) r.post(base + "/review", tokuCsrf, upload("inventory"));
+    const binaryBody = raw({ type: "application/octet-stream", limit: 10 * 1024 * 1024 });
+    r.post(base, dossierCsrf, binaryCapacity, binaryBody, upload("history"));
+    if (!base.includes("services")) r.post(base + "/review", dossierCsrf, binaryCapacity, binaryBody, upload("inventory"));
+    if (!base.includes("services")) r.post(base + "/summary", dossierCsrf, binaryCapacity, binaryBody, upload("summary"));
     r.get(base + "/:source/:sourceId/content", async (req: any, res) => {
       try {
         const { source, sourceId } = req.params, quoteId = req.dossierQuoteId, access = rights(req);
@@ -180,8 +210,9 @@ export function dossierRouter() {
             ${source === "intake" ? sql`and status='ready'` : sql``}`)).rows[0];
         }
         if (!row) return res.sendStatus(404);
-        if (!row.data) return res.status(410).json({ message: "Original file is unavailable" });
-        let bytes = Buffer.from(row.data, "base64"), mime = row.mime_type || "application/octet-stream";
+        let bytes = await readDossierBinary({ quoteId, source, sourceId, legacyData: row.data });
+        if (!bytes) return res.status(410).json({ message: "Original file is unavailable" });
+        let mime = row.mime_type || "application/octet-stream";
         const image = ["image/png", "image/jpeg", "image/webp"].includes(mime);
         if (req.query.thumbnail) {
           if (!image) return res.sendStatus(415);
@@ -189,7 +220,7 @@ export function dossierRouter() {
             : mime === "image/png" ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
             : bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
           if (!signature) return res.sendStatus(415);
-          bytes = await sharp(bytes, { limitInputPixels: 40_000_000 }).rotate().resize(400, 300, { fit: "inside", withoutEnlargement: true }).jpeg().toBuffer();
+          bytes = await dossierThumbnail(`${quoteId}:${source}:${sourceId}`, bytes);
           mime = "image/jpeg";
         }
         res.set({ "Content-Type": mime, "X-Content-Type-Options": "nosniff",
@@ -199,5 +230,9 @@ export function dossierRouter() {
       } catch (e) { errorResponse(res, e); }
     });
   }
+  r.use((error: any, _req: any, res: any, next: any) => {
+    if (error?.type === "entity.too.large") return res.status(413).json({ message: "File exceeds 10 MB" });
+    next(error);
+  });
   return r;
 }

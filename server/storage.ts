@@ -3721,7 +3721,8 @@ export class DatabaseStorage implements IStorage {
       if (!quote) throw new Error("Quote not found");
       const [newDoc] = await db.insert(quoteDocuments).values(doc).returning();
       await recordDossierEntry(db, { quote, source: "legacy_pdf", sourceId: newDoc.id,
-        actorId: quoteAuditContext.getStore()?.actorId || null, system: true, section, operation: "generation" });
+        actorId: quoteAuditContext.getStore()?.actorId || null, system: true, section, operation: "generation",
+        ...(doc.pdfData ? { binary: { bytes: Buffer.from(doc.pdfData, "base64"), mimeType: "application/pdf" } } : {}) });
       return newDoc;
     });
   }

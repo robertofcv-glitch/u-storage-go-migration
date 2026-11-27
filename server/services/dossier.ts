@@ -7,6 +7,8 @@ import type { DossierProvenance, DossierSource } from "@shared/dossier";
 import { isValidTimezone } from "@shared/timezone";
 import { commercialEvidence, retainedReviewOfferLocked, setAuditActor } from "./quoteLifecycle";
 import { DossierError, validateDossierFile } from "./dossierFiles";
+import { legacyBinaryData, binaryKey, binaryHash, type BinaryReference } from "./dossierBinaryStore";
+import { configuredDossierStore, stagePrivateDossierBinary, commitPrivateDossierBinary } from "./dossierBinaryPersistence";
 
 export async function dossierReady(tx: any = db) {
   const r = await tx.execute(sql`select to_regclass('public.dossier_entries') is not null
@@ -17,6 +19,8 @@ export async function recordDossierEntry(tx: any, input: {
   quote: any; service?: any; source: DossierSource; sourceId: string;
   actorId: string | null; section: string; operation: "upload" | "generation";
   system?: boolean; key?: string; fingerprint?: string; materialOrigin?: string;
+  binary?: { bytes: Buffer; mimeType: string };
+  variants?: Record<string, { bytes: Buffer; mimeType: string }>;
 }) {
   if (!await dossierReady(tx)) throw new DossierError("Dossier storage is not available", 503);
   const actor = input.actorId ? (await getAccountDatabase().select({
@@ -33,6 +37,11 @@ export async function recordDossierEntry(tx: any, input: {
     system: input.system ?? false, createdAt: new Date().toISOString(),
     timezone: isValidTimezone(timezone) ? timezone : "UTC",
     materialOrigin: input.materialOrigin || null, originRecordId: service?.id || q.id,
+    ...(input.binary ? { verifiedMime: input.binary.mimeType, byteSize: input.binary.bytes.length,
+      sha256: createHash("sha256").update(input.binary.bytes).digest("hex") } : {}),
+    ...(input.variants ? { variants: Object.fromEntries(Object.entries(input.variants).map(([variant, binary]) =>
+      [variant, { verifiedMime: binary.mimeType, byteSize: binary.bytes.length,
+        sha256: createHash("sha256").update(binary.bytes).digest("hex") }])) } : {}),
   };
   const [entry] = await tx.insert(dossierEntries).values({
     quoteId: q.id, source: input.source, sourceId: input.sourceId,
@@ -51,7 +60,7 @@ export async function recordDossierEntry(tx: any, input: {
 
 /** New service evidence is additive. Never edits intake, inventory or agreement. */
 export async function uploadDossierFile(input: {
-  quoteId: string; serviceId?: string; actorId: string; section: "history" | "inventory"; body: unknown;
+  quoteId: string; serviceId?: string; actorId: string; section: "history" | "inventory" | "summary"; body: unknown;
 }) {
   const file = await validateDossierFile(input.body);
   const fingerprint = createHash("sha256").update(JSON.stringify({
@@ -87,16 +96,30 @@ export async function uploadDossierFile(input: {
       (select count(*) from quote_intake_attachments where quote_id=${q.id}) +
       (select count(*) from service_evidence_files where quote_id=${q.id}) as total`);
     if (Number(count.rows[0].total) >= 100) throw new DossierError("The dossier allows up to 100 uploaded files", 400);
+    const store = configuredDossierStore();
+    const source = input.serviceId ? "service_file" : "intake";
+    // Stable per-quote request identity allows reconciliation after an ambiguous PUT.
+    const sourceId = createHash("sha256").update(`${q.id}:${file.key}`).digest("hex").slice(0, 32);
+    if (!store) {
+      const ready = (await tx.execute(sql`select to_regclass('public.dossier_binary_objects') is not null as ready`)).rows[0]?.ready;
+      if (ready && (await tx.execute(sql`select source_id from dossier_binary_objects where source=${source} and source_id=${sourceId}`)).rows.length)
+        throw new DossierError("A private write is pending; restore its approved target before retrying", 503);
+    }
+    const identity = { quoteId: q.id, source, sourceId, variant: "original" as const };
+    const ref: BinaryReference | undefined = store ? { ...identity, target: store.target,
+      key: binaryKey(identity), size: file.bytes.length, sha256: binaryHash(file.bytes) } : undefined;
+    if (ref) await stagePrivateDossierBinary(ref, file.bytes, fingerprint);
     await setAuditActor(tx, input.actorId, "dossier.uploaded");
     const [row] = input.serviceId
-      ? await tx.insert(serviceEvidenceFiles).values({ quoteId: q.id,
-        fileName: file.fileName, mimeType: file.mimeType, fileSize: file.bytes.length, fileData: file.bytes.toString("base64") }).returning()
-      : await tx.insert(quoteIntakeAttachments).values({ quoteId: q.id, fileName: file.fileName,
-        mimeType: file.mimeType, fileSize: file.bytes.length, fileData: file.bytes.toString("base64"), uploadedBy: input.actorId }).returning();
+      ? await tx.insert(serviceEvidenceFiles).values({ id: sourceId, quoteId: q.id,
+        fileName: file.fileName, mimeType: file.mimeType, fileSize: file.bytes.length, fileData: ref ? "" : legacyBinaryData(file.bytes) }).returning()
+      : await tx.insert(quoteIntakeAttachments).values({ id: sourceId, quoteId: q.id, fileName: file.fileName,
+        mimeType: file.mimeType, fileSize: file.bytes.length, fileData: ref ? "" : legacyBinaryData(file.bytes), uploadedBy: input.actorId }).returning();
+    if (ref) await commitPrivateDossierBinary(tx, ref);
     await recordDossierEntry(tx, { quote: q, service: input.serviceId ? service : undefined,
       source: input.serviceId ? "service_file" : "intake", sourceId: row.id,
       actorId: input.actorId, section: input.section, operation: "upload",
-      key: file.key, fingerprint, materialOrigin: file.materialOrigin });
+      key: file.key, fingerprint, binary: { bytes: file.bytes, mimeType: file.mimeType } });
     if (!input.serviceId) await tx.update(quotes).set({
       quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date(),
     }).where(eq(quotes.id, q.id));

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -39,18 +39,25 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const thumbnail = await sharp({ create: { width: 24, height: 24, channels: 3, background: "#ab62c4" } }).jpeg().toBuffer();
     await page.route("**/api/admin/content/thumb/1", route => route.fulfill({ contentType: "image/jpeg", body: thumbnail }));
-    const uploadBodies: Array<Record<string, unknown>> = [];
+    const uploads: Array<{ metadata: Record<string, unknown>; bytes: Buffer; contentType?: string }> = [];
     let failedOnce = false;
+    let conflictOnce = false;
     const reads: URL[] = [];
     await page.route("**/api/admin/quotes/dossier-fixture/dossier**", async route => {
       if (route.request().method() === "POST") {
-        const body = route.request().postDataJSON() as Record<string, unknown>;
-        uploadBodies.push(body);
+        const rawMetadata = route.request().headers()["x-dossier-metadata"];
+        const metadata = JSON.parse(decodeURIComponent(rawMetadata)) as Record<string, unknown>;
+        uploads.push({ metadata, bytes: route.request().postDataBuffer() || Buffer.alloc(0), contentType: route.request().headers()["content-type"] });
+        if (metadata.fileName === "conflict.txt" && !conflictOnce) {
+          conflictOnce = true;
+          await route.fulfill({ status: 409, json: { message: "Review changed; refresh and retry." } });
+          return;
+        }
         if (!failedOnce) {
           failedOnce = true;
-          await route.fulfill({ status: 409, json: { message: "Review changed; refresh and retry." } });
+          await route.fulfill({ status: 500, json: { message: "Temporary upload failure." } });
         } else {
-          await route.fulfill({ status: 201, json: { ok: true } });
+          await route.fulfill({ status: 201, json: { ok: true, quoteReviewVersion: 14 } });
         }
         return;
       }
@@ -60,7 +67,7 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
       if (reads.length === 1) assert.equal(url.searchParams.get("kind"), "files");
       assert.equal(url.searchParams.get("limit"), "24");
       await route.fulfill({ json: {
-        items: [{
+        items: url.searchParams.get("type") === "image" ? [] : [{
           id: "evidence-1", source: "intake", sourceId: "intake-1", fileName: "Sala principal.jpg",
           mimeType: "image/jpeg", fileSize: 182430, createdAt: "2025-01-20T12:00:00.000Z",
           version: 1, documentState: null, thumbnailUrl: "/api/admin/content/thumb/1",
@@ -85,25 +92,58 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
     const imageLink = page.getByRole("link", { name: /View full size: Sala principal/ });
     assert.match(await imageLink.getAttribute("href") || "", /^\/api\/admin\/content\/1$/);
     assert.equal(await page.locator("img").getAttribute("src"), "/api/admin/content/thumb/1");
-    await page.locator('input[type="file"]').setInputFiles({
-      name: "inventory.csv", mimeType: "text/csv", buffer: Buffer.from("item,quantity\nbox,2"),
+    await page.locator('input[type="file"]').setInputFiles({ name: "unsupported.exe", mimeType: "application/octet-stream", buffer: Buffer.from("binary") });
+    await page.getByRole("alert").filter({ hasText: "Unsupported format" }).waitFor();
+    await page.getByRole("button", { name: "Remove unsupported.exe" }).click();
+    assert.equal(uploads.length, 0, "invalid formats never reach transport");
+    const picker = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Select files" }).click();
+    await (await picker).setFiles([
+      { name: "inventory.csv", mimeType: "text/csv", buffer: Buffer.from("item,quantity\nbox,2") },
+      { name: "room-notes.txt", mimeType: "text/plain", buffer: Buffer.from("Fragile ceramics") },
+    ]);
+    await page.locator('[data-testid="dossier-dropzone"]').evaluate(element => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(["Lift gate required"], "access-note.txt", { type: "text/plain" }));
+      element.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+      element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
     });
-    await page.getByRole("button", { name: "Save file" }).click();
-    await page.getByRole("alert").getByText("Review changed; refresh and retry.").waitFor();
-    const failedKey = uploadBodies[0]?.key;
+    await page.getByRole("button", { name: "Upload ready files" }).click();
+    await page.getByText("Temporary upload failure.").waitFor();
+    const finalUploadKey = uploads[2]?.metadata.key;
+    await page.locator(`[data-testid="upload-queue-${finalUploadKey}"]`).getByRole("status").filter({ hasText: "Saved" }).waitFor();
+    const failedKey = uploads[0]?.metadata.key;
     assert.match(String(failedKey), /^[0-9a-f-]{36}$/i);
-    assert.equal("provenance" in uploadBodies[0], false, "browser never submits provenance fields");
-    await page.getByRole("button", { name: "Save file" }).click();
-    await page.waitForFunction(() => {
-      const button = [...document.querySelectorAll("button")].find(candidate => candidate.textContent?.includes("Save file"));
-      return !!button && (button as HTMLButtonElement).disabled;
-    });
-    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('input[type="file"]')?.value === "");
-    assert.equal(uploadBodies.length, 2);
-    assert.equal(uploadBodies[1].key, failedKey, "retry of the same retained file reuses its idempotency key");
-    assert.equal(uploadBodies[1].fileName, "inventory.csv");
-    assert.equal(uploadBodies[1].expectedReviewVersion, 13, "quote uploads carry the review version from the dossier response");
-    assert.equal(uploadBodies[1].section, undefined, "the browser cannot choose a provenance section");
+    assert.equal("provenance" in uploads[0].metadata, false, "browser never submits provenance fields");
+    assert.equal(uploads.length, 3, "remaining files upload sequentially after an individual failure");
+    assert.equal(uploads[0].metadata.fileName, "inventory.csv");
+    assert.equal(uploads[1].metadata.fileName, "room-notes.txt");
+    assert.equal(uploads[2].metadata.fileName, "access-note.txt", "dropzone accepts dropped files");
+    assert.equal(uploads[0].metadata.expectedReviewVersion, 13);
+    assert.equal(uploads[1].metadata.expectedReviewVersion, 13);
+    assert.equal(uploads[2].metadata.expectedReviewVersion, 14, "each sequential upload carries the version returned by the prior success");
+    assert.equal(uploads[0].bytes.toString(), "item,quantity\nbox,2", "request body is the original binary file, not JSON/base64");
+    assert.equal(uploads[0].contentType, "application/octet-stream");
+    await page.getByRole("button", { name: "Retry failed" }).click();
+    await page.locator(`[data-testid="upload-queue-${failedKey}"]`).getByRole("status").filter({ hasText: "Saved" }).waitFor();
+    assert.equal(uploads.length, 4, "retry sends only the failed file; saved files are not uploaded again");
+    assert.equal(uploads[3].metadata.key, failedKey, "retry of the same retained file reuses its idempotency key");
+    assert.equal(uploads[3].metadata.fileName, "inventory.csv");
+    assert.equal(uploads[3].metadata.section, undefined, "the browser cannot choose a provenance section");
+    assert.equal(uploads[3].metadata.expectedReviewVersion, 14, "the next retry retains the returned review version");
+    assert.equal(uploads[0].metadata.mimeType, "text/csv");
+    assert.equal(uploads[0].metadata.fileSize, Buffer.from("item,quantity\nbox,2").length);
+    assert.equal(await page.getByRole("heading", { name: "Filter files" }).count(), 1, "filters have a separate heading from file capture");
+    await page.locator('input[type="file"]').setInputFiles({ name: "conflict.txt", mimeType: "text/plain", buffer: Buffer.from("Review conflict") });
+    await page.getByRole("button", { name: "Upload ready files" }).click();
+    await page.getByText("Review changed; refresh and retry.").waitFor();
+    const conflictKey = uploads[4].metadata.key;
+    await page.waitForTimeout(100);
+    assert.equal(uploads.length, 5, "version conflicts refresh but are never retried automatically");
+    await page.getByRole("button", { name: "Retry failed" }).click();
+    await page.locator('[data-testid^="upload-queue-"]').filter({ hasText: "conflict.txt" }).getByRole("status").filter({ hasText: "Saved" }).waitFor();
+    assert.equal(uploads.length, 6);
+    assert.equal(uploads[5].metadata.key, conflictKey, "a deliberate conflict retry keeps the original UUID");
     await page.getByRole("tab", { name: "Documents", exact: true }).click();
     await page.waitForFunction(() => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent === "Documents");
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -111,16 +151,22 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
     assert.equal(await page.getByRole("tab", { name: "Documents", exact: true }).getAttribute("aria-selected"), "true");
     assert.equal(reads.at(-1)?.searchParams.get("kind"), "documents");
     await page.getByRole("tab", { name: "Photos & files", exact: true }).click();
+    await page.getByRole("button", { name: /Advanced filters/ }).click();
     await page.getByRole("combobox", { name: "Type", exact: true }).click();
     const filtered = page.waitForRequest(request => new URL(request.url()).searchParams.get("type") === "image");
     await page.getByRole("option", { name: "Images", exact: true }).click();
     await filtered;
     assert.equal(reads.at(-1)?.searchParams.get("type"), "image");
+    await page.getByText("No evidence in this view", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Select files" }).isVisible(), true,
+      "empty filtered results never hide the upload surface");
     await page.keyboard.press("Tab");
     await page.setViewportSize({ width: 320, height: 780 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "dossier remains usable without horizontal overflow on a narrow screen");
     await page.goto(`http://127.0.0.1:${address.port}/?lang=es`, { waitUntil: "domcontentloaded" });
     await page.getByRole("heading", { name: "Expediente compartido" }).waitFor();
+    await mkdir("generated-artifacts/dossier-screenshots", { recursive: true });
+    await page.screenshot({ path: "generated-artifacts/dossier-screenshots/mobile.jpg", fullPage: true });
     await page.locator("html").evaluate(element => { element.style.fontSize = "200%"; });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), JSON.stringify(await page.evaluate(() => [...document.querySelectorAll("*")].filter(e => e.getBoundingClientRect().right > innerWidth + 1).slice(0, 5).map(e => e.outerHTML.slice(0, 450)))));
   } finally {

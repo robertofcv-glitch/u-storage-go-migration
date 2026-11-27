@@ -24,6 +24,10 @@ test("review save, Clara proposals, stale range, deliberate calculation, audit a
   process.env.ANTHROPIC_API_KEY = "synthetic-provider-never-networked";
   await seedCityTimeFixture(pool);
   await seedReviewPricingFixture(pool);
+  await pool.query(`INSERT INTO inventory_categories
+    (id,key,label_es,label_en,avg_weight_kg,avg_volume_m3)
+    VALUES ('review-chair-fixture','chairs','Sillas sintéticas','Synthetic chairs',15,0.4)
+    ON CONFLICT (key) DO NOTHING`);
   await pool.query(`INSERT INTO cities (id,country_id,name,timezone)
     VALUES ('review-guadalajara','city-time-country','Guadalajara','America/Mexico_City');
     INSERT INTO city_truck_pricing (city_id,truck_type_id,base_rate,hourly_rate,per_km_rate)

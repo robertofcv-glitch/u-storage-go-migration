@@ -37,6 +37,7 @@ const labels: Record<string, [string, string]> = {
   quote_add_ons: ["Servicios adicionales", "Add-ons"], quote_status_history: ["Estados de cotización", "Quote status history"],
   quote_activity_log: ["Actividad de cotización", "Quote activity"], quote_intake_attachments: ["Adjuntos", "Attachments"],
   dossier_entries: ["Procedencia de archivos", "File provenance"], service_evidence_files: ["Archivos del servicio", "Service evidence files"],
+  dossier_binary_objects: ["Inventario privado de archivos", "Private file inventory"],
   quote_client_intakes: ["Registro de captura de cotización", "Quote intake record"],
   quote_prospects: ["Vínculo de cotización con prospecto", "Quote prospect link"],
   client_prospects: ["Perfil de prospecto del cliente", "Client prospect profile"],

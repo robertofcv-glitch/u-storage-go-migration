@@ -18,6 +18,9 @@ import sharp from "sharp";
 import PDFDocument from "pdfkit";
 import JSZip from "jszip";
 import { recordDossierEntry } from "./services/dossier";
+import { configureApprovedDossierStore, pauseDossierObjectWrites } from "./services/dossierBinaryPersistence";
+import { binaryHash, type PrivateBinaryStore } from "./services/dossierBinaryStore";
+import { recoverDossierOrphan } from "./services/dossierOrphanRecovery";
 
 test("shared dossier retains server provenance, cross-source security, originals, retries and missing-schema reads", { timeout: 120000 }, async t => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -88,7 +91,9 @@ test("shared dossier retains server provenance, cross-source security, originals
       const p = page.items[0].provenance;
       assert.equal(p.commercialStage, "under_review"); assert.equal(p.section, "inventory");
       assert.equal(p.module, "quote"); assert.ok(p.actorId); assert.equal(p.system, false);
-      assert.equal(p.timezone, "America/Mexico_City"); assert.equal(p.materialOrigin, file.materialOrigin);
+      assert.equal(p.timezone, "America/Mexico_City"); assert.equal(p.materialOrigin, null);
+      assert.equal(p.verifiedMime, "text/plain"); assert.equal(p.byteSize, 5);
+      assert.equal(p.sha256, binaryHash(Buffer.from("hello")));
       assert.equal(page.items[0].fileName, ".._notes.txt");
       assert.equal(JSON.stringify(page).includes("aGVsbG8="), false);
       assert.equal((await request("root", page.items[0].contentUrl.replace(/^\/api/, ""))).status, 200);
@@ -102,6 +107,22 @@ test("shared dossier retains server provenance, cross-source security, originals
       assert.deepEqual(concurrent.map(r => r.status).sort(), [201, 409]);
       const activity = await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id));
       assert.equal(activity.filter(a => a.actionType === "dossier.uploaded").length, 2);
+    });
+    await t.test("a stage change committed ahead of a queued upload cannot acquire stale provenance", async () => {
+      const [queuedQuote] = await db.insert(quotes).values({ fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
+        homeSize: "studio", serviceMode: "general_point_to_point", commercialStage: "under_review" }).returning();
+      const locker = await pool.connect();
+      try {
+        await locker.query("BEGIN");
+        await locker.query("select pg_advisory_xact_lock(hashtextextended($1,0))", ["quote:" + queuedQuote.id]);
+        const arrived = new Promise<void>(resolve => server.once("request", () => resolve()));
+        const pending = request("root", `/admin/quotes/${queuedQuote.id}/dossier`, "POST", { ...file, key: "queued-stage-upload" });
+        await arrived;
+        await locker.query("update quotes set commercial_stage='confirmed' where id=$1", [queuedQuote.id]);
+        await locker.query("COMMIT");
+        assert.equal((await pending).status, 409);
+        assert.equal((await db.select().from(dossierEntries).where(eq(dossierEntries.quoteId, queuedQuote.id))).length, 0);
+      } finally { await locker.query("ROLLBACK"); locker.release(); }
     });
     const [service] = await db.insert(operationalServices).values({ quoteId: q.id, stage: "in_progress", snapshot: { timezone: "America/Mexico_City" } }).returning();
     const serviceBase = `/admin/services/${service.id}/dossier`;
@@ -182,6 +203,8 @@ test("shared dossier retains server provenance, cross-source security, originals
       } finally { await pool.query("ALTER TABLE dossier_entries_unavailable RENAME TO dossier_entries"); }
       const migration = await readFile("migrations/0093_shared_dossier.sql", "utf8");
       await pool.query(migration); await pool.query(migration);
+      const binaryMigration = await readFile("migrations/0094_dossier_binary_storage.sql", "utf8");
+      await pool.query(binaryMigration); await pool.query(binaryMigration);
       assert.equal((await db.select().from(serviceEvidenceFiles).where(eq(serviceEvidenceFiles.quoteId, q.id))).length, 1);
     });
     await t.test("invalid bytes, active payloads and bogus encodings are rejected", async () => {
@@ -241,6 +264,64 @@ test("shared dossier retains server provenance, cross-source security, originals
         assert.equal((await db.select().from(dossierEntries)).length, entriesBefore);
         assert.equal((await db.select().from(serviceEvidenceFiles)).length, filesBefore);
       } finally { await pool.query("DROP TRIGGER dossier_fixture_reject ON quote_activity_log; DROP FUNCTION dossier_fixture_reject_activity()"); }
+    });
+    await t.test("bounded binary transport preserves authorization and private persistence recovers uncertain writes", async () => {
+      const objects = new Map<string, Buffer>(); let failWrite = true; let writes = 0;
+      const fixtureStore: PrivateBinaryStore = { target: "isolated-fixture",
+        async read(key) { return objects.get(key) || null; },
+        async putIfAbsent(key, bytes) {
+          const previous = objects.get(key);
+          if (previous && !previous.equals(bytes)) throw new Error("Identity conflict");
+          if (!previous) { objects.set(key, Buffer.from(bytes)); writes++; }
+          if (failWrite) { failWrite = false; throw new Error("Ambiguous write"); }
+        },
+        async deleteVerified(key: string, sha256: string) {
+          const bytes = objects.get(key);
+          if (bytes && binaryHash(bytes) !== sha256) throw new Error("Integrity mismatch");
+          objects.delete(key);
+        } };
+      configureApprovedDossierStore(fixtureStore, { target: "isolated-fixture", approved: true });
+      const send = async (actor: string, key: string, bytes = Buffer.from("binary fixture")) => fetch(`http://127.0.0.1:${address.port}/api${serviceBase}`, {
+        method: "POST", headers: { "Content-Type": "application/octet-stream", Origin: `http://127.0.0.1:${address.port}`,
+          Cookie: `fixture_provider=${actor}; ${cookies[actor] || ""}`,
+          "X-Dossier-Metadata": encodeURIComponent(JSON.stringify({ fileName: "binary.txt", mimeType: "text/plain",
+            fileSize: bytes.length, key })) }, body: bytes });
+      assert.equal((await send("reader", "binary-denied")).status, 403);
+      assert.equal((await send("root", "binary-recovery")).status, 503);
+      let intent = (await pool.query("select * from dossier_binary_objects")).rows[0];
+      assert.equal(intent.state, "pending");
+      assert.equal((await recoverDossierOrphan({ quoteId: q.id, source: "service_file", sourceId: intent.source_id, mode: "inspect" })).eligible, false,
+        "a recent or in-flight intent cannot be removed");
+      pauseDossierObjectWrites();
+      assert.equal((await send("root", "binary-recovery")).status, 503, "rollback cannot fall back after an uncertain private write");
+      configureApprovedDossierStore(fixtureStore, { target: "isolated-fixture", approved: true });
+      const response = await send("root", "binary-recovery");
+      assert.equal(response.status, 201, await response.clone().text());
+      const uploaded = await response.json(); assert.equal(writes, 1);
+      intent = (await pool.query("select * from dossier_binary_objects")).rows[0];
+      assert.equal(intent.state, "committed");
+      assert.equal((await send("root", "binary-recovery")).status, 201);
+      const original = await request("root", `${serviceBase}/service_file/${uploaded.id}/content`);
+      assert.equal(original.status, 200); assert.equal(await original.text(), "binary fixture");
+      const row = await db.query.serviceEvidenceFiles.findFirst({ where: eq(serviceEvidenceFiles.id, uploaded.id) });
+      assert.equal(row?.fileData, "", "object-backed originals are not duplicated as database base64");
+      await pool.query("update dossier_binary_objects set created_at=now()-interval '8 days'");
+      assert.equal((await recoverDossierOrphan({ quoteId: q.id, source: "service_file", sourceId: uploaded.id, mode: "remove", approvedTarget: "isolated-fixture" })).eligible, false);
+      pauseDossierObjectWrites();
+      assert.equal((await request("root", `${serviceBase}/service_file/${uploaded.id}/content`)).status, 200,
+        "pausing new object writes preserves committed object reads");
+      configureApprovedDossierStore(fixtureStore, { target: "isolated-fixture", approved: true });
+      failWrite = true;
+      assert.equal((await send("root", "abandoned-intent")).status, 503);
+      const abandoned = (await pool.query("select * from dossier_binary_objects where state='pending'")).rows[0];
+      await pool.query("update dossier_binary_objects set created_at=now()-interval '8 days' where state='pending'");
+      assert.equal((await recoverDossierOrphan({ quoteId: q.id, source: "service_file", sourceId: abandoned.source_id, mode: "inspect" })).eligible, true);
+      assert.equal((await recoverDossierOrphan({ quoteId: q.id, source: "service_file", sourceId: abandoned.source_id, mode: "remove", approvedTarget: "isolated-fixture" })).removed, true);
+      assert.equal(objects.has(abandoned.object_key), false);
+      objects.set(intent.object_key, Buffer.from("corruption"));
+      assert.equal((await request("root", `${serviceBase}/service_file/${uploaded.id}/content`)).status, 503,
+        "a corrupt mapped object never falls back to another store");
+      assert.equal((await send("root", "oversize-key", Buffer.alloc(10 * 1024 * 1024 + 1, 65))).status, 413);
     });
   } catch (error: any) {
     t.diagnostic(String(error?.cause?.message || error?.message));
