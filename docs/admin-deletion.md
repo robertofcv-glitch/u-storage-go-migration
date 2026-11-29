@@ -42,7 +42,7 @@ production database received this new contract during implementation. No real
 opportunity was removed and no provider transaction was created.**
 
 The installer is atomic, advisory-locked, timeout-bounded and refuses drift. It
-requires the retained-history prerequisite, checks exact reviewed guard
+requires retained-history and current-role prerequisites, checks exact reviewed guard
 preimages, adds narrow exceptions and pins function definitions plus enabled
 trigger bindings in the `production-test-cleanup-v1` readiness contract.
 Only owned immutable-evidence triggers are rebound; ordinary activity/status and
@@ -82,6 +82,22 @@ readiness, then republish the merged app and test the dialog as a non-impersonat
 superadmin. An actual cleanup remains a separate exact-target action in that
 dialog. The owner is not expected to run SQL queries.
 
+Read-only rollout checks found missing structural and guard prerequisites plus
+a known earlier production receipt guard. See the
+[prerequisite repair proposal](production-test-cleanup-repair-proposal.md) for
+the evidence, separate approval boundaries and revised two-phase release
+sequence. This proposal is not an installation or deletion approval; the
+production rollout remains blocked.
+
+The owner subsequently approved isolated implementation and testing of that
+proposal. The rehearsal-only helper refuses non-fixture clients, performs only
+the six pinned guard restorations and six named bindings, and never installs
+schema or role grants. Cleanup now supports the exact reviewed earlier
+production receipt guard without adding settlement/API recovery behavior.
+Partial contracts and missing required tables remain blockers. This changes
+neither the production-installation approval boundary nor the ordinary financial
+protections. See the proposal for the isolated evidence and remaining gates.
+
 ## Focused verification
 
 `npm run test:production-test-cleanup` runs isolated real-guard deletion,
@@ -108,6 +124,37 @@ prerequisite reported failures. Those installers were not changed here. Treat
 those preview prerequisites separately from the new, not-yet-approved contract;
 do not claim the signed-in production journey or production safeguards were
 verified from this smoke check.
+
+Earlier isolated repair verification: the cleanup suite passed 11 of 12 files
+(207 reported tests passed, three failed). All cleanup and Toku files passed.
+The remaining three finance failures were reproduced exactly from unchanged
+source with the same dependencies/fonts; their shared service-start fixture
+still uses retired operations/CX approval commands. `npm run check` passed.
+The production rollout and real signed-in preview remain unverified and blocked;
+this is not a full-suite pass or production activation.
+
+Guided rollout preparation subsequently created the seven approved empty tables
+in managed development only. The console-package, prerequisite and cleanup
+integration checks passed forty reported tests; typecheck passed. The reviewed
+startup-isolation change must reach main before production guard installation:
+otherwise the existing allocation startup routine can undo the cloned receipt
+binding or activate a broader feature. See the
+[hands-on walkthrough](production-test-cleanup-walkthrough.md). Production
+installation, exact-target preview approval and live verification are still open.
+
+On 2026-11-29 the owner approved a sequencing split: complete this task as
+release preparation, then use the normal task merge before the remaining live
+installation. A main-chat handoff or manual code edit is not required. Verify
+the real main-development target after merge; task-local development table
+preparation is not proof of main schema parity. Production installation and
+the non-impersonating superadmin preview remain separate, unfinished work.
+
+Final preparation verification on 2026-11-29 reran the complete scoped suite
+after synchronizing with the latest main source: all thirteen files passed
+(219 reported tests). The finance fixture now uses the existing
+subsection-preparation commands and SQL guard; its targeted rerun also passed
+all 96 tests. Rebased typecheck and final whitespace checks passed. No
+production logic or real records were changed to resolve those fixture failures.
 
 # Superadmin cleanup controls
 

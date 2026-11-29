@@ -45,3 +45,14 @@ shared browser lock despite the owner's task-scoped validation rule.
 completion run exceeds the approved scope, stop it and use the audited validation
 exception on retry, listing the scoped commands and their actual results. Do not
 claim a full-platform pass or use this to conceal a failing affected check.
+
+Inspect the actual validation-list response before assuming its documented
+container shape.
+
+**Why:** The validation callback returned a `commands` array of name/command
+pairs while its skill example documented a `workflows` array. That mismatch
+does not mean the registered checks are missing or broken.
+
+**How to apply:** Accept the observed shape when selecting scoped checks;
+do not re-register or clear working checks to compensate for a response-shape
+difference.

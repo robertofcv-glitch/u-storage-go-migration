@@ -5,13 +5,23 @@ import type { DeletionPlan } from "./plan";
 import { quoteHistoryRetentionReady } from "./historyRetention";
 import { bilingual, describeRelationship } from "./relationships";
 
+/** No migration or role allocation. A missing authority contract is not ready. */
+export async function testCleanupRoleReady(client: PoolClient) {
+  const { rows: [row] } = await client.query(`SELECT
+    to_regprocedure('public.platform_lock_authority(text,text,text[])') IS NOT NULL
+    AND to_regprocedure('public.platform_role_guard_contract()') IS NOT NULL AS present`);
+  return row?.present === true &&
+    (await client.query("SELECT public.platform_role_guard_contract() AS ready")).rows[0]?.ready === true;
+}
+
 /** No cached readiness: SQL functions and their trigger bindings are part of the
  * reviewed contract, independently of ordinary cleanup readiness. */
 export async function testCleanupReady(client: PoolClient) {
   const { rows: [r] } = await client.query(`SELECT
     to_regprocedure('public.quote_test_cleanup_ready()') IS NOT NULL AS installed`);
   if (!r?.installed) return false;
-  return (await client.query("SELECT public.quote_test_cleanup_ready() ready")).rows[0]?.ready === true;
+  return (await client.query("SELECT public.quote_test_cleanup_ready() ready")).rows[0]?.ready === true &&
+    await testCleanupRoleReady(client);
 }
 
 export async function buildTestCleanupPlan(client: PoolClient, root: Record<string, any>,

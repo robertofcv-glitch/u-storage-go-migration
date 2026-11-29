@@ -10,6 +10,16 @@ export async function ensureServiceAllocation() {
     await client.query("SET LOCAL lock_timeout='5s'");
     await client.query("SET LOCAL statement_timeout='30s'");
     await client.query("SELECT pg_advisory_xact_lock(hashtext('service_first_allocation_install'))");
+    // Cleanup owns cloned immutable bindings and pins their definitions. Do
+    // not replay 0084 over them, or let its narrow restored invalidation helper
+    // authorize installation of the wider staffing feature on the next start.
+    if ((await client.query(`SELECT EXISTS(SELECT 1 FROM pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'
+        AND (starts_with(p.proname,'quote_test_cleanup_')
+          OR starts_with(p.proname,'guard_test_cleanup_'))) AS cleanup_owned`)).rows[0]?.cleanup_owned) {
+      await client.query("ROLLBACK");
+      return false;
+    }
     const r = await client.query(`SELECT to_regprocedure('invalidate_service_preparation(character varying,text,text)') IS NOT NULL
       AND to_regclass('public.personnel_events') IS NOT NULL AND to_regclass('public.service_preparations') IS NOT NULL AS ready`);
     if (!r.rows[0]?.ready) { await client.query("ROLLBACK"); return false; }

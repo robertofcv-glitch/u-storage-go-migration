@@ -364,3 +364,17 @@ mtime_ms = 1795732977756
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/0a70e6b9-aed1-471b-afaa-961b32d9338e/863968e1-f873-46cb-95fd-b9321a08c44a"
 storage_version_token = "1795733091808310"
 content_type = "image/png"
+
+[[outputs]]
+id = "dn3CJi4hFlPGJADGubXsD"
+uri = "file://docs/production-test-cleanup-walkthrough.md"
+type = "text"
+title = "Cleanup walkthrough for the normal task merge"
+description = "Updated after the latest main sync: all 13 scoped files and typecheck passed. Production installation and the signed-in preview remain explicitly unfinished."
+logical_id = "e8b82ee2-0ffb-45ea-bcf5-1efcaddd79e9"
+content_hash = "sha256:8a16c32d78d6d113559b7dc05c3f82e65ebd33f0997fca84f3e04f33975831f8"
+size = 7944
+mtime_ms = 1795969413411
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/e8b82ee2-0ffb-45ea-bcf5-1efcaddd79e9/5026ae53-5ce7-4932-966f-13dc65c1783b"
+storage_version_token = "1795969433272746"
+content_type = "text/markdown"

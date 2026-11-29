@@ -518,6 +518,10 @@ BEGIN
      ('guard_quote_delete','4970c97d531b8f5f29eebaf4a7f5ecfb'),
      ('guard_quote_payment_window','3fd76cb63342744649cfa6006745bccc'),
      ('guard_quote_receipt','0d6e3d9c25a3e9e9fdb0e740d4c5d313'),
+     -- Earlier reviewed Toku + current-role receipt guard. Keep its original
+     -- timing/webhook-only policy; cleanup must not install historical-payment
+     -- acceptance or API recovery just to obtain the later preimage.
+     ('guard_quote_receipt','24d746b8fef3dd64c098be54132a2825'),
      ('guard_quote_scope_write','e8fed300181ca17c0697f2e8143b501f'),
      ('guard_round_bid','4140ad78b9e07cb3a1b6197fa970af37'),
      ('guard_sourcing_packet','ffccb3f0f825847411e7c0070fb8fc23'),
@@ -622,6 +626,9 @@ BEGIN
  EXECUTE format('CREATE FUNCTION public.quote_test_cleanup_ready() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,public AS %L',
    'SELECT /* production-test-cleanup-v1 */ (SELECT count(*)='||
    functions_count::text||' FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=''public'' AND ('||checks||'))
+   AND NOT EXISTS (SELECT 1 FROM public.quote_test_cleanup_relations() r
+     WHERE r.tab NOT IN (''quote_calculations'',''support_tickets'')
+       AND to_regclass(''public.''||r.tab) IS NULL)
    AND (SELECT count(*)='||
    triggers_count::text||
    ' FROM pg_trigger t WHERE '||trigger_checks||')');

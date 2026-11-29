@@ -31,7 +31,6 @@ import { proposeAssignment, respondToAssignment } from "./dispatchService";
 import { serviceCommand } from "./serviceExecution";
 import { confirmSyntheticDriver, installSyntheticAllocationGuards } from "../testSupport/serviceAllocationFixture";
 import { directCapacityFixture } from "../testSupport/directCapacityFixture";
-import { PREPARATION_ITEMS } from "@shared/servicePreparation";
 import { getQuoteFunnel } from "./quoteFunnel";
 import { queueSentReminder, dispatchSentReminder, getSentQuoteFollowup, sentFollowupCommand } from "./sentQuoteFollowup";
 import { DefinitiveRejection } from "./durableDelivery";
@@ -45,6 +44,10 @@ test.before(async () => {
     await db.execute(sql.raw(await readFile(`migrations/${f}`, "utf8")));
   await installSyntheticAllocationGuards();
   await db.execute(sql.raw(await readFile("migrations/0086_sent_quote_settlement.sql", "utf8")));
+  // Current application commands require the current subsection-completion
+  // guard as well; do not manufacture retired team approvals in fixtures.
+  for (const file of ["0091_service_working_details.sql", "0092_service_subsection_completion.sql"])
+    await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
 });
 test.after(async () => { await pool.end(); });
 
@@ -861,12 +864,17 @@ async function startService(f: Awaited<ReturnType<typeof paidOutcomeFixture>>) {
       evidenceReference: "synthetic-service-evidence", ...extra }, f.admin.id, "super_admin");
   };
   await assert.rejects(command("depart"), /Both current/);
-  for (const team of ["operations", "cx"] as const) await command(`edit_${team}`, {
-    items: Object.fromEntries(PREPARATION_ITEMS[team].map(key => [key, { status: "confirmed", reference: `synthetic:${key}` }])),
-  });
-  await command("approve_operations");
-  await assert.rejects(command("depart"), /Both current/);
-  await command("approve_cx");
+  await command("begin_preparation");
+  await assert.rejects(command("approve_operations"), /subsecciones/,
+    "new services cannot bypass subsection reviews with the retired approval API");
+  for (const section of ["contact", "route", "inventory", "appointment", "allocation"])
+    await command("review_section", { section, reviewed: true });
+  await assert.rejects(command("depart"), /Finaliza la revisión/);
+  await command("review_section", { section: "price", reviewed: true });
+  await command("complete_preparation");
+  assert.deepEqual((await db.query.servicePreparations.findFirst({
+    where: eq(servicePreparations.serviceId, f.service.id),
+  }))!.approvals, {}, "current preparation must not manufacture legacy team approvals");
   await command("depart");
   await command("start");
   const state = (await db.query.servicePreparations.findFirst({ where: eq(servicePreparations.serviceId, f.service.id) }))!;
@@ -970,8 +978,9 @@ test("finish racing cancellation cannot produce two outcomes or unsupported cred
   assert.equal(c.length, 1);
 });
 test("additive outcome guards are retryable and financial reversals preserve actual performance", async () => {
-  await db.execute(sql.raw(await readFile("migrations/0063_commercial_outcomes.sql", "utf8")));
-  await db.execute(sql.raw(await readFile("migrations/0077_current_platform_role_guards.sql", "utf8")));
+  for (const file of ["0063_commercial_outcomes.sql", "0077_current_platform_role_guards.sql",
+    "0091_service_working_details.sql", "0092_service_subsection_completion.sql"])
+    await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
   const f = await paidOutcomeFixture();
   const perform = await startService(f);
   await perform();

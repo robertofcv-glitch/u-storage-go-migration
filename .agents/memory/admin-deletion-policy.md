@@ -72,3 +72,18 @@ money and prohibited erasing genuine financial or performed-service evidence.
 **How to apply:** Keep ordinary cleanup unchanged. Future payment, service and
 delivery integrations must preserve this distinction, permanent attribution and
 late-result correlation; an example folio is never automatic deletion approval.
+
+Cleanup compatibility is not permission to activate additional payment behavior
+merely to satisfy a fixture's newer guard preimages. Prefer preserving a known,
+reviewed earlier financial policy over replaying unrelated feature migrations.
+Unknown predecessor bodies still require separate review.
+
+**Why:** The owner approved an isolated prerequisite repair that preserves the
+existing payment policy; production changes and real-record previews/deletions
+remain separately approval-gated. The fixture's later settlement and provider
+recovery branches are not part of that cleanup permission.
+
+**How to apply:** Establish predecessor provenance and test original financial
+protections independently. An isolated rehearsal is not a production install or
+proof of a real signed-in session. Do not broaden installation approval to role
+grants, schema/data repair or provider activation.
