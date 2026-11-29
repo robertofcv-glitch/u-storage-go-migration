@@ -224,6 +224,15 @@ export function normalizeTimeline(quote: QuoteEvidence, input: TimelineSources, 
     }
     const event = add("activity", row, labels[key] || text("Se registró otra actividad en la oportunidad", "Another opportunity activity was recorded"),
       key.startsWith("dispatch.") || key.startsWith("service.") ? "operational" : "activity");
+    if (key === "commercial.scheduled_closure_corrected") {
+      event.title = text("Corrigió un cierre Programada por error", "Reversed a mistaken scheduled closure");
+      event.category = "commercial";
+      const folio = safeTimelineText(m.serviceNumber);
+      if (folio) event.details.push(text(`USG eliminado permanentemente: ${folio}`, `Permanently removed USG: ${folio}`));
+      note(event, m.reason);
+      event.details.push(text("Regresó a Enviada al cliente. No es un reembolso ni acredita un nuevo envío.",
+        "Returned to Sent to customer. This is not a refund or evidence of a new send."));
+    }
     if (key.startsWith("service.")) {
       const serviceLabels: Record<string, TimelineText> = {
         "service.begin_preparation": text("Pasó el servicio a preparación", "Moved the service to preparation"),

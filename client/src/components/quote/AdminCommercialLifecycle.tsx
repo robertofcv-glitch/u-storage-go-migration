@@ -1,4 +1,5 @@
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { ScheduledClosureCorrection } from "./ScheduledClosureCorrection";
 import { savedReviewCompletion, manualAssignmentComplete, acceptedAssignmentComplete, sentReviewOffer } from "@shared/reviewCompletion";
 import { inventoryEstimateCopy, validSubmissionInventory } from "@shared/quoteSubmission";
 import { formatAmount, formatQuantity } from "@shared/numberPresentation";
@@ -1026,6 +1027,7 @@ export function AdminCommercialLifecycle({ quoteId, reference, quote, lang, stat
           <SentQuoteFollowup key={quoteId} quoteId={quoteId} lang={lang} advancedWithoutSending={advancedWithoutSending}
             moveContext={[quote?.fromAddress, quote?.toAddress].filter(Boolean).join(" → ")} onOpenFinance={() => onNavigate?.("finance")} />
         </>}
+        {commercialStage === "confirmed" && <ScheduledClosureCorrection quoteId={quoteId} />}
         {["confirmed", "completed", "cancelled", "lost"].includes(commercialStage) && <QuoteFinancePanel key={quoteId} quoteId={quoteId} lang={lang} />}
       </section>
         </CommercialActionSlotProvider>

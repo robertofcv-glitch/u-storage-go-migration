@@ -161,3 +161,16 @@ not prove complete readiness.
 **How to apply:** Inspect catalog keys/references and validate missing constraints
 through an explicitly approved additive migration. Never delete orphaned
 history or relax readiness merely to make activation succeed.
+
+Compose feature-local correction exceptions with neighboring readiness contracts,
+not only the trigger's runtime behavior. Avoid modifying a globally shared
+append-only history function when the affected dependent rows must be empty.
+
+**Why:** Independent deletion and lifecycle features pin shared function bodies.
+A behavior-preserving exception can still disable ordinary actions at their
+readiness gates. Replacing those gates with name-only checks would weaken safety.
+
+**How to apply:** Keep globally retained history guards unchanged; when a reviewed
+exception must alter a separately pinned function, re-pin only the exact audited
+before/after definitions atomically and prove both features remain ready in the
+same guarded database. Unknown predecessor drift must stop installation.

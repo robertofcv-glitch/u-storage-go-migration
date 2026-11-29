@@ -7,6 +7,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "test:scheduled-correction": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/services/scheduledClosureCorrection.db.test.ts server/scheduledCorrectionInstall.integration.test.ts server/services/opportunityTimeline.test.ts client/src/components/quote/ScheduledClosureCorrection.browser.test.ts",
     "test:partner-campaign-attribution": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs client/src/lib/attribution.test.ts shared/quoteAttribution.test.ts shared/websiteAnalytics.test.ts shared/campaignAttribution.test.ts server/services/quoteAttribution.test.ts server/campaignAttribution.integration.test.ts server/websiteAnalytics.integration.test.ts server/websiteTelemetry.integration.test.ts server/quoteSubmission.integration.test.ts server/campaignSession.browser.test.ts server/quoteAttribution.browser.test.ts server/websiteAnalytics.browser.test.ts shared/commercialReporting.test.ts shared/commercialOutcome.test.ts server/freshLaunchDataset.test.ts",
     "dossier:storage-rehearsal": "tsx scripts/dossier-storage-rehearsal.ts",
     "test:dossier-storage": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/services/dossierBinaryStore.test.ts server/dossier.integration.test.ts client/src/components/quote/SharedDossier.browser.test.ts",

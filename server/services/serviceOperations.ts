@@ -76,6 +76,10 @@ async function logTimeline(tx: any, serviceId: string, actorId: string | null, t
 
 export async function ensureAcceptedServiceTx(tx: any, quote: any, actorId: string | null) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + quote.id}, 0))`);
+  // Never trust a pre-lock object after a superadmin correction.
+  quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, quote.id) });
+  if (!quote || quote.commercialStage !== "confirmed")
+    throw new ServiceOperationError("La reserva cambió; vuelve a abrir la cotización antes de confirmar.", 409);
   const existing = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
   const assignment = await tx.query.dispatchAssignments.findFirst({
     where: and(eq(dispatchAssignments.quoteId, quote.id), inArray(dispatchAssignments.status, ["accepted", "proposed"])),

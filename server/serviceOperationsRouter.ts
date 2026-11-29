@@ -34,6 +34,8 @@ import { sentFollowupSections } from "@shared/sentFollowupRead";
 import { serviceInventoryChatInput, serviceInventoryConversation, previewServiceInventoryRange } from "./services/serviceInventory";
 import { meteredQuoteBudget, sendQuoteBudgetError } from "./services/quoteAbuseBudgets";
 import { privateHeaders, tokuCsrf } from "./tokuRouter";
+import { isAdminImpersonating } from "./authMiddleware";
+import { previewScheduledCorrection, executeScheduledCorrection } from "./services/scheduledClosureCorrection";
 
 const admin = [requireAdmin, async (req: any, res: any, next: any) => {
   if (!req.path.startsWith("/admin/services")) {
@@ -64,6 +66,19 @@ const errors = (res: any, error: any, readStage?: QuoteFeatureReadStage) => {
 
 export function registerServiceOperationsRouter() {
   const r = Router();
+  const correctionActor = (req: any) => ({ id: getCallerUserId(req) || "",
+    activeRole: req.session?.activePlatformRole, impersonating: isAdminImpersonating(req) });
+  r.get("/admin/quotes/:quoteId/scheduled-correction", privateHeaders, requireAdmin, async (req, res) => {
+    try { res.json(await previewScheduledCorrection(correctionActor(req), req.params.quoteId)); }
+    catch (e) { errors(res, e); }
+  });
+  r.post("/admin/quotes/:quoteId/scheduled-correction", privateHeaders, tokuCsrf, requireAdmin, async (req, res) => {
+    try {
+      const input = z.object({ token: z.string().min(1).max(5000), reason: z.string().trim().min(1).max(2000),
+        confirmation: z.string().max(150), permanentDeletion: z.literal(true) }).strict().parse(req.body);
+      res.json(await executeScheduledCorrection(correctionActor(req), req.params.quoteId, input));
+    } catch (e) { errors(res, e); }
+  });
   r.get("/admin/quotes/:quoteId/paid-handoff", ...admin, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try { res.json(await getPaidHandoff(req.params.quoteId)); } catch (e) { errors(res, e); }

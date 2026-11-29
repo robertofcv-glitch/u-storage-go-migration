@@ -7,6 +7,12 @@ import { COLLECTION_STATUS } from "@shared/schema";
  * write commercial/payment/acceptance/send evidence or release any resources. */
 export async function recordAdvisoryOutcome(tx: any, quote: any, actorId: string,
   target: "confirmed" | "lost", reason: string, warning: string, reasonCode?: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + quote.id}, 0))`);
+  const current = await tx.query.quotes.findFirst({ where: eq(quotes.id, quote.id) });
+  if (!current || current.commercialVersion !== quote.commercialVersion)
+    throw new Error("La cotización cambió; vuelve a abrirla.");
+  quote = current;
+  await tx.execute(sql`select set_config('app.scheduled_rebooking',${quote.id + ":" + quote.commercialVersion},true)`);
   const from = administrativeWorkStage(quote.commercialStage || "submitted_new", quote);
   if (quote.isPartial || (target === "lost" ? from !== "sent" : !["sent", "confirmed"].includes(from)))
     throw Object.assign(new Error("El avance con advertencias está disponible desde Enviada al cliente."), { status: 409 });

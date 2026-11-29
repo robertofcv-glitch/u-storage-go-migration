@@ -1,3 +1,4 @@
+export * from "./scheduledCorrectionSchema";
 import { sql } from "drizzle-orm";
 import { pgTable, text, varchar, integer, timestamp, boolean, jsonb, decimal, index, uniqueIndex, check } from "drizzle-orm/pg-core";
 import type { PgColumnBuilderBase } from "drizzle-orm/pg-core";

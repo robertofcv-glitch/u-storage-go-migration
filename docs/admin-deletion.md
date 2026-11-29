@@ -1,3 +1,8 @@
+La corrección de **Cerrada – Programada** no utiliza el borrado genérico ni la
+limpieza de cotizaciones de prueba. Consulta
+[Corregir un cierre Programada](scheduled-closure-correction.md) para el flujo
+de superadministrador y la lista de publicación y clics sin consultas.
+
 # Production-test opportunity cleanup
 
 This is a separate, quote-only mode in the existing permanent-cleanup dialog.

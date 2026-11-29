@@ -2,6 +2,7 @@ import { collectWebsiteView, websiteAnalyticsReport, websiteAnalyticsCollection,
 import { campaignLinksRouter } from "./campaignLinksRouter";
 import { dossierRouter } from "./dossierRouter";
 import { ensureDossier } from "./services/dossierInstall";
+import { ensureScheduledCorrection } from "./services/scheduledCorrectionInstall";
 import { uploadDossierFile } from "./services/dossier";
 import { readDossierBinary } from "./services/dossierBinaryPersistence";
 import { DossierError } from "./services/dossierFiles";
@@ -380,6 +381,7 @@ export async function registerRoutes(
   // and the one-time Vendedor U-Storage capture grant. Failure stays fail-closed.
   if (process.env.NODE_ENV !== "test") await ensureCurrentRoleAuthority();
   if (process.env.NODE_ENV !== "test") await ensureManualLossGuard();
+  if (process.env.NODE_ENV !== "test") await ensureScheduledCorrection();
   // Owner-approved one-purpose installation at the next Publish. Never serve
   // new completion commands against an incompatible production guard.
   if (process.env.NODE_ENV === "production" && await ensureServicePreparationGuard() === "failed")

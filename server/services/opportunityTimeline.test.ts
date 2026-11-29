@@ -8,6 +8,20 @@ const people = [{ id: "creator", fullName: "Original operator" }, { id: "actor",
   { id: "owner", fullName: "New owner" }, { id: "customer", fullName: "Customer" }];
 const input = (partial: Partial<TimelineSources> = {}): TimelineSources => ({ activity: [], audit: [], history: [], platform: [], ...partial });
 const row = (id: string) => ({ id, quoteId: "q", createdAt: at, actorId: "actor", actorType: "admin" });
+test("scheduled closure corrections display the removed USG, actual actor, timestamp and reason without claiming a refund", () => {
+  const result = normalizeTimeline(quote, input({ activity: [{
+    ...row("scheduled-correction"), actionType: "commercial.scheduled_closure_corrected",
+    metadata: { serviceNumber: "USG-000999", reason: "Programada por error", correctionId: "private-archive" },
+  }] }), people);
+  const event = result.find(e => e.id === "activity:scheduled-correction")!;
+  assert.equal(event.title.es, "Corrigió un cierre Programada por error");
+  assert.equal(event.actor.name, "Acting employee");
+  assert.equal(event.occurredAt, at);
+  assert.match(JSON.stringify(event.details), /USG-000999/);
+  assert.match(JSON.stringify(event.details), /Programada por error/);
+  assert.match(JSON.stringify(event.details), /No es un reembolso/);
+  assert.equal(JSON.stringify(event).includes("private-archive"), false);
+});
 
 test("preparation completion has an explicit shared-history label and preserves the actual actor", () => {
   const result = normalizeTimeline(quote, input({ activity: [
