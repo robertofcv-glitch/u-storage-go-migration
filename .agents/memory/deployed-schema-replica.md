@@ -11,3 +11,16 @@ Isolated fixtures create every table the ORM schema declares, so they stay green
 - Before recommending Publish as a schema repair, confirm development itself has the table; Publish only carries what development has.
 - Reads that accompany a core record must probe optional evidence stores and report them as unavailable, distinct from empty history. Core tables still fail loudly, and probes never authorize commands.
 - Regression tests for this class must remove the absent tables from the fixture explicitly.
+
+Optional runtime projections must not mean optional columns are omitted from the
+managed schema source of truth.
+
+**Why:** Detailed acquisition evidence was intentionally excluded from base
+SELECT/INSERT projections for compatibility, but that also left it absent from
+the schema used to prepare releases. A green current-schema fixture did not
+prove the managed development or production column existed.
+
+**How to apply:** Keep managed DDL declarations and runtime-safe projections
+separate without duplicating base table definitions. Compare generated schema
+output for unintended losses, and test both a missing optional column and the
+prepared shape. Custom guard installation remains a separately approved release.

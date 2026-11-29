@@ -28,6 +28,8 @@ function Surface() {
     <nav><Link href="/quote">Start quote</Link> <Link href="/origin">Origin evidence</Link></nav>
     {location === "/quote" ? <QuoteWizard skipAccountStep submitBeforeAccess initialDraftData={{
       fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "medium",
+      finalReview: { endpointIdentities: { fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
+        fromPlaceId: "fixture-origin", toPlaceId: "fixture-destination" } },
       moveAvailabilityStart: "2035-11-20", moveAvailabilityEnd: "2035-11-20",
       preferredMoveDates: ["2035-11-20"], blockedMoveDates: [],
       contactName: "Synthetic client", contactEmail: "origin@example.test",

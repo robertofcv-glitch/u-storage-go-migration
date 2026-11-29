@@ -20,6 +20,7 @@ import { storageReceipt } from "./services/submittedStorage";
 import { assertDraftOpen, AssistedDraftError } from "./services/assistedDraftClosure";
 import { quoteAcquisitionUpdate } from "./services/quoteAttribution";
 import { readQuoteAcquisition, writeQuoteAcquisition } from "./services/quoteAcquisitionMetadata";
+import { writeCampaignEvidence } from "./services/campaignEvidence";
 import { readExistingStorageMetadata } from "./services/existingStorageMetadata";
 import type { AncillaryService } from "@shared/ancillaryServices";
 
@@ -121,9 +122,10 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       const { quoteInventoryLoad } = await import("./services/inventoryLoad");
       const inventoryLoad = await quoteInventoryLoad(quote, inventory, tx, true);
       const submittedAt = new Date();
-      const { acquisition, ...legacyAttribution } = await quoteAcquisitionUpdate(
+      const { acquisition, campaignEvidence, ...legacyAttribution } = await quoteAcquisitionUpdate(
         await readQuoteAcquisition(quote, tx), req.body, tx);
       await writeQuoteAcquisition(quote.id, acquisition, tx);
+      await writeCampaignEvidence(quote.id, campaignEvidence, tx);
       await tx.update(quotes).set({
         isPartial: false, workflowMode: "dispatch",
         ...legacyAttribution,

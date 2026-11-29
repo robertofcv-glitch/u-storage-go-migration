@@ -9,7 +9,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { aggregateWebsite, websiteRange } from "@shared/websiteAnalytics";
 import { reconcileAdminWorkspaceLayout } from "@shared/adminWorkspaces";
-import { CAMPAIGN_API, CAMPAIGN_ORIGIN, CAMPAIGN_PAGE, buildCampaignUrl, type CampaignLink } from "@shared/campaignLinks";
+import { CAMPAIGN_API, CAMPAIGN_ORIGIN, CAMPAIGN_PAGE, buildCampaignUrl, externalCampaignTags, USTORAGE_CAMPAIGNS, type CampaignLink } from "@shared/campaignLinks";
 import { selectPlatformOption } from "./testSupport/platformSelect";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -56,6 +56,7 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
   const origin = `http://127.0.0.1:${(server.address() as any).port}`;
   let state = "data", permissions = ["module:marketing"], delay = false;
   let libraryUnavailable = false, savedLink: CampaignLink | undefined;
+  const campaignReports: any[] = [];
   let serverEnvironment = "published";
   const collectionFixture = () => ({
     environment: serverEnvironment,
@@ -82,14 +83,25 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
       assert.equal(url.search, "");
       if (libraryUnavailable) return route.fulfill({ status: 503, json: { code: "CAMPAIGN_LIBRARY_UNAVAILABLE" } });
       const body = route.request().postDataJSON();
+      if (url.pathname === `${CAMPAIGN_API}/report`) {
+        campaignReports.push(body);
+        return route.fulfill({ json: { ...body, timezone: "America/Mexico_City",
+          links: [{ id: savedLink!.id, name: savedLink!.name, url: savedLink!.url,
+            visits: 3, sessions: 2, submittedQuotes: 1, bookings: 1, quoteConversion: 50, bookingConversion: 50, contactClicks: 1 }],
+          coverage: { legacyQuotes: 1, unattributedQuotes: 2, unmatchedSessions: 3 }, definitions: ["Synthetic cohort evidence"] } });
+      }
       if (url.pathname === `${CAMPAIGN_API}/search`) {
         const matches = savedLink && [savedLink.note, savedLink.utmSource, savedLink.utmCampaign]
           .some(value => value.toLowerCase().includes(body.query.toLowerCase()));
         return route.fulfill({ json: { links: matches ? [savedLink] : [], next: null } });
       }
       if (url.pathname === CAMPAIGN_API && route.request().method() === "POST") {
-        assert.equal(body.url, undefined, "The client submits tags, not a trusted URL");
-        savedLink = { ...body, id: "00000000-0000-4000-8000-000000000001", url: buildCampaignUrl(body) };
+        if (body.origin === "external") savedLink = { ...externalCampaignTags(body.url), ...body,
+          id: "00000000-0000-4000-8000-000000000002" };
+        else {
+          assert.equal(body.url, undefined, "Generated clients submit tags rather than trusted URLs");
+          savedLink = { ...body, id: "00000000-0000-4000-8000-000000000001", url: buildCampaignUrl(body) };
+        }
         return route.fulfill({ status: 201, json: savedLink });
       }
       assert.equal(route.request().method(), "PATCH");
@@ -226,11 +238,11 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     const generatedUrl = await page.getByLabel("Campaign URL", { exact: true }).inputValue();
     assert.equal(new URL(generatedUrl).origin, CAMPAIGN_ORIGIN);
     assert.equal(new URL(generatedUrl).pathname, "/about");
-    assert.equal(new URL(generatedUrl).searchParams.get("utm_content"), "October button");
+    assert.equal(new URL(generatedUrl).searchParams.get("utm_content"), "october button");
     await page.getByRole("button", { name: "Copy link", exact: true }).click();
     await page.getByText("Link copied.", { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), generatedUrl);
-    await page.getByRole("textbox", { name: /^Private usage note/ }).fill("October newsletter — main button");
+    await page.getByRole("textbox", { name: /^Private usage note/ }).first().fill("October newsletter — main button");
     await page.getByRole("button", { name: "Save link", exact: true }).click();
     await page.getByText("Saved to library", { exact: true }).waitFor();
     await page.reload();
@@ -242,10 +254,26 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
     await page.getByText("October newsletter — main button", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Clear search", exact: true }).click();
     await page.getByRole("button", { name: "Edit note", exact: true }).click();
-    await page.getByRole("textbox", { name: /^Private usage note/ }).fill("Partner directory listing");
+    await page.getByRole("textbox", { name: /^Private usage note/ }).first().fill("Partner directory listing");
     await page.getByRole("button", { name: "Save note", exact: true }).click();
     await page.getByText("Partner directory listing", { exact: true }).waitFor();
     assert.equal(await page.getByLabel("Campaign URL", { exact: true }).inputValue(), generatedUrl);
+    const externalForm = page.locator("form").filter({ has: page.getByRole("button", { name: "Register external link", exact: true }) });
+    await externalForm.getByRole("textbox", { name: "Link name", exact: true }).fill("Reservation confirmation");
+    await externalForm.getByRole("textbox", { name: "Partner", exact: true }).fill("U-Storage");
+    await externalForm.getByRole("textbox", { name: "Placement", exact: true }).fill("Reservation page");
+    await externalForm.getByRole("textbox", { name: "Exact full URL", exact: true }).fill(USTORAGE_CAMPAIGNS[0].url);
+    await externalForm.getByRole("button", { name: "Register external link", exact: true }).click();
+    await page.getByRole("heading", { name: "Reservation confirmation", exact: true }).waitFor();
+    assert.equal(savedLink!.url, USTORAGE_CAMPAIGNS[0].url);
+    await page.getByRole("button", { name: "Run report", exact: true }).click();
+    await page.getByText("Synthetic cohort evidence", { exact: true }).waitFor();
+    assert.equal(campaignReports.at(-1).touch, "first");
+    await selectPlatformOption(page.getByRole("combobox", { name: "Attribution touch" }), "last");
+    await Promise.all([page.waitForResponse(r => r.url().endsWith("/report")),
+      page.getByRole("button", { name: "Run report", exact: true }).click()]);
+    assert.equal(campaignReports.at(-1).touch, "last");
+    assert.equal(await page.locator("tbody tr").count(), 1);
     await page.getByRole("main").getByRole("link", { name: "Website analytics", exact: true }).click();
     await page.getByRole("heading", { name: "Website analytics", exact: true }).waitFor();
     libraryUnavailable = true;
@@ -272,7 +300,7 @@ test("actual dashboard report renders bilingually at desktop/mobile, navigates, 
       if (requestUrl.pathname !== "/api/track/pageview") return route.continue();
       const payload = route.request().postDataJSON();
       assert.equal(payload.utmSource, "newsletter"); assert.equal(payload.utmMedium, "email");
-      assert.equal(payload.utmCampaign, "autumn-moves"); assert.equal(payload.utmContent, undefined);
+      assert.equal(payload.utmCampaign, "autumn-moves"); assert.equal(payload.utmContent, fixtureLanding.searchParams.get("utm_content") || undefined);
       assert.equal(payload.note, undefined);
       return route.fulfill({ json: { success: true } });
     });

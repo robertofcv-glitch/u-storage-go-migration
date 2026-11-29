@@ -17,16 +17,17 @@ test("optional metadata is bounded, capability-gated, and freezes without mixing
     acquisition: { version: 1, first: "broken" }, utmSource: "google",
     utmCampaign: "Bearer secret", landingPage: "/?token=private", referrerUrl: "https://instagram.com/private?token=private",
   }), {
+    campaignEvidence: { status: "unavailable" },
     utmSource: "google", utmMedium: null, utmCampaign: null, utmTerm: null,
     utmContent: null, landingPage: "/", referrerUrl: "instagram.com",
   });
-  assert.deepEqual(await quoteAcquisitionUpdate({ isPartial: true, utmSource: "legacy" }, { utmSource: "other", utmMedium: "cpc" }), {});
+  assert.deepEqual(await quoteAcquisitionUpdate({ isPartial: true, utmSource: "legacy" }, { utmSource: "other", utmMedium: "cpc" }), { campaignEvidence: { status: "unavailable" } });
   const first = makeAcquisitionTouch({ landingPage: "/", capturedAt: Date.now(), utmSource: "google", utmMedium: "cpc" })!;
   const acquisition = { version: 1 as const, first, latest: first };
   const unavailable = await quoteAcquisitionUpdate(null, { acquisition });
   assert.equal(unavailable.acquisition, undefined);
   assert.equal(unavailable.utmSource, "google");
-  assert.deepEqual(await quoteAcquisitionUpdate({ isPartial: true, utmSource: "legacy" }, { acquisition }), {});
+  assert.deepEqual(await quoteAcquisitionUpdate({ isPartial: true, utmSource: "legacy" }, { acquisition }), { campaignEvidence: { status: "unavailable" } });
   await db.execute(await readFile("migrations/0068_quote_acquisition.sql", "utf8"));
   const result = await quoteAcquisitionUpdate(null, { acquisition });
   assert.deepEqual(result.acquisition, acquisition);

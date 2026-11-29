@@ -403,6 +403,15 @@ export async function registerRoutes(
   });
   app.get("/api/platform-policy/stream", isAuthenticated, platformPolicyStream);
   app.use("/api/admin/platform-authority", platformAuthorityReconciliationRouter());
+  app.use((req, _res, next) => {
+    if ((req.get("DNT") === "1" || req.get("Sec-GPC") === "1") && req.body &&
+      (/^\/api\/quotes(?:\/partial|\/[^/]+\/(?:submit|link-user))?$/.test(req.path) || req.path === "/api/client/quotes")) {
+      req.body.campaignEvidence = { status: "excluded" };
+      for (const key of ["acquisition", "utmSource", "utmMedium", "utmCampaign", "utmContent", "utmTerm",
+        "landingPage", "referrerUrl"]) delete req.body[key];
+    }
+    next();
+  });
   app.use("/api", quoteAccessRouter());
   app.post("/api/quotes/:id/submit", lockQuoteDraft, finalizeQuote);
   app.post("/api/quotes/:id/link-user", isAuthenticated, lockQuoteDraft, finalizeQuote);

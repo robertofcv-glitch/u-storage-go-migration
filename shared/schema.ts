@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { pgTable, text, varchar, integer, timestamp, boolean, jsonb, decimal, index, uniqueIndex, check } from "drizzle-orm/pg-core";
+import type { PgColumnBuilderBase } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -453,7 +454,8 @@ export const BIDDING_STATUS = {
 } as const;
 
 // Quotes table
-export const quotes = pgTable("quotes", {
+export const defineQuotesTable = <T extends Record<string, PgColumnBuilderBase>>(metadata: T) => pgTable("quotes", {
+  ...metadata,
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   quoteNumber: text("quote_number").unique(), // User-friendly identifier like RK-001234
   userId: varchar("user_id").references(() => users.id),
@@ -586,6 +588,7 @@ export const quotes = pgTable("quotes", {
   index("idx_quotes_utm_source").on(table.utmSource),
   index("idx_quotes_utm_campaign").on(table.utmCampaign),
 ]);
+export const quotes = defineQuotesTable({});
 
 export const guestQuoteSubmissions = pgTable("guest_quote_submissions", {
   quoteId: varchar("quote_id").primaryKey().references(() => quotes.id, { onDelete: "cascade" }),
@@ -2475,6 +2478,7 @@ export type ExistingStorageMetadata = {
   storageExistingMeasurementsAvailable?: boolean;
 };
 export type Quote = typeof quotes.$inferSelect & ExistingStorageMetadata & {
+  campaignEvidence?: import("./campaignAttribution").CampaignEvidence | null;
   // Optional rollout: never include this in base SELECT/INSERT/readiness.
   acquisition?: QuoteAcquisition | null;
   acquisitionAvailable?: boolean;
@@ -2704,7 +2708,8 @@ export type InsertSeoSettings = z.infer<typeof insertSeoSettingsSchema>;
 export type SeoSettings = typeof seoSettings.$inferSelect;
 
 // Marketing Page Views - tracks page visits for analytics
-export const marketingPageViews = pgTable("marketing_page_views", {
+export const defineMarketingPageViewsTable = <T extends Record<string, PgColumnBuilderBase>>(metadata: T) => pgTable("marketing_page_views", {
+  ...metadata,
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   // Page info
   pagePath: text("page_path").notNull(),
@@ -2735,6 +2740,7 @@ export const marketingPageViews = pgTable("marketing_page_views", {
   index("idx_page_views_utm").on(table.utmSource, table.utmMedium, table.utmCampaign),
   index("idx_page_views_partner").on(table.partner),
 ]);
+export const marketingPageViews = defineMarketingPageViewsTable({});
 
 export const insertMarketingPageViewSchema = createInsertSchema(marketingPageViews).omit({ id: true, createdAt: true });
 export type InsertMarketingPageView = z.infer<typeof insertMarketingPageViewSchema>;

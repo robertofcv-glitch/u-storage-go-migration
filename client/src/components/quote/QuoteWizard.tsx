@@ -976,6 +976,7 @@ export function QuoteWizard({
           inventoryItems: inventoryItems,
           partner: partnerTheme?.id || attribution?.partner || undefined,
           acquisition: assistedMode ? undefined : attribution?.acquisition,
+          campaignEvidence: assistedMode ? undefined : attribution?.campaignEvidence,
           utmSource: attribution?.utmSource || undefined,
           utmMedium: attribution?.utmMedium || undefined,
           utmCampaign: attribution?.utmCampaign || undefined,

@@ -1,4 +1,4 @@
-import { makeAcquisitionTouch, marketingText, publicLandingPath, referringHost } from "./quoteAttribution";
+import { makeAcquisitionTouch, acquisitionTag, publicLandingPath, referringHost } from "./quoteAttribution";
 
 export const WEBSITE_TIMEZONE = "UTC";
 export const WEBSITE_SESSION_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -63,14 +63,13 @@ export function externalDomain(value: unknown, ownHosts: string[] = []): string 
   return host;
 }
 export function websiteCampaignTag(value: unknown) {
-  const tag = marketingText(value);
-  return tag && !["direct_unknown", "unknown", "none"].includes(tag.toLowerCase()) &&
-    !/\d{7,}|[a-f0-9]{8}-[a-f0-9-]{27,}/i.test(tag) ? tag : undefined;
+  return acquisitionTag(value);
 }
 export function websiteAcquisition(input: Record<string, unknown>, ownHosts: string[] = []) {
   const host = externalDomain(input.referrerUrl, ownHosts);
   const utmSource = websiteCampaignTag(input.utmSource), utmMedium = websiteCampaignTag(input.utmMedium),
-    utmCampaign = websiteCampaignTag(input.utmCampaign);
+    utmCampaign = websiteCampaignTag(input.utmCampaign), utmContent = websiteCampaignTag(input.utmContent),
+    utmTerm = websiteCampaignTag(input.utmTerm);
   const touch = makeAcquisitionTouch({ capturedAt: Date.now(), landingPage: input.pagePath,
     referringHost: host, utmSource, utmMedium, utmCampaign,
     paidMarker: input.paidMarker === "google" ? "google" : undefined });
@@ -83,7 +82,7 @@ export function websiteAcquisition(input: Record<string, unknown>, ownHosts: str
     else if (channel === "referral") source = host || "unknown";
     else if (channel === "tagged") source = utmSource || "unknown";
   }
-  return { source, channel, utmSource, utmMedium, utmCampaign, referrerUrl: host };
+  return { source, channel, utmSource, utmMedium, utmCampaign, utmContent, utmTerm, referrerUrl: host };
 }
 export function safeWebsiteView(input: unknown, ownHosts: string[] = []) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
@@ -93,7 +92,7 @@ export function safeWebsiteView(input: unknown, ownHosts: string[] = []) {
   const pagePath = publicLandingPath(raw.pagePath);
   if (!pagePath) return null;
   const acquisition = websiteAcquisition({ ...raw, pagePath }, ownHosts);
-  const sessionId = typeof raw.sessionId === "string" && WEBSITE_SESSION_PATTERN.test(raw.sessionId) ? raw.sessionId : undefined;
+  const sessionId = typeof raw.sessionId === "string" && WEBSITE_SESSION_PATTERN.test(raw.sessionId) ? raw.sessionId.toLowerCase() : undefined;
   return { pagePath, locale: raw.locale === "en" ? "en" : "es", sessionId, ...acquisition };
 }
 export interface WebsiteRow {

@@ -31,6 +31,13 @@ export function marketingText(value: unknown, max = 120): string | undefined {
       /bearer|password|secret|token|eyJ[\w-]+\./i.test(text)) return;
   return text;
 }
+export function acquisitionTag(value: unknown): string | undefined {
+  const tag = marketingText(value)?.toLowerCase();
+  if (!tag || ["direct_unknown", "unknown", "none"].includes(tag) ||
+    /\d{7,}|(?:\d[ ._-]*){7,}|[a-f0-9]{8}-[a-f0-9-]{27,}/i.test(tag) ||
+    /(?:^|[ ._-])(?:api[-_ ]?key|access[-_ ]?key|credential|sk[-_](?:live|test)|pk[-_](?:live|test)|ghp_|xox[baprs]-)/i.test(tag)) return;
+  return tag;
+}
 /** Allowlisted public paths only. Never retain a query, fragment or opaque capability. */
 export function publicLandingPath(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 2048 || !value.startsWith("/") || value.startsWith("//")) return;
@@ -66,7 +73,7 @@ export function makeAcquisitionTouch(input: unknown, now = Date.now()): Acquisit
       capturedAt > now + 60_000 || capturedAt < now - ATTRIBUTION_WINDOW_MS) return;
   const tags: Partial<AcquisitionTouch> = {};
   for (const key of ["utmSource", "utmMedium", "utmCampaign", "utmTerm", "utmContent"] as const) {
-    const value = marketingText(raw[key]);
+    const value = acquisitionTag(raw[key]);
     if (value) tags[key] = value;
   }
   const host = referringHost(raw.referringHost);
@@ -88,10 +95,10 @@ export function makeAcquisitionTouch(input: unknown, now = Date.now()): Acquisit
     normalizedSource = source;
     const search = ["google", "bing", "duckduckgo"].includes(source);
     channel = search ? paid ? "paid_search" : "organic_search" : paid ? "paid_social" : "organic_social";
-  } else if (hasTags) { normalizedSource = tags.utmSource ? "tagged_other" : "direct_unknown"; channel = "tagged"; }
+  } else if (hasTags) { normalizedSource = tags.utmSource || "direct_unknown"; channel = "tagged"; }
   else if (host) { normalizedSource = "referral"; channel = "referral"; }
   return {
-    capturedAt, source: normalizedSource, channel,
+    capturedAt, source: tags.utmSource || normalizedSource, channel,
     basis: qr ? "qr_route" : hasTags ? "tags" : host ? "referral" : "direct_unknown",
     ...tags, landingPage, ...(host ? { referringHost: host } : {}),
     ...(qrId ? { qrId } : {}), ...(qrPlacement ? { qrPlacement } : {}),
@@ -123,7 +130,7 @@ export function primaryAcquisition(value: QuoteAcquisition): AcquisitionTouch {
 export function acquisitionProjection(value: QuoteAcquisition) {
   const touch = primaryAcquisition(value);
   return {
-    utmSource: touch.source, utmMedium: touch.utmMedium || touch.channel,
+    utmSource: touch.utmSource || touch.source, utmMedium: touch.utmMedium || touch.channel,
     utmCampaign: touch.utmCampaign || null, utmTerm: touch.utmTerm || null,
     utmContent: touch.utmContent || null, landingPage: touch.landingPage,
     referrerUrl: touch.referringHost || null,

@@ -2,11 +2,15 @@ import {
   acquisitionProjection, makeAcquisitionTouch, marketingText, mergeQuoteAcquisition,
   publicLandingPath, referringHost, sanitizeAcquisition, ATTRIBUTION_WINDOW_MS, type QuoteAcquisition,
 } from "@shared/quoteAttribution";
+import { clearCampaignSession, getCampaignEvidence, recordCampaignArrival } from "./campaignSession";
+import { WEBSITE_OWN_HOSTS } from "@shared/websiteAnalytics";
+import type { CampaignEvidence } from "@shared/campaignAttribution";
 
 const ATTRIBUTION_KEY = "ruku_attribution_v2";
 export interface AttributionData {
   partner?: string;
   acquisition?: QuoteAcquisition;
+  campaignEvidence?: CampaignEvidence;
   utmSource?: string;
   utmMedium?: string;
   utmCampaign?: string | null;
@@ -49,7 +53,7 @@ export function getAttribution(): AttributionData | null {
   return { partner: marketingText(raw.partner, 80), acquisition,
     ...acquisitionProjection(acquisition), capturedAt: acquisition.first.capturedAt };
 }
-function capture(params: Record<string, unknown>, landingPage: string, referrer: string) {
+function capture(params: Record<string, unknown>, landingPage: string, referrer: string, qualifying = true) {
   if (optedOut() || !publicLandingPath(landingPage)) return;
   const existing = getAttribution();
   const pick = (snake: string, camel: string) => params[snake] ?? params[camel];
@@ -64,6 +68,7 @@ function capture(params: Record<string, unknown>, landingPage: string, referrer:
     paidMarker: params.gclid || params.gbraid || params.wbraid || params.googleClick === true ? "google" : undefined,
   });
   if (!touch) return;
+  recordCampaignArrival(touch, qualifying);
   const acquisition = mergeQuoteAcquisition(existing?.acquisition, {
     version: 1, first: touch, ...(touch.basis !== "direct_unknown" ? { latest: touch } : {}),
   });
@@ -82,33 +87,38 @@ export function captureAttribution(allowEmbeddedFallback = false): void {
       !Object.keys(params).some(key => /^(utm_|qr_|gclid$|gbraid$|wbraid$)/.test(key))) return;
   const key = window.location.pathname + window.location.search;
   const existing = getAttribution();
-  if (lastArrival === key && existing) return;
+  if (lastArrival === key && existing && getCampaignEvidence().status === "recorded") return;
   lastArrival = key;
   let referrer = "";
   let internal = documentArrivalCaptured;
+  const navigationType = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
   if (!documentArrivalCaptured) {
     documentArrivalCaptured = true;
     try {
       const url = new URL(document.referrer);
-      internal = url.origin === window.location.origin || url.hostname === window.location.hostname;
+      internal = url.origin === window.location.origin || url.hostname === window.location.hostname ||
+        WEBSITE_OWN_HOSTS.some(host => referringHost(host) === referringHost(url.hostname));
       if (!internal) referrer = document.referrer;
     } catch { /* Hidden referrer is direct/unknown. */ }
   }
+  if (navigationType === "reload" || navigationType === "back_forward") internal = true;
   // Tags carried on internal links or sign-in returns are not a fresh acquisition.
   if (internal && path !== "/QR") {
     if (existing) {
       const partner = marketingText(params.partner, 80);
       if (partner) write({ ...existing, partner });
+      capture({}, path, "", false);
       return;
     }
     params = {};
   }
-  capture(params, path, referrer);
+  capture(params, path, referrer, !internal);
 }
 export function getQuoteAttribution(): AttributionData | null {
   // A denied/missing host handshake still records honest browser evidence.
   captureAttribution(true);
-  return getAttribution();
+  const attribution = getAttribution();
+  return { ...attribution, campaignEvidence: getCampaignEvidence(), capturedAt: attribution?.capturedAt || Date.now() };
 }
 /** Only call after checking both MessageEvent source and its exact trusted origin. */
 export function mergeAttributionParams(params: Record<string, unknown>): void {
@@ -122,6 +132,7 @@ export function updateAttributionPartner(partner: string): void {
   if (existing) write({ ...existing, partner: marketingText(partner, 80) });
 }
 export function clearAttribution(): void {
+  clearCampaignSession();
   memory = null;
   lastArrival = "";
   documentArrivalCaptured = false;

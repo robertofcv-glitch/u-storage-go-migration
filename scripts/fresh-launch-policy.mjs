@@ -14,6 +14,7 @@ export const transformTables = [
   "platform_secrets",
 ];
 export const excludeTables = [
+  "campaign_contact_events",
   "city_service_coverage",
   "sourcing_launch", "sourcing_commitments", "sourcing_commands", "sourcing_rounds",
   "manual_sourcing_commands",

@@ -24,7 +24,7 @@ export async function collectWebsiteView(req: Request, res: Response) {
     // Persist the original bounded input: revalidation inside the private command
     // preserves paid click-marker classification without accepting stored fields.
     await persistWebsitePageView(req.body, websiteOwnHosts(req));
-    recordWebsiteCollectionCommit();
+    if (!req.body?.contactEvent) recordWebsiteCollectionCommit();
     return res.status(201).json({ success: true });
   } catch (error) {
     recordWebsiteCollectionFailure(error);

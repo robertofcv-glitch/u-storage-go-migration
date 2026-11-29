@@ -119,6 +119,7 @@ import { customerEstimateFromCalculation } from "./services/customerEstimate";
 import { quoteBidReadProjection, quoteInvitationReadProjection } from "./quoteBiddingReadProjection";
 import { readExistingStorageMetadata, splitExistingStorageMetadata, writeExistingStorageMetadata } from "./services/existingStorageMetadata";
 import { readQuoteAcquisition, writeQuoteAcquisition } from "./services/quoteAcquisitionMetadata";
+import { writeCampaignEvidence } from "./services/campaignEvidence";
 import {
   users,
   quotes,
@@ -212,7 +213,7 @@ type QuoteStep4DecisionInput = Pick<Quote,
   | "storageAvailabilityCheckedAt"
 >;
 type QuoteCreateInput = InsertQuote & { addOnIds?: string[]; addOnQuantities?: import("@shared/ancillaryServices").AncillaryQuantities } & import("@shared/schema").ExistingStorageMetadata & QuoteEndpointSelection & Partial<QuoteStep4DecisionInput> &
-  Partial<Pick<Quote, "createdByAdminId" | "actingEmployeeId" | "followUpOwnerId">> &
+  Partial<Pick<Quote, "createdByAdminId" | "actingEmployeeId" | "followUpOwnerId" | "campaignEvidence" | "acquisition">> &
   { finalReview?: { endpointIdentities: Record<string, unknown> } };
 type QuoteUpdateInput = Partial<Quote> & { addOnIds?: string[]; addOnQuantities?: import("@shared/ancillaryServices").AncillaryQuantities } & QuoteEndpointSelection;
 function legacyBiddingReadOnly(): void {
@@ -1097,7 +1098,7 @@ export class DatabaseStorage implements IStorage {
     // Read-only preflight before consuming a sequence value or opening writes.
     await assertProspectWriteReady();
     const { base, metadata } = splitExistingStorageMetadata(quote);
-    const { acquisition, acquisitionAvailable: _acquisitionAvailable, fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, addOnQuantities: _addOnQuantities, ...persistableQuote } = base as typeof base & Pick<Quote, "acquisition" | "acquisitionAvailable">;
+    const { acquisition, campaignEvidence, acquisitionAvailable: _acquisitionAvailable, fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, addOnQuantities: _addOnQuantities, ...persistableQuote } = base as typeof base & Pick<Quote, "acquisition" | "acquisitionAvailable" | "campaignEvidence">;
     // Generate a sequential quote number
     const { assistedWriteStage } = await import("./services/assistedWriteDiagnostics");
     const quoteNumber = await assistedWriteStage("assisted-allocation", () => this.generateQuoteNumber());
@@ -1139,6 +1140,7 @@ export class DatabaseStorage implements IStorage {
         ...(finalizeNewQuote ? { isPartial: true } : {}),
       }).returning());
       await writeQuoteAcquisition(insertedQuote.id, acquisition, tx);
+      await writeCampaignEvidence(insertedQuote.id, campaignEvidence, tx, true);
       const newQuote = finalizeNewQuote
         ? (await tx.update(quotes).set({ isPartial: false }).where(eq(quotes.id, insertedQuote.id)).returning())[0]
         : insertedQuote;
@@ -1165,7 +1167,7 @@ export class DatabaseStorage implements IStorage {
       throw Object.assign(new Error("Sourcing fields require versioned sourcing commands"), { status: 409 });
     assertNoDerivedEligibilityFields(data);
     const { base, metadata } = splitExistingStorageMetadata(data);
-    const { acquisition, acquisitionAvailable: _acquisitionAvailable, fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, addOnQuantities: _addOnQuantities, ...persistableData } = base;
+    const { acquisition, campaignEvidence, acquisitionAvailable: _acquisitionAvailable, fromBranchId: _fromBranchId, toBranchId: _toBranchId, addOnIds: _addOnIds, addOnQuantities: _addOnQuantities, ...persistableData } = base;
     return db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + id}, 0))`);
       const [existing] = await tx
@@ -1227,6 +1229,8 @@ export class DatabaseStorage implements IStorage {
         metadata.storageExistingHeightM = null;
       }
       await writeQuoteAcquisition(id, acquisition, tx);
+      if (campaignEvidence !== undefined || existing.quoteOrigin === "assisted")
+        await writeCampaignEvidence(id, campaignEvidence, tx);
       const [quote] = await tx
         .update(quotes)
         .set({ ...persistableData, ...ancillary, ...eligibility,

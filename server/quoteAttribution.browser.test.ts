@@ -44,6 +44,9 @@ test("public arrivals survive SPA navigation, QR, denied storage and trusted ifr
           generalMovesEnabled: true, branchMovesEnabled: true, intoStorageEnabled: true, outOfStorageEnabled: true,
         } });
         if (p === "/api/coverage/check") return route.fulfill({ json: { ok: true, enabled: false, revision: 0 } });
+        if (p.startsWith("/api/places/details/")) return route.fulfill({ json: {
+          location: { lat: 19.43, lng: -99.13 }, address: "Synthetic origin",
+        } });
         if (p === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready: false } });
         if (["/api/scheduling/cities", "/api/inventory-categories", "/api/inventory-rooms", "/api/inventory-catalog", "/api/preset-inventories"].includes(p)) return route.fulfill({ json: [] });
         if (p === "/api/clara/config") return route.fulfill({ json: { enabled: false } });

@@ -23,7 +23,7 @@ test("deterministic normalization requires positive paid evidence", () => {
     [{ utmCampaign: "partial-new-campaign" }, "direct_unknown", "tagged", "tags"],
     [{ landingPage: "/qR/?secret=drop" }, "qr", "qr", "qr_route"],
     [{ qrPlacement: "branch-door" }, "qr", "qr", "qr_route"],
-    [{ utmSource: "newsletter", utmMedium: "email" }, "tagged_other", "tagged", "tags"],
+    [{ utmSource: "newsletter", utmMedium: "email" }, "newsletter", "tagged", "tags"],
   ] as const) {
     const result = touch(input);
     assert.equal(result.source, source);

@@ -1,5 +1,11 @@
 # Website analytics
 
+**Partner attribution update:** See [Partner campaign attribution](partner-campaign-attribution.md)
+for the shared tab/30-minute session boundary, complete UTM dimensions, optional
+quote evidence and the separate Mexico City campaign-cohort report. That document
+supersedes the earlier independent-session and missing-content capture descriptions
+below; the existing website report retains its UTC boundaries and aggregate contract.
+
 Marketing → **Analítica del sitio / Website analytics** lives at
 `/admin/dashboard/website-analytics`. It requires `module:marketing`. The read
 endpoint `/api/admin/website-analytics` is intentionally outside the general

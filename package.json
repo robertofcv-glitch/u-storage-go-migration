@@ -7,6 +7,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "test:partner-campaign-attribution": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs client/src/lib/attribution.test.ts shared/quoteAttribution.test.ts shared/websiteAnalytics.test.ts shared/campaignAttribution.test.ts server/services/quoteAttribution.test.ts server/campaignAttribution.integration.test.ts server/websiteAnalytics.integration.test.ts server/websiteTelemetry.integration.test.ts server/quoteSubmission.integration.test.ts server/campaignSession.browser.test.ts server/quoteAttribution.browser.test.ts server/websiteAnalytics.browser.test.ts shared/commercialReporting.test.ts shared/commercialOutcome.test.ts server/freshLaunchDataset.test.ts",
     "dossier:storage-rehearsal": "tsx scripts/dossier-storage-rehearsal.ts",
     "test:dossier-storage": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/services/dossierBinaryStore.test.ts server/dossier.integration.test.ts client/src/components/quote/SharedDossier.browser.test.ts",
     "test:quote-reopening": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/quoteLifecycle.test.ts server/services/quoteLifecycle.db.test.ts server/services/finalOffers.db.test.ts server/services/quoteFinance.db.test.ts client/src/components/quote/SentQuoteFollowup.browser.test.ts",

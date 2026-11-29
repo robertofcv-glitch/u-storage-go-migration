@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
-import { companies, companyMemberships, countries, cities, truckTypes, cityTruckPricing, freshLaunchState, guestQuoteSubmissions, preQuoteNotifications, quotes, users, quoteProspects, clientProspects, services, quoteServices, inventoryItems, operationalServices, serviceCollections } from "@shared/schema";
+import { companies, companyMemberships, countries, cities, truckTypes, cityTruckPricing, freshLaunchState, guestQuoteSubmissions, preQuoteNotifications, quotes, users, quoteProspects, clientProspects, services, quoteServices, inventoryItems, inventoryCategories, operationalServices, serviceCollections } from "@shared/schema";
 import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 import { createHmac } from "node:crypto";
@@ -21,6 +21,11 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
   process.env.SESSION_SECRET = "synthetic_quote_session_secret";
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
   await storage.updateUstorageSettings({ generalMovesEnabled: true });
+  // Submission captures configured load evidence; synthetic inventory needs
+  // explicit fixture estimates just like real configured categories.
+  await db.insert(inventoryCategories).values({
+    key: "chairs", labelEs: "Sillas sintéticas", labelEn: "Synthetic chairs", avgWeightKg: "8", avgVolumeM3: "0.3",
+  }).onConflictDoUpdate({ target: inventoryCategories.key, set: { avgWeightKg: "8", avgVolumeM3: "0.3" } });
   // Explicit approved synthetic backup tariff; never rely on legacy truck defaults.
   const [country] = await db.insert(countries).values({ code: "MX", name: "Mexico", nameEs: "México", currency: "MXN" }).returning();
   const [city] = await db.insert(cities).values({ countryId: country.id, name: "Mexico City", nameEs: "Ciudad de México",
@@ -140,6 +145,7 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       assert.equal(after.utmSource, "google");
     });
     await db.execute(await readFile("migrations/0068_quote_acquisition.sql", "utf8"));
+    await db.execute(await readFile("migrations/0095_campaign_attribution.sql", "utf8"));
     await t.test("one-step authenticated creation initializes and freezes optional history atomically", async () => {
       const first = makeAcquisitionTouch({ capturedAt: Date.now(), landingPage: "/",
         utmSource: "google", utmMedium: "cpc" })!;
@@ -158,7 +164,9 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       const now = Date.now();
       const first = makeAcquisitionTouch({ capturedAt: now - 1000, landingPage: "/", utmSource: "google", utmCampaign: "first" })!;
       const latest = makeAcquisitionTouch({ capturedAt: now, landingPage: "/quote", utmSource: "instagram" })!;
-      const input = { ...fields(undefined, "submit-origin@example.test"), acquisition: { version: 1, first, latest: first } };
+      const campaignEvidence = { status: "recorded", session: { version: 1, id: randomUUID(),
+        startedAt: first.capturedAt, activeAt: now, first, last: first } };
+      const input = { ...fields(undefined, "submit-origin@example.test"), acquisition: { version: 1, first, latest: first }, campaignEvidence };
       const saved = await draft(input);
       const submitted = await request(`/api/quotes/${saved.id}/submit`, { ...input, acquisition: { version: 1, first: latest, latest } });
       assert.equal(submitted.status, 200, await submitted.clone().text());
@@ -167,6 +175,12 @@ test("submit first: atomic receipts, no private guest access, verified cross-dev
       assert.equal(after.utmSource, "instagram");
       assert.equal(after.utmCampaign, null);
       assert.equal(after.isPartial, false);
+      assert.equal(after.campaignEvidence?.status, "recorded");
+      assert.notEqual(after.campaignEvidence?.status === "recorded" && after.campaignEvidence.session.id,
+        campaignEvidence.session.id, "Stored evidence uses the server hash");
+      const frozen = after.campaignEvidence;
+      await request(`/api/quotes/${saved.id}/submit`, { ...input, campaignEvidence: { status: "excluded" } });
+      assert.deepEqual((await storage.getQuote(saved.id))!.campaignEvidence, frozen);
     });
     await t.test("guest and signed-in snapshots freeze at submission without campaign mixing or ownership changes", async () => {
       for (const subject of [undefined, "origin"]) {

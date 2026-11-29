@@ -10,6 +10,8 @@ import type { Request } from "express";
 import { cityGeneralPricingSchema, cityTruckPricingSchema, cityTruckActivationSchema } from "@shared/cityPricing";
 import { and, eq, sql } from "drizzle-orm";
 import { safeWebsiteView } from "@shared/websiteAnalytics";
+import { canonicalWebsiteEvidence } from "./services/campaignEvidence";
+import type { CampaignEvidence } from "@shared/campaignAttribution";
 import { logEvent } from "./privateLogging";
 
 // node:test sets NODE_TEST_CONTEXT in workers, including direct tsx --test runs.
@@ -429,20 +431,43 @@ export async function persistWebsitePageView(payload: unknown, ownHosts: string[
     await tx.execute(sql`set transaction read write`);
     await tx.execute(sql`set local lock_timeout = '1500ms'`);
     if (sessionId) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${sessionId}))`);
+    const prior = sessionId ? await tx.execute(sql`SELECT to_jsonb(v)->'campaign_evidence' AS evidence
+      FROM marketing_page_views v WHERE session_id=${sessionId}
+      AND to_jsonb(v)->'campaign_evidence'->>'status'='recorded'
+      ORDER BY created_at DESC,id DESC LIMIT 1`) : { rows: [] };
+    const campaign = canonicalWebsiteEvidence((payload as Record<string, unknown>).campaignEvidence,
+      view.sessionId, prior.rows[0]?.evidence as CampaignEvidence | undefined);
+    const contactEvent = (payload as Record<string, unknown>).contactEvent;
+    if (contactEvent !== undefined) {
+      if (!["whatsapp", "phone", "email"].includes(contactEvent as string)) throw new Error("Invalid contact event");
+      await tx.execute(sql`INSERT INTO campaign_contact_events(environment,event,evidence)
+        VALUES (${environment},${contactEvent as string},${JSON.stringify(campaign)}::jsonb)`);
+      return;
+    }
     const [first] = sessionId ? await tx.select({
       sourceType: schema.marketingPageViews.sourceType, utmSource: schema.marketingPageViews.utmSource,
       utmMedium: schema.marketingPageViews.utmMedium, utmCampaign: schema.marketingPageViews.utmCampaign,
       referrerUrl: schema.marketingPageViews.referrerUrl,
     }).from(schema.marketingPageViews).where(eq(schema.marketingPageViews.sessionId, sessionId))
       .orderBy(schema.marketingPageViews.createdAt, schema.marketingPageViews.id).limit(1) : [];
-    await tx.insert(schema.marketingPageViews).values({
+    const [inserted] = await tx.insert(schema.marketingPageViews).values({
       pagePath: view.pagePath, locale: view.locale, sessionId,
       sourceType: first?.sourceType || `website:v1:${environment}:${view.channel}`,
       utmSource: first ? first.utmSource : view.utmSource,
       utmMedium: first ? first.utmMedium : view.utmMedium,
       utmCampaign: first ? first.utmCampaign : view.utmCampaign,
+      utmContent: view.utmContent, utmTerm: view.utmTerm,
       referrerUrl: first ? first.referrerUrl : view.referrerUrl,
-    });
+    }).returning({ id: schema.marketingPageViews.id });
+    await tx.execute(sql`SAVEPOINT optional_campaign_view`);
+    try {
+      await tx.execute(sql`UPDATE marketing_page_views SET campaign_evidence=${JSON.stringify(campaign)}::jsonb
+        WHERE id=${inserted.id}`);
+      await tx.execute(sql`RELEASE SAVEPOINT optional_campaign_view`);
+    } catch {
+      await tx.execute(sql`ROLLBACK TO SAVEPOINT optional_campaign_view`);
+      await tx.execute(sql`RELEASE SAVEPOINT optional_campaign_view`);
+    }
   });
 }
 export async function closeWebsiteTelemetryDatabase() {

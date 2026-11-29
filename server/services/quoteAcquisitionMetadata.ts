@@ -32,9 +32,11 @@ export async function readQuoteAcquisition(quote: Quote, database: Database = db
   // Whole-row JSON lookup can read an optional field without naming an absent
   // SQL column. Do not mislabel an unavailable rollout as recorded-null history.
   const result = await database.execute(sql`SELECT to_jsonb(q)->'acquisition' AS acquisition,
-    to_jsonb(q) ? 'acquisition' AS available FROM quotes q WHERE q.id=${quote.id}`);
+    to_jsonb(q) ? 'acquisition' AS available, to_jsonb(q)->'campaign_evidence' AS campaign_evidence
+    FROM quotes q WHERE q.id=${quote.id}`);
   if (!result.rows.length) throw new Error("Quote acquisition row unavailable");
-  return { ...quote, acquisition: result.rows[0].acquisition as Quote["acquisition"],
+  return { ...quote, campaignEvidence: result.rows[0].campaign_evidence as Quote["campaignEvidence"],
+    acquisition: result.rows[0].acquisition as Quote["acquisition"],
     acquisitionAvailable: result.rows[0].available === true };
 }
 

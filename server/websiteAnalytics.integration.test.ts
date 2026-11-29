@@ -5,9 +5,11 @@ import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
 import { sql } from "drizzle-orm";
 import { readFile } from "node:fs/promises";
-import { CAMPAIGN_API, CAMPAIGN_ORIGIN } from "@shared/campaignLinks";
+import { CAMPAIGN_API, CAMPAIGN_ORIGIN, USTORAGE_CAMPAIGNS, externalCampaignTags } from "@shared/campaignLinks";
+import { makeAcquisitionTouch } from "@shared/quoteAttribution";
+import { writeCampaignEvidence } from "./services/campaignEvidence";
 import { db, pool, closeWebsiteTelemetryDatabase } from "./db";
-import { freshLaunchState, platformRoles, platformRoleModules, userRoles, adminPermissions, marketingPageViews, marketingCampaignLinks } from "@shared/schema";
+import { freshLaunchState, platformRoles, platformRoleModules, userRoles, adminPermissions, marketingPageViews, marketingCampaignLinks, quotes } from "@shared/schema";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { storage } from "./storage";
@@ -164,6 +166,7 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
     assert.equal((await unavailableSave.text()).includes(campaign.note), false);
     assert.equal((await request(url, "marketing")).status, 200, "Campaign storage must not gate analytics");
     await db.execute(sql.raw(await readFile("migrations/0087_marketing_campaign_links.sql", "utf8")));
+    await db.execute(sql.raw(await readFile("migrations/0095_campaign_attribution.sql", "utf8")));
     assert.deepEqual(await (await list()).json(), { links: [], next: null });
     for (const actor of ["analytics", "database", "other", ""]) {
       for (const response of [await list(actor), await request(CAMPAIGN_API, actor, campaign),
@@ -216,6 +219,49 @@ test("both public aliases enforce privacy, session continuity and Marketing-only
     assert.equal(secondPage.links.length, 1);
     assert.equal(secondPage.next, null);
     assert.equal(new Set([...firstPage.links, ...secondPage.links].map(link => link.id)).size, 26);
+    // External/generated partner links share the same canonical matching and
+    // role-protected reporting surface; no contacts or notes enter telemetry.
+    let partnerId = "";
+    for (const link of USTORAGE_CAMPAIGNS) {
+      const input = { name: link.name, partner: "U-Storage", placement: link.placement,
+        origin: link.origin, note: "Private preparation",
+        ...(link.origin === "external" ? { url: link.url } : externalCampaignTags(link.url)!) };
+      const registered = await request(CAMPAIGN_API + "/u-storage", "marketing", input);
+      assert.equal(registered.status, 201, await registered.clone().text());
+      const row = await registered.json();
+      assert.equal(row.url, link.url);
+      assert.equal((await (await request(CAMPAIGN_API, "marketing", input)).json()).id, row.id);
+      assert.equal((await request(CAMPAIGN_API, "marketing", { ...input, placement: "Different placement" })).status, 409);
+      if (!partnerId) partnerId = row.id;
+    }
+    const arrival = makeAcquisitionTouch({ capturedAt: Date.now(), landingPage: "/",
+      ...externalCampaignTags(USTORAGE_CAMPAIGNS[0].url) })!;
+    const sid = "32345678-1234-4234-8234-123456789abc";
+    const campaignEvidence = { status: "recorded", session: { version: 1, id: sid,
+      startedAt: arrival.capturedAt, activeAt: arrival.capturedAt, first: arrival, last: arrival } };
+    assert.equal((await request("/api/track/pageview", "", { pagePath: "/", sessionId: sid, campaignEvidence })).status, 201);
+    await db.transaction(async tx => {
+      const [quote] = await tx.insert(quotes).values({
+        fromAddress: "Synthetic partner origin", toAddress: "Synthetic partner destination", homeSize: "small",
+        serviceMode: "general_point_to_point", isPartial: false, commercialStage: "confirmed",
+      }).returning();
+      await writeCampaignEvidence(quote.id, campaignEvidence, tx, true);
+    });
+    const localDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date());
+    const cohort = { startDate: localDay, endDate: localDay, environment: "preview", touch: "first" };
+    for (const actor of ["", "analytics", "other", "database"])
+      assert.ok([401, 403].includes((await request(CAMPAIGN_API + "/report", actor, cohort)).status));
+    const partnerReport = await request(CAMPAIGN_API + "/report", "marketing", cohort);
+    assert.equal(partnerReport.status, 200, await partnerReport.clone().text());
+    const partnerResults = await partnerReport.json();
+    const partnerRow = partnerResults.links.find((row: any) => row.id === partnerId);
+    assert.equal(partnerRow.sessions, 1);
+    assert.equal(partnerRow.submittedQuotes, 1);
+    assert.equal(partnerRow.bookings, 1);
+    assert.equal(partnerRow.quoteConversion, 100);
+    assert.equal(partnerRow.bookingConversion, 100);
+    assert.ok(!JSON.stringify(partnerResults).includes(sid));
+    assert.ok(!JSON.stringify(partnerResults).includes("Private preparation"));
     assert.equal((await request("/api/track/pageview", "", {
       pagePath: publicUrl.pathname, utmSource: publicUrl.searchParams.get("utm_source"), utmMedium: publicUrl.searchParams.get("utm_medium"),
       utmCampaign: publicUrl.searchParams.get("utm_campaign"), utmContent: publicUrl.searchParams.get("utm_content"), note: saved.note,
