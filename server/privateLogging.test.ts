@@ -18,6 +18,25 @@ const sensitive = {
   customer: { email: privateValues[3], name: privateValues[4], address: privateValues[5] },
 };
 
+test("correction setup diagnostics distinguish rollout gates without exposing private database errors", () => {
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  try {
+    for (const reason of ["managed_schema_missing", "predecessor_missing", "installation_missing", "partial_installation",
+      "fingerprint_changed", "binding_disabled", "dependency_schema_missing", "signing_unavailable", "inspection_failed"]) {
+      logEvent("quote.correction_setup", { reason, stage: "startup", result: "blocked",
+        error: Object.assign(new Error(privateValues.join(" ")), { code: "42P01", query: "SELECT private", ...sensitive }) }, "warn");
+      assert.equal(JSON.parse(lines.at(-1)!).reason, reason);
+      assert.equal(JSON.parse(lines.at(-1)!).stage, "startup");
+    }
+    logEvent("quote.correction_setup", { reason: privateValues[0], stage: privateValues[1] });
+    assert.equal(JSON.parse(lines.at(-1)!).reason, undefined);
+    assert.equal(JSON.parse(lines.at(-1)!).stage, undefined);
+    assertPrivate(lines);
+    assert.doesNotMatch(lines.join(""), /SELECT private/);
+  } finally { restore(); }
+});
+
 test("quotation test diagnostics retain safe outcome and reference without private error contents", () => {
   const lines: string[] = [];
   const restore = installPrivateConsole(line => lines.push(line));

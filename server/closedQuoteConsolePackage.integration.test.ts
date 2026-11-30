@@ -11,6 +11,8 @@ import { quoteHistoryRetentionReady } from "./adminDeletion/historyRetention";
 import { testCleanupReady } from "./adminDeletion/testCleanup";
 import { ensureServiceAllocation } from "./services/serviceAllocationInstall";
 import { ensureScheduledCorrection, scheduledCorrectionReady } from "./services/scheduledCorrectionInstall";
+// @ts-expect-error loopback-launch helper has no TypeScript declarations
+import { previewGuardReplayFrozen } from "../scripts/lib/preview-guard-replay.mjs";
 
 test("combined console installation preserves both contracts atomically without touching business records", { timeout: 120_000 }, async t => {
   assertIsolatedTestTarget(process.env);
@@ -77,11 +79,26 @@ test("combined console installation preserves both contracts atomically without 
     });
     await t.test("reruns and application restarts preserve both contracts without enabling staffing", async () => {
       await client.query(source);
+      assert.equal(await previewGuardReplayFrozen(client), true);
       assert.equal(await ensureServiceAllocation(), false);
       assert.equal(await ensureScheduledCorrection(true), true);
       assert.equal(await testCleanupReady(client), true);
       assert.equal(await scheduledCorrectionReady(client), true);
       assert.deepEqual(await snapshot(), installed);
+    });
+    await t.test("missing production dependency tables do not authorize guard reinstallation or change either contract", async () => {
+      const dependencies = ["partner_service_evidence", "quote_adjustment_refunds", "quote_price_adjustments", "mover_incident_events"];
+      for (const table of dependencies) await client.query(`ALTER TABLE ${table} RENAME TO hidden_${table}`);
+      try {
+        await client.query(source);
+        assert.equal(await ensureScheduledCorrection(true), true);
+        assert.equal(await scheduledCorrectionReady(client), true);
+        assert.equal(await testCleanupReady(client), true);
+        assert.equal(await quoteHistoryRetentionReady(client), true);
+        assert.deepEqual(await snapshot(), installed);
+      } finally {
+        for (const table of dependencies) await client.query(`ALTER TABLE hidden_${table} RENAME TO ${table}`);
+      }
     });
     await t.test("later drift is refused, not overwritten", async () => {
       await client.query("ALTER TABLE operational_services DISABLE TRIGGER zz_corrected_service_admission");

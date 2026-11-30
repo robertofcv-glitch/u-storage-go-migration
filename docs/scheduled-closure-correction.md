@@ -38,6 +38,15 @@ fallas o una revisión vencida abortan la transacción completa.
 
 ## Publicar y corregir, sin consultas
 
+**Incidente actual:** consulta primero
+[el diagnóstico y la lista de publicación](closed-quote-release.md).
+La inspección actual encontró las protecciones de producción listas, pero
+cuatro tablas de evidencia ausentes. Se prepararon en desarrollo administrado;
+producción sigue pendiente de publicación aprobada y revisión autorizada.
+No reinstales protecciones como solución a tablas faltantes. El propietario
+no necesita ejecutar consultas ni corregir ningún servicio para validar el
+despliegue: abre **Regresar a Enviada**, revisa y pulsa **Cancelar**.
+
 **Primera instalación junto con el borrado de pruebas:** sigue primero
 [la preparación combinada](closed-quote-release.md). Las tablas se llevan con
 Publicar; las protecciones pendientes se instalan con el paquete revisado en la

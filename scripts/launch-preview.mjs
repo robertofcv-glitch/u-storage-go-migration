@@ -5,6 +5,7 @@ import pg from "pg";
 import { initializeSetup } from "./initialize-fresh-launch.mjs";
 import { readPreviewDiscardApproval, previewDiscardOperation } from "./lib/preview-discard-approval.mjs";
 import { preparePreviewCommercialContacts } from "./lib/preview-commercial-contacts.mjs";
+import { previewGuardReplayFrozen } from "./lib/preview-guard-replay.mjs";
 
 // A durable local rehearsal database, not the workspace/source or production
 // database. The source DATABASE_URL is never written or copied into a file.
@@ -68,15 +69,22 @@ try {
   // This additive outbox belongs only to the verified loopback rehearsal.
   // Never run it against the restored source or implicitly enable delivery.
   await verification.query(await readFile("pre-quote-notifications.sql", "utf8"));
-  await verification.query(await readFile("migrations/0059_paid_service_handoff.sql", "utf8"));
+  const preserveInstalledGuards = await previewGuardReplayFrozen(verification);
+  const replayLegacyGuard = async file => {
+    if (!preserveInstalledGuards) await verification.query(await readFile(file, "utf8"));
+  };
+  // Installed or drifted correction/cleanup evidence must never be overwritten
+  // by older fixture migrations. Recovery remains separately reviewed.
+  if (preserveInstalledGuards) console.log("Preview retained installed safeguards; legacy guard replay skipped. Readiness is verified separately.");
+  await replayLegacyGuard("migrations/0059_paid_service_handoff.sql");
   await verification.query(await readFile("migrations/admin_deletion_operations.sql", "utf8"));
   // Only this explicitly local, marker-verified rehearsal target may receive
   // reviewed business guards on restart. Never use the inherited/source URL.
   for (const file of ["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql", "0021_toku_payments.sql", "0023_quote_additional_charges.sql", "0027_partner_document_library.sql", "0028_final_offer_payment_binding.sql", "0028_partner_participation.sql", "0029_sent_quote_followup.sql", "0060_operational_personnel.sql", "0061_partner_team_access.sql", "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0064_direct_sourcing.sql", "0065_sourcing_bidding.sql", "0066_quote_abuse_budgets.sql"]) {
-    await verification.query(await readFile(resolve("migrations", file), "utf8"));
+    await replayLegacyGuard(resolve("migrations", file));
   }
   // New amendment evidence only on this marker-verified loopback rehearsal.
-  await verification.query(await readFile("migrations/0080_quote_price_adjustments.sql", "utf8"));
+  await replayLegacyGuard("migrations/0080_quote_price_adjustments.sql");
   await verification.query("BEGIN");
   await verification.query(await readFile("migrations/0081_operational_service_numbers.sql", "utf8"));
   await verification.query(await readFile("migrations/0082_manual_deferred_sourcing.sql", "utf8"));
@@ -85,8 +93,8 @@ try {
   // values only where a catalog row was never prepared. Repeat-safe on restart.
   await verification.query(await readFile("migrations/0085_item_truck_dimensions.sql", "utf8"));
   await verification.query("COMMIT");
-  await verification.query(await readFile("migrations/0084_service_first_allocation.sql", "utf8"));
-  await verification.query(await readFile("migrations/0086_sent_quote_settlement.sql", "utf8"));
+  await replayLegacyGuard("migrations/0084_service_first_allocation.sql");
+  await replayLegacyGuard("migrations/0086_sent_quote_settlement.sql");
   // Private, marker-verified loopback preparation only; not app startup DDL.
   await verification.query(await readFile("migrations/0087_marketing_campaign_links.sql", "utf8"));
   // Owner-approved additive working record; this target is verified loopback only.

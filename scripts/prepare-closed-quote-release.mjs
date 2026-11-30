@@ -8,7 +8,8 @@ const sql = await createClosedQuoteConsolePackage();
 const sha256 = createHash("sha256").update(sql).digest("hex");
 const instructions = `# Closed-quote safeguards: operator package
 
-Status: PREPARED, NOT INSTALLED IN PRODUCTION.
+Status: GENERATED ONLY. This generator does not inspect installation status.
+Recheck the exact target before proposing any installation or publication.
 
 This package installs protections for two separate admin actions:
 - Permanent removal of an eligible production-test quote.
@@ -24,10 +25,13 @@ The installation marker is configuration metadata, not a business correction.
 2. Ask the agent to verify the production prerequisites and the released source.
    The nine new supporting/audit tables must be present first. The agent performs
    the read-only checks; the owner does not need to write inspection queries.
-3. After approval of this exact package/target, open this project's Database tool,
-   choose Production for u-storage-go.com.mx, then My Data → SQL console.
-4. Enable Editing. Paste ALL of install-guards.sql into a fresh editor and run the
-   complete package once. Do not select/run just a fragment.
+3. Only if current inspection demonstrates missing installation, obtain approval
+   of this exact package/target. The authorized operator (not the owner) opens this
+   project's Production database console. The owner is not asked to run SQL.
+4. The operator runs ALL of install-guards.sql in a fresh editor with Editing
+   enabled. Never select/run a fragment. Do not reinstall for missing tables or
+   unexplained drift. The current production incident requires managed-schema
+   publication, not this package; see docs/closed-quote-release.md.
 5. If any error appears, stop and share the error. Do not remove checks, disable
    triggers, run old migrations, or edit quote statuses directly in SQL.
 6. Turn Enable Editing off. The agent must independently verify both contracts.
@@ -60,12 +64,12 @@ await writeFile(`${directory}/install-guards.sql`, sql);
 await writeFile(`${directory}/README.md`, instructions);
 await writeFile(`${directory}/manifest.json`, JSON.stringify({
   purpose: "installation-only",
-  productionInstalled: false,
+  installationStatus: "not-inspected-by-generator",
   database: "neondb",
   role: "neondb_owner",
   sqlSha256: sha256,
   sqlBytes: Buffer.byteLength(sql),
-  requiredAction: "Publish managed schema, verify production, approve exact target/package, then operator SQL console",
+  requiredAction: "Inspect exact target; publish missing managed schema only with approval; install safeguards only when demonstrated absent and separately approved",
 }, null, 2) + "\n");
 console.log(`Prepared ${directory}/install-guards.sql (${Buffer.byteLength(sql)} bytes)`);
 console.log(`SHA-256 ${sha256}`);

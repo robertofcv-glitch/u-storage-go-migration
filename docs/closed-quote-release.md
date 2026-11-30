@@ -10,7 +10,7 @@ development and production. Function/trigger fingerprint readiness alone did
 not establish report usability.
 
 The empty, already-declared six-column table has now been prepared in managed
-development. The inspected Publish diff is exactly one additive `CREATE TABLE`,
+development. At that inspection, the Publish diff was one additive `CREATE TABLE`,
 with no data loss, removals, truncations or warnings. Publish is the production
 remedy: do not rerun the guard package or create this table through production SQL.
 An empty approval table grants no CRM delivery approval.
@@ -29,7 +29,122 @@ operator. Keep it as that installation's artifact rather than regenerating or
 rerunning it for this table-only repair. The original preparation evidence below
 describes that earlier installation, not the newly discovered dependency.
 
-## Current preparation — November 30, 2026
+## Current incident inspection — November 30, 2026
+
+**The earlier “not installed” inspection below is historical, not the current
+production diagnosis. Do not reinstall guards or publish unchanged source as
+the remedy.**
+
+Read-only checks of this project's currently published
+`https://u-storage-go.com.mx` target (`neondb` / `neondb_owner`) found:
+
+- The correction runtime fingerprint passes, the installation marker matches
+  the reviewed correction migration source, and cleanup, retained-history and
+  current-role contracts all pass.
+- Four mandatory dependency tables are absent: `partner_service_evidence`,
+  `quote_adjustment_refunds`, `quote_price_adjustments`, `mover_incident_events`.
+  The existing plan intentionally refuses absent evidence storage rather than
+  interpreting it as no payments/execution. This reproduces the generic setup
+  failure independently of any selected opportunity's eligibility.
+- The managed-development connection available to this task initially lacked
+  the same four tables. They have now been prepared on that target from the
+  **existing ORM declarations only**: four empty tables, eight
+  indexes and four foreign keys. The transaction did not install functions,
+  triggers or providers, replay historical feature migrations, change roles or
+  change business records. Before/after quote/service/user/role/receipt counts
+  and the receipt-guard body hash were identical.
+- Task-local schema preparation is not proof of main-development preparation
+  after merge. The final task-local catalog also still lacked
+  `crm_release_approvals`, despite the parallel repair's separate preparation
+  report above. Recheck the actual main managed-development target after merge;
+  the agent must prepare any demonstrated missing declared structures there
+  before recommending Publish. No owner-written queries are required.
+- The local launch preview is a different target. Its correction marker exists
+  but its runtime fingerprint fails, and it lacks two of these tables. Its
+  commercial/service/confirmation predecessors no longer contain the correction
+  branch. The launch script replays legacy guard migrations on restart, which
+  can replace those wrappers. The repaired launcher now freezes that historical
+  guard replay whenever either contract or a correction marker exists, even
+  when drifted; it does not repair the already-drifted preview. This is reproduced
+  in isolation and remains
+  fail-closed. We have not cleared its marker, overwritten drift, or treated its
+  state as evidence about production.
+
+The original screenshot's browser URL/session was not supplied. These findings
+establish the current gates on each inspected target, not which URL the screenshot
+used. No signed-in production preview, production installation, correction or
+provider operation was performed. The production incident remains **pending the
+approved schema publication and authorized preview verification**.
+
+### Owner checklist — publish and click, no queries
+
+1. Merge the reviewed repair. Ask the agent to recheck **main**
+   managed-development structures and current production contracts before the
+   release, applying the bounded development preparation if still missing.
+   Task-local preparation alone does not establish Publish readiness. A different
+   target or changed fingerprint requires a new review.
+2. When you approve publishing, use the normal Publish flow for this project.
+   This correction repair adds the four tables, eight indexes and four foreign
+   keys above. The separate CRM approval-storage repair described above adds
+   one more table if it has not yet been published. Verify both against the
+   current dialog. Do not approve overwrite-data, unexplained drops or
+   renames. A full current Publish diff was not available through the inspection
+   interface; inspect the actual dialog rather than relying on an old snapshot.
+3. After publishing, ask the agent to verify the four tables, both correction
+   and cleanup readiness, retained-history/current-role readiness and unchanged
+   receipt policy read-only. **No additional production safeguard installation
+   is indicated by the current evidence.** If that changes, stop and obtain
+   approval naming this project's production target and the exact combined
+   package hash; an authorized operator, not the owner, handles installation.
+4. Sign into the **published URL** as the actual active Superadministrador
+   without impersonation. Open an eligible Cerrada – Programada opportunity and
+   click **Regresar a Enviada**. A successful preview shows the quote and USG
+   folios and affected/preserved records, or specific financial/execution
+   blockers. A setup code instead means rollout/review is still pending.
+5. During setup validation, click **Cancelar**. Do not enter a reason, the
+   permanent-deletion phrase or the deletion acknowledgement. Do not click
+   **Eliminar servicio**. Preview success is not permission to correct a record.
+6. Reopen after an application restart and verify the same non-destructive
+   preview and both safeguard contracts. Report any setup code; do not reinstall
+   or alter guards to make it disappear.
+7. A real correction is a separate owner decision for the exact quote/USG,
+   written reason and permanent-deletion confirmation. This repair does not
+   authorize correcting RK-000197 or any other real opportunity.
+
+### Reproduce the development-only schema candidate
+
+`node scripts/prepare-scheduled-correction-schema.mjs` exports the existing ORM
+schema and selects only the four demonstrated missing tables, their indexes and
+FKs. It writes an ignored `generated-artifacts/scheduled-correction-schema/`
+candidate and hash; it never connects to a database. It is **not a production
+migration script**. The agent applies the reviewed candidate only to managed
+development after proving all four tables absent. Partial/existing tables stop
+the transaction; this does not repair unrelated schema. Production receives
+managed schema through normal Publish only. No startup schema DDL was added.
+
+### Diagnostic codes
+
+The existing authorized preview API now distinguishes `managed_schema_missing`,
+`predecessor_missing`, `installation_missing`, `partial_installation`,
+`fingerprint_changed`, `binding_disabled`, `dependency_schema_missing`,
+`signing_unavailable` and `inspection_failed`. Authored Spanish messages explain
+the next action without revealing SQL, database errors, customer details or
+financial data. Server logs allow only these classifications, phase and safe
+SQLSTATE metadata. Preview retry is GET-only: it does not install anything.
+Financial/execution blockers remain separate from setup errors.
+
+### Focused rehearsal
+
+Disposable tests reproduce the four absent production tables while correction
+guards are ready; authorized GET and a previously issued execution token both
+fail closed, and the rendered dialog recovers through the real API after schema
+availability is restored, without changing business rows during the preview.
+Separate tests cover atomic development-DDL rollback/conflict refusal, combined
+installation rollback, both neighboring contracts, receipt-policy preservation,
+repeat startup, disabled bindings, fingerprint drift and legacy-predecessor
+replay refusal. These do not establish signed-in production UI success.
+
+## Historical preparation — November 30, 2026
 
 The main application now has a combined **installation-only** console generator.
 It installs the existing reviewed production-test cleanup contract first and the
@@ -80,7 +195,12 @@ reviewed guard source changes. This combined package supersedes the earlier
 cleanup-only console package for a fresh installation of both merged features.
 Do not use old `quote-cleanup-APPROVED.sql` or `cleanup-LOCKED.sql` deletion files.
 
-## Required publishing and installation sequence
+## Historical fresh-installation operator sequence
+
+This sequence applies only when a **new target-specific inspection** demonstrates
+that installation is absent and the owner approves the exact target/package.
+It is not the current production remedy. The owner is not asked to run SQL;
+the authorized operator performs installation after separate approval.
 
 1. Publish the prepared MAIN application normally. The managed database release
    carries tables, columns, constraints and indexes. Do not choose overwrite-data,

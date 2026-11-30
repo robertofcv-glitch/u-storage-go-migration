@@ -103,6 +103,7 @@
 - [Live saving policy](live-saving-policy.md) — owner decision: general DB connection saves normally; roles govern changes.
 - [Outbound go-live](outbound-go-live.md) — production outbound is live; global pause is preview/test-only; pre-switch work is retired fail-closed and terminal.
 - [SQL helper production parity](sql-helper-production-parity.md) — fixtures install SQL functions the live DB lacks; Publish never installs functions; guard with to_regprocedure.
+- [Safeguard readiness evidence](safeguard-readiness-evidence.md) — installed guards do not prove evidence-schema readiness; freeze legacy rehearsal replay even when an installed contract has drifted.
 - [Streaming latency alerts](streaming-latency-alerts.md) — open SSE responses count as request latency; keep streams a few seconds and reconnect.
 - [Commercial button wording](commercial-button-wording.md) — explicit actions, maximum three words; keep explanations outside buttons.
 - [Route address review](route-address-review-intent.md) — confirm saved addresses without re-entry or invented access prose; city and operational authority remain separate.

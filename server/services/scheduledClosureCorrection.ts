@@ -6,10 +6,12 @@ import { canonical } from "@shared/finalOffer";
 import { administrativeWorkStage } from "@shared/quoteAdministrativeProgression";
 import { QuoteLifecycleError } from "./quoteLifecycle";
 import { scheduledCorrectionReady } from "./scheduledCorrectionInstall";
+import { scheduledCorrectionStatus } from "./scheduledCorrectionContract";
+import { correctionSetupFailure } from "./scheduledCorrectionDiagnostics";
 
 export type CorrectionActor = { id: string; activeRole?: string; impersonating?: boolean };
 const fail = (message: string, status = 409): never => { throw new QuoteLifecycleError(message, status); };
-const setup = () => fail("La corrección segura requiere preparar o revisar sus protecciones. Publica la versión revisada si aún no lo hiciste; si ya publicaste, solicita revisar la instalación. No se modificó ningún registro.", 503);
+const setup = (phase: "preview" | "execute" = "preview", error?: unknown) => correctionSetupFailure("dependency_schema_missing", phase, error);
 const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 type Rule = { name: string; scope: string; disposition: "delete" | "retain" | "release"; label: string; block?: string };
 const serviceScope = "service_id=$2";
@@ -74,8 +76,14 @@ export async function lockCorrectionTables(client: PoolClient) {
     WHERE n.nspname='public' AND c.relkind IN ('r','p') ORDER BY c.relname`)).rows;
   for (const t of tables) await client.query(`LOCK TABLE ${t.name} IN SHARE ROW EXCLUSIVE MODE`);
 }
-export async function correctionPlan(client: PoolClient, quoteId: string) {
-  if (!await scheduledCorrectionReady(client)) setup();
+export async function correctionPlan(client: PoolClient, quoteId: string, phase: "preview" | "execute" = "preview") {
+  const readiness = await scheduledCorrectionStatus(client);
+  if (!readiness.ready) correctionSetupFailure(readiness.code!, phase);
+  // Check all dependencies before reading any opportunity. Absent evidence
+  // storage is not equivalent to an empty financial/execution history.
+  const missing = await client.query(`SELECT x FROM unnest($1::text[]) x WHERE to_regclass('public.'||x) IS NULL`,
+    [[...rules.map(r => r.name), "quotes", "operational_services", "quote_activity_log", "quote_status_history"]]);
+  if (missing.rowCount) setup(phase);
   const q = (await client.query("SELECT to_jsonb(q) AS row FROM quotes q WHERE id=$1", [quoteId])).rows[0]?.row;
   if (!q) fail("No se encontró la cotización.", 404);
   const services = (await client.query("SELECT to_jsonb(s) AS row FROM operational_services s WHERE quote_id=$1", [quoteId])).rows;
@@ -94,7 +102,7 @@ export async function correctionPlan(client: PoolClient, quoteId: string) {
   const tables: TableSnapshot[] = [];
   const blockers: string[] = [];
   for (const r of rules) {
-    if (!(await client.query("SELECT to_regclass($1) IS NOT NULL AS present", ["public." + r.name])).rows[0].present) setup();
+    if (!(await client.query("SELECT to_regclass($1) IS NOT NULL AS present", ["public." + r.name])).rows[0].present) setup(phase);
     // Unused parameters must be typed too (PostgreSQL cannot infer $1/$2).
     const result = await client.query(`SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]') AS rows
       FROM ${ident(r.name)} t WHERE ($1::text IS NOT NULL AND $2::text IS NOT NULL AND $3::text IS NOT NULL) AND (${r.scope})`, ids);
@@ -152,7 +160,7 @@ export async function correctionPlan(client: PoolClient, quoteId: string) {
     affected: tables.map(t => ({ name: t.name, label: t.label, disposition: t.disposition, count: t.rows.length })) };
 }
 const sign = (body: string) => {
-  if (!process.env.SESSION_SECRET) setup();
+   if (!process.env.SESSION_SECRET) correctionSetupFailure("signing_unavailable", "preview");
   return createHmac("sha256", process.env.SESSION_SECRET!).update(body).digest("base64url");
 };
 export async function previewScheduledCorrection(actor: CorrectionActor, quoteId: string) {
@@ -169,7 +177,8 @@ export async function previewScheduledCorrection(actor: CorrectionActor, quoteId
       token: `${body}.${sign(body)}` };
   } catch (e: any) {
     await client.query("ROLLBACK");
-    if (["42P01", "42703", "42883"].includes(e.code)) setup();
+    if (["42P01", "42703", "42883"].includes(e.code)) setup("preview", e);
+    if (!(e instanceof QuoteLifecycleError)) correctionSetupFailure("inspection_failed", "preview", e);
     throw e;
   }
   finally { client.release(); }
@@ -196,7 +205,10 @@ export async function executeScheduledCorrection(actor: CorrectionActor, quoteId
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["quote:" + quoteId]);
     await lockCorrectionTables(client);
     await requireCorrectionActor(actor);
-    if (!await scheduledCorrectionReady(client)) setup();
+    if (!await scheduledCorrectionReady(client)) {
+      const status = await scheduledCorrectionStatus(client);
+      correctionSetupFailure(status.code || "inspection_failed", "execute");
+    }
     const prior = (await client.query(`SELECT id,request_digest,actor_id,reason,snapshot->>'confirmation' AS confirmation
       FROM scheduled_closure_corrections WHERE quote_id=$1 AND request_digest=$2`, [quoteId, token.digest])).rows[0];
     if (prior) {
@@ -205,7 +217,7 @@ export async function executeScheduledCorrection(actor: CorrectionActor, quoteId
       await client.query("COMMIT");
       return { corrected: true, correctionId: prior.id, replayed: true };
     }
-    const plan = await correctionPlan(client, quoteId);
+    const plan = await correctionPlan(client, quoteId, "execute");
     if (plan.digest !== token.digest || plan.serviceId !== token.serviceId)
       fail("Los registros cambiaron. Abre de nuevo la corrección y revisa los folios.");
     if (plan.blockers.length) fail(plan.blockers.join(" "));
@@ -261,7 +273,7 @@ export async function executeScheduledCorrection(actor: CorrectionActor, quoteId
     await client.query("ROLLBACK");
     if (["55P03", "40P01", "57014", "40001"].includes(e.code))
       fail("Hay otra operación en curso. No se cambió nada; vuelve a abrir la corrección.");
-    if (["42P01", "42703", "42883"].includes(e.code)) setup();
+    if (["42P01", "42703", "42883"].includes(e.code)) setup("execute", e);
     throw e;
   } finally { client.release(); }
 }

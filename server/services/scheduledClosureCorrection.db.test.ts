@@ -15,6 +15,11 @@ import express from "express";
 import { createServer } from "node:http";
 import { registerServiceOperationsRouter } from "../serviceOperationsRouter";
 import { getQuoteFunnel } from "./quoteFunnel";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import nodePath from "node:path";
+import { execFileSync } from "node:child_process";
+import { chromium } from "playwright";
 
 let legacy: { actor: { id: string; activeRole: string }; quoteId: string; serviceId: string };
 let performedQuoteId: string;
@@ -196,7 +201,7 @@ test("a failed operational delete rolls back the quote, immutable correction and
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM scheduled_closure_corrections WHERE quote_id=$1", [f.q.id])).rows[0].n, 0);
   assert.ok((await pool.query("SELECT 1 FROM service_timeline_events WHERE service_id=$1", [f.service.id])).rowCount);
 });
-test("HTTP routes deny direct unauthorized and impersonated calls, require same-origin confirmation, and execute for the actual superadmin", async () => {
+test("HTTP routes deny unauthorized calls and recover the rendered preview after managed-schema repair", { timeout: 120000 }, async () => {
   const f = await fixture(), p = await f.preview();
   const app = express(); app.use(express.json());
   app.use((req: any, _res, next) => {
@@ -207,21 +212,77 @@ test("HTTP routes deny direct unauthorized and impersonated calls, require same-
   });
   app.use("/api", registerServiceOperationsRouter());
   const server = createServer(app);
+  const directory = await mkdtemp(nodePath.join(tmpdir(), "correction-api-ui-"));
+  const { createServer: createVite } = await import("vite");
+  const vite = await createVite({ configFile: false, root: process.cwd(), cacheDir: nodePath.join(directory, "vite"),
+    plugins: [(await import("@vitejs/plugin-react")).default(), (await import("@tailwindcss/vite")).default()],
+    css: { postcss: { plugins: [] } }, resolve: { alias: [
+      { find: "@/hooks/useAuth", replacement: nodePath.resolve("client/src/components/quote/ScheduledClosureCorrection.browser.auth.ts") },
+      { find: "@", replacement: nodePath.resolve("client/src") }, { find: "@shared", replacement: nodePath.resolve("shared") },
+    ] }, server: { middlewareMode: true, hmr: { server }, fs: { strict: false } }, appType: "custom" });
+  app.get("/", async (_req, res) => res.type("html").send(await vite.transformIndexHtml("/",
+    `<html><body><div id="root"></div><script type="module" src="/@fs/${nodePath.resolve("client/src/components/quote/ScheduledClosureCorrection.browser.fixture.tsx")}"></script></body></html>`)));
+  app.use(vite.middlewares);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const base = `http://127.0.0.1:${address.port}`, path = `/api/admin/quotes/${f.q.id}/scheduled-correction`;
   const call = (actor = "", impersonating = false, origin = base) => fetch(base + path, { method: "POST",
     headers: { "Content-Type": "application/json", Origin: origin, "x-fixture-actor": actor,
       ...(impersonating ? { "x-fixture-impersonating": "yes" } : {}) }, body: JSON.stringify(f.body(p)) });
+  const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
+    headless: true, args: ["--no-sandbox"] });
+  const page = await browser.newPage({ extraHTTPHeaders: { "x-fixture-actor": f.actor.id } });
   try {
     assert.equal((await call()).status, 401);
     assert.equal((await call(f.staff.id)).status, 403);
     assert.equal((await call(f.customer.id)).status, 403);
     assert.equal((await call(f.actor.id, true)).status, 403);
     assert.equal((await call(f.actor.id, false, "https://other.example.test")).status, 403);
+    // Reproduce the CURRENT production incident: guards ready, four managed
+    // evidence tables absent. Go through the actual authorized API, not a mock.
+    const dependencies = ["partner_service_evidence", "quote_adjustment_refunds", "quote_price_adjustments", "mover_incident_events"];
+    const snapshot = async () => (await pool.query(`SELECT
+      (SELECT md5(to_jsonb(q)::text) FROM quotes q WHERE id=$1) AS quote,
+      (SELECT md5(to_jsonb(s)::text) FROM operational_services s WHERE id=$2) AS service,
+      (SELECT count(*) FROM scheduled_closure_corrections) AS corrections,
+      (SELECT count(*) FROM quote_payment_receipts) AS payments,
+      (SELECT count(*) FROM user_roles) AS roles`, [f.q.id, f.service.id])).rows[0];
+    const original = await snapshot();
+    for (const table of dependencies) await pool.query(`ALTER TABLE ${table} RENAME TO hidden_${table}`);
+    try {
+      const response = await fetch(base + path, { headers: { "x-fixture-actor": f.actor.id } });
+      assert.equal(response.status, 503);
+      const data = await response.json();
+      assert.equal(data.code, "dependency_schema_missing");
+      assert.equal(data.setupRequired, true);
+      assert.match(data.message, /esquema administrado/);
+      assert.equal(data.token, undefined);
+      assert.doesNotMatch(JSON.stringify(data), /SELECT|relation|example\.test|Synthetic origin/);
+      await page.goto(`${base}/?quoteId=${f.q.id}`);
+      await page.getByRole("button", { name: "Regresar a Enviada" }).click();
+      await page.getByText(/Preparación pendiente/).waitFor();
+      assert.match(await page.getByRole("dialog").innerText(), /dependency_schema_missing/);
+      assert.equal(await page.getByRole("button", { name: "Eliminar servicio" }).isDisabled(), true);
+      const execute = await call(f.actor.id);
+      assert.equal(execute.status, 503, "a previously issued token cannot bypass missing dependencies");
+      assert.deepEqual(await snapshot(), original);
+    } finally {
+      for (const table of dependencies) await pool.query(`ALTER TABLE hidden_${table} RENAME TO ${table}`);
+    }
+    const recovered = await fetch(base + path, { headers: { "x-fixture-actor": f.actor.id } });
+    assert.equal(recovered.status, 200);
+    assert.deepEqual((await recovered.json()).blockers, []);
+    await page.getByRole("button", { name: "Reintentar revisión" }).click();
+    await page.getByLabel("Motivo de la corrección").waitFor();
+    assert.match(await page.getByRole("dialog").innerText(), new RegExp(f.service.serviceNumber!));
+    assert.deepEqual(await snapshot(), original, "recovered preview never corrects business records");
     const response = await call(f.actor.id);
     assert.equal(response.status, 200, await response.text());
-  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+  } finally {
+    await browser.close(); await vite.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 test("financial history blocks correction and is never erased or claimed refunded", async () => {
   const f = await fixture();

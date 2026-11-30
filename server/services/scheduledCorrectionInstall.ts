@@ -1,7 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
 import { pool } from "../db";
 import { scheduledCorrectionFingerprintSql, scheduledCorrectionReady } from "./scheduledCorrectionContract";
+import { scheduledCorrectionStatus } from "./scheduledCorrectionContract";
+import { correctionSetupFailure } from "./scheduledCorrectionDiagnostics";
+import { logEvent } from "../privateLogging";
 export { scheduledCorrectionReady } from "./scheduledCorrectionContract";
 
 const migration = process.env.NODE_ENV === "production"
@@ -10,19 +14,16 @@ const migration = process.env.NODE_ENV === "production"
  * Existing function bodies are preserved, not replaced by older migrations.
  * Later drift disables correction; it is never automatically overwritten. */
 export async function ensureScheduledCorrection(strict = false) {
-  const client = await pool.connect();
+  let client: PoolClient | undefined;
   try {
+    client = await pool.connect();
     await client.query("BEGIN");
     await client.query("SET LOCAL lock_timeout='3s'");
     await client.query("SET LOCAL statement_timeout='120s'");
     await client.query("SELECT pg_advisory_xact_lock(hashtext('scheduled-correction-install'))");
-    const structure = await client.query(`SELECT to_regclass('public.scheduled_closure_corrections') IS NOT NULL
-      AND to_regclass('public.scheduled_correction_installation') IS NOT NULL AS ready`);
-    if (!structure.rows[0]?.ready) throw new Error("Correction audit tables missing; publish the managed schema first");
-    if (await scheduledCorrectionReady(client)) { await client.query("COMMIT"); return true; }
-    if ((await client.query("SELECT to_regclass('public.scheduled_correction_installation') AS marker")).rows[0]?.marker &&
-      (await client.query("SELECT 1 FROM public.scheduled_correction_installation LIMIT 1")).rowCount)
-      throw new Error("Scheduled correction guard drift requires review");
+    const status = await scheduledCorrectionStatus(client);
+    if (status.ready) { await client.query("COMMIT"); return true; }
+    if (status.code !== "installation_missing") correctionSetupFailure(status.code!, "startup");
     const source = await readFile(migration, "utf8");
     const prereq = await client.query(`SELECT to_regprocedure('public.guard_quote_commercial_write()') IS NOT NULL
       AND to_regprocedure('public.guard_confirmed_service_link()') IS NOT NULL
@@ -36,8 +37,10 @@ export async function ensureScheduledCorrection(strict = false) {
     await client.query("COMMIT");
     return true;
   } catch (error) {
-    await client.query("ROLLBACK");
+    await client?.query("ROLLBACK");
+    if (!(error as { details?: { setupRequired?: boolean } })?.details?.setupRequired)
+      logEvent("quote.correction_setup", { reason: "inspection_failed", stage: "startup", result: "failed", error }, "warn");
     if (strict) throw error;
     return false;
-  } finally { client.release(); }
+  } finally { client?.release(); }
 }

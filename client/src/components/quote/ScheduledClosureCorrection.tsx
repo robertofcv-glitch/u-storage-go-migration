@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
+import { correctionSetupMessages, type CorrectionSetupCode } from "@shared/scheduledCorrectionReadiness";
 
 type Preview = { quoteNumber: string; serviceNumber: string | null; token: string; confirmation: string;
   affected: Array<{ name: string; label: string; disposition: string; count: number }>; blockers: string[] };
@@ -24,6 +25,7 @@ function CorrectionControl({ quoteId }: { quoteId: string }) {
   const [acknowledged, setAcknowledged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [setupCode, setSetupCode] = useState<CorrectionSetupCode | null>(null);
   const [result, setResult] = useState("");
   const request = useRef<AbortController | null>(null);
   const locked = useRef(false);
@@ -32,13 +34,16 @@ function CorrectionControl({ quoteId }: { quoteId: string }) {
   const load = async () => {
     if (locked.current) return;
     locked.current = true;
-    setOpen(true); setPreview(null); setReason(""); setConfirmation(""); setAcknowledged(false); setError(""); setBusy(true);
+    setOpen(true); setPreview(null); setReason(""); setConfirmation(""); setAcknowledged(false); setError(""); setSetupCode(null); setBusy(true);
     const controller = new AbortController();
     request.current = controller;
     try {
       const response = await fetch(path, { credentials: "include", signal: controller.signal, cache: "no-store" });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "No se pudo revisar la corrección.");
+      if (!response.ok) {
+        if (data.setupRequired && Object.hasOwn(correctionSetupMessages, data.code)) setSetupCode(data.code);
+        throw new Error(data.message || "No se pudo revisar la corrección.");
+      }
       if (!controller.signal.aborted) setPreview(data);
     } catch (e: any) { if (!controller.signal.aborted) setError(e.message); }
     finally { if (!controller.signal.aborted) { setBusy(false); locked.current = false; } }
@@ -53,7 +58,10 @@ function CorrectionControl({ quoteId }: { quoteId: string }) {
           token: preview.token, reason: reason.trim(), confirmation, permanentDeletion: true,
         }) });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "No se pudo aplicar la corrección.");
+      if (!response.ok) {
+        if (data.setupRequired && Object.hasOwn(correctionSetupMessages, data.code)) setSetupCode(data.code);
+        throw new Error(data.message || "No se pudo aplicar la corrección.");
+      }
       if (controller.signal.aborted) return;
       setOpen(false); setPreview(null);
       setResult(`${preview.serviceNumber || "Cierre"} eliminado. La oportunidad regresó a Enviada al cliente. No se realizó ningún reembolso.`);
@@ -73,6 +81,10 @@ function CorrectionControl({ quoteId }: { quoteId: string }) {
           <DialogDescription>Esta acción elimina permanentemente el servicio USG. La cotización, las ofertas, el cliente y la auditoría se conservan. No acredita envío, no borra pagos ni realiza reembolsos.</DialogDescription></DialogHeader>
         {busy && <p role="status">Verificando registros…</p>}
         {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
+        {setupCode && <div className="space-y-2 text-sm">
+          <p>Preparación pendiente · Código: {setupCode}. Esta revisión no instala protecciones ni corrige el servicio.</p>
+          <Button variant="outline" disabled={busy} onClick={() => void load()}>Reintentar revisión</Button>
+        </div>}
         {preview && <>
           <p className="font-semibold">Cotización: {preview.quoteNumber}<br />Servicio: {preview.serviceNumber || "Sin servicio vinculado"}</p>
           <p className="text-sm">El folio eliminado nunca se reutiliza. Una nueva reserva legítima genera un servicio y un folio nuevos.</p>
