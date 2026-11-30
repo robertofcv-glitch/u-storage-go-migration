@@ -1,5 +1,59 @@
 # Closed-quote cleanup and mistaken-closure correction
 
+## Retained-file fingerprint repair — current follow-up
+
+After publication, all five previously missing prerequisite tables were present.
+The correction contract, current-role policy, retained history and original
+payment policy passed. Cleanup readiness did not: dossier startup had added the
+retention-only `dossier_binary_objects` relationship, changing the registry
+fingerprint without updating its pinned readiness contract. Comparing definitions
+proved that this one retained relationship was the only registry difference.
+
+The separately approved, text-only generator is:
+
+```sh
+node --import tsx scripts/prepare-cleanup-retention-repair.mjs
+```
+
+It creates `generated-artifacts/cleanup-retention-repair/repair-retention.sql`
+and Spanish operator instructions. It does not connect to any database.
+The original `install-guards.sql` must not be rerun.
+
+The new package pins both the exact observed production contract definition and
+the exact retained-inventory registry. It changes only one expected fingerprint
+inside `quote_test_cleanup_ready()`. It verifies the correction and current-role
+contracts, then verifies the whole cleanup contract after the change, atomically
+rolling back on any other failure. Unknown definitions, disabled triggers,
+missing retained inventory and different targets are refused. Repeating the
+package verifies the same repaired state without reinstalling guards.
+
+This function change is **not** applied by Publish. The authorized operator must
+run the complete new package in this project's Production SQL console, then ask
+the agent to independently verify readiness. No republish is required to repair
+the currently observed production state. The source cleanup installer now
+includes this retained relationship before computing its fingerprint, so future
+new installations and dossier restarts agree.
+
+No production installation or per-record deletion is performed by preparing or
+testing this package. Ordinary deletion remains unchanged: even a `quote.lost`
+event is protected by that mode. Production-test deletion requires a genuine test,
+the actual active Superadmin, an independent no-real-money review, a reason and
+the exact confirmation. A lost status alone never authorizes permanent deletion.
+
+Validation: 41 focused tests passed across the combined installer/repair, actual
+cleanup and console-installation suites, including removing a synthetic lost test
+with a `quote.lost` event while retaining its binary inventory. Wrong targets,
+unknown registry/readiness definitions, missing retained storage and disabled
+bindings were rejected; repeated repair and dossier startup preserved readiness.
+Typecheck and the platform-dropdown audit passed. Read-only evaluation against the
+current production catalog confirmed that the exact one-fingerprint change makes
+the whole existing readiness expression pass; the production function itself
+remains unchanged. The generated SQL is 4,303 bytes, SHA-256
+`10fd3a3f3c6f82052bdba12bd87907dab2bdbb5d9d2fb159063122ae42395600`.
+The public preview still renders after restart; its pre-existing isolated-target
+role/correction drift remains fail-closed and was not repaired or used as
+production evidence. Signed-in production confirmation remains unverified.
+
 ## Follow-up: missing CRM approval storage
 
 An independent live preview reproduced a `TEST_CLEANUP_SCHEMA_MISSING` result

@@ -118,6 +118,9 @@ test("production test cleanup uses real guards, independent financial evidence a
         await c.query("BEGIN");
         await c.query("SELECT set_config('app.quote_actor',$1,true),set_config('app.platform_role','super_admin',true),set_config('app.quote_reason','Synthetic closed-lost test',true)", [actor.id]);
         await c.query("UPDATE quotes SET commercial_stage='lost',workflow_status='closed_lost' WHERE id=$1", [f.id]);
+        await c.query("INSERT INTO quote_finance_events(quote_id,type,actor_id,reason) VALUES($1,'quote.lost',$2,'Synthetic lost test')", [f.id, actor.id]);
+        await c.query(`INSERT INTO dossier_binary_objects(quote_id,source,source_id,target,object_key,byte_size,sha256,fingerprint)
+          VALUES($1::text,'synthetic',$1::text,'synthetic',$1::text,1,'synthetic','synthetic')`, [f.id]);
         await c.query("COMMIT");
       } catch (error) { await c.query("ROLLBACK"); throw error; }
       finally { c.release(); }
@@ -138,6 +141,9 @@ test("production test cleanup uses real guards, independent financial evidence a
       await remove(p);
       assert.equal((await pool.query("SELECT id FROM quotes WHERE id=$1", [f.id])).rowCount, 0);
       assert.equal((await pool.query("SELECT id FROM inventory_items WHERE quote_id=$1", [f.id])).rowCount, 0);
+      assert.equal((await pool.query("SELECT id FROM quote_finance_events WHERE quote_id=$1", [f.id])).rowCount, 0);
+      assert.equal((await pool.query("SELECT source_id FROM dossier_binary_objects WHERE quote_id=$1", [f.id])).rowCount, 1,
+        "retained file inventory must survive deletion of the lost test");
     });
 
     await t.test("sent and manual-paid test descendants delete atomically; histories and shared accounts remain", async () => {

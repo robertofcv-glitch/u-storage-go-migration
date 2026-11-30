@@ -60,7 +60,7 @@ LANGUAGE sql IMMUTABLE AS $$
  ('toku_refunds','id','link_id','toku_links','retain'),
  ('toku_billing_documents','id','link_id','toku_links','retain'),
  ('toku_links','id','quote_id','quotes','retain'),
- ('quotes','id','id','','delete')
+ ('dossier_binary_objects','source_id','quote_id','quotes','retain'),('quotes','id','id','','delete')
  ,('dossier_entries','id','quote_id','quotes','retain')
  ,('service_evidence_files','id','quote_id','quotes','delete')
 $$;

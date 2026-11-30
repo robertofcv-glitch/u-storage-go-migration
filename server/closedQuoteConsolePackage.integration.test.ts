@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { pool, closeAccountDatabase } from "./db";
 import { createClosedQuoteConsolePackage } from "./adminDeletion/closedQuoteConsolePackage";
+import { createCleanupRetentionConsolePackage } from "./adminDeletion/cleanupRetentionConsolePackage";
+import { ensureDossier } from "./services/dossierInstall";
 import { cleanupRepairGuards } from "./adminDeletion/testCleanupRepairManifest";
 import { cleanupGuardMigrations } from "./testSupport/productionTestCleanupFixture";
 import { assertIsolatedTestTarget } from "./testSupport/databaseTarget";
@@ -109,6 +111,82 @@ test("combined console installation preserves both contracts atomically without 
       assert.equal(await scheduledCorrectionReady(client), true);
       assert.equal(await testCleanupReady(client), true);
       assert.deepEqual(await snapshot(), installed);
+    });
+    await t.test("retention repair accepts only the reviewed registry change and survives dossier startup", async t => {
+      const readyDefinition = (await client.query("SELECT pg_get_functiondef('public.quote_test_cleanup_ready()'::regprocedure) AS body")).rows[0].body;
+      const registryDefinition = (await client.query("SELECT pg_get_functiondef('public.quote_test_cleanup_relations()'::regprocedure) AS body")).rows[0].body;
+      const retainedHash = "b19af66640c5d4ef105690627995c2c0";
+      const oldHash = "2b1517b210b381541452b172c7678b34";
+      assert.equal((await client.query("SELECT md5($1::text) AS hash", [registryDefinition])).rows[0].hash, retainedHash);
+      const historicalRegistry = registryDefinition.replace("('dossier_binary_objects','source_id','quote_id','quotes','retain'),", "");
+      const historicalReady = readyDefinition.replace(retainedHash, oldHash);
+      assert.notEqual(historicalRegistry, registryDefinition);
+      assert.notEqual(historicalReady, readyDefinition);
+      const hash = async (body: string) => (await client.query("SELECT md5($1::text) AS hash", [body])).rows[0].hash;
+      const options = { ...target, beforeHash: await hash(historicalReady), afterHash: await hash(readyDefinition) };
+      const repair = createCleanupRetentionConsolePackage(options);
+      assert.doesNotMatch(repair, /\b(?:CREATE|ALTER|DROP)\s+TABLE\b/i);
+      await client.query(historicalRegistry);
+      await client.query(historicalReady);
+      assert.equal(await testCleanupReady(client), true);
+      assert.equal(await ensureDossier(), true);
+      assert.equal(await testCleanupReady(client), false, "reproduced the deployed startup fingerprint failure");
+      const unchanged = async () => {
+        assert.equal((await client.query("SELECT pg_get_functiondef('public.quote_test_cleanup_ready()'::regprocedure) AS body")).rows[0].body, historicalReady);
+        assert.deepEqual(await snapshot(), installed);
+      };
+      await t.test("rejects the wrong target without changes", async () => {
+        await assert.rejects(client.query(createCleanupRetentionConsolePackage()), /Wrong database\/role/);
+        await unchanged();
+      });
+      await t.test("refuses an unreviewed registry", async () => {
+        await client.query(historicalRegistry);
+        try {
+          await assert.rejects(client.query(repair), /Unreviewed cleanup registry/);
+          await unchanged();
+        } finally { await client.query(registryDefinition); }
+      });
+      await t.test("refuses a different readiness definition instead of accepting new protections", async () => {
+        const changed = historicalReady.replace("production-test-cleanup-v1", "production-test-cleanup-unreviewed");
+        await client.query(changed);
+        try {
+          await assert.rejects(client.query(repair), /Unreviewed cleanup readiness contract/);
+          assert.equal((await client.query("SELECT pg_get_functiondef('public.quote_test_cleanup_ready()'::regprocedure) AS body")).rows[0].body, changed);
+          assert.deepEqual(await snapshot(), installed);
+        } finally { await client.query(historicalReady); }
+      });
+      await t.test("missing retained inventory is not treated as empty", async () => {
+        await client.query("ALTER TABLE dossier_binary_objects RENAME TO hidden_binary_inventory");
+        try {
+          await assert.rejects(client.query(repair), /Missing existing retention/);
+          await unchanged();
+        } finally { await client.query("ALTER TABLE hidden_binary_inventory RENAME TO dossier_binary_objects"); }
+      });
+      await t.test("unrelated trigger drift rolls back the fingerprint repair", async () => {
+        await client.query("ALTER TABLE inventory_items DISABLE TRIGGER test_cleanup_delete_scope");
+        try {
+          await assert.rejects(client.query(repair), /Other cleanup safeguard drift/);
+          await unchanged();
+        } finally { await client.query("ALTER TABLE inventory_items ENABLE TRIGGER test_cleanup_delete_scope"); }
+      });
+      await client.query(repair);
+      assert.equal(await testCleanupReady(client), true);
+      assert.equal(await scheduledCorrectionReady(client), true);
+      assert.equal(await quoteHistoryRetentionReady(client), true);
+      assert.equal((await client.query("SELECT pg_get_functiondef('public.quote_test_cleanup_ready()'::regprocedure) AS body")).rows[0].body, readyDefinition);
+      await client.query(repair);
+      assert.equal(await ensureDossier(), true);
+      assert.equal(await testCleanupReady(client), true);
+      assert.equal(await scheduledCorrectionReady(client), true);
+      assert.deepEqual(await snapshot(), installed);
+      await t.test("a rerun cannot authorize unrelated later drift", async () => {
+        await client.query("ALTER TABLE inventory_items DISABLE TRIGGER test_cleanup_delete_scope");
+        try {
+          await assert.rejects(client.query(repair), /Previously repaired cleanup contract has other drift/);
+          assert.equal((await client.query("SELECT pg_get_functiondef('public.quote_test_cleanup_ready()'::regprocedure) AS body")).rows[0].body, readyDefinition);
+        } finally { await client.query("ALTER TABLE inventory_items ENABLE TRIGGER test_cleanup_delete_scope"); }
+        assert.equal(await testCleanupReady(client), true);
+      });
     });
   } finally { client.release(); await closeAccountDatabase(); }
 });
