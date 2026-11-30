@@ -31,6 +31,27 @@ describes that earlier installation, not the newly discovered dependency.
 
 ## Current incident inspection — November 30, 2026
 
+### Main handoff rechecked after merge
+
+Main managed development retained the CRM approval table, but the four correction
+dependencies prepared in the task's database were still absent. The bounded
+development-only candidate was applied to main after verifying that all four
+were absent and checking the development database/role. Business-record counts,
+role assignments and the receipt-guard body stayed unchanged.
+
+The fresh combined Publish diff now contains exactly **five new tables, eight
+indexes and four foreign keys**, with no removals, truncations, warnings or
+backwards-incompatible changes. Production's installed correction, cleanup,
+history and role contracts passed independent read-only checks. All five table
+additions still require Publish; no further production safeguard SQL is indicated.
+
+On the merged source, 40 focused tests passed across cleanup, correction,
+installation, bounded schema preparation, combined safeguards and the correction
+dialog. Typecheck and build also passed. Signed-in production previews remain
+to be verified after publishing; these rehearsals did not delete or reverse
+any production records. The isolated preview's separately documented drift below
+was not reset or overwritten.
+
 **The earlier “not installed” inspection below is historical, not the current
 production diagnosis. Do not reinstall guards or publish unchanged source as
 the remedy.**
