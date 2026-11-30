@@ -27,3 +27,15 @@ the installed contract. Readiness-only replay gating would worsen drift.
 **How to apply:** Preserve installation evidence and refuse unexplained drift;
 do not reset markers or automatically reapply older guard bodies. Local preview
 readiness is independent of both managed development and production.
+
+Readiness must be checked after startup has completed, not only before Publish.
+Any approved change to a fingerprinted cleanup registry must preserve its
+readiness contract atomically, without accepting unrelated changes.
+
+**Why:** A startup installer added a retained binary-inventory relationship after
+cleanup installation. The relationship was retention-only, but its changed
+function fingerprint correctly kept deletion blocked.
+
+**How to apply:** Inspect every startup writer of a fingerprinted function when
+a contract passes before publication but fails afterward. Do not bypass the
+check or replay the old installation package to make it pass.
