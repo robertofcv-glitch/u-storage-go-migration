@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { pool, closeAccountDatabase } from "./db";
 import { createClosedQuoteConsolePackage } from "./adminDeletion/closedQuoteConsolePackage";
 import { createCleanupRetentionConsolePackage } from "./adminDeletion/cleanupRetentionConsolePackage";
+import { createManualSourcingRetentionPackage, manualRetentionRegistryBefore, manualRetentionRegistryAfter } from "./adminDeletion/manualSourcingRetentionPackage";
+import { AdminDeletionService } from "./adminDeletion/service";
+import { initializeAdminDeletion } from "./adminDeletion/schema";
 import { ensureDossier } from "./services/dossierInstall";
 import { cleanupRepairGuards } from "./adminDeletion/testCleanupRepairManifest";
 import { cleanupGuardMigrations } from "./testSupport/productionTestCleanupFixture";
@@ -186,6 +190,99 @@ test("combined console installation preserves both contracts atomically without 
           assert.equal((await client.query("SELECT pg_get_functiondef('public.quote_test_cleanup_ready()'::regprocedure) AS body")).rows[0].body, readyDefinition);
         } finally { await client.query("ALTER TABLE inventory_items ENABLE TRIGGER test_cleanup_delete_scope"); }
         assert.equal(await testCleanupReady(client), true);
+      });
+    });
+    await t.test("manual sourcing repair retains all 13 immutable receipts and permits only eligible test cleanup", async t => {
+      const registry = (await client.query("SELECT pg_get_functiondef('public.quote_test_cleanup_relations()'::regprocedure) AS body")).rows[0].body;
+      const readiness = (await client.query("SELECT pg_get_functiondef('public.quote_test_cleanup_ready()'::regprocedure) AS body")).rows[0].body;
+      const hash = (s: string) => createHash("md5").update(s).digest("hex");
+      const repairedReadiness = readiness.replace(manualRetentionRegistryBefore, manualRetentionRegistryAfter);
+      const repair = createManualSourcingRetentionPackage({
+        ...target, beforeHash: hash(readiness), afterHash: hash(repairedReadiness),
+      });
+      const same = async () => {
+        assert.equal((await client.query("SELECT pg_get_functiondef('public.quote_test_cleanup_relations()'::regprocedure) AS body")).rows[0].body, registry);
+        assert.equal((await client.query("SELECT pg_get_functiondef('public.quote_test_cleanup_ready()'::regprocedure) AS body")).rows[0].body, readiness);
+        assert.deepEqual(await snapshot(), installed);
+      };
+      await t.test("refuses wrong target, unrelated drift and missing table without changes", async () => {
+        await assert.rejects(client.query(createManualSourcingRetentionPackage()), /Wrong database\/role/);
+        await same();
+        await client.query("ALTER TABLE inventory_items DISABLE TRIGGER test_cleanup_delete_scope");
+        try { await assert.rejects(client.query(repair), /Existing role\/cleanup safeguards not ready/); }
+        finally { await client.query("ALTER TABLE inventory_items ENABLE TRIGGER test_cleanup_delete_scope"); }
+        await same();
+        await client.query("ALTER TABLE manual_sourcing_commands RENAME TO hidden_manual_commands");
+        try { await assert.rejects(client.query(repair), /Missing existing manual sourcing/); }
+        finally { await client.query("ALTER TABLE hidden_manual_commands RENAME TO manual_sourcing_commands"); }
+        await same();
+      });
+      await t.test("rejects an incorrect postimage atomically", async () => {
+        const invalid = createManualSourcingRetentionPackage({ ...target, beforeHash: hash(readiness), afterHash: "0".repeat(32) });
+        await assert.rejects(client.query(invalid), /differs from reviewed/);
+        await same();
+      });
+      await client.query(repair);
+      await client.query(repair);
+      assert.equal(await testCleanupReady(client), true);
+      assert.equal(await scheduledCorrectionReady(client), true);
+      assert.equal(await quoteHistoryRetentionReady(client), true);
+      await ensureDossier();
+      assert.equal(await testCleanupReady(client), true);
+      assert.deepEqual(await snapshot(), installed, "installation does not change business data or payment policy");
+      process.env.SESSION_SECRET = "synthetic_manual_retention_test_only";
+      await initializeAdminDeletion();
+      await client.query(`INSERT INTO users(id,email) VALUES('manual-test-admin','manual-admin@example.test');
+        INSERT INTO user_roles(user_id,role) VALUES('manual-test-admin','admin'),('manual-test-admin','super_admin');
+        INSERT INTO admin_permissions(user_id,is_super_admin) VALUES('manual-test-admin',true);
+        INSERT INTO quotes(id,quote_number,from_address,to_address,home_size,service_mode)
+          VALUES('manual-retention-test','TEST-MANUAL-RETAIN','Synthetic origin','Synthetic destination','studio','general_point_to_point')`);
+      await client.query(`INSERT INTO manual_sourcing_commands(id,quote_id,key,payload_hash,actor_id,kind,evidence)
+        SELECT 'retained-command-'||i,'manual-retention-test','synthetic-'||i,'synthetic','manual-test-admin',
+          CASE WHEN i<=2 THEN 'assignment' WHEN i=3 THEN 'assignment_check'
+            WHEN i<=10 THEN 'assignment_review' WHEN i<=12 THEN 'confirm' ELSE 'offer' END,
+          jsonb_build_object('synthetic',true,'sequence',i)
+        FROM generate_series(1,13) i`);
+      const receipts = (await client.query("SELECT * FROM manual_sourcing_commands WHERE quote_id=$1 ORDER BY id", ["manual-retention-test"])).rows;
+      const service = new AdminDeletionService(async () => { throw new Error("Provider access forbidden"); });
+      const actor = { id: "manual-test-admin", activeRole: "super_admin" };
+      const preview = await service.preview(actor, "quotes", "manual-retention-test", "production_test");
+      assert.equal(preview.canDelete, true, JSON.stringify(preview.blockers));
+      await assert.rejects(service.preview({ ...actor, activeRole: "admin" }, "quotes", "manual-retention-test", "production_test"), /SUPERADMIN_REQUIRED/);
+      await assert.rejects(client.query("DELETE FROM manual_sourcing_commands WHERE quote_id=$1", ["manual-retention-test"]), /append-only/);
+      await service.remove(actor, "quotes", "manual-retention-test", {
+        mode: "production_test", previewToken: preview.previewToken, confirmation: preview.confirmationText,
+        reason: "Synthetic test only; retain all manual assignment receipts", testNoRealMoney: true, productionAcknowledged: true,
+      });
+      assert.equal((await client.query("SELECT id FROM quotes WHERE id=$1", ["manual-retention-test"])).rowCount, 0);
+      assert.deepEqual((await client.query("SELECT * FROM manual_sourcing_commands WHERE quote_id=$1 ORDER BY id", ["manual-retention-test"])).rows, receipts);
+      assert.equal((await client.query("SELECT id FROM quote_history_references WHERE id=$1", ["manual-retention-test"])).rowCount, 1);
+      await assert.rejects(client.query("UPDATE manual_sourcing_commands SET kind='rewritten' WHERE quote_id=$1", ["manual-retention-test"]), /append-only/);
+      await client.query(repair);
+      assert.equal(await testCleanupReady(client), true);
+      await t.test("financial evidence and unknown relations still block after the retention repair", async () => {
+        await client.query(`INSERT INTO quotes(id,quote_number,from_address,to_address,home_size,service_mode)
+          VALUES('manual-retention-protected','TEST-MANUAL-PROTECTED','Synthetic origin','Synthetic destination','studio','general_point_to_point');
+          INSERT INTO manual_sourcing_commands(id,quote_id,key,payload_hash,actor_id,kind,evidence)
+          VALUES('protected-command','manual-retention-protected','protected-key','synthetic','manual-test-admin','assignment','{}');
+          INSERT INTO quote_finance_events(quote_id,type,actor_id,reason)
+          VALUES('manual-retention-protected','provider.payment_received','manual-test-admin','Synthetic protected financial evidence')`);
+        const protectedPreview = await service.preview(actor, "quotes", "manual-retention-protected", "production_test");
+        assert.equal(protectedPreview.canDelete, false);
+        assert.ok(protectedPreview.blockers.some(b => b.code === "UNREVIEWED_FINANCE_EVIDENCE"));
+        await assert.rejects(service.remove(actor, "quotes", "manual-retention-protected", {
+          mode: "production_test", previewToken: protectedPreview.previewToken, confirmation: protectedPreview.confirmationText,
+          reason: "Synthetic forbidden financial deletion", testNoRealMoney: true, productionAcknowledged: true,
+        }));
+        await client.query(`CREATE TABLE synthetic_unreviewed_quote_ref(id text PRIMARY KEY, quote_id text);
+          INSERT INTO synthetic_unreviewed_quote_ref VALUES('unknown','manual-retention-protected')`);
+        try {
+          const p = await service.preview(actor, "quotes", "manual-retention-protected", "production_test");
+          assert.equal(p.canDelete, false);
+          assert.ok(p.blockers.some(b => b.code === "UNREVIEWED_TEST_REFERENCE" && b.table === "synthetic_unreviewed_quote_ref"));
+        } finally { await client.query("DROP TABLE synthetic_unreviewed_quote_ref"); }
+        assert.equal((await client.query("SELECT id FROM quotes WHERE id='manual-retention-protected'")).rowCount, 1);
+        assert.equal((await client.query("SELECT id FROM manual_sourcing_commands WHERE id='protected-command'")).rowCount, 1);
       });
     });
   } finally { client.release(); await closeAccountDatabase(); }
