@@ -1,12 +1,7 @@
 -- Feature-local reviewed installation. No record correction or deletion occurs
 -- at installation. Ordinary guards are retained verbatim after a narrow branch.
-CREATE TABLE IF NOT EXISTS public.scheduled_closure_corrections (
- id varchar PRIMARY KEY DEFAULT gen_random_uuid(), quote_id varchar NOT NULL,
- service_id varchar NOT NULL, service_number text NOT NULL, actor_id varchar NOT NULL,
- reason text NOT NULL, request_digest text NOT NULL, transaction_id text NOT NULL,
- snapshot jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE UNIQUE INDEX IF NOT EXISTS scheduled_correction_service ON public.scheduled_closure_corrections(service_id);
+-- Audit tables/index are managed-schema prerequisites, carried by Publish.
+-- Neither this guard package nor application startup creates them.
 
 CREATE OR REPLACE FUNCTION public.guard_scheduled_correction_audit() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public AS $$

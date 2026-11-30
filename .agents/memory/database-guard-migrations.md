@@ -89,16 +89,20 @@ console and a replica inspection disagree, distinguish target identity and
 replication visibility before declaring either success or failure.
 
 Compare the workspace development database, isolated launch-preview database,
-and production separately before approving publishing schema changes.
+task-agent development database, and production separately before approving
+publishing schema changes.
 
 **Why:** The preview can have the expected tables while the workspace development
 database lacks tables that still exist in production and remain required by the
 code. Publishing can then propose unrelated tables as rename candidates or
-offer to delete required production tables.
+offer to delete required production tables. Preparing tables in a task's
+development target does not establish parity in the main target after merge.
 
 **How to apply:** Inspect actual schemas read-only, not just ORM declarations or
 the working preview. Require an additive diff preserving existing data; never
-resolve a missing-table mismatch by renaming an unrelated table.
+resolve a missing-table mismatch by renaming an unrelated table. Check the actual
+Publish diff after development preparation; do not replay historical guard
+migrations merely to supply missing table structures.
 
 Verify authentication schema prerequisites against production read-only before
 publishing changes that expand account-readiness checks.

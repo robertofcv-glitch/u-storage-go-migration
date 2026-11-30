@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, varchar, text, timestamp, jsonb, integer, uniqueIndex, index, primaryKey, check } from "drizzle-orm/pg-core";
+import { pgTable, varchar, text, timestamp, jsonb, integer, uniqueIndex, index, primaryKey, check, foreignKey } from "drizzle-orm/pg-core";
 import type { DossierProvenance } from "./dossier";
 import { quotes } from "./schema";
 
@@ -21,13 +21,18 @@ export const dossierEntries = pgTable("dossier_entries", {
 ]);
 export const serviceEvidenceFiles = pgTable("service_evidence_files", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  quoteId: varchar("quote_id").notNull().references(() => quotes.id, { onDelete: "cascade" }),
+  quoteId: varchar("quote_id").notNull(),
   fileName: text("file_name").notNull(),
   mimeType: text("mime_type").notNull(),
   fileSize: integer("file_size").notNull(),
   fileData: text("file_data").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-}, t => [index("service_evidence_quote").on(t.quoteId)]);
+}, t => [
+  index("service_evidence_quote").on(t.quoteId),
+  // Keep the existing deployed name and policy; avoid a drop/recreate on Publish.
+  foreignKey({ name: "service_evidence_files_quote_id_fkey", columns: [t.quoteId],
+    foreignColumns: [quotes.id] }).onDelete("cascade"),
+]);
 
 export const dossierBinaryObjects = pgTable("dossier_binary_objects", {
   quoteId: varchar("quote_id").notNull(),

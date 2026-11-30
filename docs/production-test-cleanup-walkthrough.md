@@ -1,5 +1,10 @@
 # Test-cleanup preparation and remaining production installation
 
+**Main-release update, November 30:** the two merged features now have a combined
+installation-only package. For a fresh cleanup plus scheduled-correction rollout,
+follow [Closed-quote release](closed-quote-release.md). The preparation history
+below describes the earlier cleanup-only package, not a production activation.
+
 ## Approved split: normal task merge, then live installation
 
 On 2026-11-29 the owner approved completing this task as **release preparation**:

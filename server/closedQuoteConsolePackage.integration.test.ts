@@ -1,0 +1,97 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { pool, closeAccountDatabase } from "./db";
+import { createClosedQuoteConsolePackage } from "./adminDeletion/closedQuoteConsolePackage";
+import { cleanupRepairGuards } from "./adminDeletion/testCleanupRepairManifest";
+import { cleanupGuardMigrations } from "./testSupport/productionTestCleanupFixture";
+import { assertIsolatedTestTarget } from "./testSupport/databaseTarget";
+import { ensureQuoteHistoryRetention } from "./adminDeletion/historyRetentionInstall";
+import { quoteHistoryRetentionReady } from "./adminDeletion/historyRetention";
+import { testCleanupReady } from "./adminDeletion/testCleanup";
+import { ensureServiceAllocation } from "./services/serviceAllocationInstall";
+import { ensureScheduledCorrection, scheduledCorrectionReady } from "./services/scheduledCorrectionInstall";
+
+test("combined console installation preserves both contracts atomically without touching business records", { timeout: 120_000 }, async t => {
+  assertIsolatedTestTarget(process.env);
+  const client = await pool.connect();
+  try {
+    for (const file of cleanupGuardMigrations.filter(name =>
+      !["0086_sent_quote_settlement.sql", "0089_toku_api_recovery_guard.sql"].includes(name))) {
+      await client.query(await readFile(`migrations/${file}`, "utf8"));
+    }
+    assert.notEqual(await ensureQuoteHistoryRetention(), "failed");
+    for (const guard of cleanupRepairGuards) {
+      await client.query(`DROP FUNCTION public.${guard.name}(${"args" in guard ? guard.args : ""}) CASCADE`);
+    }
+    await client.query("DROP FUNCTION public.service_allocation_scope_guard() CASCADE");
+    const { rows: [target] } = await client.query("SELECT current_database() AS database,current_user AS role");
+    const source = await createClosedQuoteConsolePackage(target);
+    const snapshot = async () => (await client.query(`SELECT
+      (SELECT count(*) FROM quotes) AS quotes,
+      (SELECT count(*) FROM operational_services) AS services,
+      (SELECT count(*) FROM quote_activity_log) AS activity,
+      (SELECT count(*) FROM users) AS users,
+      (SELECT count(*) FROM user_roles) AS roles,
+      (SELECT count(*) FROM quote_payment_receipts) AS receipts,
+      (SELECT count(*) FROM scheduled_closure_corrections) AS corrections,
+      (SELECT md5(prosrc) FROM pg_proc WHERE oid='public.guard_quote_receipt()'::regprocedure) AS receipt`)).rows[0];
+    const original = await snapshot();
+    const originalReceiptBody = (await client.query("SELECT prosrc FROM pg_proc WHERE oid='public.guard_quote_receipt()'::regprocedure")).rows[0].prosrc;
+    const untouched = async () => {
+      assert.deepEqual(await snapshot(), original);
+      assert.equal((await client.query(`SELECT to_regprocedure('public.quote_test_cleanup_ready()') IS NULL
+        AND to_regprocedure('public.scheduled_correction_permits(text,text,jsonb,jsonb)') IS NULL AS absent`)).rows[0].absent, true);
+    };
+    await t.test("contains no managed table DDL and rejects the production target in isolation", async () => {
+      assert.doesNotMatch(source, /\b(?:CREATE|ALTER|DROP)\s+TABLE\b/i);
+      await assert.rejects(client.query(await createClosedQuoteConsolePackage()), /Wrong database\/role/);
+      await untouched();
+    });
+    await t.test("missing audit tables cannot be created by the package or startup", async () => {
+      await client.query("ALTER TABLE scheduled_closure_corrections RENAME TO hidden_corrections");
+      try {
+        assert.equal(await ensureScheduledCorrection(), false);
+        await assert.rejects(client.query(source), /Missing correction audit tables/);
+        assert.equal((await client.query("SELECT to_regclass('public.scheduled_closure_corrections') IS NULL AS absent")).rows[0].absent, true);
+      } finally { await client.query("ALTER TABLE hidden_corrections RENAME TO scheduled_closure_corrections"); }
+      await untouched();
+    });
+    await t.test("late failure rolls back cleanup restoration and correction installation together", async () => {
+      const fault = source.replace("IF ready IS NOT TRUE OR public.quote_test_cleanup_ready()", "IF true OR public.quote_test_cleanup_ready()");
+      assert.notEqual(fault, source);
+      await assert.rejects(client.query(fault), /Combined safeguard verification failed/);
+      await untouched();
+    });
+    await client.query(source);
+    const installed = await snapshot();
+    await t.test("both contracts and history remain ready, preserving the exact original receipt policy", async () => {
+      assert.equal(await testCleanupReady(client), true);
+      assert.equal(await scheduledCorrectionReady(client), true);
+      assert.equal(await quoteHistoryRetentionReady(client), true);
+      const body = (await client.query("SELECT prosrc FROM pg_proc WHERE oid='public.guard_quote_receipt()'::regprocedure")).rows[0].prosrc;
+      const branch = "BEGIN\n IF public.quote_test_cleanup_permits(TG_TABLE_NAME,to_jsonb(OLD),TG_OP,to_jsonb(NEW)) THEN\n IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;\n END IF;";
+      assert.notEqual(body.indexOf(branch), -1);
+      assert.equal(body.replace(branch, "BEGIN"), originalReceiptBody);
+      assert.deepEqual({ ...installed, receipt: original.receipt }, original);
+    });
+    await t.test("reruns and application restarts preserve both contracts without enabling staffing", async () => {
+      await client.query(source);
+      assert.equal(await ensureServiceAllocation(), false);
+      assert.equal(await ensureScheduledCorrection(true), true);
+      assert.equal(await testCleanupReady(client), true);
+      assert.equal(await scheduledCorrectionReady(client), true);
+      assert.deepEqual(await snapshot(), installed);
+    });
+    await t.test("later drift is refused, not overwritten", async () => {
+      await client.query("ALTER TABLE operational_services DISABLE TRIGGER zz_corrected_service_admission");
+      try {
+        await assert.rejects(client.query(source), /Scheduled correction guard drift/);
+        assert.equal(await ensureScheduledCorrection(), false);
+      } finally { await client.query("ALTER TABLE operational_services ENABLE TRIGGER zz_corrected_service_admission"); }
+      assert.equal(await scheduledCorrectionReady(client), true);
+      assert.equal(await testCleanupReady(client), true);
+      assert.deepEqual(await snapshot(), installed);
+    });
+  } finally { client.release(); await closeAccountDatabase(); }
+});

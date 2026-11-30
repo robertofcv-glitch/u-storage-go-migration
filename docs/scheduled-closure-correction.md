@@ -38,9 +38,15 @@ fallas o una revisión vencida abortan la transacción completa.
 
 ## Publicar y corregir, sin consultas
 
+**Primera instalación junto con el borrado de pruebas:** sigue primero
+[la preparación combinada](closed-quote-release.md). Las tablas se llevan con
+Publicar; las protecciones pendientes se instalan con el paquete revisado en la
+consola de producción y se verifican antes de usar los botones. Publicar por sí
+solo no resuelve prerrequisitos ausentes. No cambies estados directamente en SQL.
+
 1. Después de integrar esta tarea, vuelve a publicar la aplicación por el
    procedimiento habitual. La instalación revisada prepara únicamente las
-   protecciones y el almacenamiento de auditoría: **no selecciona ni corrige
+   protecciones, con las tablas de auditoría preparadas por el esquema administrado: **no selecciona ni corrige
    oportunidades automáticamente**.
 2. Inicia sesión con tu cuenta existente y selecciona **Superadministrador**.
    Sal de cualquier suplantación.
