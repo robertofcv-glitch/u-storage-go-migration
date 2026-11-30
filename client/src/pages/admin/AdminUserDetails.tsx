@@ -346,6 +346,7 @@ export default function AdminUserDetails() {
     }),
     onSuccess: (_data, isActive) => {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}`] });
+      queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}/activity`] });
       queryClient.invalidateQueries({ queryKey: ['/api/admin/users'] });
       queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}/memberships`] });
       void invalidateOrganizationQueries(queryClient);
@@ -358,7 +359,7 @@ export default function AdminUserDetails() {
           ? (lang === 'es' ? 'El acceso de la cuenta vuelve a estar disponible.' : 'Account access is available again.')
           : (lang === 'es' ? 'El acceso de la cuenta queda bloqueado; las membresías se conservan.' : 'Account access is blocked; memberships are preserved.') });
     },
-    onError: () => toast({ title: lang === 'es' ? 'No se pudo cambiar el estado' : 'Status change failed', description: lang === 'es' ? 'No se aplicó ningún cambio. Inténtalo de nuevo.' : 'No change was applied. Please try again.', variant: 'destructive' }),
+    onError: (error: Error) => toast({ title: lang === 'es' ? 'No se pudo cambiar el estado' : 'Status change failed', description: error.message, variant: 'destructive' }),
   });
 
   const updateAdminRoleMutation = useMutation({
@@ -493,9 +494,9 @@ export default function AdminUserDetails() {
                <div className="mt-2 flex flex-wrap gap-2">{availableProfiles.map(profile => <Badge key={profile} variant="outline">{profile === "client" ? (lang === "es" ? "Cliente" : "Client") : profile === "mover" ? "Socio" : (lang === "es" ? "Administrador" : "Administrator")}</Badge>)}</div>
                <p className="mt-1 text-xs text-muted-foreground">{canManagePlatformRoles && <>{assignedPlatformRoles.length} {lang === 'es' ? 'rol(es) de plataforma' : 'platform role(s)'} · </>}{memberships.length} {lang === 'es' ? 'membresía(s) de empresa' : 'company membership(s)'}</p>
              </div>
-             <Button variant={user.isActive === false ? 'default' : 'destructive'} onClick={() => setLifecycleOpen(true)} disabled={lifecycleMutation.isPending} data-testid="button-user-lifecycle">
+             {(!(hasAdminProfile || user.userType === 'admin') || canManagePlatformRoles) && <Button variant={user.isActive === false ? 'default' : 'destructive'} onClick={() => setLifecycleOpen(true)} disabled={rolesLoading || rolesError || lifecycleMutation.isPending} data-testid="button-user-lifecycle">
                {user.isActive === false ? (lang === 'es' ? 'Reactivar cuenta' : 'Reactivate account') : (lang === 'es' ? 'Suspender cuenta' : 'Suspend account')}
-             </Button>
+              </Button>}
               <DeletionReturn />
               <SuperAdminDelete kind="users" id={user.id} onDeleted={() => deletionReturn.path ? deletionReturn.returnToPreview() : setLocation(returnTo, { replace: true })} />
            </CardContent>
@@ -1146,7 +1147,7 @@ export default function AdminUserDetails() {
                 ? (lang === 'es' ? 'Calculando el impacto…' : 'Calculating impact…')
                 : user.isActive === false
                   ? (lang === 'es' ? `El usuario recuperará el acceso de plataforma y podrá usar ${lifecycleImpact?.affectedMemberships ?? memberships.length} membresía(s) activas.` : `The user will regain platform access and can use ${lifecycleImpact?.affectedMemberships ?? memberships.length} active membership(s).`)
-                  : (lang === 'es' ? `Se bloqueará el acceso de plataforma. Se conservarán ${lifecycleImpact?.affectedMemberships ?? memberships.length} membresía(s) y ${lifecycleImpact?.affectedQuotes ?? quotes.length} cotización(es) para reactivación posterior.` : `Platform access will be blocked. ${lifecycleImpact?.affectedMemberships ?? memberships.length} membership(s) and ${lifecycleImpact?.affectedQuotes ?? quotes.length} quote(s) will be preserved for later reactivation.`)}
+                  : (lang === 'es' ? `Se bloqueará el acceso a todos los perfiles de plataforma, incluso con una sesión abierta. Se conservarán el nombre, correo, historial, actividades, registros, atribución original, ${lifecycleImpact?.affectedMemberships ?? memberships.length} membresía(s) y ${lifecycleImpact?.affectedQuotes ?? quotes.length} cotización(es). No se elimina la cuenta ni la información ya descargada. Esto no revoca sesiones de Clerk ni acceso a servicios externos.` : `Access to all platform profiles will be blocked, including open sessions. The name, email, history, activities, logs, original attribution, ${lifecycleImpact?.affectedMemberships ?? memberships.length} membership(s) and ${lifecycleImpact?.affectedQuotes ?? quotes.length} quote(s) will be preserved. The account and previously downloaded information are not deleted. This does not revoke Clerk sessions or external service access.`)}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

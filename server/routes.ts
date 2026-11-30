@@ -1,4 +1,5 @@
 import { collectWebsiteView, websiteAnalyticsReport, websiteAnalyticsCollection, websiteTrackingLimit } from "./websiteAnalytics";
+import { updateAccount } from "./accountUpdate";
 import { campaignLinksRouter } from "./campaignLinksRouter";
 import { dossierRouter } from "./dossierRouter";
 import { ensureDossier } from "./services/dossierInstall";
@@ -4721,76 +4722,7 @@ export async function registerRoutes(
   });
 
   // Update user details (admin)
-  app.patch("/api/admin/users/:userId", isAuthenticated, requireAdmin, requireAdminPermission('canManageUsers'), async (req: Request, res: Response) => {
-    try {
-      const { userId } = req.params;
-      const { fullName, firstName, lastName, email, phone, preferredLanguage, isActive } = req.body;
-      let names: { fullName?: string; firstName?: string; lastName?: string } = {};
-      if (firstName !== undefined || lastName !== undefined) {
-        try { names = accountNameParts({ firstName, lastName }); }
-        catch { return res.status(400).json({ code: "INVALID_ACCOUNT_NAME", message: "Nombre y apellidos son obligatorios (máximo 120 caracteres cada uno)." }); }
-      } else if (fullName !== undefined) {
-        // Compatibility for existing display-name clients, without guessing parts.
-        if (typeof fullName !== "string" || !fullName.trim() || fullName.trim().length > 241)
-          return res.status(400).json({ message: "Invalid name" });
-        names = { fullName: fullName.trim() };
-      }
-      if (isActive !== undefined && typeof isActive !== "boolean") return res.status(400).json({ message: "isActive must be a boolean" });
-      if (preferredLanguage !== undefined && !["es", "en"].includes(preferredLanguage)) return res.status(400).json({ message: "Unsupported language" });
-
-      const existingUser = await storage.getUser(userId);
-      if (!existingUser) {
-        return res.status(404).json({ message: "User not found" });
-      }
-
-      // Check if target user is an admin - requires super admin
-      const targetUserRoles = await storage.getUserRoles(userId);
-      const targetIsAdmin = targetUserRoles.some(r => r.role === 'admin') ||
-        (await getPlatformAdminAccess(userId)).platformRoles.length > 0;
-      
-      if (targetIsAdmin) {
-        const currentUserId = getUserId(req);
-        if (!currentUserId) {
-          return res.status(401).json({ message: "Not authenticated" });
-        }
-        if (!await isEffectiveSuperAdmin(currentUserId, (req as any).session?.activePlatformRole)) {
-          return res.status(403).json({ message: "Only super admins can update admin accounts" });
-        }
-      }
-
-      // If email is being changed, check it's not taken
-      if (email && email !== existingUser.email) {
-        return res.status(409).json({ code: "VERIFIED_IDENTITY_PROVIDER_REQUIRED",
-          message: "Sign-in email must be changed and verified with the identity provider, not in the local account editor" });
-      }
-
-      const updatedUser = await getAccountDatabase().transaction(async tx => {
-        const { resolvePlatformContext } = await import("./platformAccessPolicy");
-        const { access } = await resolvePlatformContext(getCallerUserId(req)!, (req as any).session?.activePlatformRole, tx);
-        if (!access.effectivePermissions.includes("*") &&
-            !(access.effectivePermissions.includes("module:users") && access.effectivePermissions.includes("action:users:manage")))
-          throw new Error("Current user-management authority required");
-        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('account-superadmin-lifecycle'))`);
-        if (isActive === false) {
-          const privileged = await tx.execute(sql`SELECT u.id FROM users u WHERE u.is_active = true
-            AND EXISTS (SELECT 1 FROM user_roles ur JOIN platform_roles r ON r.slug=ur.role
-              JOIN platform_role_modules m ON m.role_id=r.id WHERE ur.user_id=u.id
-                AND ur.role='super_admin' AND ur.is_active=true AND r.is_active=true AND m.module_key='*')`);
-          if (privileged.rows.some(row => row.id === userId) && privileged.rows.length <= 1)
-            throw new Error("The last active superadmin cannot be suspended");
-        }
-        const [updated] = await tx.update(users).set({ ...names, phone, preferredLanguage, isActive, updatedAt: new Date() }).where(eq(users.id, userId)).returning();
-        await tx.insert(activityLogs).values({ userId: getCallerUserId(req), action: "user.account.updated",
-          entityType: "user", entityId: userId, details: { isActive, preferredLanguage } });
-        return updated;
-      });
-
-      res.json({ user: updatedUser, success: true });
-    } catch (error: any) {
-      console.error("Error updating user:", error);
-      res.status(500).json({ message: "No se pudo actualizar la cuenta. Reintenta." });
-    }
-  });
+  app.patch("/api/admin/users/:userId", isAuthenticated, requireAdmin, requireAdminPermission('canManageUsers'), updateAccount);
 
   // Create partner (admin) - creates user + mover profile
   app.post("/api/admin/partners", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {

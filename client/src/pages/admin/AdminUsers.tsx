@@ -60,7 +60,6 @@ export function AdminUsersContent() {
     email: '',
     phone: '',
     preferredLanguage: 'es',
-    isActive: true,
   });
   const [editRoles, setEditRoles] = useState<string[]>([]);
   const { toast } = useToast();
@@ -170,7 +169,6 @@ export function AdminUsersContent() {
       email: user.email || '',
       phone: user.phone || '',
       preferredLanguage: user.preferredLanguage || 'es',
-      isActive: user.isActive !== false,
     });
     setEditRoles(getUserRoles(user.id).filter(role => role !== "mover"));
     setShowDetailsDialog(true);
@@ -470,11 +468,9 @@ export function AdminUsersContent() {
                   {i18n.language === 'es' ? 'El usuario puede acceder al sistema' : 'User can access the system'}
                 </p>
               </div>
-              <Switch
-                checked={editForm.isActive}
-                onCheckedChange={(checked) => setEditForm({ ...editForm, isActive: checked })}
-                data-testid="switch-edit-active"
-              />
+              <Button variant="outline" onClick={() => { setShowDetailsDialog(false); setLocation(`/admin/dashboard/users/${selectedUser?.id}`); }}>
+                {i18n.language === 'es' ? 'Revisar acceso' : 'Review access'}
+              </Button>
             </div>
             {selectedUser && (
               <div className="pt-2 border-t text-sm text-muted-foreground">

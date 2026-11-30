@@ -31,7 +31,7 @@ test("routed account lifecycle uses real discovery, relationship and guarded del
   await db.execute(sql`INSERT INTO auth_identities(subject,user_id,initial_verified_email)
     VALUES ('synthetic-owner','owner','owner@example.test')`);
   await db.execute(sql`INSERT INTO admin_permissions(user_id,is_super_admin) VALUES ('root',true)`);
-  await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES ('root','admin')`);
+   await db.execute(sql`INSERT INTO user_roles(user_id,role) VALUES ('root','admin'),('root','super_admin')`);
   for (let i = 0; i < 25; i++) {
     const id = `person-${String(i).padStart(2, "0")}`;
     await db.execute(sql`INSERT INTO users(id,email,full_name) VALUES (${id},${`${id}@example.test`},${`Directory Person ${String(i).padStart(2, "0")}`})`);
@@ -43,10 +43,12 @@ test("routed account lifecycle uses real discovery, relationship and guarded del
     VALUES ('pending-member','business','person-20@example.test','admin','invited')`);
   await db.execute(sql`INSERT INTO quotes(id,quote_number,from_address,to_address,home_size,service_mode,user_id,company_id,is_partial)
     VALUES ('quote','LIFECYCLE-001','Origin','Destination','medium','general_move','person-24','business',false)`);
+   for (const migration of ["0017_quote_commercial_foundation.sql", "0076_retained_quote_references.sql"])
+     await db.execute(sql.raw(await readFile(`migrations/${migration}`, "utf8")));
   await initializeAdminDeletion();
   app.use(express.json());
   // Only authentication is synthetic. Every lifecycle route below is real.
-  app.use((req: any, _res, next) => { req.clerkLocalUserId = "root"; req.session = {}; next(); });
+   app.use((req: any, _res, next) => { req.clerkLocalUserId = "root"; req.session = { activePlatformRole: "super_admin" }; next(); });
   app.get("/__fixture/provider-session", (_req, res) => res.json({ isLoaded: true, isSignedIn: true, sessionId: "synthetic-lifecycle" }));
   app.get("/api/impersonate/current", (_req, res) => res.json({ isImpersonated: false, user: {
     id: "root", fullName: "Fixture Administrator", activePlatformRole: "super_admin", platformRoles: ["super_admin"], effectivePermissions: ["*"],
@@ -156,6 +158,9 @@ test("routed account lifecycle uses real discovery, relationship and guarded del
       assert.equal((await db.execute(sql`SELECT count(*) n FROM users WHERE id='owner'`)).rows[0].n, "1");
     }
     assert.equal(errors.length, 0, errors.join("\n"));
+  } catch (error) {
+    console.error({ browserErrors: errors, text: (await page.locator("body").innerText()).slice(-3000) });
+    throw error;
   } finally {
     await browser.close(); await vite.close();
     await new Promise<void>(resolve => server.close(() => resolve()));

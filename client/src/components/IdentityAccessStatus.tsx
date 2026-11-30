@@ -19,10 +19,19 @@ export function IdentityAccessStatus({ noAdminPages = false }: { noAdminPages?: 
   const supportReference = errorInfo?.requestId && /^[0-9a-f-]{36}$/.test(errorInfo.requestId)
     ? errorInfo.requestId : null;
   const requiresStaffSignup = errorInfo?.code === "STAFF_SIGNUP_REQUIRED";
+  const accountUnavailable = errorInfo?.code === "ACCOUNT_UNAVAILABLE";
   const requiresVerification = !requiresStaffSignup && errorInfo?.code === "EMAIL_VERIFICATION_REQUIRED";
   const connectionUnavailable = [429, 502, 503, 504].includes(errorInfo?.status || 0) || errorInfo?.code === "IDENTITY_BRIDGE_UNAVAILABLE";
 
-  const copy = noAdminPages
+  const copy = accountUnavailable ? {
+    eyebrow: isSpanish ? "ACCESO BLOQUEADO" : "ACCESS BLOCKED",
+    title: isSpanish ? "Tu cuenta no está disponible." : "Your account is unavailable.",
+    description: isSpanish
+      ? "El acceso a todos tus perfiles de plataforma está bloqueado. Iniciar sesión otra vez o cambiar de perfil o empresa no lo restablece. Contacta a un administrador. La suspensión conserva el historial y no borra información ya descargada."
+      : "Access to all your platform profiles is blocked. Signing in again or switching profile or company will not restore it. Contact an administrator. Suspension preserves history and does not erase previously downloaded information.",
+    retry: isSpanish ? "Comprobar acceso" : "Check access",
+    account: isSpanish ? "Volver al inicio" : "Back to home",
+  } : noAdminPages
     ? isSpanish
       ? {
           eyebrow: "ACCESO ADMINISTRATIVO",

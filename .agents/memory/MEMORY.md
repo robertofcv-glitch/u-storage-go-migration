@@ -75,6 +75,7 @@
 - [Shared service milestones](shared-service-milestones.md) — access foundations do not authorize incomplete readiness, execution or CX closure commands.
 - [Task fork freshness](task-fork-freshness.md) — merged prerequisites may be in tracking refs but absent from an already-running task's working tree.
 - [Account identity and terminology](account-identity-terminology.md) — show names with emails in account relationships; use Movers consistently for moving businesses.
+- [Account offboarding](account-offboarding-intent.md) — suspend every platform profile without deleting history or changing original attribution; live employee changes require separate approval.
 - [Company owner eligibility](company-owner-eligibility.md) — owner choices require active registered accounts, not retained historical records or unclaimed prospects.
 - [Multi-company profiles](multi-company-profile-intent.md) — Mover membership enables Socio; separate Mover company selection and client Personal/Empresa selection.
 - [Nueva and review entry](unresolved-quote-stage-policy.md) — unresolved Nueva and staff review ownership are separate from downstream evidence; retained obligations do not block review entry.

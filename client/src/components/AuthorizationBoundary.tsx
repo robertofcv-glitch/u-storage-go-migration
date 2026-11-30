@@ -12,7 +12,7 @@ import { PlatformPolicyContext } from "./PlatformActionAuthorization";
 export function IdentityGate({ children }: { children: ReactNode }) {
   const [location] = useLocation();
   const { clerkSignedIn, identityError, sessionData, sessionId, identityQueryKey } = useAuth();
-  usePlatformPolicyStream(sessionId);
+  usePlatformPolicyStream(identityError ? null : sessionId);
   const retireCache = useRetireAuthorizationCache();
   const client = useQueryClient();
   const access = sessionData?.isImpersonated ? sessionData.operatorAccess : sessionData?.user;
@@ -32,7 +32,8 @@ export function IdentityGate({ children }: { children: ReactNode }) {
     setReadyScope(scope);
   }, [scope, readyScope, client, retireCache, sessionData, identityQueryKey]);
   const isAccountManagement = location === "/account" || location.startsWith("/account/") || location === "/admin-invitation";
-  if (clerkSignedIn && identityError && !isAccountManagement && location !== "/") return <IdentityAccessStatus />;
+  const accountUnavailable = (identityError as { code?: string } | null)?.code === "ACCOUNT_UNAVAILABLE";
+  if (clerkSignedIn && identityError && location !== "/" && (accountUnavailable || !isAccountManagement)) return <IdentityAccessStatus />;
   if (scope !== readyScope) return <SectionLoading />;
   return <Fragment key={scope}><PlatformPolicyContext.Provider value={{
     verified: !!sessionData?.user && !identityError, permissions: access?.effectivePermissions || [],

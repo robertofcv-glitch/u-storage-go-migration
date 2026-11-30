@@ -182,7 +182,9 @@ export async function setupAuth(app: Express) {
           status: error.code === "ACCOUNT_UNAVAILABLE" ? 401 : 409,
         }, "warn");
         return res.status(error.code === "ACCOUNT_UNAVAILABLE" ? 401 : 409).json({
-          code: error.code, message: "This account requires an operator review before it can be connected.",
+          code: error.code, message: error.code === "ACCOUNT_UNAVAILABLE"
+            ? "This account is unavailable. Contact a platform administrator. Signing in again will not restore access."
+            : "This account requires an operator review before it can be connected.",
         });
       }
       res.status(503).json({ code: `IDENTITY_UNAVAILABLE_${step}`, message: "Identity verification unavailable",
