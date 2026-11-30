@@ -17,6 +17,7 @@ import { quotes, quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisi
 import { eq } from "drizzle-orm";
 import { cleanupGuardMigrations } from "./testSupport/productionTestCleanupFixture";
 import { applyEventFacts } from "./services/toku/webhooks";
+import { testCleanupReady } from "./adminDeletion/testCleanup";
 
 test("production test cleanup uses real guards, independent financial evidence and permanent history", { timeout: 180_000 }, async t => {
   assertIsolatedTestTarget(process.env);
@@ -88,6 +89,56 @@ test("production test cleanup uses real guards, independent financial evidence a
       assert.equal(await installProductionTestCleanup(client), "installed"); assert.equal(await installProductionTestCleanup(client), "ready");
     }
     finally { client.release(); }
+
+    await t.test("missing CRM approval storage is named before preview; restoring it does not approve delivery", async () => {
+      const f = await fixture();
+      await pool.query("ALTER TABLE crm_release_approvals RENAME TO synthetic_hidden_crm_approvals");
+      const c = await pool.connect();
+      try {
+        // Reproduce the deployed problem: function/trigger hashes alone passed.
+        assert.equal((await c.query("SELECT quote_test_cleanup_ready() AS ready")).rows[0].ready, true);
+        assert.equal(await testCleanupReady(c), false);
+        const p = await preview(f.id);
+        assert.equal(p.canDelete, false);
+        assert.ok(p.blockers.some(b => b.code === "TEST_CLEANUP_SCHEMA_MISSING" &&
+          b.table === "crm_release_approvals" && b.detail?.includes("outbox_id")));
+        await assert.rejects(remove(p), /TEST_CLEANUP_GUARDS_NOT_READY/);
+        assert.equal((await c.query("SELECT count(*)::int AS n FROM quotes WHERE id=$1", [f.id])).rows[0].n, 1);
+      } finally {
+        await pool.query("ALTER TABLE synthetic_hidden_crm_approvals RENAME TO crm_release_approvals");
+        c.release();
+      }
+      assert.equal((await preview(f.id)).canDelete, true);
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM crm_release_approvals")).rows[0].n, 0);
+    });
+    await t.test("closed-lost tests and their owned inventory can be removed without granting other roles access", async () => {
+      const f = await fixture();
+      const c = await pool.connect();
+      try {
+        await c.query("BEGIN");
+        await c.query("SELECT set_config('app.quote_actor',$1,true),set_config('app.platform_role','super_admin',true),set_config('app.quote_reason','Synthetic closed-lost test',true)", [actor.id]);
+        await c.query("UPDATE quotes SET commercial_stage='lost',workflow_status='closed_lost' WHERE id=$1", [f.id]);
+        await c.query("COMMIT");
+      } catch (error) { await c.query("ROLLBACK"); throw error; }
+      finally { c.release(); }
+      const p = await preview(f.id);
+      assert.equal(p.canDelete, true, JSON.stringify(p.blockers));
+      assert.ok(p.affected.some(row => row.table === "inventory_items" && row.count === 1));
+      for (const forbidden of [
+        { id: actor.id, activeRole: "admin" },
+        { id: "test-client", activeRole: "super_admin" },
+        { ...actor, impersonating: true },
+      ]) {
+        await assert.rejects(service.preview(forbidden, "quotes", f.id, "production_test"), /SUPERADMIN_REQUIRED/);
+        await assert.rejects(service.remove(forbidden, "quotes", f.id, {
+          mode: "production_test", previewToken: p.previewToken, confirmation: p.confirmationText,
+          reason: "Synthetic forbidden request", testNoRealMoney: true, productionAcknowledged: true,
+        }), /SUPERADMIN_REQUIRED/);
+      }
+      await remove(p);
+      assert.equal((await pool.query("SELECT id FROM quotes WHERE id=$1", [f.id])).rowCount, 0);
+      assert.equal((await pool.query("SELECT id FROM inventory_items WHERE quote_id=$1", [f.id])).rowCount, 0);
+    });
 
     await t.test("sent and manual-paid test descendants delete atomically; histories and shared accounts remain", async () => {
       for (const paid of [false, true]) {

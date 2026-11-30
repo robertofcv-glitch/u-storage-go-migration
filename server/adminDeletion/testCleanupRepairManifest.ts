@@ -18,6 +18,10 @@ export const cleanupRepairBindings = [
 ] as const;
 
 export const cleanupRepairColumns: Record<string, readonly string[]> = {
+  // The financial/delivery report reads this even when crm_outbox has no rows.
+  // An empty approval store grants no delivery authority; a missing one is not
+  // proof that no approvals exist.
+  crm_release_approvals: ["outbox_id", "approved_by", "evidence_reference", "approved_payload", "approved_at", "revoked"],
   service_confirmations: ["id", "service_id", "quote_id", "status", "payload", "reservation", "created_at"],
   service_allocation_receipts: ["id", "scope", "key", "fingerprint", "result", "created_at"],
   service_allocations: ["assignment_id", "company_id", "version", "draft", "confirmed"],

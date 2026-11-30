@@ -1,5 +1,34 @@
 # Closed-quote cleanup and mistaken-closure correction
 
+## Follow-up: missing CRM approval storage
+
+An independent live preview reproduced a `TEST_CLEANUP_SCHEMA_MISSING` result
+after the guard installation. The report unconditionally plans a query against
+`crm_release_approvals`, even when the selected quote has no CRM outbox records.
+The table was declared in the managed schema but absent from both managed
+development and production. Function/trigger fingerprint readiness alone did
+not establish report usability.
+
+The empty, already-declared six-column table has now been prepared in managed
+development. The inspected Publish diff is exactly one additive `CREATE TABLE`,
+with no data loss, removals, truncations or warnings. Publish is the production
+remedy: do not rerun the guard package or create this table through production SQL.
+An empty approval table grants no CRM delivery approval.
+
+Application readiness and installation preflight now check this dependency.
+The preview names a missing table/column instead of suggesting there is an
+evidence record for the operator to delete. Superadmin authorization, exact
+confirmation, independent financial review, retained history and the existing
+exclusive-ownership rules are unchanged. Related test-owned inventory, offers,
+services and resource reservations remain covered by the existing cleanup;
+shared identities/assets and real financial/performed-service evidence remain
+protected.
+
+The previously generated SQL file is the package already executed by the
+operator. Keep it as that installation's artifact rather than regenerating or
+rerunning it for this table-only repair. The original preparation evidence below
+describes that earlier installation, not the newly discovered dependency.
+
 ## Current preparation — November 30, 2026
 
 The main application now has a combined **installation-only** console generator.

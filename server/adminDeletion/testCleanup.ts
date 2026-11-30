@@ -4,6 +4,14 @@ import type { DeletionPreview } from "@shared/adminDeletion";
 import type { DeletionPlan } from "./plan";
 import { quoteHistoryRetentionReady } from "./historyRetention";
 import { bilingual, describeRelationship } from "./relationships";
+import { cleanupRepairColumns } from "./testCleanupRepairManifest";
+
+function missingCleanupStores(columns: Set<string>): DeletionPreview["blockers"] {
+  return Object.entries(cleanupRepairColumns).flatMap(([table, required]) => {
+    const missing = required.filter(column => !columns.has(`${table}.${column}`));
+    return missing.length ? [{ code: "TEST_CLEANUP_SCHEMA_MISSING", table, detail: missing.join(", ") }] : [];
+  });
+}
 
 /** No migration or role allocation. A missing authority contract is not ready. */
 export async function testCleanupRoleReady(client: PoolClient) {
@@ -20,6 +28,10 @@ export async function testCleanupReady(client: PoolClient) {
   const { rows: [r] } = await client.query(`SELECT
     to_regprocedure('public.quote_test_cleanup_ready()') IS NOT NULL AS installed`);
   if (!r?.installed) return false;
+  const { rows } = await client.query(`SELECT table_name,column_name
+    FROM information_schema.columns WHERE table_schema='public' AND table_name=ANY($1::text[])`,
+  [Object.keys(cleanupRepairColumns)]);
+  if (missingCleanupStores(new Set(rows.map(row => `${row.table_name}.${row.column_name}`))).length) return false;
   return (await client.query("SELECT public.quote_test_cleanup_ready() ready")).rows[0]?.ready === true &&
     await testCleanupRoleReady(client);
 }
@@ -27,8 +39,8 @@ export async function testCleanupReady(client: PoolClient) {
 export async function buildTestCleanupPlan(client: PoolClient, root: Record<string, any>,
   columns: Set<string>): Promise<DeletionPlan> {
   const id = root.id;
-  const blockers: DeletionPreview["blockers"] = [];
-  if (!await testCleanupReady(client)) blockers.push({ code: "TEST_CLEANUP_GUARDS_NOT_READY" });
+  const blockers: DeletionPreview["blockers"] = missingCleanupStores(columns);
+  if (!blockers.length && !await testCleanupReady(client)) blockers.push({ code: "TEST_CLEANUP_GUARDS_NOT_READY" });
   if (!await quoteHistoryRetentionReady(client)) blockers.push({ code: "QUOTE_HISTORY_RETENTION_NOT_READY" });
   const report = blockers.length ? { rows: [], blockers: [], classification: "unavailable" }
     : (await client.query("SELECT public.quote_test_cleanup_report($1) report", [id])).rows[0].report;

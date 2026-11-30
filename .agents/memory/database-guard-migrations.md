@@ -178,3 +178,16 @@ readiness gates. Replacing those gates with name-only checks would weaken safety
 exception must alter a separately pinned function, re-pin only the exact audited
 before/after definitions atomically and prove both features remain ready in the
 same guarded database. Unknown predecessor drift must stop installation.
+
+Installation fingerprints are not proof that the guarded business report can
+execute against the deployed schema.
+
+**Why:** A cleanup installation passed its exact function/trigger contracts but
+its report still failed on a missing auxiliary approval store. PostgreSQL plans
+nested relation references even when the outer target has no matching rows.
+Full-schema fixtures concealed that missing deployed dependency.
+
+**How to apply:** Verify report dependencies as well as installation contracts.
+Where authorized, exercise the read-only report for the affected target (or a
+schema-only replica with synthetic records) before declaring the live action
+ready. Do not infer missing approval/financial stores are empty or bypass them.

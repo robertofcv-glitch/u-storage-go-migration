@@ -156,7 +156,7 @@ function ScopedDelete({ kind, id, onDeleted, compact = false, scope, scopeIsCurr
         "The safeguard that keeps this quote's history is not installed in the database yet."],
       TEST_CLEANUP_GUARDS_NOT_READY: ["La protección de eliminación de pruebas requiere una instalación de base de datos aprobada. Republicar por sí solo no la instala.",
         "Test cleanup requires an approved database safeguard installation. Republish alone does not install it."],
-      TEST_CLEANUP_SCHEMA_MISSING: ["Falta un registro de evidencia requerido en la base de datos.", "A required evidence store is missing from the database."],
+      TEST_CLEANUP_SCHEMA_MISSING: ["Falta preparar una tabla o columna de evidencia. No es un registro que debas borrar.", "A required evidence table or column needs setup. This is not a record you should delete."],
       TOKU_TRANSACTION_BLOCKS_DELETION: ["Hay una transacción Toku. No se puede eliminar, aunque esté reembolsada.", "A Toku transaction exists. Deletion is prohibited, even after a refund."],
       PROVIDER_OUTCOME_REQUIRES_REVIEW: ["Hay un vínculo externo o una operación del proveedor que requiere revisión.", "An external link or provider operation requires review."],
       PENDING_PROVIDER_EVIDENCE: ["Hay eventos o conciliaciones pendientes del proveedor; no se puede descartar movimiento de dinero.", "Pending provider events or reconciliation mean money movement cannot be ruled out."],
