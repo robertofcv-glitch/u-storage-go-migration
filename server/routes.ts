@@ -166,6 +166,7 @@ import { quoteReadStage } from "./quoteReadDiagnostics";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import { leadReportFiltersSchema } from "@shared/leadGeneratorReport";
 import { getLeadGeneratorReport } from "./services/leadGeneratorReport";
+import { contestRouter } from "./contestRouter";
 import { recordDatabaseView } from "./adminDatabaseAudit";
 import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRouter } from "./quoteSubmission";
 import { quoteAcquisitionUpdate } from "./services/quoteAttribution";
@@ -462,6 +463,7 @@ export async function registerRoutes(
   });
   app.use(enforcePartnerSurface);
   app.use("/api", registerCompanyRouter());
+  app.use("/api", contestRouter());
   app.use("/api", registerOperationsPartnersRouter());
   app.use("/api", registerAdminDeletionRouter());
   app.use("/api", registerStaffAccessRouter());

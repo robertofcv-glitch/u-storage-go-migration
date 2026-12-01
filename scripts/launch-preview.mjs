@@ -56,6 +56,9 @@ try {
   // Repair only the reviewed commercial-contact prerequisite on the proven
   // loopback target, on both fresh preparation and restart, without backfill.
   await preparePreviewCommercialContacts(verification, bundle);
+  // Owner-requested additive contest storage on the proven private preview only.
+  // No roster seeding, grants, cuts, emails or production schema installation.
+  await verification.query(await readFile("migrations/0097_year_end_contests.sql", "utf8"));
   // Additive submit-first schema, on this explicitly loopback rehearsal target
   // only. Source and production migrations remain approval-gated.
   await verification.query(await readFile("migrations/0017_guest_quote_submissions.sql", "utf8"));

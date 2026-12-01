@@ -1,0 +1,89 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DEFAULT_CONTESTS, type ContestLeadInput, type Participant } from "@shared/contest";
+import { calculateContest } from "./contestCalculation";
+import { seedContestRoster } from "./contestRoster";
+
+const p = (id: string, team = id, contestId: Participant["contestId"] = "branches"): Participant => ({
+  id, userId: id, email: `${id}@example.test`, name: id, contestId, teamKey: team, teamName: team,
+  kind: "competitor", matchStatus: "matched",
+});
+const lead = (id: string, extra: Partial<ContestLeadInput> = {}): ContestLeadInput => ({
+  id, reference: id, generatorId: "ana", generatorName: "Ana", submittedAt: "2026-11-25T12:00:00Z",
+  programmedAt: null, stage: "submitted_new", inventory: true, email: `${id}@customer.test`, phone: null, ...extra,
+});
+const calculate = (leads: ContestLeadInput[], participants = [p("ana")], overrides: any[] = []) => calculateContest({
+  contests: structuredClone(DEFAULT_CONTESTS), leads, participants, overrides,
+  asOf: "2026-12-01T05:59:59Z", capturedAt: "2026-12-01T12:00:00Z",
+});
+test("points use only current closed-success stage and inventory, including older leads scheduled in period", () => {
+  const r = calculate([
+    lead("before", { submittedAt: "2026-11-01T12:00:00Z", programmedAt: "2026-11-25T12:00:00Z", stage: "confirmed" }),
+    lead("closed", { stage: "completed" }), lead("lost", { stage: "lost" }), lead("cancelled", { stage: "cancelled" }),
+    lead("reopened", { stage: "sent", programmedAt: "2026-11-26T12:00:00Z" }),
+    lead("empty", { stage: "confirmed", inventory: false }),
+    lead("after", { stage: "confirmed", submittedAt: "2026-12-01T06:00:00Z" }),
+  ]);
+  assert.equal(r.contests[0].rows[0].points, 2);
+  assert.equal(r.contests[0].rows[0].leads, 5);
+  assert.equal(r.goal.moves, 1, "team goal requires recorded scheduled event, not merely submission");
+  assert.equal(r.contests[1].datesPending, true);
+});
+test("duplicate contacts are global, normalized and first-registered wins before eligibility filters", () => {
+  const r = calculate([
+    lead("first", { email: "CUSTOMER@example.test ", phone: "+52 55 1111 2222" }),
+    lead("second", { submittedAt: "2026-11-26T12:00:00Z", generatorId: "bob", stage: "confirmed", phone: "5511112222", email: "other@example.test" }),
+    lead("third", { submittedAt: "2026-11-27T12:00:00Z", generatorId: "bob", stage: "confirmed", email: "OTHER@example.test" }),
+  ], [p("ana"), p("bob", "bob", "call_center")]);
+  assert.equal(r.contests[0].rows[0].leads, 1);
+  assert.equal(r.contests[1].rows[0].points, 0);
+  assert.ok(r.details.filter(d => d.reason.startsWith("Duplicado")).length === 2);
+  assert.doesNotMatch(JSON.stringify(r), /CUSTOMER@example|5511112222|other@example/i);
+});
+test("Programada entry qualifies legacy undated leads and rebookings without inventing submission dates", () => {
+  const r = calculate([
+    lead("undated", { submittedAt: null, programmedAt: "2026-11-25T12:00:00Z", stage: "confirmed" }),
+    lead("rebooked", { submittedAt: "2026-11-01T12:00:00Z", stage: "confirmed", programmedAt: "2026-11-02T12:00:00Z",
+      programmedDates: ["2026-11-02T12:00:00Z", "2026-11-26T12:00:00Z"] }),
+  ]);
+  assert.equal(r.contests[0].rows[0].points, 2);
+  assert.equal(r.contests[0].rows[0].leads, 2);
+  assert.equal(r.goal.moves, 2);
+  assert.equal(r.details.find(d => d.id === "undated")!.submittedAt, null);
+  assert.equal(r.details.find(d => d.id === "rebooked")!.programmedAt, "2026-11-26T12:00:00Z");
+});
+test("local midnight is exact, overrides require a reason and denied points never activate goals", () => {
+  const r = calculate([
+    lead("early", { submittedAt: "2026-11-24T05:59:59Z", stage: "confirmed" }),
+    lead("on", { submittedAt: "2026-11-24T06:00:00Z", programmedAt: "2026-11-24T06:00:00Z", stage: "confirmed" }),
+  ], [p("ana")], [{ contestId: "branches", leadId: "on", excluded: 1, reason: "Synthetic exclusion", createdAt: "2026-11-30T20:00:00Z" }]);
+  assert.equal(r.contests[0].rows[0].leads, 0);
+  assert.equal(r.goal.moves, 0);
+  assert.match(r.details.find(d => d.id === "on")!.reason, /Synthetic exclusion/);
+});
+test("conversion breaks ties, ineligible leader is skipped, true ties share winner", () => {
+  const contests = structuredClone(DEFAULT_CONTESTS);
+  contests[0].settings.minLeads = 1; contests[0].settings.minPoints = 1;
+  const r = calculateContest({ contests, participants: [p("ana"), p("bob"), p("cat")],
+    leads: [lead("a", { stage: "confirmed" }), lead("b", { generatorId: "bob", stage: "confirmed" }),
+      lead("c", { generatorId: "bob" }), lead("d", { generatorId: "cat", stage: "confirmed" })],
+    overrides: [], asOf: "2026-11-30T20:00:00Z", capturedAt: "2026-11-30T20:00:00Z" });
+  assert.deepEqual(r.contests[0].rows.map(r => [r.name, r.rank, r.winner]), [["ana", 1, true], ["cat", 1, true], ["bob", 3, false]]);
+  assert.equal(r.contests[1].rows.length, 0);
+});
+test("seed roster preserves named agents, sanantonio branch, Pablo exception, pending entries and aliases", () => {
+  const r = seedContestRoster([{ id: "roma", email: "SUBGERENTEROMA@U-USTORAGE.COM.MX", name: "Roma" }]);
+  assert.ok(r.filter(p => p.kind === "competitor" && p.contestId === "branches" && !p.userId).every(p => p.teamName.includes("por confirmar")));
+  assert.equal(r.filter(p => p.contestId === "call_center" && p.kind === "competitor").length, 3);
+  assert.equal(r.find(p => p.email.startsWith("sanantonio@"))!.kind, "competitor");
+  assert.equal(r.find(p => p.email.startsWith("ccarvajal@"))!.kind, "manager");
+  assert.equal(r.find(p => p.id === "branches:subgerente.roma")!.userId, "roma");
+  const matched = seedContestRoster([
+    { id: "pablo", email: "pablo@u-storage.com.mx", name: "Pablo Cárdenas" },
+    { id: "sanantonio", email: "sanantonio@u-storage.com.mx", name: "San Antonio" },
+    { id: "extra", email: "extra@u-storage.com.mx", name: "Extra" },
+  ]);
+  assert.equal(matched.find(p => p.userId === "pablo")!.teamName, "Anzures - Polanco");
+  assert.equal(matched.find(p => p.userId === "sanantonio")!.teamName, "Periférico San Antonio");
+  assert.equal(matched.find(p => p.userId === "extra")!.matchStatus, "pending_branch");
+});

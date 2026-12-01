@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { ArrowDown, ArrowUpRight, CalendarDays, CircleHelp, RefreshCw, Users } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,8 @@ import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { useWorkspaceHeadingFocus } from "@/hooks/useWorkspaceHeadingFocus";
 import { useLeadGeneratorReport } from "@/hooks/useLeadGeneratorReport";
 import type { GeneratorRow, LeadMetrics, LeadReportFilters } from "@shared/leadGeneratorReport";
+import ContestTab from "@/components/admin/contest/ContestTab";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type Period = LeadReportFilters["period"];
 
@@ -65,6 +67,8 @@ export default function AdminCommercialOverview() {
   const { i18n } = useTranslation();
   const spanish = i18n.language.startsWith("es");
   const [, navigate] = useLocation();
+  const search = useSearch();
+  const activeTab = new URLSearchParams(search).get("tab") === "reto" ? "reto" : "resumen";
   const heading = useWorkspaceHeadingFocus("commercial-overview");
   const dates = useMemo(() => localMonthRange(), []);
   const [period, setPeriod] = useState<Period>("this_month");
@@ -86,6 +90,17 @@ export default function AdminCommercialOverview() {
 
   return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin">
     <main className="sales-workspace sales-workspace-page w-full space-y-6 pb-10 text-[#293d34]">
+      <Tabs value={activeTab} onValueChange={value => {
+        const params = new URLSearchParams(search);
+        if (value === "reto") params.set("tab", "reto"); else params.delete("tab");
+        navigate(`/admin/dashboard/commercial-overview${params.size ? `?${params}` : ""}`);
+      }}>
+        <TabsList className="h-auto max-w-full flex-wrap bg-[#f4f6ef]">
+          <TabsTrigger value="resumen">{spanish ? "Resumen" : "Overview"}</TabsTrigger>
+          <TabsTrigger value="reto">{spanish ? "Reto de Cierre de Año" : "Year-End Challenge"}</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {activeTab === "reto" ? <ContestTab /> : <>
       <header className="flex flex-col gap-5 border-b border-[#d9dfd7] pb-5 md:flex-row md:items-end md:justify-between">
         <div className="max-w-2xl">
           <h1 ref={heading} tabIndex={-1} className="mt-1 font-semibold tracking-tight text-3xl sm:text-[2.1rem]">{spanish ? "Resumen comercial" : "Commercial overview"}</h1>
@@ -228,6 +243,7 @@ export default function AdminCommercialOverview() {
             ? "Solo se muestra al generador: creador asistido inmutable o atribución de envío verificada en su momento, no a tu asignación de seguimiento. El responsable comercial de la reserva se registra por separado, nunca se deduce de quien registra un pago. Las reasignaciones no reescriben crédito; los datos desconocidos siguen siendo desconocidos."
             : "Only generators are shown: immutable assisted creators or verified event-time submission attribution, not follow-up assignment. Booking responsibility is tracked separately, never inferred from who records a payment. Reassignment does not rewrite credit; unknown history stays unknown."}</p>
         </details>
+      </>}
       </>}
     </main>
   </DashboardLayout>;

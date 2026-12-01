@@ -16,6 +16,8 @@ export type AutomationContext = {
   /** Source-cutoff enforcement without associating internal tests with customer activity. */
   sourceQuoteId?: string;
   plainText?: string;
+  /** Explicit staff-only status notices can include reviewed CC recipients. */
+  cc?: string[];
 };
 export function intentIdentity(value: unknown) {
   if (typeof value !== "string" || !/^[a-zA-Z0-9:_-]{8,200}$/.test(value))
@@ -256,14 +258,15 @@ export async function sendAutomatedSupportEmail(
   // across local/HTTP failures. Deliberate identical repeat notices must supply
   // a new explicit operation id; uncertainty is never cured by a random retry.
   const intent = operationId ?? fingerprint([to, subject, html, attachment ?? null, context]);
-  const payload: SendPayload = { to: [to], cc: [], subject, body: context.plainText ?? safeMailText(html), html, attachments,
+  const cc = z.array(emailAddress).max(20).parse(context.cc ?? []).filter(address => address.toLowerCase() !== to.toLowerCase());
+  const payload: SendPayload = { to: [to], cc, subject, body: context.plainText ?? safeMailText(html), html, attachments,
     references: [], ticketId: context.ticketId, actorId: "system", origin: "system", context };
   const hash = fingerprint([to, subject, html, attachment ?? null, context]);
   const message = await mailboxTransaction(async (client, current) => {
     const mailbox = await outgoingMailbox(client, current, provider);
     requireMailbox(mailbox);
     allowedToSend(mailbox);
-    controlledRecipients(mailbox, [to], []);
+    controlledRecipients(mailbox, [to], cc);
     return insertIntent(client, mailbox, intent, hash, payload);
   }).catch(error => { throw markBeforeProviderDispatch(error); });
   return dispatchIntent(message.id, payload, provider);

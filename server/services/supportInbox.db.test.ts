@@ -643,6 +643,21 @@ test("saved identity cannot report readiness when canonical mailbox identity or 
   assert.equal(status.sendReady, false);
   assert.equal(status.reason, "shared_scope_conflict");
 });
+test("automated staff CC preserves controlled-recipient protection and durable exact-content deduplication", async () => {
+  const p = new FakeGmail(), cc = ["manager@example.test", customer];
+  await assert.rejects(sendAutomatedSupportEmail(customer, "Staff status", "<p>Reviewed status</p>", undefined,
+    "fixture-staff-cc", { policy: "conversational", cc }, p), { code: "CONTROLLED_TEST_ONLY" });
+  assert.equal(p.sends.length, 0);
+  await pool.query("UPDATE support_mailboxes SET activation_recipient=NULL");
+  await sendAutomatedSupportEmail(customer, "Staff status", "<p>Reviewed status</p>", undefined,
+    "fixture-staff-cc", { policy: "conversational", cc }, p);
+  await sendAutomatedSupportEmail(customer, "Staff status", "<p>Reviewed status</p>", undefined,
+    "fixture-staff-cc", { policy: "conversational", cc }, p);
+  assert.equal(p.sends.length, 1);
+  const parsed = await simpleParser(Buffer.from(p.sends[0].raw, "base64url"));
+  assert.match(JSON.stringify(parsed.cc), /manager@example\.test/);
+  assert.doesNotMatch(JSON.stringify(parsed.cc), /customer@example\.test/);
+});
 test("controlled recipient, new-account switch, operation fencing, generation and rollback never replay old mail", async () => {
   const p = new FakeGmail();
   await pool.query("INSERT INTO delivery_operations(key,provider,payload_hash,state) VALUES($1,'gmail','fixture','pending')", [`gmail:${fingerprint("fixture-old")}`]);
