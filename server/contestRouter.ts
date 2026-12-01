@@ -5,7 +5,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "./db";
 import { requireAuth, requireAdmin, requirePlatformPermission, getCallerUserId, isAdminImpersonating } from "./authMiddleware";
 import { contests, contestParticipants, contestLeadOverrides, contestSnapshots } from "@shared/contestSchema";
-import { CONTEST_ZONE } from "@shared/contest";
+import { CONTEST_ZONE, isAnzuresOnlyParticipant } from "@shared/contest";
 import { contestFailure, contestSchemaReady, takeContestSnapshot, initializeContests, readContestView, requireContestAdmin, iso } from "./services/contestStore";
 import { contestBoundary } from "./services/contestCalculation";
 import type { ContestData } from "@shared/contest";
@@ -85,14 +85,13 @@ export function contestRouter() {
       const cId = create ? (body as any).contestId : existing.contestId;
       const local = String(person.email).trim().toLowerCase().split("@")[0];
       const agents = ["fcervantes", "ggarcia", "aaguilar"];
-      const normalizedName = String(person.name).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
       if (agents.includes(local) && (cId !== "call_center" || body.kind === "manager"))
         throw contestFailure(400, "The three named call center agents belong only to Call center");
       if (local === "ccarvajal" && (cId !== "call_center" || body.kind !== "manager"))
         throw contestFailure(400, "The call center manager does not compete");
       if (!agents.includes(local) && local !== "ccarvajal" && cId !== "branches")
         throw contestFailure(400, "Only the three named agents may compete in Call center");
-      if (normalizedName === "pablo cardenas" && (cId !== "branches" || body.teamKey !== "branch-6"))
+      if (isAnzuresOnlyParticipant(person.email, person.name) && (cId !== "branches" || body.teamKey !== "branch-6"))
         throw contestFailure(400, "Pablo Cárdenas belongs only to Anzures - Polanco");
       if (local === "sanantonio" && body.teamKey !== "branch-7")
         throw contestFailure(400, "San Antonio belongs to Periférico San Antonio");

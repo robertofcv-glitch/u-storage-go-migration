@@ -93,6 +93,11 @@ test("ranking photos are live-only, additive, repeat-safe, private and frozen wi
       email: "other-admin@example.test", name: "Other admin", teamKey: "administration", teamName: "Admin", kind: "admin", matchStatus: "matched" });
     assert.equal((await request("/branches/settings", "other", "PUT", { version: 1, settings: DEFAULT_CONTESTS[0].settings })).status, 200,
       "contest admin with overview read access does not need quote management");
+    await pool.query("INSERT INTO users(id,email,full_name) VALUES('named-account','subgerente.marianoescobedo@u-storage.com.mx','Synthetic display name'); INSERT INTO user_roles(user_id,role) VALUES('named-account','contest_reader')");
+    const participant = { contestId: "branches", userId: "named-account", email: "subgerente.marianoescobedo@u-storage.com.mx",
+      teamKey: "branch-16", teamName: "Mariano Escobedo", kind: "competitor" };
+    assert.equal((await request("/participants", "admin", "POST", participant)).status, 400, "identified account cannot join Mariano Escobedo");
+    assert.equal((await request("/participants", "admin", "POST", { ...participant, teamKey: "branch-6", teamName: "Anzures - Polanco" })).status, 200);
     assert.equal((await request(`/snapshots/${id}`, "admin", "DELETE")).status, 200);
     assert.equal((await request(`/snapshots/${id}`)).status, 404);
     assert.equal((await readContestView("admin", false)).snapshots.length, 0);

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { PlatformSelect } from "@/components/ui/platform-select";
 import { useContest, contestRequest, contestScopeKey } from "@/hooks/useContest";
 import type { Contest, ContestData, ContestDetail, ContestId, ContestSettings, Participant, Standing } from "@shared/contest";
+import { isAnzuresOnlyParticipant } from "@shared/contest";
 
 type PhotoMeta = { id: string; label: string; cutAt: string; capturedAt: string; isFinal: boolean };
 type ContestPhoto = PhotoMeta & { data: ContestData };
@@ -159,7 +160,7 @@ export default function ContestTab() {
   const participants = (view?.report?.participants ?? []).filter(p => p.kind !== "admin");
   const detailAllowed = (row: Standing) => !!view?.canManage || row.userIds.includes(view?.viewerId ?? "");
   const selectedParticipant = participants.find(person => person.id === rosterUser);
-  const isPablo = (selectedParticipant?.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() ?? "") === "pablo cardenas";
+  const isPablo = isAnzuresOnlyParticipant(selectedParticipant?.email, selectedParticipant?.name);
   const rosterHasUser = !!(selectedParticipant?.userId ||
     view?.unassigned.some(person => person.userId === rosterUser || person.email === selectedParticipant?.email));
 

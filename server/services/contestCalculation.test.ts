@@ -73,7 +73,8 @@ test("conversion breaks ties, ineligible leader is skipped, true ties share winn
 });
 test("seed roster preserves named agents, sanantonio branch, Pablo exception, pending entries and aliases", () => {
   const r = seedContestRoster([{ id: "roma", email: "SUBGERENTEROMA@U-USTORAGE.COM.MX", name: "Roma" }]);
-  assert.ok(r.filter(p => p.kind === "competitor" && p.contestId === "branches" && !p.userId).every(p => p.teamName.includes("por confirmar")));
+  assert.ok(r.filter(p => p.kind === "competitor" && p.contestId === "branches" && !p.userId && p.teamKey !== "branch-6").every(p => p.teamName.includes("por confirmar")));
+  assert.equal(r.find(p => p.email === "subgerente.marianoescobedo@u-storage.com.mx")!.teamKey, "branch-6");
   assert.equal(r.filter(p => p.contestId === "call_center" && p.kind === "competitor").length, 3);
   assert.equal(r.find(p => p.email.startsWith("sanantonio@"))!.kind, "competitor");
   assert.equal(r.find(p => p.email.startsWith("ccarvajal@"))!.kind, "manager");
@@ -86,4 +87,18 @@ test("seed roster preserves named agents, sanantonio branch, Pablo exception, pe
   assert.equal(matched.find(p => p.userId === "pablo")!.teamName, "Anzures - Polanco");
   assert.equal(matched.find(p => p.userId === "sanantonio")!.teamName, "Periférico San Antonio");
   assert.equal(matched.find(p => p.userId === "extra")!.matchStatus, "pending_branch");
+  const alias = seedContestRoster([{ id: "named-account", email: " SUBGERENTEMARIANOESCOBEDO@U-USTORAGE.COM.MX ", name: "Different display name" }]);
+  const account = alias.filter(p => p.userId === "named-account");
+  assert.equal(account.length, 1);
+  assert.equal(account[0].teamKey, "branch-6");
+  assert.equal(account[0].teamName, "Anzures - Polanco");
+});
+test("an unmatched team member does not make matched teammates pending, regardless of roster order", () => {
+  const matched = { ...p("ana"), teamKey: "branch-6" };
+  const unmatched = { ...p("unmatched"), userId: null, teamKey: "branch-6", matchStatus: "unmatched" };
+  for (const participants of [[matched, unmatched], [unmatched, matched]]) {
+    const report = calculateContest({ contests: DEFAULT_CONTESTS, participants, leads: [], overrides: [],
+      asOf: "2026-11-30T20:00:00Z", capturedAt: "2026-11-30T20:00:00Z" });
+    assert.equal(report.contests[0].rows[0].pending, false);
+  }
 });

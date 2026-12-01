@@ -61,6 +61,7 @@ export function calculateContest(input: {
         eligible: false, eligibilityPending: false, missingLeads: 0, missingPoints: 0, rank: 0, change: null, winner: false,
         pending: !p.userId || p.matchStatus === "pending_branch",
       });
+      groups.get(p.teamKey)!.pending &&= !p.userId || p.matchStatus === "pending_branch";
       if (p.userId && !groups.get(p.teamKey)!.userIds.includes(p.userId)) groups.get(p.teamKey)!.userIds.push(p.userId);
     }
     return [...groups.values()];

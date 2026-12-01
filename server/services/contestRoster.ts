@@ -1,4 +1,5 @@
 import type { Participant } from "@shared/contest";
+import { isAnzuresOnlyParticipant } from "@shared/contest";
 
 const branches = [
   ["Roma", "roma subgerente.roma auxiliar.roma"], ["Narvarte", "narvarte"],
@@ -21,6 +22,7 @@ export function seedContestRoster(users: Array<{ id: string; email: string | nul
   const result: Participant[] = [];
   const add = (contestId: Participant["contestId"], teamKey: string, teamName: string, local: string, kind: Participant["kind"]) => {
     const email = `${local}@u-storage.com.mx`;
+    if (isAnzuresOnlyParticipant(email)) { teamKey = "branch-6"; teamName = "Anzures - Polanco"; }
     const exact = users.filter(u => u.email?.trim().toLowerCase() === email);
     const matched = exact.length ? exact : users.filter(u => u.email && rosterEmailKey(u.email) === rosterEmailKey(email));
     const user = matched.length === 1 ? matched[0] : null;
@@ -33,9 +35,8 @@ export function seedContestRoster(users: Array<{ id: string; email: string | nul
   ["fcervantes", "ggarcia", "aaguilar"].forEach(local => add("call_center", local, local, local, "competitor"));
   add("call_center", "manager", "Call center", "ccarvajal", "manager");
   const known = new Set(result.filter(p => p.userId).map(p => p.userId));
-  const pablo = (name: string) => name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim() === "pablo cardenas";
   for (const user of users) {
-    if (pablo(user.name)) {
+    if (isAnzuresOnlyParticipant(user.email, user.name)) {
       const matches = result.filter(p => p.userId === user.id);
       if (matches.length) matches.forEach(p => { p.contestId = "branches"; p.teamKey = "branch-6"; p.teamName = "Anzures - Polanco"; p.kind = "competitor"; });
       else if (user.email) result.push({ id: `branches:account:${user.id}`, contestId: "branches", userId: user.id,
@@ -50,7 +51,7 @@ export function seedContestRoster(users: Array<{ id: string; email: string | nul
       teamKey: original?.teamKey ?? `pending:${user.id}`, teamName: original?.teamName ?? `${user.email.split("@")[0]} (por confirmar)` });
     known.add(user.id);
   }
-  for (const p of result.filter(p => !p.userId && p.kind === "competitor" && p.contestId === "branches")) {
+  for (const p of result.filter(p => !p.userId && p.kind === "competitor" && p.contestId === "branches" && !isAnzuresOnlyParticipant(p.email, p.name))) {
     p.teamKey = `pending:${p.id}`; p.teamName += ` · ${p.email.split("@")[0]} (por confirmar)`;
   }
   // A normalized alias collision is never automatic permission for two teams.

@@ -69,8 +69,9 @@ contest_lead_overrides, contest_snapshots, contest_email_log. No quote, inventor
 user, role or existing commercial record is backfilled or modified by this feature.
 
 The SQL file is for development/isolated preview preparation, not automatic
-production startup. **Owner approval is still required before publishing the
-five-table production schema addition.** Do not ask the owner to run SQL.
+production startup. **The owner approved the five-table production schema addition
+on November 30, 2026.** Apply it only through Publish; publication and sending
+remain manual actions. Do not ask the owner to run SQL.
 After the approved schema release, the owner explicitly initializes the contest,
 checks unmatched accounts and pending settings, then takes the first real photo.
 No real snapshot or email is created automatically.

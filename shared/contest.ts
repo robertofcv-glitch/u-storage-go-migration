@@ -1,5 +1,10 @@
 export const CONTEST_ZONE = "America/Mexico_City";
 export const CONTEST_ADMIN_PERMISSION = "action:contests:manage";
+export function isAnzuresOnlyParticipant(email?: string | null, name?: string | null): boolean {
+  const key = email?.trim().toLowerCase().replace("@u-ustorage.", "@u-storage.").replace(/^subgerente\./, "subgerente");
+  const normalizedName = name?.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, " ");
+  return key === "subgerentemarianoescobedo@u-storage.com.mx" || normalizedName === "pablo cardenas";
+}
 export type ContestId = "branches" | "call_center";
 export type ContestSettings = {
   startDate: string | null; endDate: string | null;
