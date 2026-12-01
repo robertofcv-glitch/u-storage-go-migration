@@ -10,7 +10,8 @@ import { contestFailure, contestSchemaReady, takeContestSnapshot, initializeCont
 import { contestBoundary } from "./services/contestCalculation";
 import type { ContestData } from "@shared/contest";
 import { buildContestWorkbook } from "./services/contestExport";
-import { previewContestEmail, sendContestPreview } from "./services/contestEmail";
+import { previewContestEmail, sendContestPreview, sendContestTest } from "./services/contestEmail";
+import { withIndividualStandings } from "@shared/contestRecognition";
 import { SALES_SECTIONS } from "@shared/sectionPermissions";
 
 const contestId = z.enum(["branches", "call_center"]);
@@ -21,6 +22,7 @@ const settings = z.object({
   minLeads: z.number().int().min(0).max(100000).nullable(), minPoints: z.number().int().min(0).max(100000).nullable(),
   prize: z.number().min(0).max(1000000), stretchPrize: z.number().min(0).max(1500000),
   goal: z.number().int().positive().max(100000), stretchGoal: z.number().int().positive().max(100000),
+  individualPrize: z.number().min(0).max(1500000).nullable().optional(),
 }).strict().refine(s => (!s.startDate && !s.endDate) || (!!s.startDate && !!s.endDate && s.startDate <= s.endDate),
   "Set both dates in order, or leave both pending").refine(s => s.stretchGoal > s.goal, "Stretch goal must exceed activation goal");
 const member = z.object({
@@ -141,7 +143,7 @@ export function contestRouter() {
     res.json(await mutation(req, async tx => {
       const row = (await tx.select().from(contestSnapshots).where(eq(contestSnapshots.id, z.string().uuid().parse(req.params.id))))[0];
       if (!row || row.deletedAt) throw contestFailure(404, "Photo not found");
-      return { id: row.id, label: row.label, cutAt: iso(row.cutAt), capturedAt: iso(row.capturedAt), isFinal: row.isFinal, data: row.data };
+      return { id: row.id, label: row.label, cutAt: iso(row.cutAt), capturedAt: iso(row.capturedAt), isFinal: row.isFinal, data: withIndividualStandings(row.data as ContestData) };
     }));
   }));
   router.patch("/admin/contests/snapshots/:id", handle(async (req, res) => {
@@ -172,12 +174,21 @@ export function contestRouter() {
   router.post("/admin/contests/emails/preview", handle(async (req, res) => {
     const body = z.object({ snapshotId: z.string().uuid(), contestId,
       participantIds: z.union([z.literal("all"), z.array(z.string().min(1).max(200)).min(1).max(200)]),
-      cc: z.array(z.string().trim().toLowerCase().email().max(250)).max(20).default([]) }).strict().parse(req.body);
-    res.json(await previewContestEmail(actor(req), body.snapshotId, body.contestId, body.participantIds, body.cc));
+      cc: z.array(z.string().trim().toLowerCase().email().max(250)).max(20).default([]),
+      subject: z.string().trim().max(500).regex(/^[^\r\n]*$/).optional(),
+      intro: z.string().trim().max(1500).optional() }).strict().parse(req.body);
+    res.json(await previewContestEmail(actor(req), body.snapshotId, body.contestId, body.participantIds, body.cc,
+      { subject: body.subject, intro: body.intro }, (req as any).clerkVerifiedEmail));
+  }));
+  router.post("/admin/contests/emails/test", handle(async (req, res) => {
+    const body = z.object({ previewToken: z.string().uuid(), recipientId: z.string().min(1).max(200), key: z.string().uuid(),
+      testEmails: z.array(z.string().trim().toLowerCase().email().max(250)).max(20).optional() }).strict().parse(req.body);
+    res.json(await sendContestTest(actor(req), body.previewToken, body.recipientId, body.testEmails, body.key, (req as any).clerkVerifiedEmail));
   }));
   router.post("/admin/contests/emails/send", handle(async (req, res) => {
-    const body = z.object({ previewToken: z.string().uuid(), key: z.string().uuid() }).strict().parse(req.body);
-    res.json(await sendContestPreview(actor(req), body.previewToken));
+    const body = z.object({ previewToken: z.string().uuid(), key: z.string().uuid(),
+      contentRevision: z.string().length(64), confirm: z.literal(true) }).strict().parse(req.body);
+    res.json(await sendContestPreview(actor(req), body.previewToken, body.contentRevision, body.confirm));
   }));
   return router;
 }

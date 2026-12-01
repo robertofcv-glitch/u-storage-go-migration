@@ -11,6 +11,7 @@ export type ContestSettings = {
   minLeads: number | null; minPoints: number | null;
   prize: number; stretchPrize: number; goal: number; stretchGoal: number;
   ownerId?: string;
+  individualPrize?: number | null;
 };
 export type Contest = { id: ContestId; name: string; settings: ContestSettings; version: number };
 export type Participant = {
@@ -41,6 +42,18 @@ export type ContestData = {
   contests: Array<Contest & { datesPending: boolean; effectiveStart: string; effectiveEnd: string; rows: Standing[] }>;
   goal: { moves: number; target: number; stretch: number; level: "inactive" | "base" | "stretch"; daysLeft: number };
   details: ContestDetail[]; general: Standing[]; participants: Participant[];
+  individuals?: IndividualStanding[];
+  individualCoverage?: "frozen" | "derived" | "unavailable";
+};
+export type IndividualStanding = Standing & { tag: string; contestId: ContestId };
+export type ContestMessage = {
+  recipientId: string; email: string; name: string; cc: string[]; subject: string; text: string; html: string;
+};
+export type ContestEmailPreview = {
+  previewToken: string; expiresAt: string; messages: ContestMessage[];
+  readiness: { ready: boolean; reason: string | null };
+  contentRevision: string; subject: string; intro: string;
+  testApproved: boolean; testDefaultEmail: string | null;
 };
 export type ContestView = {
   initialized: boolean; schemaReady: boolean; canManage: boolean; canInitialize: boolean; viewerId: string;

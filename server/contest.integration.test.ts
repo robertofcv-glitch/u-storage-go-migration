@@ -88,7 +88,11 @@ test("ranking photos are live-only, additive, repeat-safe, private and frozen wi
     })).json() as any;
     assert.equal(emailPreview.messages.length, 1);
     assert.equal(emailPreview.readiness.ready, false);
-    assert.equal((await request("/emails/send", "admin", "POST", { previewToken: emailPreview.previewToken, key: randomUUID() })).status, 423);
+    assert.equal((await request("/emails/send", "admin", "POST", { previewToken: emailPreview.previewToken, key: randomUUID(),
+      contentRevision: emailPreview.contentRevision, confirm: true })).status, 409, "test is required even if a client bypasses the disabled button");
+    assert.equal((await request("/emails/test", "seller", "POST", { previewToken: emailPreview.previewToken,
+      recipientId: "seller", key: randomUUID(), testEmails: ["test@example.test"] })).status, 403);
+    assert.equal(othersView.report.individuals[0].points, 0, "all viewers see current individual aggregate without peer lead details");
     await db.insert(contestParticipants).values({ id: "other-admin", contestId: "branches", userId: "other",
       email: "other-admin@example.test", name: "Other admin", teamKey: "administration", teamName: "Admin", kind: "admin", matchStatus: "matched" });
     assert.equal((await request("/branches/settings", "other", "PUT", { version: 1, settings: DEFAULT_CONTESTS[0].settings })).status, 200,

@@ -35,13 +35,15 @@ test("snapshot emails are personalized, Spanish, escaped, mobile-safe and contai
   assert.deepEqual(composeContestMessages(data, "call_center", "all")[0].cc, ["manager@staff.test"]);
   assert.throws(() => composeContestMessages(data, "branches", ["manager"]), /not a matched contestant/);
 });
-test("Excel contains the seven requested sheets, one row per lead and no customer contact values", async () => {
+test("Excel includes individual recognition, one row per lead and no customer contact values", async () => {
   const data = report();
   data.details.push({ ...data.details[0], participant: "Second approved branch" });
   const bytes = await buildContestWorkbook(data, "Foto de prueba", false);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(bytes as any);
-  assert.deepEqual(workbook.worksheets.map(s => s.name), ["Resumen", "Ranking Sucursales", "Ranking Call Center", "Leads generales", "Detalle", "Destinatarios", "Correos"]);
+  assert.deepEqual(workbook.worksheets.map(s => s.name), ["Resumen", "Ranking Sucursales", "Ranking Call Center", "Leads generales", "Ranking individual", "Detalle", "Destinatarios", "Correos"]);
+  assert.equal(workbook.getWorksheet("Ranking individual")!.getCell("E2").value, 1);
+  assert.equal(workbook.getWorksheet("Ranking individual")!.getCell("H2").value, "Reconocimiento sin premio");
   assert.equal(workbook.getWorksheet("Detalle")!.rowCount, 2);
   const values = JSON.stringify(workbook.worksheets.map(s => s.getSheetValues()));
   assert.doesNotMatch(values, /CUSTOMER-PRIVATE|5512345678/);

@@ -1,6 +1,7 @@
 import { fromZonedTime } from "date-fns-tz";
 import type { Contest, ContestData, ContestDetail, ContestLeadInput, Participant, Standing } from "@shared/contest";
 import { CONTEST_ZONE } from "@shared/contest";
+import { withIndividualStandings } from "@shared/contestRecognition";
 
 export const contestBoundary = (date: string, end = false) => {
   const day = new Date(`${date}T00:00:00Z`);
@@ -149,10 +150,10 @@ export function calculateContest(input: {
   }
   const generalRows = [...general.values()].sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
   generalRows.forEach((r, i) => { r.rank = i + 1; r.conversion = r.leads ? r.points / r.leads * 100 : 0; });
-  return { asOf: input.asOf, capturedAt: input.capturedAt,
+  return { ...withIndividualStandings({ asOf: input.asOf, capturedAt: input.capturedAt,
     evidenceMode: "Live standings at observation time; inventory and contacts are read at the same database snapshot.",
     contests, details, general: generalRows, participants: input.participants,
     goal: { moves: goals, target: branch.settings.goal, stretch: branch.settings.stretchGoal,
       level: goals >= branch.settings.stretchGoal ? "stretch" : goals >= branch.settings.goal ? "base" : "inactive",
-      daysLeft: Math.max(0, Math.ceil((contestBoundary(branch.settings.endDate!, true) - cut) / 86400_000)) } };
+      daysLeft: Math.max(0, Math.ceil((contestBoundary(branch.settings.endDate!, true) - cut) / 86400_000)) } }, input.previous), individualCoverage: "frozen" };
 }

@@ -9,6 +9,7 @@ import { cohortProjection } from "./leadGeneratorReport";
 import { calculateContest, type LeadOverride } from "./contestCalculation";
 import { seedContestRoster } from "./contestRoster";
 import { administrativeWorkStage } from "@shared/quoteAdministrativeProgression";
+import { withIndividualStandings } from "@shared/contestRecognition";
 
 export const contestFailure = (status: number, message: string) => Object.assign(new Error(message), { status });
 export const iso = (date: any) => date ? new Date(date).toISOString() : null;
@@ -89,6 +90,7 @@ export async function computeContest(tx: any, asOf: Date, capturedAt: Date) {
 }
 
 export function projectContest(report: ContestData, viewerId: string, admin: boolean): ContestData {
+  report = withIndividualStandings(report);
   if (admin) return report;
   const allowed = new Set(report.participants.filter(p => p.userId === viewerId && p.kind === "competitor")
     .map(p => `${p.contestId}:${p.teamKey}`));

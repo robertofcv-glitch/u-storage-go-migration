@@ -2,8 +2,10 @@ import ExcelJS from "exceljs";
 import { formatInTimeZone } from "date-fns-tz";
 import { CONTEST_ZONE, type ContestData } from "@shared/contest";
 import { composeContestMessages } from "./contestEmail";
+import { withIndividualStandings } from "@shared/contestRecognition";
 
 export async function buildContestWorkbook(data: ContestData, label: string, isFinal: boolean) {
+  data = withIndividualStandings(data);
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "U-Storage Go"; workbook.created = new Date(data.capturedAt);
   const sheet = (name: string, headers: string[], rows: unknown[][]) => {
@@ -37,6 +39,9 @@ export async function buildContestWorkbook(data: ContestData, label: string, isF
     c.rows.map(r => [r.rank, r.name, r.leads, r.points, r.conversion, r.eligibilityPending ? "Por confirmar" : r.eligible ? "Sí" : "No", r.change ?? "", r.winner ? "Sí" : "No"]));
   sheet("Leads generales", ["Generador", "Leads", "Puntos", "Conversión %"],
     data.general.map(r => [r.name, r.leads, r.points, r.conversion]));
+  sheet("Ranking individual", ["Posición", "Persona", "Sucursal / Call center", "Leads", "Puntos", "Conversión %", "Movimiento", "Premio opcional"],
+    (data.individuals ?? []).map(r => [r.rank, r.name, r.tag, r.leads, r.points, r.conversion, r.change ?? "Nuevo",
+      data.contests.find(c => c.id === "branches")?.settings.individualPrize ?? "Reconocimiento sin premio"]));
   const unique = new Map<string, typeof data.details[number]>();
   for (const d of data.details) {
     const old = unique.get(d.id);

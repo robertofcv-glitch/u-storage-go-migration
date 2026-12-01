@@ -1,22 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, CalendarDays, Check, CircleHelp, Download, RefreshCw, Trophy, Users } from "lucide-react";
+import { ArrowDown, CalendarDays, Check, Download, RefreshCw, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PlatformSelect } from "@/components/ui/platform-select";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useContest, contestRequest, contestScopeKey } from "@/hooks/useContest";
-import type { Contest, ContestData, ContestDetail, ContestId, ContestSettings, Participant, Standing } from "@shared/contest";
+import type { Contest, ContestData, ContestDetail, ContestEmailPreview, ContestId, ContestSettings, Participant, Standing } from "@shared/contest";
 import { isAnzuresOnlyParticipant } from "@shared/contest";
+import { ContestRankings } from "./ContestRankings";
 
 type PhotoMeta = { id: string; label: string; cutAt: string; capturedAt: string; isFinal: boolean };
 type ContestPhoto = PhotoMeta & { data: ContestData };
-
-type EmailPreview = {
-  previewToken: string;
-  expiresAt: string;
-  messages: Array<{ recipientId: string; email: string; name: string; subject: string; text: string; html: string; cc: string[] }>;
-  readiness: { ready: boolean; reason: string | null };
-};
 
 const basePanel = "rounded-2xl border border-[#d7ddd4] bg-[#fffdf8]";
 const labelClass = "grid min-w-0 gap-1 text-xs font-medium text-[#657269]";
@@ -36,23 +31,15 @@ function ErrorNotice({ error, spanish }: { error: unknown; spanish: boolean }) {
   const title = err?.status === 403
     ? (spanish ? "Tu rol activo no tiene permiso para esta acción." : "Your active role cannot access this action.")
     : (spanish ? "No pudimos completar la solicitud." : "We couldn't complete the request.");
-  const info = err?.status === 503 || err?.reason === "schema_or_access_required"
+  const info = err?.messageFromServer || (err?.status === 503 || err?.reason === "schema_or_access_required"
     ? (spanish ? "Se requiere revisar el esquema o el acceso. No mostramos información antigua como si fuera actual." : "Schema or access review is required. Previous data is not presented as current.")
     : err?.status === 403
       ? (spanish ? "Verifica los permisos de tu rol activo. Tus cambios locales se conservaron." : "Check your active-role permissions. Your local edits were preserved.")
-      : (err?.messageFromServer || (spanish ? "Intenta de nuevo. Tus cambios locales se conservaron." : "Please retry. Your local edits were preserved."));
+      : (spanish ? "Intenta de nuevo. Tus cambios locales se conservaron." : "Please retry. Your local edits were preserved."));
   return <section role="alert" className="rounded-xl border border-[#bd7259]/40 bg-[#fff4ef] p-4 text-sm text-[#743c2b]">
     <h3 className="font-semibold">{title}</h3><p className="mt-1 leading-5">{info}</p>
     {err?.supportReference && <p className="mt-2 break-all text-xs">{spanish ? "Referencia de soporte" : "Support reference"}: {err.supportReference}</p>}
   </section>;
-}
-
-function Metric({ label, value, note }: { label: string; value: string; note?: string }) {
-  return <div className="rounded-xl border border-[#d7ddd4] bg-[#f4f6ef] p-4">
-    <p className="text-xs font-semibold uppercase tracking-[.1em] text-[#667269]">{label}</p>
-    <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-[#263b33]">{value}</p>
-    {note && <p className="mt-1 text-xs text-[#68736d]">{note}</p>}
-  </div>;
 }
 
 function SettingsEditor({ contest, onSave, busy, spanish }: {
@@ -69,6 +56,7 @@ function SettingsEditor({ contest, onSave, busy, spanish }: {
   const valid = requiredNumbers.every(value => Number.isFinite(value) && value >= 0) &&
     (settings.minLeads == null || settings.minLeads >= 0) &&
     (settings.minPoints == null || settings.minPoints >= 0) &&
+    (settings.individualPrize == null || (Number.isFinite(settings.individualPrize) && settings.individualPrize >= 0)) &&
     (!settings.startDate || !settings.endDate || settings.startDate <= settings.endDate);
   const fields: Array<{ key: keyof ContestSettings; label: string; type: "date" | "number"; nullable?: boolean }> = [
     { key: "startDate", label: spanish ? "Inicio" : "Start", type: "date" },
@@ -79,6 +67,7 @@ function SettingsEditor({ contest, onSave, busy, spanish }: {
     { key: "stretchPrize", label: spanish ? "Premio stretch ($)" : "Stretch prize ($)", type: "number" },
     { key: "goal", label: spanish ? "Meta de equipo" : "Team goal", type: "number" },
     { key: "stretchGoal", label: spanish ? "Meta stretch" : "Stretch goal", type: "number" },
+    ...(contest.id === "branches" ? [{ key: "individualPrize" as const, label: spanish ? "Premio opcional individual ($)" : "Optional individual prize ($)", type: "number" as const, nullable: true }] : []),
   ];
   return <section className="rounded-xl border border-[#dfe4dc] bg-[#f8f8f2] p-4">
     <h3 className="font-semibold text-[#34483e]">{contest.name}</h3>
@@ -105,7 +94,6 @@ export default function ContestTab() {
   const view = contest.view;
   const snapshotOptions = ([...(view?.snapshots ?? [])] as PhotoMeta[])
     .sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt));
-  const latestPhotoId = [...snapshotOptions].sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt))[0]?.id ?? null;
   const [busy, setBusy] = useState("");
   const [actionError, setActionError] = useState<unknown>(null);
   const [selectedDetails, setSelectedDetails] = useState<Standing | null>(null);
@@ -113,9 +101,24 @@ export default function ContestTab() {
   const [selectedParticipants, setSelectedParticipants] = useState<string[]>([]);
   const [includeAll, setIncludeAll] = useState(true);
   const [cc, setCc] = useState("");
-  const [preview, setPreview] = useState<EmailPreview | null>(null);
+  const [preview, setPreview] = useState<ContestEmailPreview | null>(null);
   const [selectedMessage, setSelectedMessage] = useState("");
+  const [copiedMessage, setCopiedMessage] = useState("");
   const [sendResult, setSendResult] = useState<string[]>([]);
+  const [testEmails, setTestEmails] = useState("");
+  const [testResult, setTestResult] = useState<string[]>([]);
+  const [subject, setSubject] = useState("");
+  const [intro, setIntro] = useState("");
+  const [previewWidth, setPreviewWidth] = useState<"desktop" | "phone">("desktop");
+  const [confirmSend, setConfirmSend] = useState(false);
+  const previewRef = useRef<ContestEmailPreview | null>(null);
+  const photoHistoryRef = useRef<HTMLDetailsElement | null>(null);
+  const publishPreview = (next: ContestEmailPreview | null) => {
+    previewRef.current = next;
+    setPreview(next);
+  };
+  const clearEmailPreview = () => { publishPreview(null); setCopiedMessage(""); };
+  const emailContentLocked = ["email-preview", "email-test", "email-send"].includes(busy);
   const [multipleConfirm, setMultipleConfirm] = useState(false);
   const [multipleReason, setMultipleReason] = useState("");
   const [rosterUser, setRosterUser] = useState("");
@@ -124,9 +127,7 @@ export default function ContestTab() {
   const [rosterEmail, setRosterEmail] = useState("");
   const [rosterContest, setRosterContest] = useState<ContestId>("branches");
   const [emailContest, setEmailContest] = useState<ContestId>("branches");
-  const [rankingContest, setRankingContest] = useState<ContestId>("branches");
   const [rosterKind, setRosterKind] = useState<Participant["kind"]>("competitor");
-  const rowRefs = useRef<Record<string, HTMLLIElement | null>>({});
   const photoQuery = useQuery<ContestPhoto>({
     queryKey: [...contestScopeKey(contest.identityScope), "photo", openPhotoId],
     enabled: !!openPhotoId && !!view?.canManage,
@@ -141,11 +142,12 @@ export default function ContestTab() {
     staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false,
   });
   useEffect(() => {
-    setPreview(null); setOpenPhotoId(null); setEmailPhotoId(""); setSelectedDetails(null);
-    setRosterUser(""); setSendResult([]); setActionError(null);
+    clearEmailPreview(); setOpenPhotoId(null); setEmailPhotoId(""); setSelectedDetails(null);
+    setRosterUser(""); setSendResult([]); setTestResult([]); setTestEmails(""); setSubject(""); setIntro("");
+    setSelectedMessage(""); setConfirmSend(false); setActionError(null);
   }, [contest.identityScope]);
   const invalidate = () => {
-    setPreview(null);
+    clearEmailPreview();
     setSelectedMessage("");
     setSendResult([]);
     void queryClient.invalidateQueries({ queryKey: contestScopeKey(contest.identityScope) });
@@ -156,7 +158,6 @@ export default function ContestTab() {
     catch (error) { setActionError(error); }
     finally { setBusy(""); }
   };
-  const selectedRows = useMemo(() => view?.report?.contests ?? [], [view?.report?.contests]);
   const participants = (view?.report?.participants ?? []).filter(p => p.kind !== "admin");
   const detailAllowed = (row: Standing) => !!view?.canManage || row.userIds.includes(view?.viewerId ?? "");
   const selectedParticipant = participants.find(person => person.id === rosterUser);
@@ -168,10 +169,10 @@ export default function ContestTab() {
     const { ownerId, ...editable } = settings;
     return run(`settings-${id}`, () => contestRequest(`/${id}/settings`, { method: "PUT", body: JSON.stringify({ version, settings: editable }) }));
   };
-  const copyMessage = async (message: EmailPreview["messages"][number]) => {
+  const copyMessage = async (message: ContestEmailPreview["messages"][number]) => {
     try {
       await navigator.clipboard.writeText(`${message.subject}\n\n${message.text}`);
-      setSelectedMessage(message.recipientId);
+      setCopiedMessage(message.recipientId);
     } catch {
       setActionError(new Error(spanish ? "No fue posible copiar al portapapeles." : "Clipboard access was unavailable."));
     }
@@ -199,30 +200,38 @@ export default function ContestTab() {
 
   const createPreview = () => {
     if (!view?.report || !emailPhotoId) return;
-    setPreview(null); setSelectedMessage(""); setActionError(null);
+    clearEmailPreview(); setSelectedMessage(""); setActionError(null);
     void run("email-preview", async () => {
-      const result = await contestRequest<EmailPreview>("/emails/preview", {
+      const result = await contestRequest<ContestEmailPreview>("/emails/preview", {
         method: "POST",
         body: JSON.stringify({
           snapshotId: emailPhotoId,
           contestId: emailContest,
           participantIds: includeAll ? "all" : selectedParticipants,
           cc: cc.split(",").map(email => email.trim()).filter(Boolean),
+          subject,
+          intro,
         }),
       });
-      setPreview(result);
+      publishPreview(result);
+      setSubject(result.subject);
+      setIntro(result.intro);
       setSelectedMessage(result.messages[0]?.recipientId ?? "");
+      setTestResult([]);
+      setSendResult([]);
       return result;
     }, false);
   };
 
-  const emailPreviewFor = async (photoId: string) => contestRequest<EmailPreview>("/emails/preview", {
+  const emailPreviewFor = async (photoId: string) => contestRequest<ContestEmailPreview>("/emails/preview", {
     method: "POST",
     body: JSON.stringify({
       snapshotId: photoId,
       contestId: emailContest,
       participantIds: includeAll ? "all" : selectedParticipants,
       cc: cc.split(",").map(email => email.trim()).filter(Boolean),
+      subject,
+      intro,
     }),
   });
 
@@ -235,13 +244,19 @@ export default function ContestTab() {
       const photoId = created.id || id;
       setEmailPhotoId(photoId);
       setOpenPhotoId(photoId);
-      setPreview(null);
+      clearEmailPreview();
       void queryClient.invalidateQueries({ queryKey: contestScopeKey(contest.identityScope) });
       if (withEmail) {
         const nextPreview = await emailPreviewFor(photoId);
-        setPreview(nextPreview);
+        publishPreview(nextPreview);
+        setSubject(nextPreview.subject);
+        setIntro(nextPreview.intro);
         setSelectedMessage(nextPreview.messages[0]?.recipientId ?? "");
+        setTestResult([]);
+        setSendResult([]);
         window.setTimeout(() => document.getElementById("contest-email")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+      } else {
+        window.setTimeout(() => { if (photoHistoryRef.current) photoHistoryRef.current.open = true; }, 0);
       }
       return created;
     }, false);
@@ -267,19 +282,44 @@ export default function ContestTab() {
     void run(`delete-${photo.id}`, async () => {
       await contestRequest(`/snapshots/${encodeURIComponent(photo.id)}`, { method: "DELETE" });
       if (openPhotoId === photo.id) setOpenPhotoId(null);
-      if (emailPhotoId === photo.id) { setEmailPhotoId(""); setPreview(null); }
+      if (emailPhotoId === photo.id) { setEmailPhotoId(""); clearEmailPreview(); }
     });
   };
 
   const sendEmails = () => {
-    if (!preview?.readiness.ready || !preview.previewToken) return;
-    if (!window.confirm(spanish ? "¿Enviar estos correos a los destinatarios de la vista previa?" : "Send these emails to the recipients shown in the preview?")) return;
+    if (!preview?.readiness.ready || !preview.testApproved || !preview.previewToken) return;
     void run("email-send", async () => {
-      const result = await contestRequest<{ results: Array<{ recipientId: string; status: string }> }>("/emails/send", {
+      const result = await contestRequest<{ results: Array<{ recipientId: string; status: string; reason?: string }> }>("/emails/send", {
         method: "POST",
-        body: JSON.stringify({ previewToken: preview.previewToken, key: crypto.randomUUID() }),
+        body: JSON.stringify({ previewToken: preview.previewToken, key: crypto.randomUUID(), confirm: true, contentRevision: preview.contentRevision }),
       });
-      setSendResult(result.results.map(item => `${item.recipientId}: ${item.status}`));
+      setSendResult(result.results.map(item => `${preview.messages.find(message => message.recipientId === item.recipientId)?.email ?? item.recipientId}: ${item.status}${item.reason ? ` · ${item.reason}` : ""}`));
+      setConfirmSend(false);
+      return result;
+    }, false);
+  };
+
+  const sendTest = () => {
+    const message = preview?.messages.find(item => item.recipientId === selectedMessage);
+    if (!preview?.previewToken || !message) return;
+    const testedToken = preview.previewToken;
+    const testedRevision = preview.contentRevision;
+    const addresses = testEmails.split(",").map(value => value.trim()).filter(Boolean);
+    if (addresses.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+      const messageFromServer = spanish ? "Revisa las direcciones de prueba; sepáralas con comas." : "Check the test email addresses; separate them with commas.";
+      setActionError(Object.assign(new Error(messageFromServer), { messageFromServer }));
+      return;
+    }
+    void run("email-test", async () => {
+      const result = await contestRequest<{ results: Array<{ email: string; status: string; reason?: string }>; testApproved: boolean }>("/emails/test", {
+        method: "POST",
+        body: JSON.stringify({ previewToken: preview.previewToken, recipientId: message.recipientId, ...(addresses.length ? { testEmails: addresses } : {}), key: crypto.randomUUID() }),
+      });
+      const current = previewRef.current;
+      if (current?.previewToken === testedToken && current.contentRevision === testedRevision) {
+        setTestResult(result.results.map(item => `${item.email}: ${item.status}${item.reason ? ` · ${item.reason}` : ""}`));
+        publishPreview({ ...current, testApproved: result.testApproved });
+      }
       return result;
     }, false);
   };
@@ -307,9 +347,7 @@ export default function ContestTab() {
 
   const report = view.report;
   if (!report) return <main className="space-y-4 pb-8"><ErrorNotice error={new Error("Contest report unavailable")} spanish={spanish} /></main>;
-  const currentUserRow = report.contests.flatMap(item => item.rows).find(row => row.userIds.includes(view.viewerId));
   const detailItems: ContestDetail[] = report.details.filter(item => selectedDetails?.teamKey === item.teamKey && selectedContestId === item.contestId);
-  const winner = report.contests.filter(item => item.id === rankingContest).map(item => ({ contest: item, row: item.rows.find(row => row.winner && row.eligible) })).find(item => item.row);
   const isOwner = report.contests.some(item => item.settings.ownerId === view.viewerId);
 
   return <main className="space-y-5 pb-10 text-[#293d34]">
@@ -333,8 +371,14 @@ export default function ContestTab() {
     </header>
 
     {actionError != null ? <ErrorNotice error={actionError} spanish={spanish} /> : null}
-    {view.canManage && <section className={`${basePanel} p-4 sm:p-5`}>
-      <div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold">{spanish ? "Fotos del ranking" : "Ranking photos"}</h3><p className="mt-1 text-xs leading-5 text-[#68736d]">{spanish ? "Las fotos guardan una evidencia compartible del ranking en vivo. Eliminar oculta la foto sin borrar el historial de correos." : "Photos preserve shareable evidence from the live ranking. Hiding a photo keeps its email history."}</p></div><span className="rounded-full bg-[#e4ebe1] px-3 py-1 text-xs font-semibold text-[#385444]">{snapshotOptions.length}</span></div>
+    <ContestRankings report={report} viewerId={view.viewerId} spanish={spanish}
+      detailAllowed={detailAllowed}
+      onSelectDetails={(row, contestId) => { setSelectedDetails(row); setSelectedContestId(contestId); }} />
+
+    {view.canManage && <details ref={photoHistoryRef} className={`${basePanel} p-4 sm:p-5`}>
+      <summary className="flex cursor-pointer list-none items-start justify-between gap-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a55a37]">
+        <div><h3 className="font-semibold">{spanish ? "Fotos del ranking" : "Ranking photos"}</h3><p className="mt-1 text-xs leading-5 text-[#68736d]">{spanish ? "Las fotos guardan una evidencia compartible del ranking en vivo. Eliminar oculta la foto sin borrar el historial de correos." : "Photos preserve shareable evidence from the live ranking. Hiding a photo keeps its email history."}</p></div><span className="rounded-full bg-[#e4ebe1] px-3 py-1 text-xs font-semibold text-[#385444]">{snapshotOptions.length}</span>
+      </summary>
       {snapshotOptions.length === 0 ? <p className="mt-4 rounded-xl border border-dashed border-[#cbd4cb] bg-[#f8f8f2] p-4 text-sm text-[#68736d]">{spanish ? "Aún no hay fotos. Toma una cuando quieras guardar el ranking." : "No photos yet. Take one whenever you want to save the ranking."}</p>
         : <ul className="mt-4 divide-y divide-[#e3e7df] rounded-xl border border-[#dfe4dc]">
           {snapshotOptions.map(photo => <li key={photo.id} className="flex flex-col gap-3 bg-[#fffdf8] p-3 sm:flex-row sm:items-center sm:justify-between">
@@ -360,71 +404,17 @@ export default function ContestTab() {
               <h5 className="mb-2 font-semibold">{contestPhoto.name}</h5><ol className="divide-y divide-[#e6e9e2] overflow-hidden rounded-lg border border-[#dfe4dc]">
                 {contestPhoto.rows.map(row => <li key={row.teamKey} className="grid grid-cols-[2rem_minmax(0,1fr)_auto_auto] gap-3 p-3 text-sm"><span className="font-mono">#{row.rank}</span><span>{row.name}</span><span className="font-mono">{row.leads} {spanish ? "leads" : "leads"}</span><span className="font-mono">{row.points} {spanish ? "pts" : "pts"}</span></li>)}
               </ol>
-            </section>)}</div>}
+            </section>)}<section><h5 className="mb-2 font-semibold">{spanish ? "Ranking individual" : "Individual ranking"}</h5>
+              {photoQuery.data.data.individuals ? <ol className="divide-y divide-[#e6e9e2] rounded-lg border border-[#dfe4dc]">
+                {photoQuery.data.data.individuals.map(row => <li key={row.teamKey} className="grid grid-cols-[2rem_minmax(0,1fr)] gap-2 p-3 text-sm sm:grid-cols-[2rem_minmax(0,1fr)_auto]">
+                  <span className="font-mono">#{row.rank}</span><span className="min-w-0 break-words">{row.name}<span className="block text-xs text-[#68736d]">{row.tag}</span></span>
+                  <span className="col-span-2 font-mono text-xs sm:col-span-1">{row.leads} leads · {row.points} {spanish ? "mudanzas" : "moves"}</span>
+                </li>)}
+              </ol> : <p className="text-xs text-[#68736d]">{spanish ? "Sin evidencia individual suficiente en esta foto histórica." : "Insufficient individual evidence in this historical photo."}</p>}
+            </section></div>}
       </section>}
-    </section>}
+    </details>}
     <p className="rounded-xl border border-[#d8d1bd] bg-[#faf6e9] p-3 text-sm text-[#62573d]">{spanish ? "Un punto es una mudanza actualmente Programada/Realizada con inventario. Este concurso no verifica pagos." : "A point is a currently booked/performed move with inventory. This contest does not verify payments."}</p>
-
-    <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label={spanish ? "Progreso del reto" : "Challenge progress"}>
-      <Metric label={spanish ? "Mudanzas del equipo" : "Team moves"} value={report.goal.moves.toLocaleString()} note={report.goal.daysLeft > 0 ? (spanish ? `${report.goal.daysLeft} días restantes` : `${report.goal.daysLeft} days left`) : (spanish ? "Cierre del reto" : "Challenge closed")} />
-      <Metric label={spanish ? "Meta base" : "Base goal"} value={report.goal.target.toLocaleString()} note={spanish ? "Mudanzas" : "Moves"} />
-      <Metric label={spanish ? "Meta stretch" : "Stretch goal"} value={report.goal.stretch.toLocaleString()} note={report.goal.level === "stretch" ? (spanish ? "Meta stretch alcanzada" : "Stretch goal reached") : report.goal.level === "base" ? (spanish ? "Meta base alcanzada" : "Base goal reached") : (spanish ? "En progreso" : "In progress")} />
-      <div className="rounded-xl border border-[#e6c8b1] bg-[#fff4eb] p-4">
-        <p className="text-xs font-semibold uppercase tracking-[.1em] text-[#8b4629]">{spanish ? "Liderazgo actual" : "Current leader"}</p>
-        <p className="mt-2 font-semibold text-[#713f29]">{winner?.row?.name ?? (spanish ? "Sin ganador elegible todavía" : "No eligible winner yet")}</p>
-        <p className="mt-1 text-xs text-[#765b4b]">{winner ? `${winner.contest.name} · ${winner.row?.points} ${spanish ? "puntos" : "points"}` : (spanish ? "Confirma los mínimos y la asignación para determinar elegibilidad." : "Confirm minimums and assignments to determine eligibility.")}</p>
-      </div>
-    </section>
-    <div className="space-y-2">
-      <div className="flex justify-between text-xs font-medium text-[#58675e]"><span>{spanish ? "Avance hacia la meta base" : "Progress toward base goal"}</span><span>{report.goal.target > 0 ? Math.min(100, report.goal.moves / report.goal.target * 100).toLocaleString(undefined, { maximumFractionDigits: 1 }) : "0"}%</span></div>
-      <progress className="h-3 w-full overflow-hidden rounded-full accent-[#e06a37]" max={Math.max(1, report.goal.target)} value={Math.min(report.goal.moves, report.goal.target)} aria-label={spanish ? "Avance de mudanzas" : "Moves progress"} />
-      <div className="flex justify-between text-xs font-medium text-[#58675e]"><span>{spanish ? "Avance hacia la meta ampliada" : "Progress toward stretch goal"}</span><span>{report.goal.moves} / {report.goal.stretch}</span></div>
-      <progress className="h-3 w-full overflow-hidden rounded-full accent-[#e06a37]" max={Math.max(1, report.goal.stretch)} value={Math.min(report.goal.moves, report.goal.stretch)} aria-label={spanish ? "Avance meta ampliada" : "Stretch goal progress"} />
-      <div className="flex flex-wrap gap-3 text-sm">{report.contests.map(c => <p key={c.id} className="rounded-lg bg-[#fff4eb] px-3 py-2 text-[#843f24]">{c.name}: {report.goal.level === "inactive" ? (spanish ? "por activar " : "not yet active ") : report.goal.level === "stretch" ? (spanish ? "premio ampliado " : "stretch prize ") : (spanish ? "premio activo " : "active prize ")}{new Intl.NumberFormat(spanish ? "es-MX" : "en-US", { style: "currency", currency: "MXN", maximumFractionDigits: 0 }).format(report.goal.level === "stretch" ? c.settings.stretchPrize : c.settings.prize)}</p>)}</div>
-    </div>
-
-    <section className={`${basePanel} overflow-hidden`}>
-      <header className="flex flex-col gap-3 border-b border-[#e0e4dd] bg-[#f4f6ef] p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-        <div className="flex items-center gap-3"><span className="rounded-lg bg-[#e4ebe1] p-2 text-[#486052]"><Trophy className="h-5 w-5" /></span><div><h3 className="font-semibold">{spanish ? "Clasificación de equipos" : "Team standings"}</h3><p className="mt-1 text-xs text-[#6a766e]">{spanish ? "Empates comparten posición. Los mínimos pendientes se muestran por confirmar." : "Ties share a rank. Pending minimums remain unconfirmed."}</p></div></div>
-        <PlatformSelect aria-label={spanish ? "Ranking de competencia" : "Competition ranking"} value={rankingContest} onChange={e => setRankingContest(e.target.value as ContestId)} className={inputClass}>
-          <option value="branches">{spanish ? "Sucursales" : "Branches"}</option><option value="call_center">Call center</option>
-        </PlatformSelect>
-        {currentUserRow && <Button variant="outline" size="sm" className={subtleButton} onClick={() => {
-          setRankingContest(report.contests.find(c => c.rows.some(r => r === currentUserRow))!.id);
-          requestAnimationFrame(() => { const node = rowRefs.current[currentUserRow.teamKey]; node?.scrollIntoView({ behavior: "smooth", block: "center" }); node?.focus({ preventScroll: true }); });
-        }}><ArrowDown className="mr-2 h-4 w-4" />{spanish ? "Encontrar mi posición" : "Find my position"}</Button>}
-      </header>
-      <div className="space-y-5 p-4 sm:p-5">
-        {report.contests.filter(item => item.id === rankingContest).map(item => <section key={item.id} aria-label={item.name}>
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold">{item.name}</h4><span className="text-xs text-[#68736d]">{item.effectiveStart} – {item.effectiveEnd}{item.datesPending ? ` · ${spanish ? "Fechas pendientes" : "Dates pending"}` : ""}</span></div>
-          {item.rows.length ? <ol className="divide-y divide-[#e6e9e2] overflow-hidden rounded-xl border border-[#dfe4dc]">
-            {item.rows.map(row => {
-              const mine = row.userIds.includes(view.viewerId);
-              const canOpen = detailAllowed(row);
-              return <li key={row.teamKey} ref={node => { rowRefs.current[row.teamKey] = node; }} tabIndex={-1}
-                className={`grid grid-cols-[2.3rem_minmax(0,1fr)] gap-x-3 gap-y-2 p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#a55a37] sm:grid-cols-[2.3rem_minmax(0,1fr)_repeat(4,minmax(4rem,.45fr))] ${mine ? "bg-[#fff4eb]" : "bg-[#fffdf8]"}`}>
-                <span className="font-mono text-sm font-semibold text-[#53685c]">{row.rank == null ? "—" : `#${row.rank}`}</span>
-                <button type="button" disabled={!canOpen} onClick={() => { setSelectedDetails(row); setSelectedContestId(item.id); }} className={`min-w-0 text-left text-sm ${canOpen ? "hover:underline" : "cursor-default"} ${mine ? "font-semibold text-[#843f24]" : "text-[#34483e]"}`}>
-                  {row.name}{mine && <span className="ml-2 inline-flex rounded-full bg-[#f3dfcf] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide">{spanish ? "Tú / Tu sucursal" : "You / Your branch"}</span>}
-                  {row.winner && row.eligible && <span className="ml-2 text-xs font-semibold text-[#8b4629]">{spanish ? "Ganador" : "Winner"}</span>}
-                </button>
-                <span className="col-span-2 flex justify-between text-xs sm:col-span-1 sm:block"><span>{spanish ? "Leads" : "Leads"} </span><strong className="font-mono">{row.leads}</strong></span>
-                <span className="flex justify-between text-xs sm:block"><span>{spanish ? "Puntos" : "Points"} </span><strong className="font-mono">{row.points}</strong></span>
-                <span className="flex justify-between text-xs sm:block"><span>{spanish ? "Conversión" : "Conversion"} </span><strong className="font-mono">{row.conversion.toFixed(1)}%</strong></span>
-                <span className="flex justify-between text-xs sm:block"><span>{spanish ? "Cambio vs. última foto" : "Change vs. latest photo"} </span><strong className="font-mono">{row.change == null ? "—" : row.change > 0 ? `↑ ${row.change}` : row.change < 0 ? `↓ ${-row.change}` : "="}</strong></span>
-                <div className="col-span-2 flex flex-wrap gap-x-3 text-[11px] text-[#68736d] sm:col-span-6">
-                  <span>{row.eligibilityPending ? (spanish ? "Por confirmar" : "Pending") : row.eligible ? (spanish ? "Elegible" : "Eligible") : (spanish ? "No elegible" : "Not eligible")}</span>
-                  {row.missingLeads > 0 && <span>{spanish ? `Faltan ${row.missingLeads} leads` : `${row.missingLeads} leads short`}</span>}
-                  {row.missingPoints > 0 && <span>{spanish ? `Faltan ${row.missingPoints} puntos` : `${row.missingPoints} points short`}</span>}
-                  {!canOpen && <span>{spanish ? "Detalles restringidos" : "Details restricted"}</span>}
-                </div>
-              </li>;
-            })}
-          </ol> : <p className="rounded-lg bg-[#f8f8f2] p-4 text-sm text-[#6a766e]">{spanish ? "Aún no hay posiciones disponibles." : "No standings are available yet."}</p>}
-        </section>)}
-      </div>
-      <p className="flex items-start gap-2 border-t border-[#e0e4dd] p-4 text-xs leading-5 text-[#6a766e]"><CircleHelp className="mt-0.5 h-4 w-4 shrink-0" />{spanish ? "Solo abre los detalles de tu propia fila o de las filas permitidas por tu rol. Las posiciones se basan en evidencia del reporte." : "Details open only for your own row or rows allowed by your role. Standings reflect report evidence."}</p>
-    </section>
 
     {selectedDetails && <section className={`${basePanel} overflow-hidden`} aria-label={spanish ? "Detalle de leads" : "Lead detail"}>
       <header className="flex items-center justify-between gap-3 border-b border-[#e0e4dd] bg-[#f4f6ef] p-4"><div><h3 className="font-semibold">{selectedDetails.name} · {spanish ? "Leads permitidos" : "Permitted leads"}</h3><p className="text-xs text-[#68736d]">{spanish ? "Solo datos de referencia y etapa; no se muestran datos del cliente." : "Reference and stage only; customer fields are not shown."}</p></div><Button variant="outline" className={subtleButton} onClick={() => setSelectedDetails(null)}>{spanish ? "Cerrar" : "Close"}</Button></header>
@@ -508,11 +498,11 @@ export default function ContestTab() {
 
     {view.canManage && <section id="contest-email" className={`${basePanel} p-4 sm:p-5`}>
       <h3 className="font-semibold">{spanish ? "Preparar comunicación" : "Prepare email"}</h3>
-      <p className="mt-1 text-xs leading-5 text-[#68736d]">{spanish ? "La vista previa queda ligada a una foto, competencia, destinatarios y CC. Cambiar cualquiera invalida la vista previa; enviar siempre requiere confirmación explícita." : "The preview is bound to a photo, competition, recipients and CC. Any change invalidates the preview; sending always requires explicit confirmation."}</p>
+      <p className="mt-1 text-xs leading-5 text-[#68736d]">{spanish ? "La vista previa queda ligada a una foto, competencia, destinatarios y CC. Cambiar el contenido requiere una vista previa y prueba nuevas; inspeccionar otra persona o cambiar el ancho no invalida la prueba." : "The preview is bound to a photo, competition, recipients and CC. Content edits require a new preview and test; inspecting another person or changing width does not."}</p>
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <label className={labelClass}>{spanish ? "Foto para correo y Excel" : "Photo for email and Excel"}
           <PlatformSelect value={emailPhotoId} aria-label={spanish ? "Elegir foto" : "Choose photo"} className={`${inputClass} w-full sm:min-w-64`}
-            onChange={event => { setEmailPhotoId(event.target.value); setSelectedParticipants([]); setPreview(null); setSelectedMessage(""); }}>
+            onChange={event => { setEmailPhotoId(event.target.value); setSelectedParticipants([]); clearEmailPreview(); setSelectedMessage(""); setTestResult([]); setSendResult([]); }}>
             <option value="">{spanish ? "Selecciona una foto" : "Choose a photo"}</option>
             {snapshotOptions.map(photo => <option key={photo.id} value={photo.id}>{photo.label}{photo.isFinal ? ` · ${spanish ? "Resultado final" : "Final result"}` : ""}</option>)}
           </PlatformSelect>
@@ -520,29 +510,76 @@ export default function ContestTab() {
         <Button variant="outline" className={subtleButton} disabled={!emailPhotoId || !!busy} onClick={() => void exportXlsx()}><Download className="mr-2 h-4 w-4" />XLSX</Button>
       </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
-        <label className={labelClass}>{spanish ? "Competencia" : "Competition"}<PlatformSelect value={emailContest} className={`${inputClass} w-full`} onChange={event => { setEmailContest(event.target.value as ContestId); setSelectedParticipants([]); setPreview(null); }}><option value="branches">{spanish ? "Sucursales" : "Branches"}</option><option value="call_center">Call center</option></PlatformSelect></label>
-        <label className={labelClass}>{spanish ? "CC opcional (separados por coma)" : "Optional CC (comma-separated)"}<input className={inputClass} value={cc} onChange={event => { setCc(event.target.value); setPreview(null); }} /></label>
+        <label className={labelClass}>{spanish ? "Competencia" : "Competition"}<PlatformSelect value={emailContest} className={`${inputClass} w-full`} onChange={event => { setEmailContest(event.target.value as ContestId); setSelectedParticipants([]); clearEmailPreview(); setTestResult([]); }}><option value="branches">{spanish ? "Sucursales" : "Branches"}</option><option value="call_center">Call center</option></PlatformSelect></label>
+        <label className={labelClass}>{spanish ? "CC opcional (separados por coma)" : "Optional CC (comma-separated)"}<input className={inputClass} value={cc} onChange={event => { setCc(event.target.value); clearEmailPreview(); setTestResult([]); }} /></label>
       </div>
-      <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={includeAll} onChange={event => { setIncludeAll(event.target.checked); setPreview(null); }} className="accent-[#d96d3b]" />{spanish ? "Todos los destinatarios" : "All recipients"}</label>
+      <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={includeAll} onChange={event => { setIncludeAll(event.target.checked); clearEmailPreview(); setTestResult([]); }} className="accent-[#d96d3b]" />{spanish ? "Todos los destinatarios" : "All recipients"}</label>
       {!includeAll && <div className="mt-2 max-h-48 space-y-1 overflow-auto rounded-lg border border-[#dfe4dc] p-3">
         {emailPhotoQuery.isError && <ErrorNotice error={emailPhotoQuery.error} spanish={spanish} />}
-        {emailPhotoQuery.data?.data.participants.filter(p => p.contestId === emailContest && p.kind === "competitor" && p.userId).map(p => <label key={p.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedParticipants.includes(p.id)} onChange={event => { setSelectedParticipants(old => event.target.checked ? [...old, p.id] : old.filter(id => id !== p.id)); setPreview(null); }} className="accent-[#d96d3b]" />{p.name} · {p.email}</label>)}
+        {emailPhotoQuery.data?.data.participants.filter(p => p.contestId === emailContest && p.kind === "competitor" && p.userId).map(p => <label key={p.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedParticipants.includes(p.id)} onChange={event => { setSelectedParticipants(old => event.target.checked ? [...old, p.id] : old.filter(id => id !== p.id)); clearEmailPreview(); setTestResult([]); }} className="accent-[#d96d3b]" />{p.name} · {p.email}</label>)}
       </div>}
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className={labelClass}>{spanish ? "Asunto compartido" : "Shared subject"}<input disabled={emailContentLocked} maxLength={180} className={inputClass} value={subject} onChange={event => { setSubject(event.target.value); clearEmailPreview(); setTestResult([]); setSendResult([]); }} /></label>
+        <label className={labelClass}>{spanish ? "Introducción breve" : "Short introduction"}<input disabled={emailContentLocked} maxLength={300} className={inputClass} value={intro} onChange={event => { setIntro(event.target.value); clearEmailPreview(); setTestResult([]); setSendResult([]); }} /></label>
+      </div>
       <Button className="mt-3 bg-[#d96d3b] text-white hover:bg-[#bd572d]" disabled={!!busy || !emailPhotoId || (!includeAll && selectedParticipants.length === 0)} onClick={createPreview}>{spanish ? "Generar vista previa" : "Generate preview"}</Button>
       {preview && <div className="mt-4 space-y-3 border-t border-[#e0e4dd] pt-4">
         <p role={preview.readiness.ready ? "status" : "alert"} className={`rounded-lg p-3 text-sm ${preview.readiness.ready ? "bg-[#e4ebe1] text-[#385444]" : "bg-[#faf6e9] text-[#62573d]"}`}>
-          {preview.readiness.ready ? (spanish ? "Listo para enviar después de confirmar." : "Ready to send after confirmation.") : (preview.readiness.reason || (spanish ? "El remitente aún no está listo. Puedes copiar el contenido." : "Sender is not ready. You can copy the content."))}
-          {!preview.readiness.ready && <span className="block mt-1">{spanish ? "Revisa la configuración de envío; la vista previa y copia siguen disponibles." : "Review sender configuration; preview and copy remain available."}</span>}
+          {preview.readiness.ready ? (spanish ? "El remitente está listo; todavía se requiere una prueba exitosa y confirmación." : "Sender is ready; a successful test and explicit confirmation are still required.") : (preview.readiness.reason || (spanish ? "El remitente aún no está listo. Puedes revisar y copiar el contenido." : "Sender is not ready. You can review and copy the content."))}
         </p>
         <p className="text-xs text-[#68736d]">{spanish ? "Vista previa expira" : "Preview expires"}: {formatTime(preview.expiresAt, spanish)}</p>
-        {preview.messages.map(message => <article key={message.recipientId} className="rounded-xl border border-[#dfe4dc] bg-[#f8f8f2] p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-medium">{message.name} · {message.email}</p><p className="text-xs text-[#68736d]">{spanish ? "Asunto" : "Subject"}: {message.subject}</p></div><Button size="sm" variant="outline" className={subtleButton} onClick={() => void copyMessage(message)}>{selectedMessage === message.recipientId ? <Check className="mr-2 h-4 w-4" /> : null}{spanish ? "Copiar asunto y texto" : "Copy subject & text"}</Button></div>
-          <iframe title={`${spanish ? "Vista previa de correo para" : "Email preview for"} ${message.name}`} sandbox="" srcDoc={message.html} className="mt-3 h-56 w-full rounded-lg border border-[#dfe4dc] bg-white" />
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+          <label className={labelClass}>{spanish ? "Destinatario para inspeccionar" : "Recipient to inspect"}
+            <PlatformSelect value={selectedMessage} aria-label={spanish ? "Destinatario de la vista previa" : "Preview recipient"} className={`${inputClass} w-full`} onChange={event => setSelectedMessage(event.target.value)}>
+              {preview.messages.map(message => <option key={message.recipientId} value={message.recipientId}>{message.name} · {message.email}</option>)}
+            </PlatformSelect>
+          </label>
+          <div className="inline-flex rounded-xl border border-[#cbd4cb] bg-[#f4f6ef] p-1" role="group" aria-label={spanish ? "Ancho de vista previa" : "Preview width"}>
+            <button type="button" aria-pressed={previewWidth === "desktop"} onClick={() => setPreviewWidth("desktop")} className={`rounded-lg px-3 py-2 text-xs font-semibold ${previewWidth === "desktop" ? "bg-[#405b49] text-white" : "text-[#40564a]"}`}>{spanish ? "Escritorio" : "Desktop"}</button>
+            <button type="button" aria-pressed={previewWidth === "phone"} onClick={() => setPreviewWidth("phone")} className={`rounded-lg px-3 py-2 text-xs font-semibold ${previewWidth === "phone" ? "bg-[#405b49] text-white" : "text-[#40564a]"}`}>{spanish ? "Teléfono" : "Phone"}</button>
+          </div>
+        </div>
+        {preview.messages.filter(message => message.recipientId === selectedMessage).map(message => <article key={message.recipientId} className="rounded-xl border border-[#dfe4dc] bg-[#f8f8f2] p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-medium">{message.name} · {message.email}</p><p className="text-xs text-[#68736d]">{spanish ? "Asunto exacto" : "Exact subject"}: {message.subject}</p><p className="text-xs text-[#68736d]">{spanish ? "CC" : "CC"}: {message.cc.length ? message.cc.join(", ") : (spanish ? "Ninguno" : "None")}</p></div><Button size="sm" variant="outline" className={subtleButton} onClick={() => void copyMessage(message)}>{copiedMessage === message.recipientId ? <Check className="mr-2 h-4 w-4" /> : null}{spanish ? "Copiar asunto y texto" : "Copy subject & text"}</Button></div>
+          <div className="mt-3 flex justify-center overflow-auto rounded-lg border border-[#dfe4dc] bg-[#e9ede7] p-2">
+            <iframe title={`${spanish ? "Vista previa de correo para" : "Email preview for"} ${message.name}`} sandbox="" srcDoc={message.html}
+              className={`h-[520px] max-w-full rounded-lg border border-[#dfe4dc] bg-white ${previewWidth === "phone" ? "w-[375px]" : "w-full"}`} />
+          </div>
           <details className="mt-2"><summary className="cursor-pointer text-xs font-semibold text-[#526158]">{spanish ? "Ver texto sin formato" : "View plain text"}</summary><pre className="mt-2 whitespace-pre-wrap rounded-lg bg-[#fffdf8] p-3 text-xs">{message.text}</pre></details>
         </article>)}
-        {preview.readiness.ready && <Button className="bg-[#d96d3b] text-white hover:bg-[#bd572d]" disabled={!!busy || sendResult.length > 0} onClick={sendEmails}>{spanish ? "Enviar correos" : "Send emails"}</Button>}
-        {sendResult.length > 0 && <div role="status" className="rounded-lg bg-[#e4ebe1] p-3 text-sm"><p className="font-semibold">{spanish ? "Resultado de envío" : "Send results"}</p>{sendResult.map(item => <p key={item}>{item}</p>)}</div>}
+        <div className="grid gap-3 rounded-xl border border-[#dfe4dc] bg-[#f8f8f2] p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+          <label className={labelClass}>{spanish ? "Correos de prueba opcionales (separados por coma)" : "Optional test email addresses (comma-separated)"}
+            <input type="text" inputMode="email" autoComplete="off" className={inputClass} value={testEmails} placeholder={preview.testDefaultEmail || (spanish ? "Usar correo verificado del administrador" : "Use verified admin email")} onChange={event => setTestEmails(event.target.value)} />
+          </label>
+          <Button variant="outline" className={subtleButton} disabled={!!busy || !selectedMessage} onClick={sendTest}>{spanish ? "Enviar prueba" : "Send test"}</Button>
+          <p className="text-xs leading-5 text-[#68736d] sm:col-span-2">{testEmails.trim() ? (spanish ? "Solo se enviará a las direcciones de prueba indicadas; nunca a destinatarios ni CC del equipo." : "Only the entered test addresses receive this message—never team recipients or CC.") : (spanish ? `Por defecto, la prueba va solo a ${preview.testDefaultEmail || "tu correo verificado de administrador"}.` : `By default, the test goes only to ${preview.testDefaultEmail || "your verified admin email"}.`)}</p>
+        </div>
+        {testResult.length > 0 && <div role="status" className="rounded-lg border border-[#d7ddd4] bg-[#e4ebe1] p-3 text-sm">
+          <p className="font-semibold">{spanish ? "Resultado de la prueba" : "Test results"}</p>
+          {testResult.map(item => <p key={item}>{item}</p>)}
+          <p className="mt-1 text-xs">{spanish ? "La aceptación del proveedor no confirma que el mensaje haya llegado a la bandeja de entrada." : "Provider acceptance does not prove the message arrived in the inbox."}</p>
+        </div>}
+        {sendResult.length > 0 && <div role="status" className="rounded-lg bg-[#e4ebe1] p-3 text-sm"><p className="font-semibold">{spanish ? "Resultado de envío" : "Send results"}</p>{sendResult.map(item => <p key={item}>{item}</p>)}<p className="mt-1 text-xs">{spanish ? "La aceptación del proveedor no confirma que el mensaje haya llegado a la bandeja de entrada." : "Provider acceptance does not prove the message arrived in the inbox."}</p></div>}
       </div>}
+      <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-[#e0e4dd] pt-3">
+        <Button className="bg-[#d96d3b] text-white hover:bg-[#bd572d]" disabled={!!busy || !preview?.readiness.ready || !preview.testApproved || sendResult.length > 0} onClick={() => setConfirmSend(true)}>{spanish ? "Enviar al equipo" : "Send to team"}</Button>
+        {preview && !preview.testApproved && <p className="text-xs text-[#68736d]">{spanish ? "Envía y aprueba una prueba con este contenido antes de enviar al equipo." : "Send and pass a test with this content before team delivery."}</p>}
+      </div>
+      <Dialog open={confirmSend && !!preview} onOpenChange={setConfirmSend}>
+        {preview && <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-2xl border-[#d7ddd4] bg-[#fffdf8] text-[#293d34]">
+          <DialogHeader>
+            <DialogTitle>{spanish ? "Confirmar envío al equipo" : "Confirm team email"}</DialogTitle>
+            <DialogDescription>{spanish ? `Se enviarán ${preview.messages.length} correos a los destinatarios mostrados. Revisa cada Para y CC; esta acción envía el contenido congelado de la foto.` : `${preview.messages.length} emails will be sent to the recipients shown. Review each To and CC; this sends the exact content frozen in the selected photo.`}</DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-64 divide-y divide-[#e3e7df] overflow-auto rounded-xl border border-[#dfe4dc]">
+            {preview.messages.map(message => <li key={message.recipientId} className="p-3 text-sm"><p className="font-semibold">{message.name} · {message.email}</p><p className="mt-1 text-xs text-[#68736d]">{spanish ? "CC" : "CC"}: {message.cc.length ? message.cc.join(", ") : (spanish ? "Ninguno" : "None")}</p></li>)}
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" className={subtleButton} onClick={() => setConfirmSend(false)}>{spanish ? "Volver" : "Go back"}</Button>
+            <Button className="bg-[#d96d3b] text-white hover:bg-[#bd572d]" disabled={!!busy || !preview.testApproved || !preview.readiness.ready} onClick={sendEmails}>{busy === "email-send" ? (spanish ? "Enviando…" : "Sending…") : (spanish ? "Confirmar y enviar" : "Confirm and send")}</Button>
+          </DialogFooter>
+        </DialogContent>}
+      </Dialog>
     </section>}
 
     {!view.canManage && <p className="rounded-xl border border-[#d7ddd4] bg-[#f8f8f2] p-4 text-xs leading-5 text-[#68736d]">{spanish ? "Los controles de administración y comunicación están disponibles solo para roles con permiso de gestión." : "Management and email controls are available only to roles with management permission."}</p>}
