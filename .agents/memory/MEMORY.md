@@ -129,3 +129,4 @@
 - [Private dossier storage](private-dossier-storage-approval.md) — provider activation and historical transfer need target approval; binary hashes never replace sent-document integrity contracts.
 - [Quote load evidence](quote-load-evidence.md) — current category averages do not prove historical values; synthetic reproduction proves a mechanism, not exact historical inputs.
 - [Year-end contest intent](year-end-contest-intent.md) — Commercial Overview only; stage-based points stay separate from finance; photos are manual and current-time, never backdated or scheduled.
+- [MCP OAuth verifier ownership](mcp-oauth-verifier.md) — the SDK omits the verifier after local PKCE validation; test through its token endpoint.

@@ -3,6 +3,7 @@ import { useAuth, useClerk } from "@clerk/react";
 import { useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
 import { SessionRecovery, isPrivateSessionPath, installSessionLogout } from "@/lib/sessionRecovery";
+import { CLAUDE_PAGE } from "@shared/claudeConnector";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 const marker = "usg_retired_session";
@@ -129,7 +130,9 @@ export function SessionRecoveryBoundary({ children }: { children: ReactNode }) {
       </section>
     </main>
   );
-  if (auth.isLoaded && !session && isPrivateSessionPath(path)) {
+  // This exact entry owns a sign-in continuation, not a business-data view.
+  // Its route still requires authentication; all other private paths retire.
+  if (auth.isLoaded && !session && isPrivateSessionPath(path) && path !== CLAUDE_PAGE) {
     return navigatingHome.current ? null : <SignedOutHome />;
   }
   return <>{children}</>;

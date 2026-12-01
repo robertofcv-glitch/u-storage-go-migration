@@ -26,6 +26,8 @@ export const ADMIN_PAGE_MODULES: Array<[string, string[]]> = [
 
 export function canAccessAdminPage(location: string, permissions: string[]): boolean {
   const path = location.split("?")[0].replace(/\/+$/, "");
+  // Personal connection metadata never grants business-record access.
+  if (path === "/admin/dashboard/claude-connections") return true;
   const salesSection = salesSectionForPage(path);
   if (salesSection && !hasPlatformPermission(permissions, salesSection)) return false;
   if (path === "/admin/dashboard/inbox") return canReadCommunicationInbox(permissions);

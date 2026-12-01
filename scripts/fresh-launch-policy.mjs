@@ -14,6 +14,8 @@ export const transformTables = [
   "platform_secrets",
 ];
 export const excludeTables = [
+  "claude_connector_clients", "claude_connector_grants", "claude_connector_requests",
+  "claude_connector_credentials", "claude_connector_access_events",
   "scheduled_closure_corrections", "scheduled_correction_installation",
   "campaign_contact_events",
   "city_service_coverage",

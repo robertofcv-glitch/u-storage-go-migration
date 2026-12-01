@@ -110,6 +110,7 @@ const AdminServiceStages = lazy(() => import("@/pages/admin/AdminServices").then
 const AdminServiceDetails = lazy(() => import("@/pages/admin/AdminServiceDetails"));
 const AdminWhatsAppInbox = lazy(() => import("@/pages/admin/AdminWhatsAppInbox"));
 const AdminUsuarios = lazy(() => import("@/pages/admin/AdminUsuarios"));
+const AdminClaudeConnections = lazy(() => import("@/pages/admin/AdminClaudeConnections"));
 const AdminCompanyDetails = lazy(() => import("@/pages/admin/AdminCompanyDetails"));
 const AdminAdmins = lazy(() => import("@/pages/admin/AdminAdmins"));
 const AdminPlatformRoles = lazy(() => import("@/pages/admin/AdminPlatformRoles"));
@@ -132,6 +133,10 @@ function Router() {
   useAssistedCaptureNavigation();
   const [location] = useLocation();
   const { t, i18n } = useTranslation();
+
+  // Personal grant revocation remains reachable even after staff role removal.
+  // The server owns eligibility and every consent/read authorization check.
+  if (location === "/admin/dashboard/claude-connections") return <ClaudeConnectionAccess />;
 
   if (location === "/dashboard" || location.startsWith("/dashboard/")) {
     return <ClientDashboardAccess>
@@ -261,6 +266,21 @@ function Router() {
     </Switch>
     </Suspense>
   );
+}
+
+function ClaudeConnectionAccess() {
+  const auth = useAuth();
+  const [, navigate] = useLocation();
+  const continuation = window.location.pathname + window.location.search;
+  useEffect(() => {
+    if (!auth.isLoading && !auth.clerkSignedIn) {
+      try { window.sessionStorage.setItem("launch_return_to", continuation); } catch { /* Sign-in remains available; consent must be restarted */ }
+      navigate("/sign-in", { replace: true });
+    }
+  }, [auth.isLoading, auth.clerkSignedIn, continuation, navigate]);
+  if (auth.isLoading || !auth.clerkSignedIn) return <RouteFallback />;
+  if (auth.identityError) return <IdentityAccessStatus />;
+  return <Suspense fallback={<RouteFallback />}><AdminClaudeConnections /></Suspense>;
 }
 
 function LegacyMoverDirectory() {

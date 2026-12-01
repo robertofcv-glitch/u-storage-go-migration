@@ -16,6 +16,7 @@ import { CLERK_PROXY_PATH, clerkProxyMiddleware, getClerkProxyHost } from "./mid
 import { websiteTrackingBodyParser } from "./websiteAnalytics";
 import { requireSameOrigin } from "./sameOrigin";
 import { registerWhatsappCloudWebhook } from "./whatsappCloudWebhook";
+import { registerConnectorIngress } from "./claudeConnector/router";
 
 const app = express();
 // Bearer checkout pages must not be cached or disclose their URL as a referrer.
@@ -25,6 +26,7 @@ app.use("/pay/toku", (_req, res, next) => {
   next();
 });
 app.use(requestLogging);
+registerConnectorIngress(app);
 app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
 const httpServer = createServer(app);
 

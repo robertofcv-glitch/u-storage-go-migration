@@ -7,6 +7,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "test:claude-connector": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/claudeConnectorContract.test.ts server/claudeConnector.integration.test.ts server/claudeConnector.browser.test.ts server/clerkAuth.integration.test.ts server/quoteViewingAccess.integration.test.ts server/privateLogging.test.ts server/sessionRecovery.test.ts server/sessionRecovery.browser.test.ts shared/adminPageAccess.test.ts client/src/lib/authRedirect.test.ts client/src/lib/workspaceCatalog.test.ts client/src/lib/dashboardNavigation.test.ts",
     "test:account-suspension": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/accountSuspension.integration.test.ts server/accountSuspension.browser.test.ts server/clerkAuth.integration.test.ts server/clerkIdentity.test.ts server/organizationManagement.integration.test.ts server/platformInvitationsExisting.integration.test.ts server/internalAccess.integration.test.ts server/sessionRecovery.test.ts",
     "prepare:closed-quote-release": "node --import tsx scripts/prepare-closed-quote-release.mjs",
     "test:scheduled-correction": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/services/scheduledClosureCorrection.db.test.ts server/scheduledCorrectionInstall.integration.test.ts server/scheduledCorrectionSchema.integration.test.ts server/closedQuoteConsolePackage.integration.test.ts server/services/opportunityTimeline.test.ts client/src/components/quote/ScheduledClosureCorrection.browser.test.ts server/privateLogging.test.ts",
@@ -79,6 +80,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@hookform/resolvers": "^5.9.2",
     "@jridgewell/trace-mapping": "^0.3.25",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@neondatabase/serverless": "^0.10.4",
     "@radix-ui/react-accordion": "^1.2.12",
     "@radix-ui/react-alert-dialog": "^1.1.15",

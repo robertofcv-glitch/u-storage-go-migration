@@ -111,7 +111,7 @@ test("reconciles the new Finance page into old layouts without overwriting custo
   assert.equal(reconciled.find(item => item.href === route)?.workspaceKey, "admin-finance");
   assert.equal(reconciled.find(item => item.href === "/admin/dashboard/payments")?.workspaceKey, "admin-operations");
   assert.deepEqual(reconciled.filter(item => item.workspaceKey === "admin-system").map(item => item.href),
-    ["/admin/dashboard/settings", "/admin/dashboard/database", "/admin/dashboard/communication-settings"]);
+    ["/admin/dashboard/settings", "/admin/dashboard/database", "/admin/dashboard/communication-settings", "/admin/dashboard/claude-connections"]);
   assert.deepEqual(reconcileAdminWorkspaceLayout(reconciled), reconciled);
   const groups = groupLinksByWorkspace(adminSidebarLinks, "admin", "en", saved);
   assert.equal(resolveWorkspaceKey(groups, route, "admin-system"), "admin-finance");

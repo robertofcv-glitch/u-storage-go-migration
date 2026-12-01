@@ -167,6 +167,8 @@ import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import { leadReportFiltersSchema } from "@shared/leadGeneratorReport";
 import { getLeadGeneratorReport } from "./services/leadGeneratorReport";
 import { contestRouter } from "./contestRouter";
+import { claudeConnectionsRouter } from "./claudeConnector/router";
+import { ensureConnectorSchema } from "./claudeConnector/install";
 import { recordDatabaseView } from "./adminDatabaseAudit";
 import { lockQuoteDraft, resolvePartialQuoteRetry, finalizeQuote, quoteAccessRouter } from "./quoteSubmission";
 import { quoteAcquisitionUpdate } from "./services/quoteAttribution";
@@ -367,6 +369,8 @@ export async function registerRoutes(
 
   // Setup Replit Auth (handles session, passport, login/logout routes)
   await setupAuth(app);
+  if (process.env.NODE_ENV !== "test") await ensureConnectorSchema();
+  app.use("/api/claude-connections", claudeConnectionsRouter());
   if (process.env.NODE_ENV !== "test") await ensureCityTruckQuoting();
   // Reviewed additive dimensions install (columns + suggested values only where
   // never prepared). Failure stops startup clearly, like the city-truck install.

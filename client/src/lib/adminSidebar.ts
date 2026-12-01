@@ -66,6 +66,7 @@ export const adminSidebarLinks: SidebarLink[] = [
   { href: "/admin/dashboard/usuarios", label: "Companies & Users", labelEs: "Empresas y usuarios", icon: Users, permission: "module:users", relatedPermissions: ["module:companies"] },
   { href: "/admin/dashboard/roles", label: "Roles & visibility", labelEs: "Roles y visibilidad", icon: SlidersHorizontal, permission: "module:role_management" },
   { href: "/admin/dashboard/settings", label: "Settings", labelEs: "Configuración", icon: Settings, permission: "module:settings" },
+  { href: "/admin/dashboard/claude-connections", label: "My Claude connection", labelEs: "Mi conexión Claude", icon: Link2 },
 ];
 
 export function getAdminSidebarLinks(lang: string) {

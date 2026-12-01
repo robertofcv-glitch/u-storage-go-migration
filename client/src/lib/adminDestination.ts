@@ -12,6 +12,6 @@ export function allowedAdminDestination(permissions: string[], rejectedLocation?
       .flatMap(href => adminSidebarLinks.filter(link => link.href === href)),
     ...adminSidebarLinks,
   ];
-  return candidates.find(link => link.href !== rejectedPath &&
+  return candidates.find(link => link.href !== "/admin/dashboard/claude-connections" && link.href !== rejectedPath &&
     canSeeAdminLink(link, permissions) && canAccessAdminPage(link.href, permissions))?.href ?? null;
 }
