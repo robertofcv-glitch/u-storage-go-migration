@@ -113,6 +113,7 @@
 - [No-link quotation policy](no-link-quotation-policy.md) — quotation sending is independent of collection setup; real contract requirements and existing link holds remain mandatory.
 - [Manual assignment intent](manual-assignment-intent.md) — one offline-assignment note completes the subsection before price/date; exact-agreement authorization belongs later in preview.
 - [User recorded activity](user-recorded-activity.md) — actor evidence only; no signup/login fallback, target-account inference or background-delivery timestamps.
+- [Quote export intent](quote-analysis-export-intent.md) — complete business analysis over small files; download audit evidence stays separate from proof of a saved file.
 - [City truck quoting](city-truck-quoting-intent.md) — city choices govern quotation eligibility, not Mover inventory, reservations or automatic repricing.
 - [Route image retention](route-image-retention.md) — ordinary Google Routes access does not establish permission for immutable emailed PNGs; verify licensing first.
 - [Quote delivery intent](quote-delivery-intent.md) — Mexico phone defaults, linked payments in both channels and final manual progression separate from actual delivery evidence.

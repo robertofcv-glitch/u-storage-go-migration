@@ -116,7 +116,8 @@ test("general moves explicitly carry a branch-free context", () => {
   assert.equal(toQuoteOperationsRow(input).is_storage_connected, "false");
   assert.equal(toQuoteOperationsRow(input).branch_brand, "");
   const emailBlock = renderStorageMoveContext(context, "en");
-  assert.match(emailBlock, /General move/);
+  // Outbound content is Spanish even when the caller's dashboard is English.
+  assert.match(emailBlock, /Traslado general/);
   assert.doesNotMatch(emailBlock, /Storage branch:/);
 });
 

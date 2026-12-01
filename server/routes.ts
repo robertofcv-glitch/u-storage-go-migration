@@ -77,7 +77,7 @@ import {
   activateCallerPlatformRole,
   requirePlatformPermission,
 } from "./authMiddleware";
-import { PLATFORM_ADMIN_ROLE_VALUES } from "@shared/platformAdmin";
+import { PLATFORM_ADMIN_ROLE_VALUES, hasPlatformManagement } from "@shared/platformAdmin";
 import bcrypt from "bcryptjs";
 import { eq, and, sql, isNotNull, inArray } from "drizzle-orm";
 import { 
@@ -129,7 +129,8 @@ import {
   resolveQuoteEligibility,
 } from "./services/quoteEligibilityService";
 import { getStorageMoveContext } from "@shared/storageMoveContext";
-import { quoteOperationsCsv } from "./services/quoteOperationsExport";
+import { quoteExportDelivery } from "./services/quoteExportDelivery";
+import { loadQuoteAnalysisData } from "./services/quoteAnalysisData";
 import { capabilityForRoute } from "@shared/adminCapabilities";
 import { legacyMoveDateForPreferences, moveDatePreferencesSchema } from "@shared/moveDatePreferences";
 import { createUStorageAvailabilityAdapter, sanitizeUnitSnapshot, validateReservationHandoff, buildReservationUrl } from "./services/ustorageAvailabilityService";
@@ -4597,20 +4598,24 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/admin/quotes/export.csv", isAuthenticated, requireAdmin, async (req: Request, res: Response) => {
-    try {
+  app.get("/api/admin/quotes/export.csv", isAuthenticated, requireAdmin, quoteExportDelivery({
+    actor: async req => {
+      const id = getCallerUserId(req);
+      if (!id) return null;
+      const access = await getPlatformAdminAccess(id, (req as any).session?.activePlatformRole);
+      return { id, canManage: hasPlatformManagement(access.effectivePermissions, "action:quotes:manage"),
+        impersonating: isAdminImpersonating(req) };
+    },
+    quotes: async req => {
       const status = typeof req.query.status === "string" && req.query.status !== "all"
         ? req.query.status
         : undefined;
-      const quotes = await visibleAssistedDrafts(await storage.getAdminQuotesList(status), req);
-      const csv = quoteOperationsCsv(quotes);
-      res.setHeader("Content-Type", "text/csv; charset=utf-8");
-      res.setHeader("Content-Disposition", `attachment; filename="quote-operations-${new Date().toISOString().slice(0, 10)}.csv"`);
-      res.send(`\uFEFF${csv}`);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
+      return visibleAssistedDrafts(await storage.getAdminQuotesList(status), req);
+    },
+    related: loadQuoteAnalysisData,
+    audit: log => storage.logActivity(log),
+    reportFailure: error => logEvent("quote.list_failed", { error, stage: "csv-export", status: 503 }, "error"),
+  }));
 
   // Create quote (admin) - manually add a quote request
   app.post("/api/admin/quotes", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), authorizedIntakePersistenceAccess, async (req: Request, res: Response) => {
