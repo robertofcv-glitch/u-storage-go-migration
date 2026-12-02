@@ -161,7 +161,7 @@ function QuoteCard<T extends SalesQuoteRow>({
         </span>
         <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
           {onDelete?.(quote)}
-          {["submitted_new", "under_review", "sent"].includes(stage) && onLossClose?.(quote)}
+          {["draft", "submitted_new", "under_review", "sent"].includes(stage) && onLossClose?.(quote)}
           <Button
             type="button"
             variant="outline"

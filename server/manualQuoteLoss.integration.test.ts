@@ -19,6 +19,7 @@ test("manual loss API requires auth, category, explanation and version; returns 
     "0063_commercial_outcomes.sql", "0064_unresolved_quote_intake.sql", "0072_review_entry_ownership.sql",
     "0075_assisted_initial_owner.sql", "0077_current_platform_role_guards.sql", "0079_manual_quote_loss.sql"])
     await pool.query(await readFile(`migrations/${f}`, "utf8"));
+  const originalCommercialGuard = (await pool.query("SELECT pg_get_functiondef('guard_quote_commercial_write()'::regprocedure) AS definition")).rows[0].definition;
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" });
   mock.method(clerkClient.sessions, "getSession", async (id: string) => ({ status: "active", userId: id }));
   mock.method(clerkClient.users, "getUser", async (id: string) => ({
@@ -91,6 +92,28 @@ test("manual loss API requires auth, category, explanation and version; returns 
     assert.equal(closed.lossClosure.previousState, "submitted_new");
     assert.ok(closed.lossClosure.actorId && closed.lossClosure.createdAt);
     assert.equal((await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id)))
+      .filter(a => a.actionType === "commercial.lost").length, 1);
+    const [draft] = await db.insert(quotes).values({ fromAddress: "Unfinished synthetic origin",
+      toAddress: "Synthetic destination", homeSize: "studio", serviceMode: "general_point_to_point", isPartial: true }).returning();
+    const draftPath = `/api/admin/quotes/${draft.id}/commercial`;
+    const draftBody = { ...body, expectedVersion: draft.commercialVersion, key: "started-loss-once",
+      reasonCode: "customer_no_longer_needs", reason: "Customer confirmed the service is no longer needed." };
+    assert.equal((await request(draftPath, draftBody, "customer")).status, 403);
+    await pool.query(originalCommercialGuard);
+    assert.deepEqual((await ok(await request(draftPath))).lossSetup, { ready: false, code: "LOSS_SETUP_REQUIRED" });
+    assert.equal((await request(draftPath, draftBody)).status, 503);
+    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, draft.id) }))?.commercialStage, "draft");
+    assert.equal(await ensureManualLossGuard(), "installed");
+    const closedDraft = await ok(await request(draftPath, draftBody));
+    assert.equal(closedDraft.commercialStage, "lost");
+    assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, draft.id) }))?.isPartial, true);
+    assert.deepEqual(await ok(await request(draftPath, draftBody)), closedDraft);
+    const draftRead = await ok(await request(draftPath));
+    assert.equal(draftRead.stage, "lost");
+    assert.equal(draftRead.lossClosure.previousState, "draft");
+    assert.equal(draftRead.lossClosure.reasonCode, "customer_no_longer_needs");
+    assert.equal(draftRead.lossClosure.explanation, draftBody.reason);
+    assert.equal((await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, draft.id)))
       .filter(a => a.actionType === "commercial.lost").length, 1);
   } finally {
     mock.restoreAll();

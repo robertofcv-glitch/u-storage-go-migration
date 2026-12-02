@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pool, db } from "./db";
 import { manualLossSources, manualLossCapability, ensureManualLossGuard, MANUAL_LOSS_SOURCES } from "./manualLossGuardInstall";
+import { startedQuoteLossGuardReady } from "./startedQuoteLossGuard";
 
 let predecessor: string;
 let current: string;
@@ -21,6 +22,23 @@ before(async () => {
   readiness = sources.readyStatement;
 });
 after(async () => pool.end());
+
+test("Started loss guard installs once and never overwrites an unrecognized partial upgrade", async () => {
+  assert.notEqual(await ensureManualLossGuard(), "failed");
+  assert.equal(await startedQuoteLossGuardReady(db), true);
+  assert.equal(await ensureManualLossGuard(), "ready");
+  const definition = (await pool.query("SELECT pg_get_functiondef('guard_quote_commercial_write()'::regprocedure) AS definition")).rows[0].definition;
+  const changed = definition.replace("target = 'lost' AND coalesce(OLD.commercial_stage,'draft') = 'draft'",
+    "target = 'lost' AND false /* synthetic unrecognized draft protection */");
+  assert.notEqual(changed, definition);
+  try {
+    await pool.query(changed);
+    assert.equal(await startedQuoteLossGuardReady(db), false);
+    assert.equal(await ensureManualLossGuard(), "failed");
+    assert.equal((await pool.query("SELECT pg_get_functiondef('guard_quote_commercial_write()'::regprocedure) AS definition")).rows[0].definition, changed,
+      "the installer must preserve unknown commercial guard changes");
+  } finally { await pool.query(definition); }
+});
 
 const capability = () => manualLossCapability(db);
 async function reset() {

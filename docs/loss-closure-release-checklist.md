@@ -4,6 +4,14 @@
 
 - Staff provide the loss category and a short explanation. No new follow-up,
   document, payment setup or sourcing entry is required.
+- **Iniciada** now uses this same action in the list, Kanban and quote stage.
+  Closing an unfinished request retains its capture and unsubmitted flag while
+  placing it in **Cerrada – Perdida**. It creates no submission, sale, payment or
+  service. The reason, explanation, actor and original stage use the existing
+  loss activity, finance-event and status-history records.
+- A lost unfinished request cannot be edited or submitted accidentally. Controlled
+  reopening returns it to **Iniciada**, not review, so staff can finish capture
+  and submit normally. Previously submitted losses still reopen to review.
 - The system checks existing records. Payments, linked services, accepted
   commitments and unresolved financial obligations still retain their protections.
 - Sales separates booked/performed outcomes from lost/cancelled outcomes. The
@@ -11,6 +19,8 @@
 - A narrowly scoped startup installer repairs the reviewed manual-loss guard and
   readiness function. It does not run the finance migration, grant permissions,
   close quotes, send messages or rewrite history.
+  It also extends only the reviewed draft-loss/reopening predicates in the
+  existing commercial guard, with a bounded transaction and prerequisite checks.
 
 ## After this change is merged
 

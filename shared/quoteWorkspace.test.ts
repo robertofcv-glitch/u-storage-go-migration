@@ -10,6 +10,7 @@ test("workspace stages never infer paid or sent evidence from operational labels
   for (const commercialStage of COMMERCIAL_STAGES)
     assert.equal(quoteWorkspaceStage({ commercialStage }), commercialStage);
   assert.equal(quoteWorkspaceStage({ commercialStage: "confirmed", isPartial: true }), "draft");
+  assert.equal(quoteWorkspaceStage({ commercialStage: "lost", isPartial: true }), "lost");
   assert.equal(quoteWorkspaceStage({ commercialState: "sent" }), "sent");
 });
 
@@ -54,7 +55,7 @@ test("expiry remains a Sent alert, not a seventh stage or paid quote expiry", ()
 
 test("customer copy and catalog names do not reveal internal reconciliation or arbitrary properties", () => {
   assert.equal(customerQuoteStageLabel({}, "en"), "In review");
-  assert.equal(customerQuoteStageLabel({ commercialStage: "confirmed" }, "es"), "Confirmada");
+  assert.equal(customerQuoteStageLabel({ commercialStage: "confirmed" }, "es"), COMMERCIAL_LABELS.confirmed.es);
   assert.equal(customerOfferItemName({ internalNote: "private", staffId: "private" }, "es"), "—");
   assert.equal(customerOfferItemName({ service: { nameEn: "Packing", nameEs: "Empaque", internalNote: "private" } }, "es"), "Empaque");
 });

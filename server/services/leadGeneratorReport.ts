@@ -127,6 +127,7 @@ export function cohortProjection(now: Date) {
       q.user_id as "userId"
     from quotes q left join first_submission f on f.quote_id = q.id
     where q.commercial_stage is distinct from 'draft'
+      and not (q.is_partial is true and q.commercial_stage = 'lost' and f.created_at is null)
       and (q.is_partial is distinct from true or q.commercial_stage in
         ('submitted_new','under_review','sent','confirmed','completed','cancelled','lost'))
   )`;

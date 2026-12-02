@@ -13,6 +13,7 @@ type QuoteSummary = {
 /** A historical operational label is never evidence of a sale or a send. */
 export function quoteWorkspaceStage(quote: QuoteSummary): CommercialState {
   if (quote.commercialState) return quote.commercialState;
+  if (quote.commercialStage === "lost") return "lost";
   if (quote.isPartial) return "draft";
   if (COMMERCIAL_STAGES.includes(quote.commercialStage as any)) return quote.commercialStage as CommercialState;
   return "needs_review";

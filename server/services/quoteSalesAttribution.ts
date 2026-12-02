@@ -52,6 +52,8 @@ export function projectSalesAttribution(records: AttributionQuote[], events: Sub
     // a second employee credit. Missing actor evidence stays unknown.
     const first = submissions.get(q.id)?.sort((a, b) =>
       new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || a.id.localeCompare(b.id))[0];
+    // Closing an unfinished request is not submission, even for its creator.
+    if (q.isPartial && (q.commercialState ?? q.commercialStage) === "lost" && !first) continue;
     const creator = q.quoteOrigin === "assisted" ? q.createdByAdminId : null;
     const staffSubmission = first && ["admin", "staff", "employee"].includes(first.actorType || "") && first.actorId;
     const credited = creator || staffSubmission;

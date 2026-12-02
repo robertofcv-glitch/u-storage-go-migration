@@ -48,12 +48,13 @@ async function fixture(stage = "submitted_new", role = "ventas") {
     command: "close_lost" as const, reasonCode: "other", reason: "Customer explained their plans changed in our conversation" };
   return { q, actor, input, run: (patch = {}) => quoteCommand({ ...input, ...patch }, role) };
 }
-for (const stage of ["submitted_new", "under_review", "sent"]) test(`manual loss from ${stage} is reasoned, durable, retry-safe and reactivatable`, async () => {
+for (const stage of ["draft", "submitted_new", "under_review", "sent"]) test(`manual loss from ${stage} is reasoned, durable, retry-safe and reactivatable`, async () => {
   const f = await fixture(stage);
   const result = await Promise.all([f.run(), f.run()]);
   assert.deepEqual(result[0], result[1]);
   const q = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
   assert.equal(q.commercialStage, "lost");
+  assert.equal(q.isPartial, stage === "draft", "closing a Started request never submits it");
   const history = await db.select().from(quoteActivityLog).where(and(eq(quoteActivityLog.quoteId, q.id), eq(quoteActivityLog.actionType, "commercial.lost")));
   assert.equal(history.length, 1);
   assert.equal(history[0].actorId, f.actor.id);
@@ -66,7 +67,8 @@ for (const stage of ["submitted_new", "under_review", "sent"]) test(`manual loss
   await assert.rejects(quoteCommand({ ...f.input, command: "reopen", key: "reopen-missing-reason", expectedVersion: q.commercialVersion, reason: "" }, "ventas"), /reason/);
   await quoteCommand({ ...f.input, command: "reopen", key: "reopen-loss-reason", expectedVersion: q.commercialVersion, reason: "Customer has supplied a revised scope" }, "ventas");
   const reopened = (await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }))!;
-  assert.equal(reopened.commercialStage, "under_review");
+  assert.equal(reopened.commercialStage, stage === "draft" ? "draft" : "under_review");
+  assert.equal(reopened.isPartial, stage === "draft");
   assert.equal(reopened.priceProposalVersion, q.priceProposalVersion + 1);
   assert.equal((await db.select().from(quoteActivityLog).where(and(eq(quoteActivityLog.quoteId, q.id), eq(quoteActivityLog.actionType, "commercial.lost")))).length, 1);
 });
@@ -76,15 +78,28 @@ test("every manual category including unreachable is usable without inventing fo
     assert.equal((await f.run({ reasonCode })).commercialStage, "lost");
   }
 });
-test("missing category/explanation, drafts, revoked roles and stale versions cannot close", async () => {
+test("missing category/explanation, revoked roles and stale versions cannot close", async () => {
   const f = await fixture();
   for (const patch of [{ reasonCode: "" }, { reasonCode: "invented" }, { reason: "" }, { reason: " " }])
     await assert.rejects(f.run(patch), /category|explanation/);
   await assert.rejects(f.run({ expectedVersion: f.q.commercialVersion + 1 }), /changed/);
-  await assert.rejects((await fixture("draft")).run(), /open submitted/);
   await db.update(userRoles).set({ isActive: false }).where(eq(userRoles.userId, f.actor.id));
   await assert.rejects(f.run(), /capability/);
   assert.equal((await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))?.commercialStage, "submitted_new");
+});
+test("Started loss preserves capture and prevents editing or submission until controlled reopening", async () => {
+  const f = await fixture("draft");
+  await f.run({ reasonCode: "customer_no_longer_needs" });
+  const closed = (await db.query.quotes.findFirst({ where: eq(quotes.id, f.q.id) }))!;
+  assert.equal(closed.isPartial, true);
+  assert.equal(closed.commercialSentAt, null);
+  assert.equal(closed.commercialConfirmedAt, null);
+  assert.equal(closed.createdAt.getTime(), f.q.createdAt.getTime());
+  assert.equal(closed.fromAddress, f.q.fromAddress);
+  for (const patch of [{ fromAddress: "Silent edit" }, { isPartial: false }, { commercialStage: "under_review" }])
+    await assert.rejects(db.update(quotes).set(patch).where(eq(quotes.id, f.q.id)), /./);
+  assert.equal((await db.select().from(quoteActivityLog).where(and(eq(quoteActivityLog.quoteId, f.q.id),
+    eq(quoteActivityLog.actionType, "commercial.classification_initialized")))).length, 0);
 });
 test("an idempotent closure replay never restores a revoked operator's authority", async () => {
   const f = await fixture();

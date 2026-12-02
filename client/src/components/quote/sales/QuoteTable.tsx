@@ -276,7 +276,7 @@ export function QuoteTable<T extends SalesQuoteRow>({
                     <td className="sticky right-0 z-10 border-l border-[#4e2069]/10 bg-card px-2.5 py-2 group-hover:bg-[#faf8fb]">
                       <div className="flex items-center justify-end gap-1">
                         {onDelete?.(quote)}
-                        {["submitted_new", "under_review", "sent"].includes(stage) && onLossClose?.(quote)}
+                        {["draft", "submitted_new", "under_review", "sent"].includes(stage) && onLossClose?.(quote)}
                         <Button type="button" size="sm" variant="outline" className="h-7 border-[#4e2069]/25 px-2 text-[11px] font-semibold text-[#4e2069] hover:bg-[#f4eff7] focus-visible:ring-2 focus-visible:ring-[#4e2069]" onClick={() => onOpen(quote.id, quote)}>
                           {isContinuableDraft ? label("Continue", "Continuar") : label("Open", "Abrir")}
                         </Button>

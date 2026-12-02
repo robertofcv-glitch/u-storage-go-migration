@@ -41,12 +41,14 @@ function journalFor(client: QueryClient) {
 }
 const blankClosure = (): SavedClosure => ({ reasonCode: "", explanation: "", attempt: null, error: "", errorCode: "", outcome: "editing" });
 
-const eligibleStages = ["submitted_new", "under_review", "sent"];
+const eligibleStages = ["draft", "submitted_new", "under_review", "sent"];
 function localizedLossError(message: string, lang: "es" | "en") {
   if (lang !== "es") return message;
   const translations: Array<[string, string]> = [
     ["Paid, linked-service or uncertain funds cannot be Lost", "Los pagos, servicios vinculados o fondos inciertos impiden marcar la oportunidad como perdida."],
     ["Only open submitted opportunities can be marked Lost", "Solo las solicitudes registradas y abiertas pueden marcarse como perdidas."],
+    ["Only open opportunities can be marked Lost", "Solo las oportunidades abiertas pueden marcarse como perdidas."],
+    ["Started loss closure setup is incomplete", "La configuración del cierre por pérdida de Iniciadas está incompleta. No se guardaron cambios."],
     ["A preset loss category and case-specific explanation are required", "Selecciona una categoría de pérdida y agrega una explicación específica del caso."],
     ["Loss closure setup is incomplete", "La configuración del cierre por pérdida está incompleta. No se guardaron cambios."],
     ["Loss closure guards require repair", "Las protecciones del cierre por pérdida requieren reparación. No se guardaron cambios."],

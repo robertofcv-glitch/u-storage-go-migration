@@ -34,6 +34,7 @@ test("batched sales read preserves original employee credit without current role
       { ...base, id: "public-submitted", userId: "former-staff", commercialStage: "submitted_new" },
       { ...base, id: "legacy", followUpOwnerId: "former-staff" },
       { ...base, id: "draft", quoteOrigin: "assisted", createdByAdminId: "former-staff", isPartial: true, commercialStage: "draft" },
+      { ...base, id: "started-lost", quoteOrigin: "assisted", createdByAdminId: "former-staff", isPartial: true, commercialStage: "lost" },
       { ...base, id: "audit-submission", createdByAdminId: "former-staff", commercialStage: "under_review" },
       { ...base, id: "stale-partial", quoteOrigin: "assisted", createdByAdminId: "former-staff", commercialStage: "submitted_new", isPartial: true },
     ]);

@@ -43,6 +43,7 @@ test("aggregate report: independent credit, bounded privacy, selected-role acces
     { ...base, id: "undated", createdAt: now, commercialStage: "submitted_new", quoteOrigin: "assisted", createdByAdminId: "generator" },
     { ...base, id: "initialized", commercialStage: "under_review", commercialVersion: 7 },
     { ...base, id: "draft", quoteOrigin: "assisted", createdByAdminId: "generator", commercialStage: "draft", isPartial: true },
+    { ...base, id: "started-lost", quoteOrigin: "assisted", createdByAdminId: "generator", commercialStage: "lost", isPartial: true },
     { ...base, id: "before-month", commercialStage: "submitted_new" },
   ]);
   const event = (quoteId: string, actorId: string | null, actorType: string, createdAt = submission) =>

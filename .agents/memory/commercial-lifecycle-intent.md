@@ -81,6 +81,17 @@ sales credit. Preserve customer ownership and original source/creator when a
 colleague continues a draft. Keep active Sales workspace authorization, normal
 submission validation, and protection of discarded records.
 
+The Commercial team must also be able to mark an **Iniciada** opportunity
+**Cerrada – Perdida** using the same loss reasons, explanation, UI and retained
+history as later stages.
+
+**Why:** Customers sometimes tell the team they no longer need the service
+before staff have completed and submitted their request.
+
+**How to apply:** Do not force submission to record a loss or grant submission
+credit for closing an unfinished request. Controlled reopening must restore
+unfinished capture rather than skip to review.
+
 Ordinary users may discard only their own eligible assisted drafts, even after
 follow-up reassignment. Superadmins may discard any eligible assisted draft
 individually. Discard retains history; it is not deletion or bulk closure.

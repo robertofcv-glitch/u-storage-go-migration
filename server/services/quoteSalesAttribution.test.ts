@@ -2,6 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { projectSalesAttribution } from "./quoteSalesAttribution";
 
+test("closing an unsubmitted Started opportunity never creates staff submission credit", () => {
+  const records = [{ id: "started-loss", isPartial: true, commercialStage: "lost",
+    quoteOrigin: "assisted", createdByAdminId: "original" }];
+  assert.deepEqual(projectSalesAttribution(records, [], "original"), {
+    mine: [], unknown: [], scope: "all_available_history",
+  });
+  const genuineSubmission = { id: "submission", quoteId: "started-loss", actorId: "original",
+    actorType: "admin", actionType: "quote_submitted", createdAt: "2026-12-01T10:00:00Z" };
+  assert.deepEqual(projectSalesAttribution(records, [genuineSubmission], "original").mine, ["started-loss"],
+    "real earlier submission evidence is retained for historical stale partial flags");
+});
+
 test("submission credit is distinct, event-time staff or immutable assisted creator, never owner or customer", () => {
   const records = [
     { id: "assisted", quoteOrigin: "assisted", createdByAdminId: "original", followUpOwnerId: "replacement" },

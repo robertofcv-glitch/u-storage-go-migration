@@ -344,8 +344,13 @@ export async function closeLost(tx: any, q: any, actorId: string | null, reasonC
    if (e.hasOutcomeEvidence)
      throw new QuoteLifecycleError("Existing completion or cancellation evidence requires Finance / Operations reconciliation", 409, { code: "LOSS_EXISTING_OUTCOME" });
   const previousState = (await import("@shared/quoteLifecycle")).classifyHistoricalQuote(q, e).stage;
-  if (!["submitted_new", "under_review", "sent"].includes(previousState))
-     throw new QuoteLifecycleError("Only open submitted opportunities can be marked Lost", 409, { code: "LOSS_NOT_ELIGIBLE" });
+  if (!["draft", "submitted_new", "under_review", "sent"].includes(previousState))
+     throw new QuoteLifecycleError("Only open opportunities can be marked Lost", 409, { code: "LOSS_NOT_ELIGIBLE" });
+  if (previousState === "draft") {
+    const { startedQuoteLossGuardReady } = await import("../startedQuoteLossGuard");
+    if (!actorId || !await startedQuoteLossGuardReady(tx))
+      throw new QuoteLifecycleError("Started loss closure setup is incomplete. No changes were saved.", 503, { code: "LOSS_SETUP_REQUIRED" });
+  }
   if (reasonCode === "expired_offer_closed") {
     const w = e.offer ? await paymentWindow(tx, q.id, e.offer.id) : null;
     const attempts = w ? await tx.select().from(quoteFollowupAttempts).where(and(eq(quoteFollowupAttempts.offerRevisionId, w.offerRevisionId), sql`${quoteFollowupAttempts.createdAt} >= ${w.expiresAt}`)) : [];
@@ -371,7 +376,7 @@ export async function closeLost(tx: any, q: any, actorId: string | null, reasonC
   await tx.execute(sql`select set_config('app.quote_loss_command', ${reasonCode}, true)`);
   // Unresolved Nueva is only a workflow classification, not proof of no
   // obligations. Initialize it only after all authoritative checks above.
-  if (!q.commercialStage || !["submitted_new", "under_review", "sent"].includes(q.commercialStage)) {
+  if (previousState !== "draft" && (!q.commercialStage || !["submitted_new", "under_review", "sent"].includes(q.commercialStage))) {
     await tx.execute(sql`select set_config('app.quote_initialize_unresolved', ${q.id}, true)`);
     const original = q;
     [q] = await tx.update(quotes).set({ commercialStage: "submitted_new" }).where(eq(quotes.id, q.id)).returning();
@@ -381,7 +386,7 @@ export async function closeLost(tx: any, q: any, actorId: string | null, reasonC
       metadata: { originalCommercialStage: original.commercialStage, originalWorkflowStatus: original.workflowStatus,
         classification: "submitted_new", initializedVersion: q.commercialVersion, reason: "unresolved_workflow_classification" } });
   }
-  const updated = await applyCommercialStage(tx, q, "lost", actorId, reasonCode);
+  const updated = await applyCommercialStage(tx, q, "lost", actorId, reasonCode, previousState === "draft");
   const metadata = { notes, explanation: notes, previousState, offerRevisionId: e.offer?.id || null,
     offerVersion: e.offer?.version || null, reasonCode };
   await event(tx, q.id, "quote.lost", actorId, reasonCode, e.offer?.id, evidenceReference, metadata);

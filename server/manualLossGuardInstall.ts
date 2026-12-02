@@ -3,6 +3,7 @@ import path from "node:path";
 import { Pool, type PoolClient } from "pg";
 import { sql } from "drizzle-orm";
 import { logEvent } from "./privateLogging";
+import { installStartedQuoteLossGuard } from "./startedQuoteLossGuard";
 
 export const MANUAL_LOSS_SOURCES = ["0020_quote_finance.sql", "0079_manual_quote_loss.sql"] as const;
 type Routine = { prosrc: string; lanname: string; provolatile: string; prosecdef: boolean; proconfig: unknown; pronargs: number; result: string };
@@ -115,7 +116,8 @@ export async function ensureManualLossGuard(connectionString = process.env.DATAB
       const trigger = (await client.query(TRIGGER)).rows[0];
       if (trigger && (!triggerMatches(trigger) || !["O", "D"].includes(trigger.tgenabled)))
         throw installationError("LOSS_INSTALL_TRIGGER_DRIFT", "Manual-loss trigger drift; review the installed closure trigger before restart");
-      const result = current && ready && trigger?.tgenabled === "O" ? "ready" : "installed";
+      const startedInstalled = await installStartedQuoteLossGuard(client);
+      const result = current && ready && trigger?.tgenabled === "O" && !startedInstalled ? "ready" : "installed";
       if (!current) await client.query(reviewed.guardStatement);
       if (!ready) await client.query(reviewed.readyStatement);
       if (!trigger) await client.query(`CREATE TRIGGER guard_quote_closure_action BEFORE UPDATE ON public.quotes

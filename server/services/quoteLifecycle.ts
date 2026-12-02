@@ -183,10 +183,13 @@ export async function closeQuoteFromPhysicalPerformanceTx(tx: any, quote: any, p
   return completion;
 }
 
-export async function applyCommercialStage(tx: any, quote: any, to: CommercialStage, actorId: string | null, reason?: string) {
+export async function applyCommercialStage(tx: any, quote: any, to: CommercialStage, actorId: string | null, reason?: string, startedLoss = false) {
   const evidence = await commercialEvidence(tx, quote);
   const from = classifyHistoricalQuote(quote, evidence).stage;
-  const blocked = transitionBlockedReason(from, to, { ...evidence, reason });
+  // The dedicated loss path may bypass the submission prerequisite, not the
+  // remaining funds/reason checks. This changes no persisted stage or evidence.
+  const lossFrom = startedLoss && actorId && from === "draft" && to === "lost" ? "submitted_new" : from;
+  const blocked = transitionBlockedReason(lossFrom, to, { ...evidence, reason });
   if (blocked) throw new QuoteLifecycleError(blocked);
   await setAuditActor(tx, actorId, reason);
   const [updated] = await tx.update(quotes).set({
@@ -366,6 +369,13 @@ export async function quoteCommand(input: {
       if (!["sent", "lost"].includes(stage) && !administrativelyAdvanced(quote)) throw new QuoteLifecycleError("Only unpaid sent or lost opportunities may be reopened; cancelled paid obligations cannot reopen");
       if (e.hasFundsOrUncertainty || e.service || quote.commercialConfirmedAt || e.hasOutcomeEvidence) throw new QuoteLifecycleError("Financial or operational obligations must be resolved before reopening");
       if (!input.reason.trim()) throw new QuoteLifecycleError("A reopening reason is required", 400);
+      const reopenStage = quote.isPartial ? "draft" : "under_review";
+      if (quote.isPartial) {
+        const { startedQuoteLossGuardReady } = await import("../startedQuoteLossGuard");
+        if (!await startedQuoteLossGuardReady(tx))
+          throw new QuoteLifecycleError("Started loss closure setup is incomplete. No changes were saved.", 503, { code: "LOSS_SETUP_REQUIRED" });
+        await tx.execute(sql`select set_config('app.quote_reopen_started', ${quote.id}, true)`);
+      }
       const { supersedeFinalOffers } = await import("./finalOffers");
       await supersedeFinalOffers(tx, quote);
       // Active unaccepted sourcing is retired with the guarded loss helper; accepted terms or live
@@ -378,16 +388,16 @@ export async function quoteCommand(input: {
         throw error;
       }
       [result] = await tx.update(quotes).set({
-        commercialStage: "under_review", workflowStatus: "under_review",
+        commercialStage: reopenStage, workflowStatus: reopenStage,
         finalReview: { ...(quote.finalReview || {}), administrativeProgression: null, administrativeOutcome: null, manualSendConfirmationRequired: false },
         priceProposalVersion: sql`${quotes.priceProposalVersion} + 1`, priceProposalAmount: null,
         priceProposedAt: null, priceClientResponse: null, priceClientRespondedAt: null,
         quoteReviewVersion: sql`${quotes.quoteReviewVersion} + 1`, updatedAt: new Date(),
       }).where(eq(quotes.id, quote.id)).returning();
-      await tx.insert(quoteStatusHistory).values({ quoteId: quote.id, fromStatus: stage, toStatus: "under_review", actorType: "admin", actorId: input.actorId, note: input.reason });
+      await tx.insert(quoteStatusHistory).values({ quoteId: quote.id, fromStatus: stage, toStatus: reopenStage, actorType: "admin", actorId: input.actorId, note: input.reason });
       await tx.insert(quoteActivityLog).values({ quoteId: quote.id, actorId: input.actorId, actorType: "admin",
-        actionType: "commercial.reopened", description: "Unpaid opportunity reactivated for review",
-        descriptionEs: "Oportunidad sin pagos reactivada para revisión",
+        actionType: "commercial.reopened", description: quote.isPartial ? "Unsubmitted opportunity reopened for capture" : "Unpaid opportunity reactivated for review",
+        descriptionEs: quote.isPartial ? "Oportunidad sin enviar reabierta para completar captura" : "Oportunidad sin pagos reactivada para revisión",
         metadata: { previousState: stage, reason: input.reason, invalidatedOfferVersion: quote.priceProposalVersion } });
     } else if (input.command === "cancel_paid") {
       throw new QuoteLifecycleError("Use the policy-calculated cancellation and refund workflow");

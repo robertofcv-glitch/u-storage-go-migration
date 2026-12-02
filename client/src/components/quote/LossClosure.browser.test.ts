@@ -28,6 +28,7 @@ test("Sales quote list/card loss closure keeps safe retries scoped, accessible, 
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const rows: Array<Record<string, any>> = [
+    { id: "started-loss", quoteNumber: "MS-START", contactName: "Started customer", commercialStage: "draft", isPartial: true, quoteOrigin: "public" },
     { id: "list-504", quoteNumber: "MS-504-A", contactName: "Marina Solís", commercialStage: "under_review", fromAddress: "Calle Norte 10", toAddress: "Paseo Sur 20" },
     { id: "detail-504", quoteNumber: "MS-504-B", contactName: "Rafael Ibarra", commercialStage: "sent", fromAddress: "Calle Centro 1", toAddress: "Avenida Jardín 8" },
     { id: "ambiguous-504", quoteNumber: "MS-504-C", contactName: "Irene Vela", commercialStage: "under_review" },
@@ -106,7 +107,7 @@ test("Sales quote list/card loss closure keeps safe retries scoped, accessible, 
   };
   try {
     await page.goto(base, { waitUntil: "domcontentloaded" });
-    await page.getByTestId("quote-count").getByText("9").waitFor();
+    await page.getByTestId("quote-count").getByText("10").waitFor();
     await page.getByTestId("quote-row-closed-lost").getByText("Administrative placement", { exact: true }).waitFor();
     const trigger = page.getByTestId("close-lost-list-504");
     await trigger.focus();
@@ -162,7 +163,7 @@ test("Sales quote list/card loss closure keeps safe retries scoped, accessible, 
     const lossColumn = page.locator(".sales-kanban-column").filter({ has: page.getByRole("heading", { name: "Closed – Lost and cancelled", exact: true }) });
     await lossColumn.getByTestId("quote-row-list-504").waitFor();
     assert.equal((await lossColumn.locator("header span").innerText()).trim(), "3", "live cache refresh moves the closed quote and updates lost/cancelled column count");
-    assert.equal(await page.getByTestId("quote-count").innerText(), "9", "list totals refresh without a reload");
+    assert.equal(await page.getByTestId("quote-count").innerText(), "10", "list totals refresh without a reload");
     assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.id), "sales-title",
       "when the successful card action disappears, focus returns to the workspace heading");
     for (const [stage, label] of Object.entries({ confirmed: "Closed – Booked", completed: "Closed – Performed", lost: "Closed – Lost", cancelled: "Closed – Cancelled" }))
@@ -246,6 +247,14 @@ test("Sales quote list/card loss closure keeps safe retries scoped, accessible, 
     assert.equal(await newSessionDialog.getByLabel("Case-specific explanation (required)").inputValue(), "",
       "a fresh QueryClient session cannot see the prior session's customer reason journal");
     await newSessionDialog.getByRole("button", { name: "Back" }).click();
+
+    await page.getByTestId("close-lost-started-loss").click();
+    const startedDialog = page.getByRole("dialog");
+    await fillRequired(startedDialog, "en", "customer_no_longer_needs", "The customer confirmed the move is no longer needed.");
+    await startedDialog.getByRole("button", { name: "Confirm loss" }).click();
+    await startedDialog.waitFor({ state: "hidden" });
+    assert.equal(posted.find(item => item.quoteId === "started-loss")?.body.reasonCode, "customer_no_longer_needs");
+    await page.getByTestId("quote-row-started-loss").getByText("Closed – Lost", { exact: true }).waitFor();
 
     await page.setViewportSize({ width: 320, height: 740 });
     await page.getByTestId("close-lost-session-504").click();

@@ -194,7 +194,7 @@ function GuardControls({ quoteId, lang, mode = "stage", reference }: { quoteId: 
           : (lang === "es" ? "Reserva confirmada. La asignación y la cita se gestionan por separado." : "Booking confirmed. Assignment and appointment are managed separately.")}</p>
         <a className="underline" href={`/admin/dashboard/services/${linkedService.id}`}>{lang === "es" ? "Abrir servicio" : "Open service"} · {linkedService.serviceNumber || "—"}</a>
       </section>}
-      {canManageQuotes && displayStage !== "sent" && ["submitted_new", "under_review", "sent"].includes(displayStage) && <section className="rounded-xl border border-[#9a4c49]/20 bg-[#fff8f6] p-3">
+      {canManageQuotes && displayStage !== "sent" && ["draft", "submitted_new", "under_review", "sent"].includes(displayStage) && <section className="rounded-xl border border-[#9a4c49]/20 bg-[#fff8f6] p-3">
         <p className="mb-2 text-sm text-[#6f3838]">{lang === "es"
           ? "Si esta oportunidad no continuará, registra una categoría y una explicación. El cierre verifica pagos, compromisos y la versión vigente."
           : "If this opportunity will not proceed, record a category and explanation. Closure checks funds, obligations, and the current version."}</p>
@@ -230,13 +230,19 @@ function GuardControls({ quoteId, lang, mode = "stage", reference }: { quoteId: 
         <p className="text-xs text-muted-foreground">{lang === "es"
           ? "Programada confirma la reserva y crea su servicio con las salvaguardas financieras existentes. La cancelación conserva su flujo de conciliación."
           : "Booked confirms the booking and creates its service under existing financial safeguards. Cancellation retains its reconciliation workflow."}</p>
-        {data.stage === "lost" && <label className="block text-sm">{lang === "es" ? "Motivo para volver a revisión (obligatorio)" : "Reason to return to review (required)"}
+        {data.stage === "lost" && <label className="block text-sm">{data.lossClosure?.previousState === "draft"
+          ? (lang === "es" ? "Motivo para reabrir Iniciada (obligatorio)" : "Reason to reopen Started (required)")
+          : (lang === "es" ? "Motivo para volver a revisión (obligatorio)" : "Reason to return to review (required)")}
           <Textarea id={`commercial-reason-${quoteId}`} value={reason} onChange={e => { setReason(e.target.value); command.reset(); }} maxLength={2000} />
-          <span className="mt-1 block text-xs text-muted-foreground">{lang === "es" ? "La reapertura invalida la oferta anterior." : "Reopening invalidates the previous offer."}</span>
+          <span className="mt-1 block text-xs text-muted-foreground">{data.lossClosure?.previousState === "draft"
+            ? (lang === "es" ? "Regresa a Iniciada para completar la captura; no se envía la solicitud." : "Returns to Started to complete capture; the request is not submitted.")
+            : (lang === "es" ? "La reapertura invalida la oferta anterior." : "Reopening invalidates the previous offer.")}</span>
         </label>}
         {data.stage === "lost" && <Button variant="outline"
           disabled={!!data.reopenBlockedReason || !reason.trim() || command.isPending} onClick={() => submitCommand({ command: "reopen" })}>
-          {lang === "es" ? "Volver a revisión" : "Return to review"}
+          {data.lossClosure?.previousState === "draft"
+            ? (lang === "es" ? "Reabrir Iniciada" : "Reopen Started")
+            : (lang === "es" ? "Volver a revisión" : "Return to review")}
         </Button>}
         {data.reopenBlockedReason && ["lost", "cancelled"].includes(data.stage) && <p className="text-xs text-muted-foreground">{blockedCopy(data.reopenBlockedReason)}</p>}
       </div>

@@ -144,7 +144,11 @@ export function registerServiceOperationsRouter() {
       if (!quote) return res.status(404).json({ message: "Quote not found" });
       const owner = quote.followUpOwnerId ? await db.query.users.findFirst({ where: eq(users.id, quote.followUpOwnerId),
         columns: { id: true, fullName: true, email: true } }) : null;
-      const lossSetup = await manualLossCapability(db);
+      let lossSetup = await manualLossCapability(db);
+      if (lossSetup.ready && quote.isPartial) {
+        const { startedQuoteLossGuardReady } = await import("./startedQuoteLossGuard");
+        if (!await startedQuoteLossGuardReady(db)) lossSetup = { ready: false, code: "LOSS_SETUP_REQUIRED" };
+      }
       // `stage` stays the stored/evidence classification for guards and
       // finance. `workQueueStage` is the same team placement Sales uses.
       const placement = (stage: string) => ({ workQueueStage: administrativeWorkStage(stage, quote),
