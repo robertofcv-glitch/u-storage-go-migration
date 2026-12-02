@@ -102,6 +102,7 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
   const isConfiguration = mode === "configuration";
   const queryClient = useQueryClient();
   const [openPhotoId, setOpenPhotoId] = useState<string | null>(null);
+  const [photoPendingDelete, setPhotoPendingDelete] = useState<PhotoMeta | null>(null);
   const [emailPhotoId, setEmailPhotoId] = useState("");
   const contest = useContest();
   const view = contest.view;
@@ -375,13 +376,27 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
     }));
   };
 
-  const deletePhoto = (photo: PhotoMeta) => {
-    if (!window.confirm(spanish ? `¿Ocultar “${photo.label}”? El historial de correos se conservará.` : `Hide “${photo.label}”? Email history will be retained.`)) return;
-    void run(`delete-${photo.id}`, async () => {
+  const deletePhoto = (photo: PhotoMeta) => setPhotoPendingDelete(photo);
+
+  const confirmDeletePhoto = async () => {
+    const photo = photoPendingDelete;
+    if (!photo || busy) return;
+    setBusy(`delete-${photo.id}`);
+    setActionError(null);
+    try {
       await contestRequest(`/snapshots/${encodeURIComponent(photo.id)}`, { method: "DELETE" });
+      queryClient.removeQueries({ queryKey: [...contestScopeKey(contest.identityScope), "photo", photo.id], exact: true });
+      queryClient.removeQueries({ queryKey: [...contestScopeKey(contest.identityScope), "email-photo", photo.id], exact: true });
+      queryClient.removeQueries({ queryKey: [...contestScopeKey(contest.identityScope), "emails", "recipients", photo.id], exact: true });
       if (openPhotoId === photo.id) setOpenPhotoId(null);
       if (emailPhotoId === photo.id) { setEmailPhotoId(""); clearEmailPreview(); }
-    });
+      setPhotoPendingDelete(null);
+      invalidate();
+    } catch (error) {
+      setActionError(error);
+    } finally {
+      setBusy("");
+    }
   };
 
   const sendEmails = () => {
@@ -490,7 +505,7 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
       <p className="rounded-xl border border-[#d8d1bd] bg-[#faf6e9] p-3 text-sm text-[#62573d]">{spanish ? "Un punto es una mudanza actualmente Programada/Realizada con inventario. Este concurso no verifica pagos." : "A point is a currently booked/performed move with inventory. This contest does not verify payments."}</p>
     </>}
 
-    {isConfiguration && view.canManage && <details ref={photoHistoryRef} className={`${basePanel} p-4 sm:p-5`}>
+    {isConfiguration && view.canManage && <details ref={photoHistoryRef} open className={`${basePanel} p-4 sm:p-5`}>
       <summary className="flex cursor-pointer list-none items-start justify-between gap-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a55a37]">
         <div><h3 className="font-semibold">{spanish ? "Fotos del ranking" : "Ranking photos"}</h3><p className="mt-1 text-xs leading-5 text-[#68736d]">{spanish ? "Las fotos guardan una evidencia compartible del ranking en vivo. Eliminar oculta la foto sin borrar el historial de correos." : "Photos preserve shareable evidence from the live ranking. Hiding a photo keeps its email history."}</p></div><span className="rounded-full bg-[#e4ebe1] px-3 py-1 text-xs font-semibold text-[#385444]">{snapshotOptions.length}</span>
       </summary>
@@ -507,27 +522,37 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
             </div>
           </li>)}
         </ul>}
-      {openPhotoId && <section className="mt-4 overflow-hidden rounded-xl border border-[#d7ddd4] bg-[#fffdf8]" aria-label={spanish ? "Foto del ranking" : "Ranking photo"}>
+      {openPhotoId && <section className="mt-4 overflow-hidden rounded-xl border border-[#d7ddd4] bg-[#fffdf8]" aria-label={spanish ? "Foto guardada del ranking" : "Saved ranking photo"}>
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e0e4dd] bg-[#f4f6ef] p-4">
           <div><h4 className="font-semibold">{photoQuery.data?.label ?? (spanish ? "Foto del ranking" : "Ranking photo")}</h4>
+            <p className="mt-1 text-xs font-semibold text-[#8b4629]">{spanish ? "Foto guardada · no es el ranking en vivo" : "Saved snapshot · not the live ranking"}</p>
             {photoQuery.data && <p className="mt-1 text-xs text-[#68736d]">{spanish ? "Tomada" : "Taken"}: {formatTime(photoQuery.data.capturedAt, spanish)}</p>}</div>
           <Button size="sm" variant="outline" className={subtleButton} onClick={() => setOpenPhotoId(null)}>{spanish ? "Cerrar" : "Close"}</Button>
         </header>
         {photoQuery.isLoading ? <div className="workspace-skeleton m-4 h-40 rounded-xl" />
           : photoQuery.isError ? <div className="p-4 space-y-3"><ErrorNotice error={photoQuery.error} spanish={spanish} /><Button variant="outline" className={subtleButton} onClick={() => void photoQuery.refetch()}>{spanish ? "Reintentar" : "Retry"}</Button></div>
-            : photoQuery.data && <div className="space-y-4 p-4">{photoQuery.data.data.contests.map(contestPhoto => <section key={contestPhoto.id}>
-              <h5 className="mb-2 font-semibold">{contestPhoto.name}</h5><ol className="divide-y divide-[#e6e9e2] overflow-hidden rounded-lg border border-[#dfe4dc]">
-                {contestPhoto.rows.map(row => <li key={row.teamKey} className="grid grid-cols-[2rem_minmax(0,1fr)_auto_auto] gap-3 p-3 text-sm"><span className="font-mono">#{row.rank}</span><span>{row.name}</span><span className="font-mono">{row.leads} {spanish ? "leads" : "leads"}</span><span className="font-mono">{row.points} {spanish ? "pts" : "pts"}</span></li>)}
-              </ol>
-            </section>)}<section><h5 className="mb-2 font-semibold">{spanish ? "Ranking individual" : "Individual ranking"}</h5>
-              {photoQuery.data.data.individuals ? <ol className="divide-y divide-[#e6e9e2] rounded-lg border border-[#dfe4dc]">
-                {photoQuery.data.data.individuals.map(row => <li key={row.teamKey} className="grid grid-cols-[2rem_minmax(0,1fr)] gap-2 p-3 text-sm sm:grid-cols-[2rem_minmax(0,1fr)_auto]">
-                  <span className="font-mono">#{row.rank}</span><span className="min-w-0 break-words">{row.name}<span className="block text-xs text-[#68736d]">{row.tag}</span></span>
-                  <span className="col-span-2 font-mono text-xs sm:col-span-1">{row.leads} leads · {row.points} {spanish ? "mudanzas" : "moves"}</span>
-                </li>)}
-              </ol> : <p className="text-xs text-[#68736d]">{spanish ? "Sin evidencia individual suficiente en esta foto histórica." : "Insufficient individual evidence in this historical photo."}</p>}
-            </section></div>}
+            : photoQuery.data && <div className="p-4">
+              <ContestRankings report={photoQuery.data.data} viewerId={view.viewerId} spanish={spanish}
+                detailAllowed={() => false} onSelectDetails={() => undefined} />
+            </div>}
       </section>}
+      <Dialog open={!!photoPendingDelete} onOpenChange={open => { if (!open && !busy) setPhotoPendingDelete(null); }}>
+        {photoPendingDelete && <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border-[#d7ddd4] bg-[#fffdf8] text-[#293d34]">
+          <DialogHeader>
+            <DialogTitle>{spanish ? "Eliminar foto del ranking" : "Delete ranking photo"}</DialogTitle>
+            <DialogDescription>{spanish
+              ? `¿Eliminar “${photoPendingDelete.label}” de la lista de fotos? Esto solo quita la foto de la lista; conserva el historial de correos y las cotizaciones.`
+              : `Remove “${photoPendingDelete.label}” from the snapshot list? This only removes the snapshot from the list; email history and quotes are preserved.`}</DialogDescription>
+          </DialogHeader>
+          {actionError != null && <ErrorNotice error={actionError} spanish={spanish} />}
+          <DialogFooter>
+            <Button variant="outline" className={subtleButton} disabled={!!busy} onClick={() => setPhotoPendingDelete(null)}>{spanish ? "Cancelar" : "Cancel"}</Button>
+            <Button className="bg-[#a14f36] text-white hover:bg-[#843f2b]" disabled={!!busy} onClick={() => void confirmDeletePhoto()}>
+              {busy === `delete-${photoPendingDelete.id}` ? (spanish ? "Eliminando…" : "Deleting…") : (spanish ? "Eliminar foto" : "Delete photo")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>}
+      </Dialog>
     </details>}
     {isConfiguration && view.canManage && <section className={`${basePanel} p-4 sm:p-5`}>
       <h3 className="font-semibold">{spanish ? "Revisar exclusiones" : "Review exclusions"}</h3>
@@ -699,9 +724,12 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
        </section>}
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className={labelClass}>{spanish ? "Asunto compartido" : "Shared subject"}<input disabled={emailContentLocked} maxLength={180} className={inputClass} value={subject} onChange={event => { setSubject(event.target.value); clearEmailPreview(); setTestResult([]); setSendResult([]); }} /></label>
-         <label className={labelClass}>{spanish ? "Introducción breve" : "Short introduction"}
-           <textarea aria-label={spanish ? "Introducción breve" : "Short introduction"} disabled={emailContentLocked} maxLength={1500} rows={6} aria-describedby="contest-intro-help" className={`${inputClass} h-auto min-h-32 resize-y py-2 leading-5`} value={intro} onChange={event => { setIntro(event.target.value); clearEmailPreview(); setTestResult([]); setSendResult([]); }} />
-           <span id="contest-intro-help" className="text-xs leading-5 text-[#68736d]">{spanish ? "Comparte el propósito del reto, el contexto del avance y qué significa esta actualización para el equipo. El texto se incorpora antes del ranking en cada correo." : "Explain the challenge’s purpose, progress context, and what this update means for the team. This text appears before the ranking in each email."}</span>
+          <label className={labelClass}>{spanish ? "Mensaje para el equipo" : "Team message"}
+            <textarea aria-label={spanish ? "Mensaje para el equipo" : "Team message"} disabled={emailContentLocked} maxLength={1500} rows={6} aria-describedby="contest-intro-help" className={`${inputClass} h-auto min-h-32 resize-y py-2 leading-5`} value={intro} onChange={event => { setIntro(event.target.value); clearEmailPreview(); setTestResult([]); setSendResult([]); }} />
+            <span className="flex flex-wrap justify-between gap-2 text-xs leading-5 text-[#68736d]">
+              <span id="contest-intro-help">{spanish ? "Mensaje contextual editable que aparece antes del ranking en los correos personalizados y generales. Después de editarlo, genera una nueva vista previa y envía una nueva prueba." : "Editable contextual message placed before the rankings in personalized and general emails. After editing, create a new preview and send a new test."}</span>
+              <span aria-live="polite" className="shrink-0 font-mono">{intro.length}/1500</span>
+            </span>
          </label>
       </div>
        <Button className="mt-3 bg-[#d96d3b] text-white hover:bg-[#bd572d]" disabled={!!busy || !emailPhotoId || (emailContest === "branches" && includeGeneric && (!genericRecipientsQuery.data || genericRecipientsQuery.isLoading)) || (!includeAll && selectedParticipants.length === 0 && !(emailContest === "branches" && includeGeneric && selectedGenericRecipients.length > 0))} onClick={createPreview}>{spanish ? "Generar vista previa" : "Generate preview"}</Button>

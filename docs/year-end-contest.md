@@ -20,9 +20,10 @@ eligibility rule or prize by default. Its optional prize is stored in branch
 contest settings; it does not alter the team-contest prizes. Managers and
 nonparticipants do not compete. Each person's own competition dates apply.
 
-Podiums group tied positive scorers in their shared medal position. The compact
-list contains everyone not already on the podium. With no points the podium
-shows encouragement rather than invented winners. Personal guidance, progress
+Rankings use a single ascending list. Positive-point ranks one through three
+have larger gold, silver and bronze rows. Tied participants each have their own
+row with the same rank and color, without nested scrolling. With no points the
+list shows encouragement and no medal highlighting. Personal guidance, progress
 toward eligibility and movement use the same live standings, not separate scores.
 Excel includes **Ranking individual**.
 
@@ -129,11 +130,28 @@ never send a real email as part of development or tests.
 
 ## Release boundary
 
-### Generic staff updates and podium refinement
+### Generic staff updates and ranking presentation
 
-The three medal cards have solid gold/silver/bronze backgrounds and equal bounded
-sizes. Tied participants share the points header and remain individually named
-in a scrollable, keyboard-accessible list; ties do not enlarge a medal card.
+The leaderboard uses full-width ordered rows instead of medal cards. Each tied
+participant remains individually named with the same rank and medal background.
+Saved-photo views reuse the same ranking presentation, including all three views,
+medal rows, actual lead/move/point totals and the scoring explanation. Personalized
+and generic email templates also use ordered, medal-colored rows with separate
+entries for ties, explicit totals and the full scoring explanation. Rendering an
+older photo does not rewrite its saved scores, membership or observation time.
+
+In configuration, photo history opens by default. **Eliminar** opens an in-app
+confirmation; cancellation makes no request and a failed deletion stays open for
+retry. A successful deletion removes the photo from active lists/selections and
+invalidates its email preview, but retains sent-email evidence and quotes. Server
+authorization and deleted-photo send/export guards remain mandatory.
+
+**Mensaje para el equipo** is the editable, shared contextual email message
+(up to 1,500 characters). It appears before the ranking in personalized and
+generic messages, with line breaks preserved and HTML escaped. Subject/message
+edits invalidate preview/test approval; a fresh preview, successful test and
+explicit recipient confirmation are still required. Previously sent emails are
+never rewritten by these presentation changes.
 
 Email drafts start with a fuller editable Spanish introduction explaining shared
 goal progress and branch standings. Branch updates can include a separate generic

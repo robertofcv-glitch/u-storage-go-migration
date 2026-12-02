@@ -411,14 +411,14 @@ content_type = "image/png"
 id = "4aZTH6CP1m_Se7b-yeCUZ"
 uri = "file://generated-artifacts/contest-email-preview.png"
 type = "image"
-title = "Personalized status email preview"
-description = "Exact generated HTML from the isolated preview, with example frozen numbers. No email was sent."
+title = "Updated snapshot email — sample data"
+description = "Test preview showing the ordered colored ranking, explicit lead/move/point totals and scoring rules. No email was sent."
 logical_id = "a2f3f086-2cf1-4e18-8ad0-ea232d7b414f"
-content_hash = "sha256:4ec81cabe949e72c42069d0b405906571c8e8162bf2b977be12dd4c5ee667228"
-size = 104923
-mtime_ms = 1796158211985
-storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/a2f3f086-2cf1-4e18-8ad0-ea232d7b414f/b6dbe4c7-2b48-4939-af88-9bfcdb885535"
-storage_version_token = "1796158302752738"
+content_hash = "sha256:78ba91e91dd6b198fa66cf162e9ab66d5227a83d68831c291db6e6bf86954222"
+size = 204997
+mtime_ms = 1796186041876
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/a2f3f086-2cf1-4e18-8ad0-ea232d7b414f/e779f3fc-468a-4d7b-9c48-0820f944c647"
+storage_version_token = "1796186191339217"
 content_type = "image/png"
 
 [[outputs]]

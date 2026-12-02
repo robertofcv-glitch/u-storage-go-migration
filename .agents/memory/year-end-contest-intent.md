@@ -77,3 +77,22 @@ continuous credentials/reload cycle and destroyed unsaved work.
 
 **How to apply:** Preserve the same-session, same-policy view during successful
 background checks; retire it on actual identity errors or policy/session changes.
+
+Display contest rankings in one ascending list, not a podium. Give positive-point
+top-three places larger gold/silver/bronze rows, with each tied entrant in a
+separate row sharing the same rank and color.
+
+**Why:** The owner rejected the podium because tied participants were harder to compare.
+
+**How to apply:** Keep ranks and scoring unchanged; this rule applies to the leaderboard views.
+The owner also requires these presentation changes in saved-photo views and
+emails, without changing frozen scores or previously sent content.
+
+Explain the contest point rule and show each branch’s actual qualifying lead and
+move totals explicitly, separately from prize minimums.
+
+**Why:** The owner emphasized that understanding what a point means and each
+branch’s lead/move counts is important.
+
+**How to apply:** Never cap displayed totals at eligibility thresholds or imply
+that stage-based contest credit is verified banking evidence.

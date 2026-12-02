@@ -37,6 +37,42 @@ test("snapshot emails are personalized, Spanish, escaped, mobile-safe and contai
   assert.deepEqual(composeContestMessages(data, "call_center", "all")[0].cc, ["manager@staff.test"]);
   assert.throws(() => composeContestMessages(data, "branches", ["manager"]), /not a matched contestant/);
 });
+test("snapshot emails use ordered colored rows, real totals and contextual messages without changing saved data", () => {
+  const data = report();
+  const row = data.contests[0].rows[0];
+  row.points = 6; row.leads = 7; row.conversion = 6 / 7 * 100;
+  data.contests[0].rows.push(
+    { ...row, teamKey: "second", name: "Second branch", rank: 2, points: 3 },
+    { ...row, teamKey: "third", name: "Third branch", rank: 3, points: 2 },
+    { ...row, teamKey: "tied", name: "Tied third branch", rank: 3, points: 2 },
+    { ...row, teamKey: "fourth", name: "Fourth branch", rank: 5, points: 1 },
+    { ...row, teamKey: "pending:personal", name: "Personal placeholder", rank: 6 },
+  );
+  const original = JSON.stringify(data);
+  const draft = { subject: "Avance de esta semana", intro: "Gracias, equipo.\nVamos por más <hoy> & juntos." };
+  const [personal] = composeContestMessages(data, "branches", "all", [], draft);
+  const [generic] = composeGenericContestMessages(data,
+    [{ id: "generic:observer", userId: "observer", email: "observer@staff.test", name: "Observer" }], draft);
+  for (const message of [personal, generic]) {
+    assert.equal(message.subject, draft.subject);
+    assert.match(message.text, /Gracias, equipo\.\nVamos por más <hoy> & juntos\./);
+    assert.match(message.html, /Gracias, equipo\.<br>Vamos por más &lt;hoy&gt; &amp; juntos\./);
+    assert.match(message.text, /7 leads válidos · 6 mudanzas que suman · 6 puntos/);
+    assert.match(message.text, /1 punto = 1 mudanza/);
+    assert.match(message.text, /periodo del concurso/);
+    assert.match(message.text, /reabiertas no suman puntos/);
+    assert.match(message.html, /bgcolor="#D4A017"/);
+    assert.match(message.html, /bgcolor="#B8C0C3"/);
+    assert.match(message.html, /bgcolor="#B9784D"/);
+    assert.equal((message.html.match(/data-medal="3"/g) || []).length, 2);
+    assert.match(message.html, /Fourth branch/, "full ranking includes participants below medal places");
+    const ranks = [...message.html.matchAll(/data-ranking-rank="(\d+)"/g)].map(match => Number(match[1]));
+    assert.deepEqual(ranks, [1, 2, 3, 3, 5]);
+    assert.doesNotMatch(message.html, /Personal placeholder|width="33%"|<script>|CUSTOMER-PRIVATE|5512345678/);
+    assert.doesNotMatch(message.text, /Podio:/);
+  }
+  assert.equal(JSON.stringify(data), original, "rendering old snapshots never rewrites their saved evidence");
+});
 test("Excel includes individual recognition, one row per lead and no customer contact values", async () => {
   const data = report();
   data.details.push({ ...data.details[0], participant: "Second approved branch" });
