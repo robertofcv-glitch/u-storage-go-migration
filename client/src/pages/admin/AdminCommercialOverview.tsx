@@ -8,6 +8,7 @@ import { PlatformSelect } from "@/components/ui/platform-select";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { useWorkspaceHeadingFocus } from "@/hooks/useWorkspaceHeadingFocus";
 import { useLeadGeneratorReport } from "@/hooks/useLeadGeneratorReport";
+import { useCurrentIdentity } from "@/hooks/useAuth";
 import type { GeneratorRow, LeadMetrics, LeadReportFilters } from "@shared/leadGeneratorReport";
 import ContestTab from "@/components/admin/contest/ContestTab";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -68,7 +69,13 @@ export default function AdminCommercialOverview() {
   const spanish = i18n.language.startsWith("es");
   const [, navigate] = useLocation();
   const search = useSearch();
-  const activeTab = new URLSearchParams(search).get("tab") === "reto" ? "reto" : "resumen";
+  const requestedTab = new URLSearchParams(search).get("tab");
+  const activeTab = requestedTab === "reto-configuracion" ? "reto-configuracion" : requestedTab === "reto" ? "reto" : "resumen";
+  const identity = useCurrentIdentity();
+  const contestIdentity = identity.data?.isImpersonated ? identity.data.operatorAccess : identity.data?.user;
+  const canConfigureContest = !identity.isLoading && !identity.isFetching && !identity.error && !identity.data?.isImpersonated &&
+    contestIdentity?.activePlatformRole === "super_admin" &&
+    contestIdentity.effectivePermissions?.includes("*") === true;
   const heading = useWorkspaceHeadingFocus("commercial-overview");
   const dates = useMemo(() => localMonthRange(), []);
   const [period, setPeriod] = useState<Period>("this_month");
@@ -92,15 +99,25 @@ export default function AdminCommercialOverview() {
     <main className="sales-workspace sales-workspace-page w-full space-y-6 pb-10 text-[#293d34]">
       <Tabs value={activeTab} onValueChange={value => {
         const params = new URLSearchParams(search);
-        if (value === "reto") params.set("tab", "reto"); else params.delete("tab");
+        if (value === "reto" || value === "reto-configuracion") params.set("tab", value); else params.delete("tab");
         navigate(`/admin/dashboard/commercial-overview${params.size ? `?${params}` : ""}`);
       }}>
         <TabsList className="h-auto max-w-full flex-wrap bg-[#f4f6ef]">
           <TabsTrigger value="resumen">{spanish ? "Resumen" : "Overview"}</TabsTrigger>
           <TabsTrigger value="reto">{spanish ? "Reto de Cierre de Año" : "Year-End Challenge"}</TabsTrigger>
+          {canConfigureContest && <TabsTrigger value="reto-configuracion">{spanish ? "Configuración del reto" : "Contest configuration"}</TabsTrigger>}
         </TabsList>
       </Tabs>
-      {activeTab === "reto" ? <ContestTab /> : <>
+      {activeTab === "reto" ? <ContestTab key="leaderboard" mode="leaderboard" /> : activeTab === "reto-configuracion" ? (
+        canConfigureContest
+          ? <ContestTab key="configuration" mode="configuration" />
+          : <section role="alert" className="rounded-2xl border border-[#d7ddd4] bg-[#f8f8f2] p-5 text-sm text-[#536159]">
+            <h1 className="font-semibold text-[#34483e]">{spanish ? "Acceso no disponible" : "Access unavailable"}</h1>
+            <p className="mt-1 leading-6">{spanish
+              ? "No se pudo verificar el permiso de superadministrador para la configuración del reto. No se muestran controles ni datos de administración."
+              : "Superadmin access for contest configuration could not be verified. No management controls or data are shown."}</p>
+          </section>
+      ) : <>
       <header className="flex flex-col gap-5 border-b border-[#d9dfd7] pb-5 md:flex-row md:items-end md:justify-between">
         <div className="max-w-2xl">
           <h1 ref={heading} tabIndex={-1} className="mt-1 font-semibold tracking-tight text-3xl sm:text-[2.1rem]">{spanish ? "Resumen comercial" : "Commercial overview"}</h1>

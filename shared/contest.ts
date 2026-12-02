@@ -1,5 +1,6 @@
 export const CONTEST_ZONE = "America/Mexico_City";
 export const CONTEST_ADMIN_PERMISSION = "action:contests:manage";
+export const DEFAULT_CONTEST_INTRO = "¡Seguimos avanzando en el Reto de Cierre de Año! Como parte del reto, compartiremos cómo vamos contra la meta conjunta, qué sucursales van a la cabeza y cómo se mueve el ranking. Cada lead bien registrado y cada mudanza que cuenta nos acercan a activar los premios y alcanzar la meta ampliada. Revisa esta foto del ranking, celebra los avances de tu equipo y sigue sumando para cerrar el año con todo.";
 export function isAnzuresOnlyParticipant(email?: string | null, name?: string | null): boolean {
   const key = email?.trim().toLowerCase().replace("@u-ustorage.", "@u-storage.").replace(/^subgerente\./, "subgerente");
   const normalizedName = name?.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, " ");

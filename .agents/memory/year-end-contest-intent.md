@@ -13,6 +13,17 @@ explicitly chose generous stage-based scoring rather than payment evidence.
 **How to apply:** Keep ordinary Resumen metrics and financial authority separate
 when changing contest calculations or access.
 
+Keep the current contest tab a clean leaderboard. Configuration, roster,
+snapshots, exclusions, email and export tools belong in a separate contest
+configuration tab visible and usable only by the active superadmin.
+
+**Why:** The owner explicitly restricted the new configuration tab to
+superadmin, superseding the earlier separate contest-admin arrangement.
+
+**How to apply:** Preserve salesperson leaderboard/Resumen access, enforce the
+same restriction on administrative server reads and commands, and never treat
+retained contest-admin roster entries as current staff authority.
+
 Individual recognition spans branch and call-center competitors, ranks by points
 then leads, and has no eligibility requirement or prize by default.
 
@@ -38,3 +49,13 @@ Editing either requires another test. Tests default to the admin, never the team
 
 **How to apply:** Enforce the test requirement on the server, log tests separately
 and retain explicit final recipient confirmation; never auto-send during development.
+
+Generic contest updates are a separate staff audience, not new contest entries
+or a reason to assign someone to a branch. Explicit call-center accounts stay
+out of the generic branch update.
+
+**Why:** The owner wants unassigned and corporate staff informed about branch
+progress without inventing their own position or changing competition credit.
+
+**How to apply:** Show the actual generic recipients before confirmation and
+preserve the same preview, test and final-send safeguards as participant emails.

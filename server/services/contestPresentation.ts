@@ -1,12 +1,12 @@
 import { formatInTimeZone } from "date-fns-tz";
 import { es } from "date-fns/locale";
-import { CONTEST_ZONE, type ContestData, type ContestId, type ContestMessage } from "@shared/contest";
+import { CONTEST_ZONE, DEFAULT_CONTEST_INTRO, type ContestData, type ContestId, type ContestMessage } from "@shared/contest";
 import { withIndividualStandings, nextPosition } from "@shared/contestRecognition";
 import { EMAIL_LOGO, escapeEmail as e } from "./emailPresentation";
 
 export const CONTEST_RANKING_URL = "https://u-storage-go.com.mx/admin/dashboard/commercial-overview?tab=reto";
-export const CONTEST_EMAIL_VERSION = "competition-2";
-export type ContestDraft = { subject?: string; intro?: string };
+export const CONTEST_EMAIL_VERSION = "competition-3";
+export type ContestDraft = { subject?: string; intro?: string; genericRecipientIds?: "all" | string[] };
 const money = (n: number) => n.toLocaleString("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
 // Table-drawn cup keeps the requested medal colors in Gmail/Outlook; emoji
 // renderers otherwise turn every trophy gold regardless of the CSS color.
@@ -50,7 +50,7 @@ export function composeContestMessages(source: ContestData, contestId: ContestId
     const memberIds = new Set(data.participants.filter(m => m.kind === "competitor" && m.contestId === contestId && m.teamKey === p.teamKey).map(m => m.userId));
     const members = (data.individuals ?? []).filter(r => memberIds.has(r.teamKey));
     const memberText = contestId === "branches" ? `\nTu equipo:\n${members.map(m => `${m.name}: ${m.leads} leads · ${m.points} mudanzas`).join("\n")}\n${leadText}\n` : "";
-    const intro = draft.intro?.trim() ?? "";
+    const intro = draft.intro === undefined ? DEFAULT_CONTEST_INTRO : draft.intro.trim();
     const subject = draft.subject?.trim() || `Reto de Cierre de Año · Así vamos al ${stamp}`;
     const text = `Hola ${p.name},\n\n${intro ? `${intro}\n\n` : ""}Así vamos al ${stamp} (Ciudad de México).\n${p.teamName} · ${contest.name}\n` +
       `Posición: ${row.rank}\nLeads: ${row.leads}\nPuntos: ${row.points}\nConversión: ${row.conversion.toFixed(1)}%\n${movement}\n${nextText}\n${eligibility}\n` +

@@ -95,8 +95,35 @@ test("ranking photos are live-only, additive, repeat-safe, private and frozen wi
     assert.equal(othersView.report.individuals[0].points, 0, "all viewers see current individual aggregate without peer lead details");
     await db.insert(contestParticipants).values({ id: "other-admin", contestId: "branches", userId: "other",
       email: "other-admin@example.test", name: "Other admin", teamKey: "administration", teamName: "Admin", kind: "admin", matchStatus: "matched" });
-    assert.equal((await request("/branches/settings", "other", "PUT", { version: 1, settings: DEFAULT_CONTESTS[0].settings })).status, 200,
-      "contest admin with overview read access does not need quote management");
+    assert.equal((await request("/branches/settings", "other", "PUT", { version: 1, settings: DEFAULT_CONTESTS[0].settings })).status, 403,
+      "a historical contest admin does not grant superadmin configuration authority");
+    const restricted = await (await request("", "other")).json() as any;
+    assert.equal(restricted.canManage, false);
+    assert.deepEqual(restricted.snapshots, []);
+    assert.deepEqual(restricted.unmatched, []);
+    assert.deepEqual(restricted.unassigned, []);
+    assert.deepEqual(restricted.report.details, []);
+    for (const [url, method, body] of [
+      [`/snapshots/${id}`, "GET", undefined], [`/snapshots/${id}.xlsx`, "GET", undefined],
+      [`/emails/recipients?snapshotId=${id}`, "GET", undefined],
+      ["/snapshots", "POST", { id: randomUUID() }],
+      [`/snapshots/${id}`, "PATCH", { label: "Not allowed" }],
+      [`/snapshots/${id}`, "DELETE", undefined],
+      ["/participants", "POST", {}], ["/leads/test/override", "PUT", {}],
+      ["/emails/preview", "POST", { snapshotId: id, contestId: "branches", participantIds: "all", cc: [] }],
+      ["/emails/test", "POST", {}], ["/emails/send", "POST", {}],
+    ] as const) assert.equal((await request(url, "other", method, body)).status, 403, `old admin cannot ${method} ${url}`);
+    // Having a superadmin assignment in addition to a selected ordinary role
+    // must not silently elevate the selected role.
+    await pool.query("INSERT INTO user_roles(user_id,role) VALUES('other','super_admin')");
+    assert.equal(await contestAdmin(db, "other", "contest_reader"), false);
+    assert.equal((await readContestView("other", false, "contest_reader")).canManage, false);
+    assert.equal(await contestAdmin(db, "other", "super_admin"), true);
+    // Superadmin authority no longer depends on a contest-roster admin row.
+    await pool.query("DELETE FROM contest_participants WHERE id='other-admin'");
+    assert.equal(await contestAdmin(db, "other", "super_admin"), true);
+    await pool.query("UPDATE user_roles SET is_active=false WHERE user_id='other' AND role='super_admin'");
+    assert.equal(await contestAdmin(db, "other", "super_admin"), false);
     await pool.query("INSERT INTO users(id,email,full_name) VALUES('named-account','subgerente.marianoescobedo@u-storage.com.mx','Synthetic display name'); INSERT INTO user_roles(user_id,role) VALUES('named-account','contest_reader')");
     const participant = { contestId: "branches", userId: "named-account", email: "subgerente.marianoescobedo@u-storage.com.mx",
       teamKey: "branch-16", teamName: "Mariano Escobedo", kind: "competitor" };

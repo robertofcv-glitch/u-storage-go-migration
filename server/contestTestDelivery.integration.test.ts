@@ -103,6 +103,44 @@ test("test-send approval is persisted, actor/photo/content-bound, isolated from 
     await sendContestTest("admin", fresh.previewToken, "branch", undefined, randomUUID(), "admin@staff.test", transport);
     await pool.query(`UPDATE contest_email_log SET payload=jsonb_set(payload,'{expiresAt}','"2000-01-01T00:00:00Z"') WHERE preview_id=$1`, [fresh.previewToken]);
     await assert.rejects(sendContestPreview("admin", fresh.previewToken, fresh.contentRevision, true, transport), /venció o cambió/);
+    // Generic observers use the same persisted preview/test/confirm controls,
+    // without joining the scoring roster or receiving another team's position.
+    for (const [id, email, name] of [
+      ["logistics", "ops@u-storagelogistics.com", "Logistics staff"],
+      ["jackie", "jackie@ustorage.com.mx", "Jackie"],
+      ["alfonso", "alfonso.cuetara@ustorage.com.mx", "Alfonso Cuétara"],
+      ["unknown", "central@u-storage.com.mx", "Unassigned staff"],
+      ["explicit", "fcervantes@u-storage.com.mx", "Call center excluded"],
+    ]) {
+      await pool.query("INSERT INTO users(id,email,full_name) VALUES($1,$2,$3)", [id, email, name]);
+      await pool.query("INSERT INTO user_roles(user_id,role) VALUES($1,'salesperson')", [id]);
+    }
+    const generic = await preview({ genericRecipientIds: "all" });
+    const observers = generic.messages.filter(m => m.recipientId.startsWith("generic:"));
+    assert.deepEqual(new Set(observers.map(m => m.email)), new Set([
+      "ops@u-storagelogistics.com", "jackie@ustorage.com.mx", "alfonso.cuetara@ustorage.com.mx", "central@u-storage.com.mx",
+    ]));
+    assert.equal(generic.messages.some(m => m.email === "fcervantes@u-storage.com.mx"), false);
+    assert.equal(observers.every(m => m.cc.length === 0 && !m.text.includes("Tu posición")), true);
+    assert.match(observers[0].text, /Meta conjunta/);
+    await assert.rejects(sendContestPreview("admin", generic.previewToken, generic.contentRevision, true, transport), /Envía una prueba/);
+    await sendContestTest("admin", generic.previewToken, "generic:logistics", undefined, randomUUID(), "admin@staff.test", transport);
+    assert.equal(captured.at(-1)!.to, "admin@staff.test");
+    assert.equal(captured.at(-1)!.html, generic.messages.find(m => m.recipientId === "generic:logistics")!.html);
+    assert.deepEqual(captured.at(-1)!.cc, []);
+    await assert.rejects(sendContestPreview("admin", generic.previewToken, generic.contentRevision, false, transport), /Confirma/);
+    const genericSent = await sendContestPreview("admin", generic.previewToken, generic.contentRevision, true, transport);
+    assert.equal(genericSent.results.length, 5);
+    const changedAudience = await preview({ genericRecipientIds: ["generic:logistics"], intro: "Nueva actualización" });
+    await sendContestTest("admin", changedAudience.previewToken, "generic:logistics", undefined, randomUUID(), "admin@staff.test", transport);
+    await pool.query("UPDATE users SET is_active=false WHERE id='logistics'");
+    await assert.rejects(sendContestPreview("admin", changedAudience.previewToken, changedAudience.contentRevision, true, transport), /resumen general cambió/);
+    await pool.query("UPDATE users SET is_active=true WHERE id='logistics'");
+    await assert.rejects(preview({ genericRecipientIds: ["generic:explicit"] }), /no está autorizado/);
+    await assert.rejects(preview({ genericRecipientIds: "all" }, "call_center"), /no a Call center/);
+    const genericOnly = await previewContestEmail("admin", snapshotId, "branches", [], [], { genericRecipientIds: ["generic:logistics"] }, "admin@staff.test", transport);
+    assert.deepEqual(genericOnly.messages.map(message => message.recipientId), ["generic:logistics"]);
+    assert.equal((await pool.query("select count(*)::int as n from contest_participants")).rows[0].n, participants.length);
     const deleted = await preview();
     await sendContestTest("admin", deleted.previewToken, "branch", undefined, randomUUID(), "admin@staff.test", transport);
     await pool.query("UPDATE contest_snapshots SET deleted_at=now() WHERE id=$1", [snapshotId]);

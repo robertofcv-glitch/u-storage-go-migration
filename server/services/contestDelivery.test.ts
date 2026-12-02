@@ -6,6 +6,8 @@ import { DEFAULT_CONTESTS } from "@shared/contest";
 import { calculateContest } from "./contestCalculation";
 import { composeContestMessages, contestEmailReadiness } from "./contestEmail";
 import { buildContestWorkbook } from "./contestExport";
+import { selectGenericRecipients } from "./contestGenericRecipients";
+import { composeGenericContestMessages } from "./contestGenericPresentation";
 
 const person = (id: string, contestId: Participant["contestId"], kind: Participant["kind"] = "competitor"): Participant => ({
   id, userId: id, contestId, email: `${id}@staff.test`, name: id, teamKey: id, teamName: id, kind, matchStatus: "matched",
@@ -54,4 +56,32 @@ test("preview/test environment cannot send contest email", async () => {
   assert.deepEqual(await contestEmailReadiness(), {
     ready: false, reason: "Los envíos están pausados en vista previa/pruebas o no se pudo verificar el almacén de correo. No se enviará nada; puedes copiar el correo.",
   });
+});
+
+test("generic audience includes Logistics and named observers, not branch teammates or explicit call center", () => {
+  const data = report();
+  data.participants.push(person("logistics", "branches"), person("jackie", "branches"));
+  const staff = [
+    { id: "branch", name: "Branch", email: "roma@u-storage.com.mx" },
+    { id: "unknown", name: "Unassigned", email: "central@u-storage.com.mx" },
+    { id: "logistics", name: "Logistics", email: "operations@u-storagelogistics.com" },
+    { id: "jackie", name: "Jackie", email: "j.surname@ustorage.com.mx" },
+    { id: "alfonso", name: "Alfonso Cuétara", email: "a.cuetara@ustorage.com.mx" },
+    { id: "agent", name: "Agent", email: "agent@u-storagelogistics.com" },
+    { id: "explicit", name: "Call center", email: "fcervantes@u-storage.com.mx" },
+    { id: "external", name: "External", email: "outsider@example.test" },
+  ];
+  const audience = selectGenericRecipients(staff, data.participants);
+  assert.deepEqual(new Set(audience.recipients.map(p => p.userId)), new Set(["unknown", "logistics", "jackie", "alfonso"]));
+  assert.deepEqual(audience.warnings, []);
+  const [message] = composeGenericContestMessages(data, audience.recipients, { intro: "<script>Equipo</script>" });
+  assert.match(message.text, /Resumen general|resumen general/);
+  assert.match(message.text, /Meta conjunta: 1\/40/);
+  assert.match(message.text, /#1 branch/);
+  assert.doesNotMatch(message.text, /Tu posición|CUSTOMER-PRIVATE|5512345678/);
+  assert.match(message.html, /&lt;script&gt;Equipo/);
+  assert.doesNotMatch(message.html, /<script>|Tu posición|CUSTOMER-PRIVATE|5512345678/);
+  assert.deepEqual(message.cc, []);
+  assert.match(composeGenericContestMessages(data, audience.recipients)[0].text, /qué sucursales van a la cabeza/);
+  assert.equal(selectGenericRecipients(staff.filter(p => p.id !== "jackie"), data.participants).warnings.some(s => /Jackie/.test(s)), true);
 });

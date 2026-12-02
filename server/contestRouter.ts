@@ -11,6 +11,7 @@ import { contestBoundary } from "./services/contestCalculation";
 import type { ContestData } from "@shared/contest";
 import { buildContestWorkbook } from "./services/contestExport";
 import { previewContestEmail, sendContestPreview, sendContestTest } from "./services/contestEmail";
+import { readGenericAudience } from "./services/contestGenericRecipients";
 import { withIndividualStandings } from "@shared/contestRecognition";
 import { SALES_SECTIONS } from "@shared/sectionPermissions";
 
@@ -38,6 +39,12 @@ export function contestRouter() {
     async (req, res, next) => {
       res.set("Cache-Control", "no-store");
       if (req.method !== "GET" && isAdminImpersonating(req)) return res.status(403).json({ message: "No contest writes while impersonating" });
+      // Only the shared live leaderboard remains available to ordinary readers.
+      // Protect administrative reads too: snapshots, exports and staff emails.
+      const liveRead = req.method === "GET" && (req.path === "/" || req.path === "");
+      if (!liveRead && ((req as any).platformAdminAccess?.activePlatformRole !== "super_admin" ||
+        !(req as any).platformAdminAccess?.effectivePermissions?.includes("*") || isAdminImpersonating(req)))
+        return res.status(403).json({ message: "Contest configuration is available only to the active superadmin role" });
       next();
     });
   const handle = (fn: (req: any, res: any) => Promise<any>) => async (req: any, res: any) => {
@@ -53,7 +60,8 @@ export function contestRouter() {
     await requireContestAdmin(tx, actor(req)); return fn(tx);
   });
   router.get("/admin/contests", handle(async (req, res) => {
-    res.json(await readContestView(actor(req), req.platformAdminAccess?.activePlatformRole === "super_admin"));
+    res.json(await readContestView(actor(req), req.platformAdminAccess?.activePlatformRole === "super_admin",
+      req.platformAdminAccess?.activePlatformRole));
   }));
   router.post("/admin/contests/initialize", handle(async (req, res) => {
     if (req.platformAdminAccess?.activePlatformRole !== "super_admin") throw contestFailure(403, "Only the owner can initialize contest administration");
@@ -171,14 +179,20 @@ export function contestRouter() {
       return { success: true };
     }));
   }));
+  router.get("/admin/contests/emails/recipients", handle(async (req, res) => {
+    const snapshotId = z.string().uuid().parse(req.query.snapshotId);
+    res.json(await readGenericAudience(actor(req), snapshotId));
+  }));
   router.post("/admin/contests/emails/preview", handle(async (req, res) => {
     const body = z.object({ snapshotId: z.string().uuid(), contestId,
-      participantIds: z.union([z.literal("all"), z.array(z.string().min(1).max(200)).min(1).max(200)]),
+      participantIds: z.union([z.literal("all"), z.array(z.string().min(1).max(200)).max(200)]),
       cc: z.array(z.string().trim().toLowerCase().email().max(250)).max(20).default([]),
       subject: z.string().trim().max(500).regex(/^[^\r\n]*$/).optional(),
-      intro: z.string().trim().max(1500).optional() }).strict().parse(req.body);
+      intro: z.string().trim().max(1500).optional(),
+      genericRecipientIds: z.union([z.literal("all"), z.array(z.string().min(1).max(200)).max(1000)]).default([]),
+    }).strict().parse(req.body);
     res.json(await previewContestEmail(actor(req), body.snapshotId, body.contestId, body.participantIds, body.cc,
-      { subject: body.subject, intro: body.intro }, (req as any).clerkVerifiedEmail));
+      { subject: body.subject, intro: body.intro, genericRecipientIds: body.genericRecipientIds }, (req as any).clerkVerifiedEmail));
   }));
   router.post("/admin/contests/emails/test", handle(async (req, res) => {
     const body = z.object({ previewToken: z.string().uuid(), recipientId: z.string().min(1).max(200), key: z.string().uuid(),

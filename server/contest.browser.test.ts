@@ -12,6 +12,7 @@ import { calculateContest } from "./services/contestCalculation";
 import { composeContestMessages } from "./services/contestEmail";
 import { projectContest } from "./services/contestStore";
 import type { ContestEmailPreview } from "@shared/contest";
+import { composeGenericContestMessages } from "./services/contestGenericPresentation";
 
 test("commercial overview contest: live-only photos, preview-before-send, Spanish/mobile and contestant privacy", { timeout: 180000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "contest-browser-"));
@@ -35,6 +36,7 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
   let admin = true, photo: any = null, previewed = false, sends = 0, tests = 0;
   let currentPreview: ContestEmailPreview | null = null;
   let failTest = false;
+  const genericRecipient = { id: "generic:logistics", userId: "logistics", name: "Equipo Logistics", email: "ops@u-storagelogistics.com" };
   const errors: string[] = [], requests: string[] = [];
   const participants: Participant[] = ["branch", "other", "third", "fourth", "agent"].map(id => ({
     id, userId: id, contestId: id === "agent" ? "call_center" : "branches", email: `${id}@staff.test`,
@@ -56,12 +58,14 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     if (p === "/__fixture/provider-session") return route.fulfill({ json: { isLoaded: true, isSignedIn: true, sessionId: admin ? "admin-session" : "staff-session" } });
     if (!p.startsWith("/api/")) return url.origin === base ? route.continue() : route.abort();
     if (p === "/api/impersonate/current") return route.fulfill({ json: { user: { id: "branch", fullName: "Synthetic branch",
-      roles: [{ role: "admin" }], platformRoles: ["super_admin"], activePlatformRole: "super_admin", effectivePermissions: ["*"] } } });
+      roles: [{ role: admin ? "super_admin" : "commercial" }], platformRoles: [admin ? "super_admin" : "commercial"],
+      activePlatformRole: admin ? "super_admin" : "commercial",
+      effectivePermissions: admin ? ["*"] : ["module:quotes", "section:sales:overview"] } } });
     if (p === "/api/admin/contests") {
       assert.equal(url.search, "", "main ranking never requests a historical as-of or selected photo");
       const view: ContestView = { schemaReady: true, initialized: true, canManage: admin, canInitialize: false, viewerId: "branch",
         report: projectContest(displayReport, "branch", admin),
-        snapshots: photo ? [{ id: photo.id, label: photo.label, cutAt: photo.cutAt, capturedAt: photo.capturedAt, isFinal: false }] : [],
+        snapshots: admin && photo ? [{ id: photo.id, label: photo.label, cutAt: photo.cutAt, capturedAt: photo.capturedAt, isFinal: false }] : [],
         selectedSnapshotId: null, unmatched: [], unassigned: [] };
       return route.fulfill({ json: view });
     }
@@ -71,10 +75,13 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
       requests.push("photo"); return route.fulfill({ json: { id: photo.id } });
     }
     if (p === `/api/admin/contests/snapshots/${photo?.id}`) return route.fulfill({ json: photo });
+    if (p === "/api/admin/contests/emails/recipients") return route.fulfill({ json: { recipients: [genericRecipient], warnings: [] } });
     if (p === "/api/admin/contests/emails/preview") {
       const body = route.request().postDataJSON(); assert.equal(body.snapshotId, photo.id);
       previewed = true; requests.push("preview");
       const messages = composeContestMessages(report, body.contestId, body.participantIds, body.cc, { subject: body.subject, intro: body.intro });
+      if (body.genericRecipientIds === "all" || body.genericRecipientIds?.includes(genericRecipient.id))
+        messages.push(...composeGenericContestMessages(report, [genericRecipient], { subject: body.subject, intro: body.intro }));
       currentPreview = { previewToken: "12345678-1234-4234-8234-123456789abc", expiresAt: "2090-01-01T00:00:00Z",
         messages, readiness: { ready: true, reason: "" }, testApproved: false,
         testDefaultEmail: "contest-admin@staff.test", subject: messages[0].subject, intro: body.intro || "",
@@ -102,6 +109,10 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
   try {
     await page.goto(`${base}/admin/dashboard/commercial-overview?tab=reto&lang=es`, { waitUntil: "domcontentloaded", timeout: 60000 });
     await page.getByRole("heading", { name: "Reto de Cierre de Año", exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Tomar foto", exact: true }).count(), 0, "even superadmin gets a clean leaderboard");
+    assert.equal(await page.getByText("Administrar el reto", { exact: true }).count(), 0);
+    assert.equal(await page.getByText("Personas y equipos", { exact: true }).count(), 0);
+    assert.equal(await page.getByText("Preparar comunicación", { exact: true }).count(), 0);
     await mkdir("generated-artifacts", { recursive: true });
     const standingsBox = (await page.getByRole("region", { name: "Reconocimiento de posiciones" }).boundingBox())!;
     await page.screenshot({ path: "generated-artifacts/contest-desktop.png", fullPage: true,
@@ -113,8 +124,14 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     await page.getByRole("button", { name: "Encontrar mi posición", exact: true }).click();
     await page.waitForFunction(() => document.activeElement?.tagName === "LI" && document.activeElement?.textContent?.includes("Roma"));
     assert.equal(await page.locator('input[type="datetime-local"]').count(), 0);
+    await page.getByRole("tab", { name: "Configuración del reto", exact: true }).click();
+    await page.getByRole("button", { name: "Tomar foto", exact: true }).waitFor();
+    assert.match(page.url(), /tab=reto-configuracion/);
+    assert.equal(await page.getByLabel("Podio de tres posiciones").count(), 0, "configuration does not repeat the leaderboard");
     await page.getByRole("button", { name: "Tomar foto y enviar al equipo", exact: true }).click();
     await page.locator("iframe[title^='Vista previa']").first().waitFor();
+    await page.getByRole("region", { name: "Destinatarios genéricos del equipo" }).getByText("Equipo Logistics", { exact: false }).waitFor();
+    assert.match(await page.getByLabel("Introducción breve", { exact: true }).inputValue(), /qué sucursales van a la cabeza/);
     assert.equal(sends, 0, "taking a photo and previewing never auto-sends");
     assert.deepEqual(requests.slice(0, 2), ["photo", "preview"]);
     assert.equal(await page.getByRole("button", { name: "Enviar al equipo", exact: true }).isDisabled(), true);
@@ -126,6 +143,10 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     await emailPage.close();
     await page.getByRole("button", { name: "Teléfono", exact: true }).click();
     assert.equal(await page.locator("iframe").first().evaluate(el => el.getBoundingClientRect().width <= 375), true);
+    const genericPage = await browser.newPage({ viewport: { width: 640, height: 1100 } });
+    await genericPage.setContent(currentPreview!.messages.find(message => message.recipientId === genericRecipient.id)!.html);
+    await genericPage.screenshot({ path: "generated-artifacts/contest-generic-email-preview.png", fullPage: true });
+    await genericPage.close();
     failTest = true;
     await page.getByRole("button", { name: "Enviar prueba", exact: true }).click();
     await page.getByText(/El proveedor rechazó la prueba/).waitFor();
@@ -142,7 +163,8 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     await page.waitForFunction(() => ![...document.querySelectorAll("button")].find(b => b.textContent === "Enviar al equipo")?.disabled);
     await page.getByRole("button", { name: "Enviar al equipo", exact: true }).click();
     assert.equal(sends, 0, "opening confirmation cannot send");
-    await page.getByRole("dialog").getByText(/4 correos/).waitFor();
+    await page.getByRole("dialog").getByText(/5 correos/).waitFor();
+    await page.getByRole("dialog").getByText("Equipo Logistics · Resumen general · ops@u-storagelogistics.com", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Confirmar y enviar", exact: true }).click();
     await page.getByText(/branch@staff.test: accepted/).waitFor();
     assert.equal(sends, 1);
@@ -150,9 +172,14 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     if (await history.count()) await history.locator("summary").click();
     await page.getByRole("button", { name: "Abrir", exact: true }).click();
     await page.getByRole("region", { name: "Foto del ranking", exact: true }).waitFor();
+    await page.screenshot({ path: "generated-artifacts/contest-configuration-desktop.png" });
+    await page.getByRole("tab", { name: "Reto de Cierre de Año", exact: true }).click();
     await page.getByText("Ranking en vivo · Actualizado", { exact: false }).waitFor();
+    assert.equal(await page.getByRole("region", { name: "Foto del ranking", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Enviar prueba", exact: true }).count(), 0);
     assert.doesNotMatch(await page.locator("body").innerText(), /private-customer@example|5512345678/);
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth + 1);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await page.locator("[data-contest-metric]").evaluateAll(metrics => metrics.every(metric => {
       const label = metric.children[0].getBoundingClientRect(), value = metric.children[1].getBoundingClientRect();
@@ -176,10 +203,16 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     await page.goto(`${base}/admin/dashboard/commercial-overview?tab=reto&lang=es`, { timeout: 60000 });
     await page.getByRole("heading", { name: "Reto de Cierre de Año", exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Tomar foto", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("tab", { name: "Configuración del reto", exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "Condesa", exact: true }).count(), 0, "peer aggregate has no lead-detail control");
     await page.getByRole("button", { name: "Roma", exact: true }).click();
     await page.getByText("RK-TEST", { exact: true }).waitFor();
     assert.equal((await page.locator("body").innerText()).includes("@private-customer.example.test"), false);
+    await page.goto(`${base}/admin/dashboard/commercial-overview?tab=reto-configuracion&lang=es`, { timeout: 60000 });
+    assert.equal(await page.getByRole("tab", { name: "Configuración del reto", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Tomar foto", exact: true }).count(), 0);
+    assert.equal(await page.getByText("Preparar comunicación", { exact: true }).count(), 0);
+    assert.equal(await page.getByText("Personas y equipos", { exact: true }).count(), 0);
     admin = true;
     displayReport = structuredClone(report);
     const branchRows = displayReport.contests[0].rows;
@@ -189,8 +222,65 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     const podium = page.getByLabel("Podio de tres posiciones");
     await podium.waitFor();
     assert.equal(await podium.locator("article").count(), 3);
-    assert.equal(await podium.locator("article").filter({ hasText: "#1" }).getByRole("button").count(), 2,
+    assert.equal(await podium.locator("article").filter({ hasText: "#1" }).locator("li").count(), 2,
       "co-ranked entrants share the first-place card");
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    const assertBalancedPodium = async () => {
+      const sizes = await podium.locator("article").evaluateAll(cards => cards.map(card => ({
+        width: card.getBoundingClientRect().width, height: card.getBoundingClientRect().height,
+        background: getComputedStyle(card).backgroundColor,
+      })));
+      assert.equal(Math.max(...sizes.map(card => card.height)) - Math.min(...sizes.map(card => card.height)) < 2, true,
+        "ties must not make a medal card taller");
+      assert.equal(Math.max(...sizes.map(card => card.width)) - Math.min(...sizes.map(card => card.width)) < 2, true,
+        "medal cards keep equal widths");
+      assert.equal(new Set(sizes.map(card => card.background)).size, 3, "each medal has a distinct solid background");
+    };
+    await assertBalancedPodium();
+    // Match the reported layout: a third-place tie must never tower above gold.
+    displayReport = structuredClone(report);
+    displayReport.contests[0].rows[2].rank = 3;
+    const bronze = displayReport.contests[0].rows[2];
+    displayReport.contests[0].rows.push(...Array.from({ length: 9 }, (_, index) => ({
+      ...bronze, teamKey: `tied-${index}`, userIds: [`tied-${index}`],
+      name: `Sucursal empatada ${index + 1}`,
+    })));
+    await page.goto(`${base}/admin/dashboard/commercial-overview?tab=reto&lang=es`);
+    await podium.waitFor();
+    await assertBalancedPodium();
+    const bronzeCard = podium.locator("article").filter({ hasText: "#3" });
+    assert.equal(await bronzeCard.getByText("Sucursal empatada 9", { exact: true }).count(), 1,
+      "every tied participant remains in the card");
+    await bronzeCard.getByText("Sucursal empatada 9", { exact: true }).scrollIntoViewIfNeeded();
+    assert.equal(await bronzeCard.getByText("Sucursal empatada 9", { exact: true }).isVisible(), true);
+    const capturePodium = async (width: number, file: string) => {
+      // Copy the real rendered component and its actual CSS into a screenshot-only
+      // document, avoiding sticky shell/chat overlays obscuring the podium.
+      const markup = await podium.evaluate(element => ({
+        html: element.outerHTML,
+        styles: [...document.querySelectorAll("style,link[rel='stylesheet']")].map(style => style.outerHTML).join(""),
+      }));
+      const capture = await browser.newPage({ viewport: { width, height: 1100 } });
+      await capture.setContent(`<html><head><base href="${base}">${markup.styles}</head><body style="margin:0;background:#fffdf8;padding:16px">${markup.html}</body></html>`);
+      await capture.getByLabel("Podio de tres posiciones").screenshot({ path: file, animations: "disabled" });
+      await capture.close();
+    };
+    await capturePodium(1080, "generated-artifacts/contest-podium-desktop.png");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth + 1);
+    await assertBalancedPodium();
+    const order = await podium.locator("article").evaluateAll(cards => cards.map(card => ({
+      text: card.textContent, top: card.getBoundingClientRect().top,
+    })));
+    assert.equal(order.find(card => card.text?.includes("#1"))!.top, Math.min(...order.map(card => card.top)),
+      "first place remains first on phones");
+    const tiedLayout = await page.evaluate(() => ({
+      width: document.documentElement.scrollWidth, viewport: innerWidth,
+      offenders: [...document.querySelectorAll("body *")].filter(element => element.getBoundingClientRect().right > innerWidth + 2)
+        .slice(0, 8).map(element => ({ tag: element.tagName, class: element.className, width: element.getBoundingClientRect().width })),
+    }));
+    assert.equal(tiedLayout.width <= tiedLayout.viewport + 1, true, JSON.stringify(tiedLayout));
+    await capturePodium(390, "generated-artifacts/contest-podium-mobile.png");
     displayReport = structuredClone(report);
     displayReport.contests.forEach(contest => contest.rows.forEach(row => {
       row.points = 0; row.rank = 1; row.eligible = false; row.winner = false;

@@ -1,6 +1,8 @@
 # Reto de Cierre de Año — Commercial Overview
 
-The only UI destination is `/admin/dashboard/commercial-overview?tab=reto`.
+The public-to-staff leaderboard is `/admin/dashboard/commercial-overview?tab=reto`.
+Superadmin tools live separately at
+`/admin/dashboard/commercial-overview?tab=reto-configuracion`.
 Resumen keeps its original report and access. Analytics is unchanged.
 
 ## Ranking and photos
@@ -66,10 +68,18 @@ roster exceptions override generic email-based branch inference.
 ## Authority and delivery
 
 Viewing requires the existing quotes module and Sales Overview section access.
-Contest management is a separate explicit grant in the new participant registry,
-initialized only by the active superadmin for the operator and the unique active
-David Balderas account. It does not grant quote management or Analytics access.
-All command routes enforce that authority; impersonation cannot mutate contests.
+Contest management now requires the current selected `super_admin` role with
+its authoritative explicit wildcard policy. Retained participant-registry admin
+rows no longer grant management authority; no roster or role data was rewritten.
+The separate **Configuración del reto** tab contains setup, settings, roster,
+lead exclusions, snapshots, email tools and Excel exports. The **Reto** tab shows
+only live standings, goal progress and the viewer's own permitted lead details.
+Every administrative route, including snapshot downloads/reads and recipient
+lists, enforces the superadmin restriction. The ordinary live response omits
+snapshot metadata, staff recipient lists and administrative details. Service
+commands recheck current role authority; another superadmin assignment never
+overrides a selected ordinary role, and impersonation cannot access configuration.
+No existing Resumen, quote-management or Analytics permission was changed.
 Contestants receive only their current branch's or their own safe lead details.
 
 **Tomar foto y enviar al equipo** captures a photo and opens an email preview.
@@ -108,6 +118,31 @@ additional production schema change**, create no real photo automatically and
 never send a real email as part of development or tests.
 
 ## Release boundary
+
+### Generic staff updates and podium refinement
+
+The three medal cards have solid gold/silver/bronze backgrounds and equal bounded
+sizes. Tied participants share the points header and remain individually named
+in a scrollable, keyboard-accessible list; ties do not enlarge a medal card.
+
+Email drafts start with a fuller editable Spanish introduction explaining shared
+goal progress and branch standings. Branch updates can include a separate generic
+summary for active staff without a clear branch, active staff accounts at
+`@u-storagelogistics.com`, and identified Jackie and Alfonso Cuétara accounts at
+`@ustorage.com.mx`. Explicit call-center accounts (including the manager) are
+excluded from this generic audience. Missing named accounts produce a visible
+warning rather than invented addresses. The generic audience is not a roster
+change and grants no contest points or permissions.
+
+Contest admins can review/select these recipients separately, including a
+generic-only mailing. Generic emails show aggregate branch leaders, goal,
+prizes and dates—not an invented personal position—and carry no CC. An account
+receiving a generic summary is not also sent a personalized branch email.
+The exact combined audience/content is persisted in the preview, covered by the
+required successful test, and listed in final confirmation. Account/role/email
+and generic eligibility are revalidated before dispatch. No extra schema is
+required. Production account matching and inbox delivery still require the
+owner's signed-in review; development verification sends no real mail.
 
 Only these five new tables are added: contests, contest_participants,
 contest_lead_overrides, contest_snapshots, contest_email_log. No quote, inventory,

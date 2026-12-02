@@ -9,6 +9,9 @@ import { assertOutboundAllowed } from "../migrationSafety";
 import { sendAutomatedSupportEmail } from "./supportInboxSend";
 import { DefinitiveRejection, isBeforeProviderDispatch } from "./durableDelivery";
 import { composeContestMessages, CONTEST_EMAIL_VERSION, type ContestDraft } from "./contestPresentation";
+import { genericAudience } from "./contestGenericRecipients";
+import { composeGenericContestMessages } from "./contestGenericPresentation";
+import { DEFAULT_CONTEST_INTRO } from "@shared/contest";
 export { composeContestMessages, CONTEST_RANKING_URL } from "./contestPresentation";
 export type { ContestMessage } from "@shared/contest";
 
@@ -30,7 +33,7 @@ const transportDefault: ContestTransport = { readiness: contestEmailReadiness, s
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 type MailLog = typeof contestEmailLog.$inferSelect;
 
-async function activeStaff(tx: any, data: ContestData, recipientIds: string[]) {
+async function activeStaff(tx: any, data: ContestData, recipientIds: string[], expectedGeneric: Array<{ id: string; email: string }> = []) {
   const ids = new Set(recipientIds);
   const required = data.participants.filter(p => ids.has(p.id) ||
     (recipientIds.some(id => data.participants.find(m => m.id === id)?.contestId === "call_center") && p.kind === "manager" && p.contestId === "call_center" && p.userId));
@@ -38,6 +41,12 @@ async function activeStaff(tx: any, data: ContestData, recipientIds: string[]) {
     exists(select 1 from user_roles r where r.user_id=users.id and r.is_active=true and r.role not in ('client','mover'))`)).rows;
   if (required.some(p => !rows.some((u: any) => u.id === p.userId && u.email === p.email.toLowerCase().trim())))
     throw contestFailure(409, "Una cuenta o su correo cambió. Revisa los participantes y toma una foto nueva antes de enviar.");
+  if (recipientIds.some(id => id.startsWith("generic:"))) {
+    const audience = await genericAudience(tx, data);
+    if (recipientIds.filter(id => id.startsWith("generic:")).some(id =>
+      !audience.recipients.some(p => p.id === id && expectedGeneric.some(expected => expected.id === id && expected.email === p.email))))
+      throw contestFailure(409, "Un destinatario del resumen general cambió de cuenta, correo o asignación. Genera otra vista previa y envía una prueba nueva.");
+  }
 }
 async function previewRows(tx: any, actorId: string, previewToken: string) {
   await requireContestAdmin(tx, actorId);
@@ -50,7 +59,8 @@ async function previewRows(tx: any, actorId: string, previewToken: string) {
     throw contestFailure(409, "La vista previa venció o cambió. Genera otra y envía una prueba nueva.");
   const photo = (await tx.select().from(contestSnapshots).where(eq(contestSnapshots.id, rows[0].snapshotId)))[0];
   if (!photo || photo.deletedAt) throw contestFailure(409, "La foto fue eliminada; no se puede enviar.");
-  await activeStaff(tx, photo.data as ContestData, rows.map((r: MailLog) => (r.payload as any).recipientId));
+  await activeStaff(tx, photo.data as ContestData, rows.map((r: MailLog) => (r.payload as any).recipientId),
+    rows.map((r: MailLog) => ({ id: (r.payload as any).recipientId, email: r.recipient })));
   return rows as MailLog[];
 }
 async function tested(tx: any, actorId: string, snapshotId: string, contestId: string, revision: string) {
@@ -69,27 +79,54 @@ export async function previewContestEmail(actorId: string, snapshotId: string, c
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`contest-preview:${actorId}:${snapshotId}:${contestId}`}))`);
     const photo = (await tx.select().from(contestSnapshots).where(eq(contestSnapshots.id, snapshotId)))[0];
     if (!photo || photo.deletedAt) throw contestFailure(404, "La foto no está disponible.");
-    const data = photo.data as ContestData, messages = composeContestMessages(data, contestId, selected, cc, draft);
-    if (!messages.length) throw contestFailure(400, "No hay destinatarios participantes con cuenta vinculada en esta foto.");
-    await activeStaff(tx, data, messages.map(m => m.recipientId));
-    const subject = messages[0].subject, intro = draft.intro?.trim() ?? "";
-    const contentRevision = hash([CONTEST_EMAIL_VERSION, snapshotId, contestId, subject, intro, messages]);
+    const data = photo.data as ContestData;
+    const genericSelection = draft.genericRecipientIds ?? [];
+    if (contestId !== "branches" && (genericSelection === "all" || genericSelection.length))
+      throw contestFailure(400, "El resumen general corresponde a Sucursales, no a Call center.");
+    const audience = contestId === "branches" ? await genericAudience(tx, data) : { recipients: [], warnings: [] };
+    if (genericSelection !== "all" && genericSelection.some(id => !audience.recipients.some(p => p.id === id)))
+      throw contestFailure(400, "Un destinatario del resumen general no está autorizado o ya cambió. Revisa la lista.");
+    const genericPeople = audience.recipients.filter(p => genericSelection === "all" || genericSelection.includes(p.id));
+    const genericEmails = new Set(audience.recipients.map(p => p.email));
+    // An observer explicitly assigned a generic summary must not also receive
+    // an invented/personalized branch position, even with dual memberships.
+    const personalIds = data.participants.filter(p => p.contestId === contestId && p.kind === "competitor" && p.userId &&
+      !genericEmails.has(p.email.trim().toLowerCase()) && (selected === "all" || selected.includes(p.id))).map(p => p.id);
+    if (selected !== "all" && selected.some(id => !data.participants.some(p =>
+      p.id === id && p.contestId === contestId && p.kind === "competitor" && p.userId)))
+      throw contestFailure(400, "Un destinatario no es participante vinculado de esta foto.");
+    const messages = [
+      ...composeContestMessages(data, contestId, personalIds, cc, draft),
+      ...composeGenericContestMessages(data, genericPeople, draft),
+    ];
+    const seen = new Set<string>();
+    const uniqueMessages = messages.filter(message => {
+      const email = message.email.trim().toLowerCase();
+      if (seen.has(email)) return false;
+      seen.add(email); return true;
+    });
+    if (!uniqueMessages.length) throw contestFailure(400, "No hay destinatarios seleccionados con cuenta activa. Revisa participantes y resúmenes generales.");
+    await activeStaff(tx, data, uniqueMessages.map(m => m.recipientId),
+      genericPeople.map(p => ({ id: p.id, email: p.email })));
+    const subject = uniqueMessages[0].subject, intro = draft.intro === undefined ? DEFAULT_CONTEST_INTRO : draft.intro.trim();
+    const contentRevision = hash([CONTEST_EMAIL_VERSION, snapshotId, contestId, subject, intro, uniqueMessages]);
     // A newly prepared draft supersedes pending drafts, never frozen standings or sent evidence.
     await tx.execute(sql`update contest_email_log set status='superseded',updated_at=now()
       where actor_id=${actorId} and snapshot_id=${snapshotId} and contest_id=${contestId} and status='preview'
       and coalesce(payload->>'kind','team')='team'`);
     const userIds = new Map(data.participants.map(p => [p.id, p.userId]));
-    await tx.insert(contestEmailLog).values(messages.map(m => ({
+    await tx.insert(contestEmailLog).values(uniqueMessages.map(m => ({
       id: randomUUID(), snapshotId, contestId, recipient: m.email, cc: m.cc, subject: m.subject, bodyText: m.text,
       status: "preview", actorId, previewId: previewToken,
       payload: { kind: "team", templateVersion: CONTEST_EMAIL_VERSION, contentRevision, html: m.html, name: m.name,
-        recipientId: m.recipientId, userId: userIds.get(m.recipientId), expiresAt,
+        recipientId: m.recipientId, userId: userIds.get(m.recipientId) ?? genericPeople.find(p => p.id === m.recipientId)?.userId,
+        audience: m.recipientId.startsWith("generic:") ? "generic" : "participant", expiresAt,
         // Test approval is separate from team idempotency; previewing again is not a new send intent.
         operationId: `contest:${hash([snapshotId, contestId, m])}` },
     })));
     const actor = (await tx.execute(sql`select lower(trim(email)) as email from users where id=${actorId} and is_active=true`)).rows[0];
     const testDefaultEmail = actor?.email && actor.email === verifiedEmail?.trim().toLowerCase() ? String(actor.email) : null;
-    return { messages, contentRevision, subject, intro, testDefaultEmail,
+    return { messages: uniqueMessages, contentRevision, subject, intro, testDefaultEmail,
       testApproved: await tested(tx, actorId, snapshotId, contestId, contentRevision) };
   });
   return { previewToken, expiresAt, ...prepared, readiness: await transport.readiness() };

@@ -383,14 +383,14 @@ content_type = "text/markdown"
 id = "78oiilgjeF5r-ahFPkrjg"
 uri = "file://generated-artifacts/contest-desktop.png"
 type = "image"
-title = "Contest tab — desktop"
-description = "Actual Commercial Overview contest components, captured with isolated example data. Not a production ranking."
+title = "Clean contest leaderboard"
+description = "Actual component with isolated example data. Administration tools are no longer in the leaderboard tab."
 logical_id = "5ca75255-37ed-41ea-9f90-cdb571b0de37"
-content_hash = "sha256:0348577e76f25f7e60b2a424130d16aa059d0d06c8c2e22a434e5791551238c8"
-size = 171944
-mtime_ms = 1796158208377
-storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/5ca75255-37ed-41ea-9f90-cdb571b0de37/f2c5239d-768e-4b5b-81ae-c149dcdb52ca"
-storage_version_token = "1796158301507063"
+content_hash = "sha256:47c44d5fa99132ef91a2f58d8fdf06f59dc440e49be9cd7b444aa4852b2de956"
+size = 172361
+mtime_ms = 1796171242567
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/5ca75255-37ed-41ea-9f90-cdb571b0de37/a8b7456c-ebb3-45cf-8e9d-df6ac905e740"
+storage_version_token = "1796171515756475"
 content_type = "image/png"
 
 [[outputs]]
@@ -419,4 +419,60 @@ size = 104923
 mtime_ms = 1796158211985
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/a2f3f086-2cf1-4e18-8ad0-ea232d7b414f/b6dbe4c7-2b48-4939-af88-9bfcdb885535"
 storage_version_token = "1796158302752738"
+content_type = "image/png"
+
+[[outputs]]
+id = "F5XowE29h6HC8Wv3UW_tc"
+uri = "file://generated-artifacts/contest-podium-desktop.png"
+type = "image"
+title = "Updated podium — desktop"
+description = "Real ranking component with example data: solid medal colors and equal card sizes, including a large third-place tie."
+logical_id = "03b8e57d-77e6-42e6-8955-c6940e93c3b7"
+content_hash = "sha256:5850f5fccf504a2dc393b29fc2b1bb3dbe4521f935512f64fcdc0acf176eadad"
+size = 41471
+mtime_ms = 1796170759568
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/03b8e57d-77e6-42e6-8955-c6940e93c3b7/2bf39c53-8a2f-45eb-9d0d-f3f3af82a43f"
+storage_version_token = "1796170826139354"
+content_type = "image/png"
+
+[[outputs]]
+id = "2mpTYdkjUlzW5F79eDcsC"
+uri = "file://generated-artifacts/contest-podium-mobile.png"
+type = "image"
+title = "Updated podium — phone"
+description = "Real component with example data. First place appears first; tied names stay within an accessible scrolling list."
+logical_id = "2c8bbc44-6bd5-493d-aec1-c2a686e350e0"
+content_hash = "sha256:c9576d8c9a8dc6c63cd697ed256daa152282f2c9428a7f7ca864b1f9f2ab33e0"
+size = 41947
+mtime_ms = 1796170761524
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/2c8bbc44-6bd5-493d-aec1-c2a686e350e0/24557ca4-6411-4bef-9ff1-f61e63b72f6f"
+storage_version_token = "1796170826640220"
+content_type = "image/png"
+
+[[outputs]]
+id = "D56J3xOEPn0jlLOzw3JYK"
+uri = "file://generated-artifacts/contest-generic-email-preview.png"
+type = "image"
+title = "Generic staff email preview"
+description = "Exact generated email using example snapshot numbers and the fuller Spanish introduction. No real email was sent."
+logical_id = "dace4028-6c1f-49b8-b179-cafb7860c406"
+content_hash = "sha256:45d81773ec0e094e3b72cae1398fc09e3fb9688349d2f84aa3cde1ac197545c7"
+size = 116176
+mtime_ms = 1796170733559
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/dace4028-6c1f-49b8-b179-cafb7860c406/4462887f-3b93-4476-bb77-262ad8ed5ee0"
+storage_version_token = "1796170827176534"
+content_type = "image/png"
+
+[[outputs]]
+id = "i2pHrLNyNvQsAn4zsO-Db"
+uri = "file://generated-artifacts/contest-configuration-desktop.png"
+type = "image"
+title = "Superadmin contest configuration"
+description = "Actual configuration tab with example snapshot data. Settings, roster, snapshots, exclusions, email and Excel tools are restricted to superadmin."
+logical_id = "41436c72-2636-4e55-a93e-5f592882c9fd"
+content_hash = "sha256:28d4de525c22b2c856a3befac340716f149e6d65b4ead4aca89e752a663578e7"
+size = 131925
+mtime_ms = 1796171250559
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/41436c72-2636-4e55-a93e-5f592882c9fd/8ae9e815-d482-401c-9cb3-c95cdfa62654"
+storage_version_token = "1796171516311236"
 content_type = "image/png"

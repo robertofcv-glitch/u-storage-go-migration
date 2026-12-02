@@ -7,11 +7,12 @@ import { PlatformSelect } from "@/components/ui/platform-select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useContest, contestRequest, contestScopeKey } from "@/hooks/useContest";
 import type { Contest, ContestData, ContestDetail, ContestEmailPreview, ContestId, ContestSettings, Participant, Standing } from "@shared/contest";
-import { isAnzuresOnlyParticipant } from "@shared/contest";
+import { DEFAULT_CONTEST_INTRO, isAnzuresOnlyParticipant } from "@shared/contest";
 import { ContestRankings } from "./ContestRankings";
 
 type PhotoMeta = { id: string; label: string; cutAt: string; capturedAt: string; isFinal: boolean };
 type ContestPhoto = PhotoMeta & { data: ContestData };
+type GenericEmailRecipients = { recipients: Array<{ id: string; name: string; email: string }>; warnings: string[] };
 
 const basePanel = "rounded-2xl border border-[#d7ddd4] bg-[#fffdf8]";
 const labelClass = "grid min-w-0 gap-1 text-xs font-medium text-[#657269]";
@@ -84,9 +85,12 @@ function SettingsEditor({ contest, onSave, busy, spanish }: {
   </section>;
 }
 
-export default function ContestTab() {
+type ContestTabMode = "leaderboard" | "configuration";
+
+export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTabMode }) {
   const { i18n } = useTranslation();
   const spanish = i18n.language.startsWith("es");
+  const isConfiguration = mode === "configuration";
   const queryClient = useQueryClient();
   const [openPhotoId, setOpenPhotoId] = useState<string | null>(null);
   const [emailPhotoId, setEmailPhotoId] = useState("");
@@ -98,8 +102,11 @@ export default function ContestTab() {
   const [actionError, setActionError] = useState<unknown>(null);
   const [selectedDetails, setSelectedDetails] = useState<Standing | null>(null);
   const [selectedContestId, setSelectedContestId] = useState<ContestId | null>(null);
+  const [selectedRowOption, setSelectedRowOption] = useState("");
   const [selectedParticipants, setSelectedParticipants] = useState<string[]>([]);
   const [includeAll, setIncludeAll] = useState(true);
+  const [includeGeneric, setIncludeGeneric] = useState(true);
+  const [selectedGenericRecipients, setSelectedGenericRecipients] = useState<string[]>([]);
   const [cc, setCc] = useState("");
   const [preview, setPreview] = useState<ContestEmailPreview | null>(null);
   const [selectedMessage, setSelectedMessage] = useState("");
@@ -108,7 +115,7 @@ export default function ContestTab() {
   const [testEmails, setTestEmails] = useState("");
   const [testResult, setTestResult] = useState<string[]>([]);
   const [subject, setSubject] = useState("");
-  const [intro, setIntro] = useState("");
+  const [intro, setIntro] = useState(DEFAULT_CONTEST_INTRO);
   const [previewWidth, setPreviewWidth] = useState<"desktop" | "phone">("desktop");
   const [confirmSend, setConfirmSend] = useState(false);
   const previewRef = useRef<ContestEmailPreview | null>(null);
@@ -130,20 +137,27 @@ export default function ContestTab() {
   const [rosterKind, setRosterKind] = useState<Participant["kind"]>("competitor");
   const photoQuery = useQuery<ContestPhoto>({
     queryKey: [...contestScopeKey(contest.identityScope), "photo", openPhotoId],
-    enabled: !!openPhotoId && !!view?.canManage,
+    enabled: isConfiguration && !!openPhotoId && !!view?.canManage,
     queryFn: ({ signal }) => contestRequest<ContestPhoto>(`/snapshots/${encodeURIComponent(openPhotoId!)}`, { signal }),
     staleTime: 0, gcTime: 0, retry: false, refetchOnMount: "always",
     refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
   const emailPhotoQuery = useQuery<ContestPhoto>({
     queryKey: [...contestScopeKey(contest.identityScope), "email-photo", emailPhotoId],
-    enabled: !!emailPhotoId && !!view?.canManage,
+    enabled: isConfiguration && !!emailPhotoId && !!view?.canManage,
     queryFn: ({ signal }) => contestRequest<ContestPhoto>(`/snapshots/${encodeURIComponent(emailPhotoId)}`, { signal }),
     staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false,
   });
+  const genericRecipientsQuery = useQuery<GenericEmailRecipients>({
+    queryKey: [...contestScopeKey(contest.identityScope), "emails", "recipients", emailPhotoId],
+    enabled: isConfiguration && !!emailPhotoId && emailContest === "branches" && !!view?.canManage,
+    queryFn: ({ signal }) => contestRequest<GenericEmailRecipients>(`/emails/recipients?snapshotId=${encodeURIComponent(emailPhotoId)}`, { signal }),
+    staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false,
+  });
   useEffect(() => {
-    clearEmailPreview(); setOpenPhotoId(null); setEmailPhotoId(""); setSelectedDetails(null);
-    setRosterUser(""); setSendResult([]); setTestResult([]); setTestEmails(""); setSubject(""); setIntro("");
+    clearEmailPreview(); setOpenPhotoId(null); setEmailPhotoId(""); setSelectedDetails(null); setSelectedContestId(null); setSelectedRowOption("");
+    setRosterUser(""); setSendResult([]); setTestResult([]); setTestEmails(""); setSubject(""); setIntro(DEFAULT_CONTEST_INTRO);
+    setSelectedParticipants([]); setSelectedGenericRecipients([]);
     setSelectedMessage(""); setConfirmSend(false); setActionError(null);
   }, [contest.identityScope]);
   const invalidate = () => {
@@ -159,7 +173,6 @@ export default function ContestTab() {
     finally { setBusy(""); }
   };
   const participants = (view?.report?.participants ?? []).filter(p => p.kind !== "admin");
-  const detailAllowed = (row: Standing) => !!view?.canManage || row.userIds.includes(view?.viewerId ?? "");
   const selectedParticipant = participants.find(person => person.id === rosterUser);
   const isPablo = isAnzuresOnlyParticipant(selectedParticipant?.email, selectedParticipant?.name);
   const rosterHasUser = !!(selectedParticipant?.userId ||
@@ -208,6 +221,9 @@ export default function ContestTab() {
           snapshotId: emailPhotoId,
           contestId: emailContest,
           participantIds: includeAll ? "all" : selectedParticipants,
+          genericRecipientIds: emailContest === "branches" && includeGeneric
+            ? (includeAll ? "all" : selectedGenericRecipients)
+            : [],
           cc: cc.split(",").map(email => email.trim()).filter(Boolean),
           subject,
           intro,
@@ -229,6 +245,9 @@ export default function ContestTab() {
       snapshotId: photoId,
       contestId: emailContest,
       participantIds: includeAll ? "all" : selectedParticipants,
+      genericRecipientIds: emailContest === "branches" && includeGeneric
+        ? (includeAll ? "all" : selectedGenericRecipients)
+        : [],
       cc: cc.split(",").map(email => email.trim()).filter(Boolean),
       subject,
       intro,
@@ -331,13 +350,22 @@ export default function ContestTab() {
     <Button variant="outline" className={subtleButton} onClick={() => void contest.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{spanish ? "Reintentar" : "Retry"}</Button>
   </main>;
   if (!view) return null;
+  if (isConfiguration && !view.canManage && (view.initialized || !view.canInitialize)) return <main className="space-y-4 pb-8">
+    <section role="alert" className={`${basePanel} p-5 text-sm text-[#536159]`}>
+      <h2 className="font-semibold text-[#34483e]">{spanish ? "Acceso no disponible" : "Access unavailable"}</h2>
+      <p className="mt-1 leading-6">{spanish ? "Tu permiso actual no permite administrar la configuración del reto. No se muestran datos ni controles privados." : "Your current permission does not allow contest configuration. Private data and controls are not shown."}</p>
+    </section>
+  </main>;
   if (!view.initialized) return <main className="space-y-5 pb-8 text-[#293d34]">
     <header className={`${basePanel} bg-[#f4f6ef] p-5 sm:p-7`}>
-      <p className="text-xs font-semibold uppercase tracking-[.15em] text-[#a55a37]">U-Storage Go · Diciembre</p>
-      <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">{spanish ? "Reto de Cierre de Año" : "Year-End Challenge"}</h2>
+      <p className="text-xs font-semibold uppercase tracking-[.15em] text-[#a55a37]">U-Storage Go · {isConfiguration ? (spanish ? "Administración" : "Superadmin") : "Diciembre"}</p>
+      <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">{isConfiguration
+        ? (spanish ? "Configuración del reto" : "Contest configuration")
+        : (spanish ? "Reto de Cierre de Año" : "Year-End Challenge")}</h2>
       <p className="mt-2 max-w-2xl text-sm leading-6 text-[#657269]">{spanish ? "Un seguimiento compartido del esfuerzo de sucursales y call center. La evidencia solo aparece cuando está disponible." : "A shared view of branch and call-center effort. Evidence appears only when available."}</p>
-      {view.canInitialize
+      {isConfiguration && view.canInitialize
         ? <Button className="mt-4 bg-[#d96d3b] text-white hover:bg-[#bd572d]" disabled={busy === "initialize"} onClick={() => void run("initialize", () => contestRequest("/initialize", { method: "POST", body: JSON.stringify({}) }))}>{spanish ? "Configurar el reto" : "Initialize challenge"}</Button>
+        : !isConfiguration ? <p className="mt-4 text-sm text-[#657269]">{spanish ? "El reto aún no está configurado. Consulta la configuración del reto con un superadministrador." : "The challenge is not configured yet. Ask a superadmin to configure it."}</p>
         : <p className="mt-4 text-sm text-[#657269]">{!view.schemaReady
           ? (spanish ? "Falta instalar las cinco tablas nuevas del concurso. Se requiere aprobación para publicarlas; Resumen y las cotizaciones siguen sin cambios." : "The five new contest tables have not been installed. Production release requires approval; Overview and quotes remain unchanged.")
           : (spanish ? "El reto aún no está configurado. Un administrador autorizado puede inicializarlo." : "The challenge is not configured yet. An authorized administrator can initialize it.")}</p>}
@@ -349,33 +377,41 @@ export default function ContestTab() {
   if (!report) return <main className="space-y-4 pb-8"><ErrorNotice error={new Error("Contest report unavailable")} spanish={spanish} /></main>;
   const detailItems: ContestDetail[] = report.details.filter(item => selectedDetails?.teamKey === item.teamKey && selectedContestId === item.contestId);
   const isOwner = report.contests.some(item => item.settings.ownerId === view.viewerId);
+  const detailRows = report.contests.flatMap(item => item.rows.map(row => ({ contestId: item.id, row })));
 
   return <main className="space-y-5 pb-10 text-[#293d34]">
     <header className={`${basePanel} overflow-hidden bg-[#f4f6ef]`}>
       <div className="grid min-w-0 gap-5 p-5 sm:p-7 xl:grid-cols-[minmax(0,1fr)_minmax(20rem,.9fr)] xl:items-end">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[.15em] text-[#a55a37]">U-Storage Go · {spanish ? "Temporada 2026" : "2026 season"}</p>
-          <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">{spanish ? "Reto de Cierre de Año" : "Year-End Challenge"}</h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-[#657269]">{spanish ? "El avance visible para todo el equipo; los detalles de leads solo son visibles según tu acceso." : "Progress for the whole team; lead details are shown only when your access permits."}</p>
+          <p className="text-xs font-semibold uppercase tracking-[.15em] text-[#a55a37]">U-Storage Go · {isConfiguration ? (spanish ? "Superadministración" : "Superadmin") : (spanish ? "Temporada 2026" : "2026 season")}</p>
+          <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">{isConfiguration
+            ? (spanish ? "Configuración del reto" : "Contest configuration")
+            : (spanish ? "Reto de Cierre de Año" : "Year-End Challenge")}</h2>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-[#657269]">{isConfiguration
+            ? (spanish ? "Administra la evidencia, las competencias, las asignaciones y la comunicación del reto." : "Manage contest evidence, competitions, assignments and communication.")
+            : (spanish ? "El avance visible para todo el equipo; los detalles de leads solo son visibles según tu acceso." : "Progress for the whole team; lead details are shown only when your access permits.")}</p>
         </div>
-        {view.canManage && <div className="flex flex-wrap gap-2">
+        {isConfiguration && view.canManage && <div className="flex flex-wrap gap-2">
           <Button variant="outline" className={subtleButton} disabled={!!busy} onClick={() => takePhoto(false)}><CalendarDays className="mr-2 h-4 w-4" />{spanish ? "Tomar foto" : "Take photo"}</Button>
           <Button className="h-auto max-w-full whitespace-normal bg-[#d96d3b] text-white hover:bg-[#bd572d]" disabled={!!busy} onClick={() => takePhoto(true)}><ArrowDown className="mr-2 h-4 w-4 shrink-0" />{spanish ? "Tomar foto y enviar al equipo" : "Take photo & email team"}</Button>
           <p className="basis-full text-right text-xs text-[#68736d]">{spanish ? "Abrirá una vista previa; no se envía nada automáticamente." : "This opens a preview; nothing is sent automatically."}</p>
         </div>}
       </div>
-      <div className="flex flex-col gap-1 border-t border-[#dfe4dc] bg-[#fffdf8]/70 px-5 py-3 text-xs text-[#647168] sm:flex-row sm:justify-between sm:px-7">
+      {!isConfiguration && <div className="flex flex-col gap-1 border-t border-[#dfe4dc] bg-[#fffdf8]/70 px-5 py-3 text-xs text-[#647168] sm:flex-row sm:justify-between sm:px-7">
         <p>{spanish ? "Ranking en vivo · Actualizado" : "Live ranking · Updated"}: <strong className="text-[#34483e]">{formatTime(report.asOf, spanish)}</strong> · {spanish ? "Datos capturados" : "Data captured"}: <strong className="text-[#34483e]">{formatTime(report.capturedAt, spanish)}</strong></p>
         <p>{spanish ? "Las fotos guardan el ranking tal como se ve al tomarlas." : "Photos preserve the ranking as it appears when captured."}</p>
-      </div>
+      </div>}
     </header>
 
     {actionError != null ? <ErrorNotice error={actionError} spanish={spanish} /> : null}
-    <ContestRankings report={report} viewerId={view.viewerId} spanish={spanish}
-      detailAllowed={detailAllowed}
-      onSelectDetails={(row, contestId) => { setSelectedDetails(row); setSelectedContestId(contestId); }} />
+    {!isConfiguration && <>
+      <ContestRankings report={report} viewerId={view.viewerId} spanish={spanish}
+        detailAllowed={row => row.userIds.includes(view.viewerId)}
+        onSelectDetails={(row, contestId) => { setSelectedDetails(row); setSelectedContestId(contestId); }} />
+      <p className="rounded-xl border border-[#d8d1bd] bg-[#faf6e9] p-3 text-sm text-[#62573d]">{spanish ? "Un punto es una mudanza actualmente Programada/Realizada con inventario. Este concurso no verifica pagos." : "A point is a currently booked/performed move with inventory. This contest does not verify payments."}</p>
+    </>}
 
-    {view.canManage && <details ref={photoHistoryRef} className={`${basePanel} p-4 sm:p-5`}>
+    {isConfiguration && view.canManage && <details ref={photoHistoryRef} className={`${basePanel} p-4 sm:p-5`}>
       <summary className="flex cursor-pointer list-none items-start justify-between gap-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a55a37]">
         <div><h3 className="font-semibold">{spanish ? "Fotos del ranking" : "Ranking photos"}</h3><p className="mt-1 text-xs leading-5 text-[#68736d]">{spanish ? "Las fotos guardan una evidencia compartible del ranking en vivo. Eliminar oculta la foto sin borrar el historial de correos." : "Photos preserve shareable evidence from the live ranking. Hiding a photo keeps its email history."}</p></div><span className="rounded-full bg-[#e4ebe1] px-3 py-1 text-xs font-semibold text-[#385444]">{snapshotOptions.length}</span>
       </summary>
@@ -414,29 +450,50 @@ export default function ContestTab() {
             </section></div>}
       </section>}
     </details>}
-    <p className="rounded-xl border border-[#d8d1bd] bg-[#faf6e9] p-3 text-sm text-[#62573d]">{spanish ? "Un punto es una mudanza actualmente Programada/Realizada con inventario. Este concurso no verifica pagos." : "A point is a currently booked/performed move with inventory. This contest does not verify payments."}</p>
+    {isConfiguration && view.canManage && <section className={`${basePanel} p-4 sm:p-5`}>
+      <h3 className="font-semibold">{spanish ? "Revisar exclusiones" : "Review exclusions"}</h3>
+      <p className="mt-1 text-xs leading-5 text-[#68736d]">{spanish ? "Elige una competencia y una fila para abrir sus detalles permitidos. Solo se muestra referencia y etapa; no hay datos del cliente." : "Choose a competition and row to open its permitted details. Only reference and stage are shown; customer details are never displayed."}</p>
+      <label className={`${labelClass} mt-3 max-w-xl`}>{spanish ? "Competencia y fila" : "Competition and row"}
+        <PlatformSelect value={selectedRowOption} aria-label={spanish ? "Elegir competencia y fila" : "Choose competition and row"} className={`${inputClass} w-full`}
+          onChange={event => {
+            const value = event.target.value;
+            setSelectedRowOption(value);
+            const [contestId, teamKey] = value.split("::");
+            const selected = detailRows.find(item => item.contestId === contestId && item.row.teamKey === teamKey);
+            if (selected) {
+              setSelectedContestId(selected.contestId);
+              setSelectedDetails(selected.row);
+            }
+          }}>
+          <option value="">{spanish ? "Selecciona una fila" : "Select a row"}</option>
+          {detailRows.map(({ contestId, row }) => <option key={`${contestId}::${row.teamKey}`} value={`${contestId}::${row.teamKey}`}>
+            {report.contests.find(item => item.id === contestId)?.name} · {row.name}
+          </option>)}
+        </PlatformSelect>
+      </label>
+    </section>}
 
-    {selectedDetails && <section className={`${basePanel} overflow-hidden`} aria-label={spanish ? "Detalle de leads" : "Lead detail"}>
+    {selectedDetails && (isConfiguration ? view.canManage : selectedDetails.userIds.includes(view.viewerId)) && <section className={`${basePanel} overflow-hidden`} aria-label={spanish ? "Detalle de leads" : "Lead detail"}>
       <header className="flex items-center justify-between gap-3 border-b border-[#e0e4dd] bg-[#f4f6ef] p-4"><div><h3 className="font-semibold">{selectedDetails.name} · {spanish ? "Leads permitidos" : "Permitted leads"}</h3><p className="text-xs text-[#68736d]">{spanish ? "Solo datos de referencia y etapa; no se muestran datos del cliente." : "Reference and stage only; customer fields are not shown."}</p></div><Button variant="outline" className={subtleButton} onClick={() => setSelectedDetails(null)}>{spanish ? "Cerrar" : "Close"}</Button></header>
       {detailItems.length ? <div className="divide-y divide-[#e6e9e2]">{detailItems.map(detail => <article key={detail.id} className="grid gap-2 p-4 sm:grid-cols-[minmax(8rem,.5fr)_minmax(0,1fr)_auto]">
         <div><p className="font-mono text-sm font-semibold">{detail.reference}</p><p className="mt-1 text-xs text-[#68736d]">{detail.generatorName}</p></div>
         <div className="text-xs leading-5 text-[#536158]"><p>{spanish ? "Enviado" : "Submitted"}: {formatTime(detail.submittedAt, spanish)} · {spanish ? "Programado" : "Programmed"}: {formatTime(detail.programmedAt, spanish)}</p><p>{spanish ? "Etapa" : "Stage"}: {detail.stage} · {detail.inventory ? (spanish ? "Incluye inventario" : "Includes inventory") : (spanish ? "Sin inventario" : "No inventory")}</p><p>{spanish ? detail.reason : detail.reasonEn}</p></div>
         <div className="flex flex-wrap items-center gap-2 text-xs"><span className={`rounded-full px-2 py-1 ${detail.lead ? "bg-[#e4ebe1] text-[#385444]" : "bg-[#f1e7df] text-[#79533e]"}`}>{detail.lead ? (spanish ? "Lead" : "Lead") : (spanish ? "Sin lead" : "No lead")}</span><span className="rounded-full bg-[#f3dfcf] px-2 py-1 text-[#843f24]">{detail.point ? (spanish ? "Punto" : "Point") : (spanish ? "Sin punto" : "No point")}</span>
-          {view.canManage && <Button size="sm" variant="outline" className="border-[#cbd4cb]" disabled={!!busy} onClick={() => {
+          {isConfiguration && view.canManage && <Button size="sm" variant="outline" className="border-[#cbd4cb]" disabled={!!busy} onClick={() => {
             const reason = window.prompt(spanish ? "Motivo para excluir/reincluir este lead:" : "Reason to exclude/include this lead:");
             if (reason?.trim()) void run(`override-${detail.id}`, () => contestRequest("/overrides", { method: "POST", body: JSON.stringify({ contestId: detail.contestId, leadId: detail.id, excluded: !detail.reason.startsWith("Excluido:"), reason: reason.trim() }) }));
           }}>{detail.reason.startsWith("Excluido:") ? (spanish ? "Reincluir" : "Include") : (spanish ? "Excluir" : "Exclude")}</Button>}</div>
       </article>)}</div> : <p className="p-4 text-sm text-[#68736d]">{spanish ? "No hay detalles visibles para esta fila." : "No details are available for this row."}</p>}
     </section>}
 
-    {view.canManage && <section className={`${basePanel} p-4 sm:p-5`}>
+    {isConfiguration && view.canManage && <section className={`${basePanel} p-4 sm:p-5`}>
       <div className="mb-4 flex items-center gap-3"><span className="rounded-lg bg-[#e4ebe1] p-2 text-[#486052]"><CalendarDays className="h-5 w-5" /></span><div><h3 className="font-semibold">{spanish ? "Administrar el reto" : "Manage challenge"}</h3><p className="mt-1 text-xs text-[#68736d]">{spanish ? "Los cambios de competencia se guardan por versión." : "Competition changes are saved against their version."}</p></div></div>
       <div className="space-y-4">
         {report.contests.map(item => <SettingsEditor key={item.id} contest={item} onSave={saveSettings} busy={busy === `settings-${item.id}`} spanish={spanish} />)}
       </div>
     </section>}
 
-    {view.canManage && <section className={`${basePanel} p-4 sm:p-5`}>
+    {isConfiguration && view.canManage && <section className={`${basePanel} p-4 sm:p-5`}>
       <div className="flex items-start gap-3"><span className="rounded-lg bg-[#e4ebe1] p-2 text-[#486052]"><Users className="h-5 w-5" /></span><div><h3 className="font-semibold">{spanish ? "Personas y equipos" : "People & teams"}</h3><p className="mt-1 text-xs leading-5 text-[#68736d]">{spanish ? "Revisa coincidencias, managers, cuentas sin asignar y equipos." : "Review matches, managers, unassigned accounts and teams."}</p></div></div>
       <div className="mt-4">
         <div className="rounded-xl border border-[#dfe4dc] bg-[#f8f8f2] p-4">
@@ -496,13 +553,13 @@ export default function ContestTab() {
       </div>
     </section>}
 
-    {view.canManage && <section id="contest-email" className={`${basePanel} p-4 sm:p-5`}>
+    {isConfiguration && view.canManage && <section id="contest-email" className={`${basePanel} p-4 sm:p-5`}>
       <h3 className="font-semibold">{spanish ? "Preparar comunicación" : "Prepare email"}</h3>
       <p className="mt-1 text-xs leading-5 text-[#68736d]">{spanish ? "La vista previa queda ligada a una foto, competencia, destinatarios y CC. Cambiar el contenido requiere una vista previa y prueba nuevas; inspeccionar otra persona o cambiar el ancho no invalida la prueba." : "The preview is bound to a photo, competition, recipients and CC. Content edits require a new preview and test; inspecting another person or changing width does not."}</p>
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <label className={labelClass}>{spanish ? "Foto para correo y Excel" : "Photo for email and Excel"}
           <PlatformSelect value={emailPhotoId} aria-label={spanish ? "Elegir foto" : "Choose photo"} className={`${inputClass} w-full sm:min-w-64`}
-            onChange={event => { setEmailPhotoId(event.target.value); setSelectedParticipants([]); clearEmailPreview(); setSelectedMessage(""); setTestResult([]); setSendResult([]); }}>
+           onChange={event => { setEmailPhotoId(event.target.value); setSelectedParticipants([]); setSelectedGenericRecipients([]); clearEmailPreview(); setSelectedMessage(""); setTestResult([]); setSendResult([]); }}>
             <option value="">{spanish ? "Selecciona una foto" : "Choose a photo"}</option>
             {snapshotOptions.map(photo => <option key={photo.id} value={photo.id}>{photo.label}{photo.isFinal ? ` · ${spanish ? "Resultado final" : "Final result"}` : ""}</option>)}
           </PlatformSelect>
@@ -510,19 +567,44 @@ export default function ContestTab() {
         <Button variant="outline" className={subtleButton} disabled={!emailPhotoId || !!busy} onClick={() => void exportXlsx()}><Download className="mr-2 h-4 w-4" />XLSX</Button>
       </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
-        <label className={labelClass}>{spanish ? "Competencia" : "Competition"}<PlatformSelect value={emailContest} className={`${inputClass} w-full`} onChange={event => { setEmailContest(event.target.value as ContestId); setSelectedParticipants([]); clearEmailPreview(); setTestResult([]); }}><option value="branches">{spanish ? "Sucursales" : "Branches"}</option><option value="call_center">Call center</option></PlatformSelect></label>
+         <label className={labelClass}>{spanish ? "Competencia" : "Competition"}<PlatformSelect value={emailContest} className={`${inputClass} w-full`} onChange={event => { setEmailContest(event.target.value as ContestId); setSelectedParticipants([]); setSelectedGenericRecipients([]); clearEmailPreview(); setTestResult([]); }}><option value="branches">{spanish ? "Sucursales" : "Branches"}</option><option value="call_center">Call center</option></PlatformSelect></label>
         <label className={labelClass}>{spanish ? "CC opcional (separados por coma)" : "Optional CC (comma-separated)"}<input className={inputClass} value={cc} onChange={event => { setCc(event.target.value); clearEmailPreview(); setTestResult([]); }} /></label>
       </div>
       <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={includeAll} onChange={event => { setIncludeAll(event.target.checked); clearEmailPreview(); setTestResult([]); }} className="accent-[#d96d3b]" />{spanish ? "Todos los destinatarios" : "All recipients"}</label>
-      {!includeAll && <div className="mt-2 max-h-48 space-y-1 overflow-auto rounded-lg border border-[#dfe4dc] p-3">
+       {!includeAll && <div className="mt-2 max-h-48 space-y-1 overflow-auto rounded-lg border border-[#dfe4dc] p-3">
         {emailPhotoQuery.isError && <ErrorNotice error={emailPhotoQuery.error} spanish={spanish} />}
         {emailPhotoQuery.data?.data.participants.filter(p => p.contestId === emailContest && p.kind === "competitor" && p.userId).map(p => <label key={p.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedParticipants.includes(p.id)} onChange={event => { setSelectedParticipants(old => event.target.checked ? [...old, p.id] : old.filter(id => id !== p.id)); clearEmailPreview(); setTestResult([]); }} className="accent-[#d96d3b]" />{p.name} · {p.email}</label>)}
       </div>}
+       {emailContest === "branches" && <section className="mt-3 rounded-xl border border-[#dfe4dc] bg-[#f8f8f2] p-3" aria-label={spanish ? "Destinatarios genéricos del equipo" : "Generic staff recipients"}>
+         <label className="flex items-start gap-2 text-sm leading-5">
+           <input type="checkbox" disabled={emailContentLocked} checked={includeGeneric} onChange={event => { setIncludeGeneric(event.target.checked); clearEmailPreview(); setTestResult([]); setSendResult([]); }} className="mt-1 accent-[#d96d3b]" />
+           <span><span className="font-medium">{spanish ? "Incluir resumen para personal general" : "Include general staff summary"}</span>
+             <span className="block text-xs text-[#68736d]">{spanish ? "Incluye personal activo sin sucursal clara, cuentas @u-storagelogistics.com y las cuentas identificadas de Jackie y Alfonso Cuétara en @ustorage.com.mx. Excluye Call center. Sin CC en estos resúmenes; no cambia participantes ni puntos." : "Includes active staff without a clear branch, @u-storagelogistics.com accounts, and identified Jackie and Alfonso Cuétara accounts at @ustorage.com.mx. Excludes call center. These summaries have no CC and do not change participants or points."}</span>
+           </span>
+         </label>
+         {genericRecipientsQuery.isLoading ? <div className="workspace-skeleton mt-3 h-12 rounded-lg" aria-label={spanish ? "Cargando destinatarios" : "Loading recipients"} />
+           : genericRecipientsQuery.isError ? <div className="mt-3 space-y-2"><ErrorNotice error={genericRecipientsQuery.error} spanish={spanish} /><Button size="sm" variant="outline" className={subtleButton} onClick={() => void genericRecipientsQuery.refetch()}>{spanish ? "Reintentar lista" : "Retry list"}</Button></div>
+             : <>
+               {genericRecipientsQuery.data?.warnings.map((warning, index) => <p key={`${index}-${warning}`} role="status" className="mt-2 rounded-lg border border-[#e6c8b1] bg-[#fff4eb] p-2 text-xs leading-5 text-[#765b4b]">{warning}</p>)}
+               <p className="mt-2 text-xs font-semibold text-[#526158]">{spanish ? `${genericRecipientsQuery.data?.recipients.length ?? 0} destinatarios generales elegibles` : `${genericRecipientsQuery.data?.recipients.length ?? 0} eligible general recipients`}</p>
+               {genericRecipientsQuery.data?.recipients.length ? <ul className="mt-2 max-h-40 space-y-1 overflow-auto rounded-lg border border-[#dfe4dc] bg-[#fffdf8] p-2">
+                 {genericRecipientsQuery.data.recipients.map(person => <li key={person.id}>
+                   {!includeAll
+                     ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={emailContentLocked} checked={selectedGenericRecipients.includes(person.id)} onChange={event => { setSelectedGenericRecipients(old => event.target.checked ? [...old, person.id] : old.filter(id => id !== person.id)); clearEmailPreview(); setTestResult([]); setSendResult([]); }} className="accent-[#d96d3b]" />{person.name} · {person.email}</label>
+                     : <span className="text-xs text-[#536158]">{person.name} · {person.email}</span>}
+                 </li>)}
+               </ul> : <p className="mt-2 text-xs text-[#68736d]">{spanish ? "No hay destinatarios generales elegibles para esta foto." : "No eligible general recipients for this photo."}</p>}
+               {!includeAll && <p className="mt-2 text-xs text-[#68736d]">{spanish ? "Selecciona destinatarios generales por separado de los competidores." : "Select general recipients separately from competitors."}</p>}
+             </>}
+       </section>}
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className={labelClass}>{spanish ? "Asunto compartido" : "Shared subject"}<input disabled={emailContentLocked} maxLength={180} className={inputClass} value={subject} onChange={event => { setSubject(event.target.value); clearEmailPreview(); setTestResult([]); setSendResult([]); }} /></label>
-        <label className={labelClass}>{spanish ? "Introducción breve" : "Short introduction"}<input disabled={emailContentLocked} maxLength={300} className={inputClass} value={intro} onChange={event => { setIntro(event.target.value); clearEmailPreview(); setTestResult([]); setSendResult([]); }} /></label>
+         <label className={labelClass}>{spanish ? "Introducción breve" : "Short introduction"}
+           <textarea aria-label={spanish ? "Introducción breve" : "Short introduction"} disabled={emailContentLocked} maxLength={1500} rows={6} aria-describedby="contest-intro-help" className={`${inputClass} h-auto min-h-32 resize-y py-2 leading-5`} value={intro} onChange={event => { setIntro(event.target.value); clearEmailPreview(); setTestResult([]); setSendResult([]); }} />
+           <span id="contest-intro-help" className="text-xs leading-5 text-[#68736d]">{spanish ? "Comparte el propósito del reto, el contexto del avance y qué significa esta actualización para el equipo. El texto se incorpora antes del ranking en cada correo." : "Explain the challenge’s purpose, progress context, and what this update means for the team. This text appears before the ranking in each email."}</span>
+         </label>
       </div>
-      <Button className="mt-3 bg-[#d96d3b] text-white hover:bg-[#bd572d]" disabled={!!busy || !emailPhotoId || (!includeAll && selectedParticipants.length === 0)} onClick={createPreview}>{spanish ? "Generar vista previa" : "Generate preview"}</Button>
+       <Button className="mt-3 bg-[#d96d3b] text-white hover:bg-[#bd572d]" disabled={!!busy || !emailPhotoId || (emailContest === "branches" && includeGeneric && (!genericRecipientsQuery.data || genericRecipientsQuery.isLoading)) || (!includeAll && selectedParticipants.length === 0 && !(emailContest === "branches" && includeGeneric && selectedGenericRecipients.length > 0))} onClick={createPreview}>{spanish ? "Generar vista previa" : "Generate preview"}</Button>
       {preview && <div className="mt-4 space-y-3 border-t border-[#e0e4dd] pt-4">
         <p role={preview.readiness.ready ? "status" : "alert"} className={`rounded-lg p-3 text-sm ${preview.readiness.ready ? "bg-[#e4ebe1] text-[#385444]" : "bg-[#faf6e9] text-[#62573d]"}`}>
           {preview.readiness.ready ? (spanish ? "El remitente está listo; todavía se requiere una prueba exitosa y confirmación." : "Sender is ready; a successful test and explicit confirmation are still required.") : (preview.readiness.reason || (spanish ? "El remitente aún no está listo. Puedes revisar y copiar el contenido." : "Sender is not ready. You can review and copy the content."))}
@@ -582,6 +664,5 @@ export default function ContestTab() {
       </Dialog>
     </section>}
 
-    {!view.canManage && <p className="rounded-xl border border-[#d7ddd4] bg-[#f8f8f2] p-4 text-xs leading-5 text-[#68736d]">{spanish ? "Los controles de administración y comunicación están disponibles solo para roles con permiso de gestión." : "Management and email controls are available only to roles with management permission."}</p>}
   </main>;
 }

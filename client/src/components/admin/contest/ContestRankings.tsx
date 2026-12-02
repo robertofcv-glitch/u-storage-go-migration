@@ -21,29 +21,46 @@ function MedalCard({ rows, position, viewerId, spanish, onSelectDetails, detailA
 }) {
   const medal = medals[Math.min(position - 1, 2)] ?? medals[2];
   const mine = rows.some(row => row.userIds.includes(viewerId));
+  const rankTitle = position === 1 ? (spanish ? "Primer lugar" : "First place")
+    : position === 2 ? (spanish ? "Segundo lugar" : "Second place")
+      : (spanish ? "Tercer lugar" : "Third place");
   return <article ref={node => rows.forEach(row => setRowRef(row.teamKey, node))}
     tabIndex={-1}
-    className={`relative flex min-h-[148px] min-w-0 flex-col justify-between rounded-2xl border bg-[#fffdf8] p-4 outline-none transition-transform duration-200 hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-[#a55a37] ${position === 1 ? "md:min-h-[188px] md:py-6 md:order-2" : position === 2 ? "md:order-1" : "md:order-3"} ${mine ? "ring-2 ring-[#d96d3b]/40" : ""}`}
-    style={{ borderColor: medal }}>
+    className={`relative flex h-[310px] min-h-0 min-w-0 flex-col rounded-2xl border p-3 outline-none transition-transform duration-200 hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-[#293d34] sm:h-[330px] sm:p-4 ${position === 1 ? "md:order-2 md:-translate-y-2 md:hover:-translate-y-2.5" : position === 2 ? "md:order-1" : "md:order-3"} ${mine ? "ring-2 ring-[#843f24]" : ""}`}
+    style={{ backgroundColor: medal, borderColor: medal }}>
     <div className="flex items-start justify-between gap-2">
-      <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold" style={{ color: medal, backgroundColor: `${medal}16` }}>
-        <Trophy aria-hidden="true" className="h-4 w-4" />#{position}
-      </span>
-      {mine && <span className="rounded-full bg-[#f3dfcf] px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#843f24]">{spanish ? "Tú" : "You"}</span>}
+      <div className="flex min-w-0 items-center gap-2">
+        <Trophy aria-hidden="true" className="h-5 w-5 shrink-0 text-[#293d34]" />
+        <span className="truncate text-sm font-bold text-[#293d34]">{rankTitle} · #{position}</span>
+      </div>
+      {mine && <span className="shrink-0 rounded-full bg-[#293d34]/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-[#293d34]">{spanish ? "Tú" : "You"}</span>}
     </div>
-    {rows.length ? <div className="mt-3 min-w-0 space-y-3">
-      {rows.map(row => <div key={row.teamKey} className="border-t border-[#e8e9e1] pt-3 first:border-0 first:pt-0">
-        {contestId && detailAllowed(row)
-          ? <button type="button" onClick={() => onSelectDetails(row, contestId)} className="break-words text-left text-base font-semibold leading-tight text-[#293d34] hover:underline focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a55a37]">{row.name}</button>
-          : <p className="break-words text-base font-semibold leading-tight text-[#293d34]">{row.name}</p>}
-        {"tag" in row && <p className="mt-1 text-xs text-[#69756e]">{(row as IndividualStanding).tag}</p>}
-        <p className="mt-2 font-mono text-3xl font-bold tabular-nums text-[#34483e]">{row.points}<span className="ml-1 text-xs font-medium">{spanish ? "mudanzas" : "moves"}</span></p>
-        <p className="mt-1 text-xs text-[#68736d]">{row.leads} {spanish ? "leads" : "leads"} · {row.conversion.toFixed(1)}%</p>
-        {eligibility(row) && <p className="mt-2 text-[11px] leading-5 text-[#68736d]">{eligibility(row)}</p>}
-        <p className="mt-1 text-xs font-medium"><Movement row={row} spanish={spanish} /></p>
-      </div>)}
-    </div> : <div className="py-5 text-center">
-      <p className="text-sm font-semibold text-[#69756e]">{spanish ? "Por ocupar" : "Open position"}</p>
+    {rows.length ? <>
+      <div className="mt-3 flex items-baseline justify-between gap-2 border-b border-[#293d34]/20 pb-2">
+        <span className="text-[11px] font-bold uppercase tracking-wide text-[#293d34]">{rows.length > 1 ? (spanish ? "Empate" : "Shared rank") : (spanish ? "Puntos" : "Points")}</span>
+        <span className="font-mono text-2xl font-bold tabular-nums leading-none text-[#293d34]">{rows[0].points}<span className="ml-1 text-[11px] font-semibold">{spanish ? "mudanzas" : "moves"}</span></span>
+      </div>
+      {rows.length > 1 && <p className="mt-1 text-[11px] font-semibold text-[#293d34]">{rows.length} {spanish ? "participantes empatados" : "tied participants"}</p>}
+      <div role="region" tabIndex={0} className="mt-2 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#293d34]" aria-label={spanish ? `${rows.length} participantes en la posición ${position}` : `${rows.length} participants at rank ${position}`}>
+        <ul className="space-y-1.5">
+          {rows.map(row => <li key={row.teamKey} className={`rounded-lg border border-[#293d34]/15 px-2.5 py-2 ${row.userIds.includes(viewerId) ? "bg-[#fff4eb]/75" : "bg-[#fffdf8]/55"}`}>
+            <div className="flex min-w-0 items-start justify-between gap-2">
+              <div className="min-w-0">
+                {contestId && detailAllowed(row)
+                  ? <button type="button" onClick={() => onSelectDetails(row, contestId)} className="break-words text-left text-sm font-bold leading-tight text-[#293d34] hover:underline focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#293d34]">{row.name}</button>
+                  : <p className="break-words text-sm font-bold leading-tight text-[#293d34]">{row.name}</p>}
+                {"tag" in row && <p className="mt-0.5 text-[11px] leading-tight text-[#293d34]/75">{(row as IndividualStanding).tag}</p>}
+              </div>
+              {row.userIds.includes(viewerId) && <span className="shrink-0 text-[10px] font-bold uppercase text-[#843f24]">{spanish ? "Tú" : "You"}</span>}
+            </div>
+            <p className="mt-1 text-[11px] leading-4 text-[#293d34]">{row.leads} {spanish ? "leads" : "leads"} · {row.conversion.toFixed(1)}%</p>
+            {eligibility(row) && <p className="mt-0.5 break-words text-[10px] leading-4 text-[#293d34]/80">{eligibility(row)}</p>}
+            <p className="mt-0.5 text-[11px] font-semibold"><Movement row={row} spanish={spanish} /></p>
+          </li>)}
+        </ul>
+      </div>
+    </> : <div className="flex flex-1 items-center justify-center">
+      <p className="text-sm font-semibold text-[#293d34]">{spanish ? "Por ocupar" : "Open position"}</p>
     </div>}
   </article>;
 }
@@ -192,7 +209,7 @@ export function ContestRankings({ report, viewerId, spanish, onSelectDetails, de
         {podiumKeys.size === 0 && <div className="rounded-xl border border-dashed border-[#cbd4cb] bg-[#f8f8f2] px-4 py-3 text-center text-sm font-semibold text-[#40564a]">
           {spanish ? "Aún no hay mudanzas, ¡sé el primero!" : "No moves yet—be the first!"}
         </div>}
-        <div className="grid gap-3 md:grid-cols-[1fr_1.12fr_1fr] md:items-end" aria-label={spanish ? "Podio de tres posiciones" : "Three-position podium"}>
+        <div className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-3 md:items-stretch" aria-label={spanish ? "Podio de tres posiciones" : "Three-position podium"}>
           {podiumRanks.map(group => <MedalCard key={group.position} rows={group.rows} position={group.position}
             viewerId={viewerId} spanish={spanish} onSelectDetails={onSelectDetails} detailAllowed={detailAllowed}
             setRowRef={setRowRef} contestId={isIndividual ? null : mode}

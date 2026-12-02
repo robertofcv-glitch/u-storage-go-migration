@@ -10,6 +10,7 @@ import { calculateContest, type LeadOverride } from "./contestCalculation";
 import { seedContestRoster } from "./contestRoster";
 import { administrativeWorkStage } from "@shared/quoteAdministrativeProgression";
 import { withIndividualStandings } from "@shared/contestRecognition";
+import { resolvePlatformContext } from "../platformAccessPolicy";
 
 export const contestFailure = (status: number, message: string) => Object.assign(new Error(message), { status });
 export const iso = (date: any) => date ? new Date(date).toISOString() : null;
@@ -19,13 +20,14 @@ export async function contestSchemaReady(tx: any = db) {
     ('contests','contest_participants','contest_lead_overrides','contest_snapshots','contest_email_log')`);
   return Number(result.rows[0].n) === 5;
 }
-export async function contestAdmin(tx: any, userId: string) {
-  const r = await tx.execute(sql`select 1 from contest_participants p join users u on u.id=p.user_id
-    where p.user_id=${userId} and p.kind='admin' and u.is_active=true limit 1`);
-  return !!r.rows.length;
+export async function contestAdmin(tx: any, userId: string, requestedRole?: string | null, readOnly = false) {
+  // Roster entries are historical/contest data, not staff authority. Resolve the
+  // selected current platform role; never union a second superadmin assignment.
+  const { access } = await resolvePlatformContext(userId, requestedRole, readOnly || tx === db ? undefined : tx);
+  return access.activePlatformRole === "super_admin" && access.effectivePermissions.includes("*");
 }
 export async function requireContestAdmin(tx: any, userId: string) {
-  if (!await contestAdmin(tx, userId)) throw contestFailure(403, "Contest admin permission required");
+  if (!await contestAdmin(tx, userId)) throw contestFailure(403, "Contest administration requires the active superadmin role");
 }
 export async function loadContestState(tx: any) {
   const c = await tx.select().from(contests);
@@ -37,7 +39,7 @@ export async function loadContestState(tx: any) {
 export async function initializeContests(actorId: string) {
   return db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('year-end-contest-setup'))`);
-    if (!(await tx.execute(sql`select 1 from user_roles where user_id=${actorId} and role='super_admin' and is_active=true`)).rows.length)
+    if (!await contestAdmin(tx, actorId))
       throw contestFailure(403, "Only the current superadmin can initialize contest administration");
     if ((await tx.select().from(contests)).length) throw contestFailure(409, "Contest already initialized");
     const people = (await tx.execute(sql`select id,email,coalesce(nullif(trim(full_name),''),
@@ -98,25 +100,26 @@ export function projectContest(report: ContestData, viewerId: string, admin: boo
     participants: report.participants.filter(p => p.userId === viewerId).map(p => ({ ...p, email: "" })),
     details: report.details.filter(d => allowed.has(`${d.contestId}:${d.teamKey}`)) };
 }
-export async function readContestView(viewerId: string, canInitialize: boolean): Promise<ContestView> {
+export async function readContestView(viewerId: string, canInitialize: boolean, requestedRole?: string | null): Promise<ContestView> {
   return db.transaction(async tx => {
     const base: ContestView = { schemaReady: await contestSchemaReady(tx), initialized: false, canManage: false,
       canInitialize: false, viewerId, report: null, snapshots: [], selectedSnapshotId: null, unmatched: [], unassigned: [] };
     if (!base.schemaReady) return base;
     const state = await loadContestState(tx);
     base.initialized = state.contests.length === 2;
-    base.canInitialize = canInitialize && !base.initialized;
+    const superadmin = await contestAdmin(tx, viewerId, requestedRole, true);
+    base.canInitialize = canInitialize && superadmin && !base.initialized;
     if (!base.initialized) return base;
-    base.canManage = await contestAdmin(tx, viewerId);
+    base.canManage = superadmin;
     const capturedAt = new Date((await tx.execute(sql`select transaction_timestamp() as now`)).rows[0].now as string);
     const report = await computeContest(tx, capturedAt, capturedAt);
     // Current roster/authority governs access to a historical cut, never old membership.
     const accessReport = { ...report, participants: state.participants };
     base.report = projectContest(accessReport, viewerId, base.canManage);
     if (base.canManage) base.report.participants = state.participants;
-    base.snapshots = (await tx.execute(sql`select id,label,cut_at as "cutAt",captured_at as "capturedAt",is_final as "isFinal"
-      from contest_snapshots where deleted_at is null order by captured_at desc,id desc`)).rows.map((r: any) => ({ ...r, cutAt: iso(r.cutAt), capturedAt: iso(r.capturedAt) })) as ContestView["snapshots"];
     if (base.canManage) {
+      base.snapshots = (await tx.execute(sql`select id,label,cut_at as "cutAt",captured_at as "capturedAt",is_final as "isFinal"
+        from contest_snapshots where deleted_at is null order by captured_at desc,id desc`)).rows.map((r: any) => ({ ...r, cutAt: iso(r.cutAt), capturedAt: iso(r.capturedAt) })) as ContestView["snapshots"];
       base.unmatched = state.participants.filter(p => !p.userId && p.kind !== "admin");
       const assigned = state.participants.filter(p => p.kind !== "unassigned").map(p => p.userId).filter(Boolean);
       base.unassigned = (await tx.execute(sql`select distinct u.id as "userId",coalesce(nullif(trim(u.full_name),''),
