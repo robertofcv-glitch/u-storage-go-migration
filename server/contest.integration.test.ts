@@ -124,11 +124,35 @@ test("ranking photos are live-only, additive, repeat-safe, private and frozen wi
     assert.equal(await contestAdmin(db, "other", "super_admin"), true);
     await pool.query("UPDATE user_roles SET is_active=false WHERE user_id='other' AND role='super_admin'");
     assert.equal(await contestAdmin(db, "other", "super_admin"), false);
+    await pool.query(`INSERT INTO users(id,email,full_name) VALUES
+      ('no-leads','no-leads@example.test','Staff without leads'),('client-only','client-only@example.test','Customer');
+      INSERT INTO user_roles(user_id,role) VALUES('no-leads','contest_reader'),('client-only','client')`);
+    const availableAccounts = (await readContestView("admin", false)).unassigned;
+    assert.ok(availableAccounts.some(account => account.userId === "no-leads"), "staff need not generate a lead before an admin can assign them");
+    assert.equal(availableAccounts.some(account => account.userId === "client-only"), false, "customer accounts are not staff assignment choices");
     await pool.query("INSERT INTO users(id,email,full_name) VALUES('named-account','subgerente.marianoescobedo@u-storage.com.mx','Synthetic display name'); INSERT INTO user_roles(user_id,role) VALUES('named-account','contest_reader')");
     const participant = { contestId: "branches", userId: "named-account", email: "subgerente.marianoescobedo@u-storage.com.mx",
       teamKey: "branch-16", teamName: "Mariano Escobedo", kind: "competitor" };
     assert.equal((await request("/participants", "admin", "POST", participant)).status, 400, "identified account cannot join Mariano Escobedo");
     assert.equal((await request("/participants", "admin", "POST", { ...participant, teamKey: "branch-6", teamName: "Anzures - Polanco" })).status, 200);
+    const move = { contestId: "branches", userId: "seller", email: "seller@example.test",
+      teamKey: "branch-2", teamName: "Narvarte", kind: "competitor" };
+    assert.equal((await request("/participants/seller", "admin", "PUT", move)).status, 200,
+      "a normal branch transfer replaces the existing assignment without multiple-team approval");
+    const transferred = (await pool.query("SELECT * FROM contest_participants WHERE id='seller'")).rows[0];
+    assert.equal(transferred.team_key, "branch-2");
+    assert.equal(transferred.team_name, "Narvarte");
+    assert.equal(transferred.match_status, "manual");
+    assert.equal(Number((await pool.query("SELECT count(*) n FROM contest_participants WHERE user_id='seller' AND kind='competitor'")).rows[0].n), 1);
+    assert.equal((await request("/participants", "admin", "POST", { ...move, teamKey: "branch-3", teamName: "Tlalpan 949" })).status, 409,
+      "moving is not permission to add a second branch");
+    assert.equal((await request("/participants/seller", "seller", "PUT", move)).status, 403);
+    assert.equal((await request("/participants", "admin", "POST", { ...move, userId: "other", email: "other@example.test" })).status, 200,
+      "an active registered staff account can be assigned from the unassigned list");
+    assert.equal((await request("/participants/seller", "admin", "PUT", { ...move, contestId: "call_center" })).status, 400,
+      "branch transfers cannot bypass the named call-center roster");
+    assert.equal((await request("/participants", "admin", "POST", { ...move, userId: "missing-user" })).status, 400,
+      "an unmatched email without a registered staff account cannot be assigned");
     assert.equal((await request(`/snapshots/${id}`, "admin", "DELETE")).status, 200);
     assert.equal((await request(`/snapshots/${id}`)).status, 404);
     assert.equal((await readContestView("admin", false)).snapshots.length, 0);

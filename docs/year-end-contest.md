@@ -79,6 +79,16 @@ lists, enforces the superadmin restriction. The ordinary live response omits
 snapshot metadata, staff recipient lists and administrative details. Service
 commands recheck current role authority; another superadmin assignment never
 overrides a selected ordinary role, and impersonation cannot access configuration.
+
+Routine background identity checks retain the current configuration and unsaved
+drafts; real identity failures or role/session changes still retire access.
+Roster management separates unassigned registered staff (including staff who
+have not generated a lead) from existing assignments. Pending personal roster
+entries are assigned in place, and existing accounts can be moved using named
+official branch choices instead of raw keys. Unmatched emails remain separate:
+they cannot be assigned until an active staff account exists. Transfers replace
+the selected assignment; a second branch still requires the owner's explicit
+exception and reason. Saved ranking photos are never rewritten.
 No existing Resumen, quote-management or Analytics permission was changed.
 Contestants receive only their current branch's or their own safe lead details.
 

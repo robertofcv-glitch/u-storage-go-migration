@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Trophy } from "lucide-react";
 import type { ContestData, ContestId, IndividualStanding, Standing } from "@shared/contest";
-import { nextPosition } from "@shared/contestRecognition";
+import { branchRankingRows, nextPosition } from "@shared/contestRecognition";
 
 type ViewMode = ContestId | "individual";
 type ContestRecord = ContestData["contests"][number];
@@ -143,7 +143,8 @@ export function ContestRankings({ report, viewerId, spanish, onSelectDetails, de
   const rowRefs = useRef<Record<string, HTMLElement | null>>({});
   const individualRows = report.individuals ?? [];
   const selectedContest = report.contests.find(item => item.id === mode);
-  const rows: Standing[] = mode === "individual" ? individualRows : (selectedContest?.rows ?? []);
+  const rows: Standing[] = mode === "individual" ? individualRows
+    : mode === "branches" ? branchRankingRows(selectedContest?.rows ?? []) : (selectedContest?.rows ?? []);
   const current = rows.find(row => row.userIds.includes(viewerId));
   const podiumRanks = useMemo(() => [1, 2, 3].map(position => ({
     position,
@@ -159,7 +160,7 @@ export function ContestRankings({ report, viewerId, spanish, onSelectDetails, de
     rowRefs.current[current.teamKey]?.focus({ preventScroll: true });
   };
   const guidance = current ? nextPosition(rows, current) : null;
-  const eligibleLeaders = selectedContest?.rows.filter(row => row.winner && row.eligible) ?? [];
+  const eligibleLeaders = rows.filter(row => row.winner && row.eligible);
   const progressText = (row: Standing, settings?: ContestRecord["settings"]) => {
     if (isIndividual || !settings) return spanish ? "Reconocimiento, sin mínimo de elegibilidad" : "Recognition only; no eligibility threshold";
     if (row.eligibilityPending) return spanish ? "Requisitos por confirmar" : "Requirements pending confirmation";

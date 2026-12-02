@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_CONTESTS, type Participant, type ContestLeadInput } from "@shared/contest";
-import { withIndividualStandings, nextPosition } from "@shared/contestRecognition";
+import { branchRankingRows, withIndividualStandings, nextPosition } from "@shared/contestRecognition";
 import { calculateContest } from "./contestCalculation";
 
 const person = (id: string, teamKey = id): Participant => ({ id: `${id}:${teamKey}`, userId: id, name: id,
@@ -11,6 +11,21 @@ const lead = (id: string, user: string, stage = "confirmed"): ContestLeadInput =
   id, reference: `TEST-${id}`, generatorId: user, generatorName: user,
   submittedAt: "2026-11-25T18:00:00Z", programmedAt: "2026-11-26T18:00:00Z",
   stage, inventory: true, email: `${id}@customer.test`, phone: null,
+});
+test("branch view excludes unassigned personal accounts but retains individuals and source data", () => {
+  const personal = { ...person("personal", "pending:personal"), matchStatus: "pending_branch" };
+  const data = calculateContest({ contests: DEFAULT_CONTESTS,
+    participants: [personal, person("one", "Roma"), person("two", "Condesa")],
+    leads: [lead("p1", "personal"), lead("p2", "personal"), lead("r1", "one"), lead("c1", "two")],
+    overrides: [], asOf: "2026-11-30T20:00:00Z", capturedAt: "2026-11-30T20:00:00Z" });
+  const original = JSON.stringify(data);
+  const rows = branchRankingRows(data.contests[0].rows);
+  assert.deepEqual(rows.map(row => row.name).sort(), ["Condesa", "Roma"]);
+  assert.deepEqual(rows.map(row => row.rank), [1, 1]);
+  assert.ok(data.individuals!.some(row => row.teamKey === "personal"));
+  assert.equal(JSON.stringify(data), original);
+  const assigned = { ...data.contests[0].rows.find(row => row.teamKey === "Roma")!, userIds: ["personal"] };
+  assert.equal(branchRankingRows([assigned]).length, 1, "explicit branch assignments remain visible regardless of personal email");
 });
 test("individuals use participant windows, point/lead flags, shared ties and leads tiebreak, once per person", () => {
   const data = calculateContest({ contests: DEFAULT_CONTESTS,

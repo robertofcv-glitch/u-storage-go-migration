@@ -1,5 +1,27 @@
 import type { ContestData, IndividualStanding, Standing } from "./contest";
 
+/** Unassigned personal accounts are people, not branch teams. Do not mutate
+ * frozen standings or remove those people from individual recognition. */
+export function branchRankingRows(rows: Standing[]): Standing[] {
+  const visible = rows.filter(row => !/^pending[:-]/i.test(row.teamKey) &&
+    !(row.pending && row.userIds.length > 0));
+  if (visible.length === rows.length) return rows;
+  const leader = visible.find(row => row.eligible);
+  return visible.map((row, index) => {
+    const previous = visible[index - 1];
+    const tied = previous && previous.points === row.points &&
+      previous.points * row.leads === row.points * previous.leads;
+    let first = index;
+    if (tied) {
+      while (first > 0 && visible[first - 1].points === row.points &&
+        visible[first - 1].points * row.leads === row.points * visible[first - 1].leads) first--;
+    }
+    const rank = first + 1;
+    return { ...row, rank, change: rank === row.rank ? row.change : null,
+      winner: !!leader && row.eligible && row.points === leader.points && row.conversion === leader.conversion };
+  });
+}
+
 /** Derive only from a complete frozen report, never from today's quote data.
  * Never call this after contestant detail projection has removed peer evidence. */
 export function withIndividualStandings(data: ContestData, previous?: ContestData | null): ContestData {

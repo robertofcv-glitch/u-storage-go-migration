@@ -125,9 +125,7 @@ export async function readContestView(viewerId: string, canInitialize: boolean, 
       base.unassigned = (await tx.execute(sql`select distinct u.id as "userId",coalesce(nullif(trim(u.full_name),''),
           nullif(trim(concat_ws(' ',u.first_name,u.last_name)),''),'Sin nombre') as name,u.email
         from users u join user_roles ur on ur.user_id=u.id and ur.is_active=true
-        where u.is_active=true and (ur.role='ventas_us' or lower(u.email) like '%@u-storage.com.mx')
-        and exists(select 1 from quote_activity_log a where a.actor_id=u.id and a.action_type='quote_submitted'
-          union all select 1 from quotes q where q.created_by_admin_id=u.id and q.quote_origin='assisted')
+        where u.is_active=true and ur.role not in ('client','mover') and u.email is not null
         order by name`)).rows.filter((r: any) => !assigned.includes(r.userId)) as ContestView["unassigned"];
       // Explicitly pending roster entries (sanantonio) stay visible even with no leads.
       for (const p of state.participants.filter(p => p.kind === "unassigned" && p.userId))

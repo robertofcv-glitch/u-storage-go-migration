@@ -34,6 +34,7 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"], headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } }); page.setDefaultTimeout(20000);
   let admin = true, photo: any = null, previewed = false, sends = 0, tests = 0;
+  let identityDelay = 0, identityReads = 0, contestReads = 0;
   let currentPreview: ContestEmailPreview | null = null;
   let failTest = false;
   const genericRecipient = { id: "generic:logistics", userId: "logistics", name: "Equipo Logistics", email: "ops@u-storagelogistics.com" };
@@ -53,21 +54,47 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     }))),
     asOf: "2026-11-30T20:00:00Z", capturedAt: "2026-11-30T20:00:00Z" });
   let displayReport = report;
+  const liveRoster: Participant[] = [...structuredClone(participants), {
+    id: "pending-person", userId: "pending-person", contestId: "branches", email: "personal@staff.test",
+    name: "Cuenta pendiente", teamKey: "pending:pending-person", teamName: "Personal (por confirmar)",
+    kind: "competitor", matchStatus: "pending_branch",
+  }];
+  let unassigned = [{ userId: "new-staff", name: "Cuenta nueva", email: "new@staff.test" }];
+  const rosterWrites: Array<{ method: string; id: string; body: any }> = [];
   await page.route("**/*", async route => {
     const url = new URL(route.request().url()), p = url.pathname, method = route.request().method();
     if (p === "/__fixture/provider-session") return route.fulfill({ json: { isLoaded: true, isSignedIn: true, sessionId: admin ? "admin-session" : "staff-session" } });
     if (!p.startsWith("/api/")) return url.origin === base ? route.continue() : route.abort();
-    if (p === "/api/impersonate/current") return route.fulfill({ json: { user: { id: "branch", fullName: "Synthetic branch",
+    if (p === "/api/impersonate/current") {
+      identityReads++;
+      if (identityDelay) await new Promise(resolve => setTimeout(resolve, identityDelay));
+      return route.fulfill({ json: { user: { id: "branch", fullName: "Synthetic branch",
       roles: [{ role: admin ? "super_admin" : "commercial" }], platformRoles: [admin ? "super_admin" : "commercial"],
       activePlatformRole: admin ? "super_admin" : "commercial",
       effectivePermissions: admin ? ["*"] : ["module:quotes", "section:sales:overview"] } } });
+    }
     if (p === "/api/admin/contests") {
+      contestReads++;
       assert.equal(url.search, "", "main ranking never requests a historical as-of or selected photo");
       const view: ContestView = { schemaReady: true, initialized: true, canManage: admin, canInitialize: false, viewerId: "branch",
-        report: projectContest(displayReport, "branch", admin),
+        report: projectContest({ ...displayReport, participants: liveRoster }, "branch", admin),
         snapshots: admin && photo ? [{ id: photo.id, label: photo.label, cutAt: photo.cutAt, capturedAt: photo.capturedAt, isFinal: false }] : [],
-        selectedSnapshotId: null, unmatched: [], unassigned: [] };
+        selectedSnapshotId: null, unmatched: admin ? [{ ...liveRoster[0], id: "unmatched-person", userId: null,
+          email: "unmatched@staff.test", name: "Sin registro", matchStatus: "unmatched" }] : [],
+        unassigned: admin ? unassigned : [] };
       return route.fulfill({ json: view });
+    }
+    if (p.startsWith("/api/admin/contests/participants") && ["PUT", "POST"].includes(method)) {
+      const body = route.request().postDataJSON();
+      const id = method === "PUT" ? decodeURIComponent(p.split("/").at(-1)!) : body.userId;
+      rosterWrites.push({ method, id, body });
+      if (method === "PUT") Object.assign(liveRoster.find(person => person.id === id)!, body, { matchStatus: "manual" });
+      else {
+        const account = unassigned.find(person => person.userId === body.userId)!;
+        liveRoster.push({ id, name: account.name, ...body, matchStatus: "manual" });
+        unassigned = unassigned.filter(person => person.userId !== body.userId);
+      }
+      return route.fulfill({ json: { success: true } });
     }
     if (p === "/api/admin/contests/snapshots" && method === "POST") {
       const body = route.request().postDataJSON(); assert.deepEqual(Object.keys(body), ["id"]);
@@ -128,6 +155,26 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     await page.getByRole("button", { name: "Tomar foto", exact: true }).waitFor();
     assert.match(page.url(), /tab=reto-configuracion/);
     assert.equal(await page.getByLabel("Podio de tres posiciones").count(), 0, "configuration does not repeat the leaderboard");
+    const minimumLeads = page.getByLabel("Mínimo de leads", { exact: true }).first();
+    await minimumLeads.fill("7");
+    await minimumLeads.evaluate(element => { (window as any).configurationDraftInput = element; });
+    const readsBeforeRefresh = contestReads;
+    const identityReadsBefore = identityReads;
+    identityDelay = 1200;
+    await page.evaluate(() => { void (window as any).fixtureRefreshIdentity(); });
+    await page.waitForFunction(() => document.querySelector('input[type="number"]') !== null);
+    await new Promise(resolve => setTimeout(resolve, 400));
+    assert.ok(identityReads > identityReadsBefore, "a genuine identity recheck started");
+    assert.equal(await page.getByRole("tab", { name: "Configuración del reto", exact: true }).count(), 1);
+    assert.equal(await minimumLeads.inputValue(), "7", "draft stays visible during permission polling");
+    const refreshedIdentity = page.waitForResponse(response => response.url().endsWith("/api/impersonate/current"));
+    await refreshedIdentity;
+    identityDelay = 0;
+    assert.equal(await minimumLeads.evaluate(element => element === (window as any).configurationDraftInput), true,
+      "a successful background check must not remount the configuration");
+    assert.equal(await minimumLeads.inputValue(), "7");
+    assert.equal(contestReads, readsBeforeRefresh, "routine identity checks must not reload contest data");
+    await minimumLeads.fill("5");
     await page.getByRole("button", { name: "Tomar foto y enviar al equipo", exact: true }).click();
     await page.locator("iframe[title^='Vista previa']").first().waitFor();
     await page.getByRole("region", { name: "Destinatarios genéricos del equipo" }).getByText("Equipo Logistics", { exact: false }).waitFor();
@@ -168,6 +215,48 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     await page.getByRole("button", { name: "Confirmar y enviar", exact: true }).click();
     await page.getByText(/branch@staff.test: accepted/).waitFor();
     assert.equal(sends, 1);
+    await minimumLeads.fill("7");
+    const pendingAccounts = page.getByRole("region", { name: "Cuentas sin asignar", exact: true });
+    const assignedAccounts = page.getByRole("region", { name: "Cuentas asignadas", exact: true });
+    await pendingAccounts.getByText("Cuenta pendiente", { exact: true }).waitFor();
+    assert.equal(await assignedAccounts.getByText("Cuenta pendiente", { exact: true }).count(), 0);
+    await pendingAccounts.locator("li").filter({ hasText: "personal@staff.test" }).getByRole("button", { name: "Asignar cuenta", exact: true }).click();
+    assert.equal(await page.getByText("Equipo (clave)", { exact: true }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Asignar cuenta", exact: true }).last().isDisabled(), true,
+      "a real branch destination is required");
+    await page.getByRole("combobox", { name: "Sucursal destino", exact: true }).click();
+    await page.getByRole("option", { name: "Roma", exact: true }).click();
+    await page.getByRole("button", { name: "Asignar cuenta", exact: true }).last().click();
+    await assignedAccounts.getByText("Cuenta pendiente", { exact: true }).waitFor();
+    assert.equal(await pendingAccounts.getByText("Cuenta pendiente", { exact: true }).count(), 0);
+    assert.equal(rosterWrites.at(-1)!.method, "PUT", "pending roster entries are assigned in place, not duplicated");
+    assert.equal(rosterWrites.at(-1)!.body.teamKey, "branch-1");
+    await assignedAccounts.locator("li").filter({ hasText: "personal@staff.test" }).getByRole("button").click();
+    await page.getByRole("combobox", { name: "Sucursal destino", exact: true }).click();
+    await page.getByRole("option", { name: "Narvarte", exact: true }).click();
+    await page.getByRole("button", { name: "Mover cuenta", exact: true }).click();
+    await assignedAccounts.locator("li").filter({ hasText: "personal@staff.test" }).getByText("Narvarte", { exact: false }).waitFor();
+    assert.equal(rosterWrites.at(-1)!.id, "pending-person");
+    assert.equal(rosterWrites.at(-1)!.body.teamKey, "branch-2");
+    assert.equal(liveRoster.filter(person => person.userId === "pending-person").length, 1);
+    await pendingAccounts.locator("li").filter({ hasText: "new@staff.test" }).getByRole("button", { name: "Asignar cuenta", exact: true }).click();
+    await page.getByRole("combobox", { name: "Sucursal destino", exact: true }).click();
+    await page.getByRole("option", { name: "Tlalpan 949", exact: true }).click();
+    await page.getByRole("button", { name: "Asignar cuenta", exact: true }).last().click();
+    await assignedAccounts.getByText("Cuenta nueva", { exact: true }).waitFor();
+    assert.equal(rosterWrites.at(-1)!.method, "POST");
+    assert.equal(rosterWrites.at(-1)!.body.teamKey, "branch-3");
+    assert.equal(await minimumLeads.inputValue(), "7", "saving roster changes must not reset unrelated settings drafts");
+    assert.equal(await page.getByRole("region", { name: "Editor de asignación", exact: true }).count(), 0,
+      "a saved assignment closes the editor instead of leaving a blank account");
+    await minimumLeads.fill("5");
+    await assignedAccounts.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "generated-artifacts/contest-roster-desktop.png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth + 1);
+    await assignedAccounts.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "generated-artifacts/contest-roster-mobile.png" });
+    await page.setViewportSize({ width: 1440, height: 1100 });
     const history = page.locator("details").filter({ has: page.getByText("Fotos del ranking", { exact: true }) });
     if (await history.count()) await history.locator("summary").click();
     await page.getByRole("button", { name: "Abrir", exact: true }).click();
@@ -290,6 +379,14 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     await page.getByText("Aún no hay mudanzas, ¡sé el primero!", { exact: true }).waitFor();
     assert.equal(await podium.locator("article").count(), 3);
     assert.equal((await podium.innerText()).includes("0 mudanzas"), false, "empty podium does not invent zero-point medalists");
+    await page.getByRole("tab", { name: "Configuración del reto", exact: true }).click();
+    await page.getByRole("button", { name: "Tomar foto", exact: true }).waitFor();
+    admin = false;
+    await page.evaluate(() => { void (window as any).fixtureRefreshIdentity(); });
+    await page.getByRole("heading", { name: "Acceso no disponible", exact: true }).waitFor();
+    assert.equal(await page.getByRole("tab", { name: "Configuración del reto", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Tomar foto", exact: true }).count(), 0,
+      "actual role revocation still removes configuration controls immediately");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close(); await vite.close(); await new Promise<void>(resolve => server.close(() => resolve()));

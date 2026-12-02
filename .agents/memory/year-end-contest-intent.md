@@ -59,3 +59,21 @@ progress without inventing their own position or changing competition credit.
 
 **How to apply:** Show the actual generic recipients before confirmation and
 preserve the same preview, test and final-send safeguards as participant emails.
+
+Personal accounts without a branch assignment must not appear as branches in
+the grouped Sucursales leaderboard. Keep their individual recognition and email
+audience membership separate.
+
+**Why:** The owner explicitly excluded personal, non-branch accounts from this view.
+
+**How to apply:** Hide unassigned personal placeholder teams, not personally
+named accounts that have an explicit branch assignment; do not rewrite saved photos.
+
+Background identity polling must not unmount contest configuration or clear
+drafts while previously verified access is being refreshed.
+
+**Why:** Treating an in-flight routine poll as lost authorization caused a
+continuous credentials/reload cycle and destroyed unsaved work.
+
+**How to apply:** Preserve the same-session, same-policy view during successful
+background checks; retire it on actual identity errors or policy/session changes.

@@ -54,13 +54,13 @@ export function useContest() {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const view = !auth.isLoading && !auth.identityError && query.isSuccess && !query.isFetching && !query.isError ? query.data : undefined;
+  const view = !auth.isLoading && !auth.identityError && query.isSuccess && !query.isError ? query.data : undefined;
   return {
     ...query,
     view,
     identityScope,
     currentUserId: userId,
-    isLoading: auth.isLoading || (!!userId && (query.isLoading || query.isFetching)),
+    isLoading: auth.isLoading || (!!userId && query.isLoading),
     isError: !auth.isLoading && (!!auth.identityError || query.isError),
     error: auth.identityError || query.error,
   };

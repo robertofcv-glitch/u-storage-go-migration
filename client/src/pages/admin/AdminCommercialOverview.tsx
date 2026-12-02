@@ -73,7 +73,9 @@ export default function AdminCommercialOverview() {
   const activeTab = requestedTab === "reto-configuracion" ? "reto-configuracion" : requestedTab === "reto" ? "reto" : "resumen";
   const identity = useCurrentIdentity();
   const contestIdentity = identity.data?.isImpersonated ? identity.data.operatorAccess : identity.data?.user;
-  const canConfigureContest = !identity.isLoading && !identity.isFetching && !identity.error && !identity.data?.isImpersonated &&
+  // A routine identity refresh is not a loss of access. Failed reads and real
+  // session/role changes still clear authoritative identity in the shared hook.
+  const canConfigureContest = !identity.isLoading && !identity.error && !identity.data?.isImpersonated &&
     contestIdentity?.activePlatformRole === "super_admin" &&
     contestIdentity.effectivePermissions?.includes("*") === true;
   const heading = useWorkspaceHeadingFocus("commercial-overview");

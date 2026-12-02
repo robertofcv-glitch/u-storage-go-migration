@@ -81,7 +81,8 @@ export function contestRouter() {
     }));
   }));
   const saveParticipant = async (req: any, create: boolean) => {
-    const body = create ? member.extend({ contestId, email: z.string().email().max(250) }).strict().parse(req.body) : member.strict().parse(req.body);
+    const body = create ? member.extend({ contestId, email: z.string().email().max(250) }).strict().parse(req.body)
+      : member.extend({ contestId: contestId.optional() }).strict().parse(req.body);
     return mutation(req, async tx => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('year-end-contest-roster'))`);
       const person = (await tx.execute(sql`select u.id,u.email,coalesce(nullif(trim(u.full_name),''),
@@ -92,7 +93,7 @@ export function contestRouter() {
       const existing = create ? null : (await tx.select().from(contestParticipants).where(eq(contestParticipants.id, req.params.id)))[0];
       if (!create && (!existing || existing.kind === "admin")) throw contestFailure(400, "Participant not editable");
       const id = create ? randomUUID() : existing.id;
-      const cId = create ? (body as any).contestId : existing.contestId;
+      const cId = body.contestId ?? existing.contestId;
       const local = String(person.email).trim().toLowerCase().split("@")[0];
       const agents = ["fcervantes", "ggarcia", "aaguilar"];
       if (agents.includes(local) && (cId !== "call_center" || body.kind === "manager"))
@@ -119,7 +120,7 @@ export function contestRouter() {
         name: person.name, teamKey: body.teamKey, teamName: body.teamName, kind: body.kind, matchStatus: "manual",
         multipleConfirmedBy: others.length ? `${actor(req)}: ${body.reason}` : null, updatedAt: new Date() };
       if (create) await tx.insert(contestParticipants).values({ id, contestId: cId, ...values });
-      else await tx.update(contestParticipants).set(values).where(eq(contestParticipants.id, id));
+      else await tx.update(contestParticipants).set({ contestId: cId, ...values }).where(eq(contestParticipants.id, id));
       return { success: true };
     });
   };
