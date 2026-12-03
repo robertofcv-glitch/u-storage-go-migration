@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, ChevronDown, FileText, Image as ImageIcon, LockKeyhole, Paperclip, RefreshCw, Upload, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, FileText, Film, Image as ImageIcon, LockKeyhole, Paperclip, Play, RefreshCw, Upload, X } from "lucide-react";
 import type { DossierItem, DossierPage, DossierProvenance } from "@shared/dossier";
 import { DOSSIER_SECTIONS } from "@shared/dossier";
 import { SERVICE_LIFECYCLE } from "@shared/serviceLifecycle";
@@ -18,18 +18,22 @@ type Props = {
   section?: "history" | "inventory";
   expectedReviewVersion?: number;
   onChanged?: () => void;
+  compact?: boolean;
+  readOnly?: boolean;
+  onOpenHistory?: () => void;
 };
 type Filters = { type: string; origin: string; stage: string; section: string; module: string; kind: "files" | "documents" };
 const defaultFilters: Filters = { type: "", origin: "", stage: "", section: "", module: "", kind: "files" };
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 function uploadMime(file: File) {
   const extensions: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp",
+    mp4: "video/mp4", webm: "video/webm",
     pdf: "application/pdf", txt: "text/plain", csv: "text/csv",
     docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
   return file.type || extensions[file.name.split(".").pop()?.toLowerCase() || ""] || "application/octet-stream";
 }
-const allowedMimes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain", "text/csv",
+const allowedMimes = new Set(["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "application/pdf", "text/plain", "text/csv",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]);
 const MAX_QUEUE_FILES = 10;
 const MAX_QUEUE_SIZE = 50 * 1024 * 1024;
@@ -41,7 +45,7 @@ function makeKey() {
 
 function bytesLabel(bytes: number | null, lang: Lang) {
   if (bytes == null) return lang === "es" ? "Tamaño no disponible" : "Size unavailable";
-  return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
 function DossierThumbnail({ src, name, lang }: { src: string; name: string; lang: Lang }) {
@@ -142,10 +146,10 @@ function uploadBinary(base: string, entry: QueuedFile, expectedReviewVersion: nu
 }
 
 export function SharedDossier(props: Props) {
-  return <Dossier key={`${props.quoteId}:${accessScope(props.accessKey)}`} {...props} />;
+  return <Dossier key={`${props.quoteId}:${props.serviceId || "quote"}:${props.section || "history"}:${!!props.compact}:${accessScope(props.accessKey)}`} {...props} />;
 }
 
-function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section = "history", expectedReviewVersion, onChanged }: Props) {
+function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section = "history", expectedReviewVersion, onChanged, compact = false, readOnly = false, onOpenHistory }: Props) {
   const es = lang === "es";
   const queryClient = useQueryClient();
   const storageKey = `shared-dossier-filters:${quoteId}:${accessScope(accessKey)}`;
@@ -164,6 +168,8 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
   const [queueNotice, setQueueNotice] = useState("");
   const [uploading, setUploading] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [playingItemId, setPlayingItemId] = useState<string | null>(null);
+  const [playbackFailedId, setPlaybackFailedId] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const queueRef = useRef(queue);
   queueRef.current = queue;
@@ -172,12 +178,16 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
   const base = section === "inventory" ? `/api/admin/quotes/${encodeURIComponent(quoteId)}/dossier/review`
     : serviceId ? `/api/admin/services/${encodeURIComponent(serviceId)}/dossier`
       : `/api/admin/quotes/${encodeURIComponent(quoteId)}/dossier`;
-  const params = new URLSearchParams({ kind, offset: String(offset), limit: "24" });
+  const pageSize = compact ? 6 : 24;
+  const params = new URLSearchParams({ offset: String(offset), limit: String(pageSize) });
+  if (!compact) params.set("kind", kind);
   if (filters.type) params.set("type", filters.type);
   if (filters.origin) params.set("origin", filters.origin);
   if (filters.stage) params.set("stage", filters.stage);
   if (filters.section) params.set("section", filters.section);
   if (filters.module) params.set("module", filters.module);
+  const mediaScope = `${base}?${params}`;
+  useEffect(() => { setPlayingItemId(null); setPlaybackFailedId(null); }, [mediaScope, active]);
   const queryKey = [base, accessKey, params.toString()];
   const query = useQuery<DossierPage>({
     queryKey,
@@ -216,12 +226,12 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
     let total = current.reduce((sum, entry) => sum + entry.file.size, 0);
     const additions = accepted.map(file => {
         const issue = !allowedMimes.has(uploadMime(file))
-          ? (es ? "Formato no compatible. Usa JPG, PNG, WebP, PDF, DOCX, XLSX, TXT o CSV." : "Unsupported format. Use JPG, PNG, WebP, PDF, DOCX, XLSX, TXT or CSV.")
+          ? (es ? "Formato no compatible. Usa JPG, PNG, WebP, MP4, WebM, PDF, DOCX, XLSX, TXT o CSV." : "Unsupported format. Use JPG, PNG, WebP, MP4, WebM, PDF, DOCX, XLSX, TXT or CSV.")
           : !file.size ? (es ? "El archivo está vacío." : "The file is empty.")
           : file.size > MAX_FILE_SIZE
-          ? (es ? "Supera el límite de 10 MB por archivo." : "Exceeds the 10 MB per-file limit.")
+          ? (es ? "Supera el límite de 10 MiB por archivo." : "Exceeds the 10 MiB per-file limit.")
           : total + file.size > MAX_QUEUE_SIZE
-            ? (es ? "La cola supera el límite total de 50 MB." : "Queue exceeds the 50 MB total limit.")
+          ? (es ? "La cola supera el límite total de 50 MiB." : "Queue exceeds the 50 MiB total limit.")
             : undefined;
         total += file.size;
         const previewUrl = !issue && file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined;
@@ -281,29 +291,30 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
       <span>{label}</span>
       <PlatformSelect className="h-10 min-w-0 rounded-md border border-[#d9ced9] bg-white px-2 text-sm text-[#342b36] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#714e79]" value={value} onChange={event => onValue(event.target.value)}>
         <option value="">{es ? "Todos" : "All"}</option>
-        {[...new Set([...options, ...(value && !options.includes(value) ? [value] : [])])].map(option => <option key={option} value={option}>{DOSSIER_SECTIONS[option as keyof typeof DOSSIER_SECTIONS]?.[lang] || COMMERCIAL_LABELS[option as keyof typeof COMMERCIAL_LABELS]?.[lang] || SERVICE_LIFECYCLE.find(s => s.key === option)?.[lang] || ({ image: es ? "Imágenes" : "Images", other: es ? "Otros archivos" : "Other files" } as Record<string, string>)[option] || option}</option>)}
+       {[...new Set([...options, ...(value && !options.includes(value) ? [value] : [])])].map(option => <option key={option} value={option}>{DOSSIER_SECTIONS[option as keyof typeof DOSSIER_SECTIONS]?.[lang] || COMMERCIAL_LABELS[option as keyof typeof COMMERCIAL_LABELS]?.[lang] || SERVICE_LIFECYCLE.find(s => s.key === option)?.[lang] || ({ image: es ? "Imágenes" : "Images", video: es ? "Videos" : "Videos", document: es ? "Documentos" : "Documents", other: es ? "Otros archivos" : "Other files" } as Record<string, string>)[option] || option}</option>)}
       </PlatformSelect>
     </label>
   );
 
-  return <section className="min-w-0 space-y-4 rounded-xl border border-[#d9ced9] bg-[#fffdfa] p-4 shadow-sm [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-10 [&_button]:max-w-full [&_button]:whitespace-normal sm:p-5" aria-label={es ? "Expediente compartido" : "Shared dossier"} data-testid="shared-dossier">
+  return <section className={`min-w-0 ${compact ? "space-y-3 p-3" : "space-y-4 p-4"} rounded-xl border border-[#d9ced9] bg-[#fffdfa] shadow-sm [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-10 [&_button]:max-w-full [&_button]:whitespace-normal sm:p-5`} aria-label={es ? "Expediente compartido" : "Shared dossier"} data-testid="shared-dossier">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="flex min-w-0 items-start gap-3">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#f1eaf2] text-[#684d70]"><LockKeyhole className="h-5 w-5" /></span>
         <div className="min-w-0"><p className="text-[11px] font-bold uppercase tracking-[.15em] text-[#78687b]">{es ? "Evidencia con procedencia" : "Evidence with provenance"}</p>
           <h2 className="mt-1 text-lg font-semibold text-[#342b36]">{es ? "Expediente compartido" : "Shared dossier"}</h2>
-          <p className="mt-1 max-w-2xl text-sm text-[#776a79]">{es ? "Cada archivo conserva quién lo registró, cuándo y en qué contexto; el origen no se infiere desde el navegador." : "Every file keeps who recorded it, when, and in which context; origin is never inferred in the browser."}</p>
+          {!compact && <p className="mt-1 max-w-2xl text-sm text-[#776a79]">{es ? "Cada archivo conserva quién lo registró, cuándo y en qué contexto; el origen no se infiere desde el navegador." : "Every file keeps who recorded it, when, and in which context; origin is never inferred in the browser."}</p>}
         </div>
       </div>
+      {compact && onOpenHistory && <Button type="button" variant="outline" onClick={onOpenHistory}>{es ? "Abrir actividad e historial" : "Open Activity & history"}</Button>}
     </header>
-    <div className="flex flex-wrap gap-2" role="tablist" aria-label={es ? "Tipo de evidencia" : "Evidence type"}>
+    {!compact && <div className="flex flex-wrap gap-2" role="tablist" aria-label={es ? "Tipo de evidencia" : "Evidence type"}>
       <Button type="button" role="tab" aria-selected={kind === "files"} variant={kind === "files" ? "default" : "outline"} onClick={() => updateFilters({ ...filters, kind: "files" })}><ImageIcon className="mr-2 h-4 w-4" />{es ? "Fotos y archivos" : "Photos & files"}</Button>
       <Button type="button" role="tab" aria-selected={kind === "documents"} variant={kind === "documents" ? "default" : "outline"} onClick={() => updateFilters({ ...filters, kind: "documents" })}><FileText className="mr-2 h-4 w-4" />{es ? "Documentos" : "Documents"}</Button>
-    </div>
-    {query.data?.canUpload && <section className="rounded-lg border border-[#d9ced9] bg-[#fbf9fb] p-4" aria-labelledby="dossier-upload-title">
+    </div>}
+    {!readOnly && query.data?.canUpload && <section className="rounded-lg border border-[#d9ced9] bg-[#fbf9fb] p-4" aria-labelledby="dossier-upload-title">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div><h3 id="dossier-upload-title" className="font-semibold text-[#493d4d]">{es ? "Agregar evidencia" : "Add evidence"}</h3>
-          <p className="mt-1 text-xs text-[#776a79]">{es ? "Hasta 10 archivos · 10 MB cada uno · 50 MB en total. El servidor valida el formato y registra automáticamente la procedencia." : "Up to 10 files · 10 MB each · 50 MB total. The server validates formats and records provenance automatically."}</p></div>
+          <p className="mt-1 text-xs text-[#776a79]">{es ? "Hasta 10 archivos · 10 MiB cada uno · 50 MiB en total. Videos de hasta 5 minutos, 1080p y 60 fps: MP4 (H.264/AAC) o WebM (VP8/VP9, Opus/Vorbis). El servidor valida el contenido y registra la procedencia." : "Up to 10 files · 10 MiB each · 50 MiB total. Videos up to 5 minutes, 1080p and 60 fps: MP4 (H.264/AAC) or WebM (VP8/VP9, Opus/Vorbis). The server validates content and records provenance."}</p></div>
         <span className="rounded-full bg-[#f1eaf2] px-2.5 py-1 text-xs font-semibold text-[#60496a]">{queue.length}/10</span>
       </div>
       <p className="mt-3 rounded-md border-l-2 border-[#9c829f] bg-white px-3 py-2 text-xs leading-relaxed text-[#625765]">
@@ -320,7 +331,7 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
           <p className="mt-2 text-sm font-medium text-[#493d4d]">{es ? "Arrastra archivos aquí" : "Drop files here"}</p>
           <p className="mt-1 text-xs text-[#776a79]">{es ? "o selecciónalos desde tu dispositivo" : "or choose them from your device"}</p>
           <input ref={fileInput} className="sr-only" type="file" multiple disabled={uploading || queue.length >= MAX_QUEUE_FILES}
-            accept="image/jpeg,image/png,image/webp,application/pdf,text/plain,text/csv,.docx,.xlsx"
+             accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,.mp4,.webm,application/pdf,text/plain,text/csv,.docx,.xlsx"
             aria-label={es ? "Archivos para cargar" : "Files to upload"}
             onChange={event => { if (event.target.files) addFiles(event.target.files); }} />
           <Button type="button" variant="outline" className="mt-3" disabled={uploading || queue.length >= MAX_QUEUE_FILES}
@@ -352,12 +363,12 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
     </section>}
     <section className="rounded-lg border border-[#e1d9e2] bg-white" aria-labelledby="dossier-filter-title">
       <div className="flex flex-wrap items-center justify-between gap-2 p-3">
-        <div><h3 id="dossier-filter-title" className="font-semibold text-[#493d4d]">{es ? "Filtrar archivos" : "Filter files"}</h3>
+        <div><h3 id="dossier-filter-title" className="font-semibold text-[#493d4d]">{compact ? (es ? "Filtrar evidencia" : "Filter evidence") : (es ? "Filtrar archivos" : "Filter files")}</h3>
           <p className="mt-0.5 text-xs text-[#776a79]">{es ? "Los filtros solo afectan los resultados de abajo." : "Filters only affect the results below."}</p></div>
         <Button type="button" variant="outline" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen(open => !open)}><ChevronDown className={`mr-2 h-4 w-4 transition-transform ${advancedOpen ? "rotate-180" : ""}`} />{es ? "Filtros avanzados" : "Advanced filters"}<span className="ml-2 rounded-full bg-[#f1eaf2] px-2 py-0.5 text-xs">{[filters.type, filters.origin, filters.stage, filters.section, filters.module].filter(Boolean).length}</span></Button>
       </div>
       {advancedOpen && <div className="grid gap-3 border-t border-[#eee7ef] p-3 sm:grid-cols-2 lg:grid-cols-4">
-        {filter(es ? "Tipo" : "Type", filters.type, ["image", "other"], value => updateFilters({ ...filters, type: value }))}
+         {filter(es ? "Tipo" : "Type", filters.type, ["image", "video", "document", "other"], value => updateFilters({ ...filters, type: value }))}
         {filter(es ? "Origen material" : "Material origin", filters.origin, origins, value => updateFilters({ ...filters, origin: value }))}
         {filter(es ? "Etapa almacenada" : "Stored stage", filters.stage, stages, value => updateFilters({ ...filters, stage: value }))}
         {filter(es ? "Sección registrada" : "Recorded section", filters.section, sections, value => updateFilters({ ...filters, section: value }))}
@@ -379,18 +390,36 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
     </div> : <>
       {!!query.data?.unavailable.length && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{es ? "Parte del historial no está disponible en este entorno (no equivale a una carpeta vacía): " : "Some history is unavailable in this environment (not the same as an empty folder): "}{query.data.unavailable.join(", ")}</p>}
       {!!query.data?.denied?.length && <p role="status" className="rounded-lg border border-[#d9ced9] bg-[#faf7f8] p-3 text-sm text-[#625765]">{es ? "Tu acceso actual no permite consultar estas fuentes; esto no indica que estén vacías: " : "Your current access does not allow reading these sources; this does not mean they are empty: "}{query.data.denied.join(", ")}</p>}
-      {shownItems.length ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {!!query.data?.failed?.length && <div role="alert" className="rounded-lg border border-[#e7c5bd] bg-[#fbefeb] p-3 text-sm text-[#713b33]">
+        <p>{es ? "No se pudieron consultar estas fuentes; los demás archivos siguen disponibles: " : "These sources could not be read; other files remain available: "}{query.data.failed.join(", ")}</p>
+        <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>{es ? "Reintentar fuentes" : "Retry sources"}</Button>
+      </div>}
+      {shownItems.length ? <div className={`grid gap-3 ${compact ? "sm:grid-cols-2 lg:grid-cols-3" : "sm:grid-cols-2 xl:grid-cols-3"}`}>
         {shownItems.map((item: DossierItem) => {
-          const image = ["image/jpeg", "image/png", "image/webp"].includes(item.mimeType.toLowerCase());
+          const mimeType = item.mimeType.toLowerCase();
+          const image = ["image/jpeg", "image/png", "image/webp"].includes(mimeType);
+          const video = mimeType === "video/mp4" || mimeType === "video/webm";
+          const playbackSupported = item.playbackSupported === true;
           const contentHref = safeContentHref(item.contentUrl);
           const downloadHref = safeContentHref(item.contentUrl, true);
           const thumbnail = image && item.thumbnailUrl ? safeContentHref(item.thumbnailUrl) : null;
-          return <article key={item.id} className={`min-w-0 overflow-hidden rounded-lg border border-[#e1d9e2] bg-white p-3 ${image ? "" : "sm:col-span-2 xl:col-span-3"}`} data-testid={`dossier-item-${item.id}`}>
+          return <article key={item.id} className={`min-w-0 overflow-hidden rounded-lg border border-[#e1d9e2] bg-white p-3 ${image || video ? "" : compact ? "" : "sm:col-span-2 xl:col-span-3"}`} data-testid={`dossier-item-${item.id}`}>
             {image && <div className="mb-3 grid h-40 place-items-center overflow-hidden rounded-md bg-[#f6f2f6]">
               {thumbnail && contentHref ? <a href={contentHref} target="_blank" rel="noreferrer" aria-label={`${es ? "Ampliar" : "View full size"}: ${item.fileName}`} className="grid h-full w-full place-items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#714e79]"><DossierThumbnail src={thumbnail} name={item.fileName} lang={lang} /></a> : <ImageIcon className="h-8 w-8 text-[#8b7b8f]" />}
             </div>}
+            {video && <div className="mb-3 overflow-hidden rounded-md bg-[#f6f2f6]">
+              {active && playingItemId === item.id && playbackSupported && contentHref && playbackFailedId !== item.id
+                ? <video className="max-h-56 w-full bg-[#342b36]" controls preload="none" src={contentHref} onError={() => setPlaybackFailedId(item.id)} aria-label={`${es ? "Reproductor de" : "Player for"} ${item.fileName}`} />
+                : <div className="grid min-h-24 place-items-center px-4 py-3 text-center">
+                  {playbackFailedId === item.id
+                    ? <p role="status" className="text-xs text-[#713b33]">{es ? "No se pudo reproducir este video. Descarga el archivo original." : "This video could not be played. Download the original file."}</p>
+                    : playbackSupported
+                      ? <Button type="button" variant="outline" onClick={() => { setPlayingItemId(item.id); setPlaybackFailedId(null); }}><Play className="mr-2 h-4 w-4" />{es ? "Cargar reproductor" : "Load player"}</Button>
+                      : <p className="text-xs text-[#776a79]">{es ? "Reproducción no verificada; solo descarga del original." : "Playback is unverified; download the original only."}</p>}
+                </div>}
+            </div>}
             <div className="flex min-w-0 items-start gap-2">
-              {image ? <ImageIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#755f7b]" /> : <Paperclip className="mt-0.5 h-4 w-4 shrink-0 text-[#755f7b]" />}
+              {image ? <ImageIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#755f7b]" /> : video ? <Film className="mt-0.5 h-4 w-4 shrink-0 text-[#755f7b]" /> : <Paperclip className="mt-0.5 h-4 w-4 shrink-0 text-[#755f7b]" />}
               <div className="min-w-0 flex-1"><h3 className="break-words text-sm font-semibold text-[#342b36]">{item.fileName}</h3><p className="mt-1 text-xs text-[#776a79]">{bytesLabel(item.fileSize, lang)}{item.createdAt ? ` · ${new Date(item.createdAt).toLocaleString(es ? "es-MX" : "en-US", { timeZone: item.provenance?.timezone || "UTC" })} · ${item.provenance?.timezone || "UTC"}` : ""}{item.version ? ` · v${item.version}` : ""}</p></div>
             </div>
             {item.documentState && <p className="mt-2 text-xs text-[#776a79]">{es ? "Estado" : "State"}: {({
@@ -401,6 +430,24 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
               historical: { es: "Histórico", en: "Historical" },
             } as Record<string, Record<Lang, string>>)[item.documentState]?.[lang] || item.documentState}</p>}
             <Provenance provenance={item.provenance} historicalActorId={item.historicalActorId} lang={lang} section={section} />
+            <details className="mt-2 rounded-md border border-[#eee7ef] bg-[#fcfafc] px-3 py-2 text-xs text-[#625765]">
+              <summary className="cursor-pointer font-semibold text-[#60496a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#714e79]">
+                {es ? "Metadatos completos" : "Full metadata"}
+              </summary>
+              <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                <div><dt className="text-[#827684]">{es ? "Tipo MIME declarado" : "Declared MIME type"}</dt><dd className="break-all font-mono">{item.mimeType}</dd></div>
+                <div><dt className="text-[#827684]">{es ? "Fuente" : "Source"}</dt><dd className="break-words">{item.source} · {item.sourceId}</dd></div>
+                <div><dt className="text-[#827684]">{es ? "Identificador del elemento" : "Evidence ID"}</dt><dd className="break-all font-mono">{item.id}</dd></div>
+                {item.provenance?.verifiedMime && <div><dt className="text-[#827684]">{es ? "MIME verificado" : "Verified MIME"}</dt><dd className="break-all font-mono">{item.provenance.verifiedMime}</dd></div>}
+                {item.provenance?.byteSize != null && <div><dt className="text-[#827684]">{es ? "Tamaño verificado" : "Verified byte size"}</dt><dd>{item.provenance.byteSize}</dd></div>}
+                {item.provenance?.sha256 && <div className="sm:col-span-2"><dt className="text-[#827684]">SHA-256</dt><dd className="break-all font-mono">{item.provenance.sha256}</dd></div>}
+                {item.provenance?.variants && Object.entries(item.provenance.variants).map(([name, variant]) => <div key={name} className="sm:col-span-2">
+                  <dt className="text-[#827684]">{es ? "Variante verificada" : "Verified variant"}: {name}</dt>
+                  <dd className="break-all font-mono">{variant.verifiedMime} · {variant.byteSize} bytes · SHA-256 {variant.sha256}</dd>
+                </div>)}
+                {video && <div><dt className="text-[#827684]">{es ? "Estado de reproducción" : "Playback status"}</dt><dd>{playbackSupported ? (es ? "Validado por el servidor" : "Server validated") : (es ? "No verificado; descarga original" : "Unverified; original download only")}</dd></div>}
+              </dl>
+            </details>
             <div className="mt-3 flex flex-wrap gap-2">
               {contentHref && <a className="inline-flex min-h-10 items-center rounded-md border border-[#d9ced9] px-3 text-sm font-medium text-[#55435c] hover:bg-[#f7f1f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#714e79]" href={contentHref} target="_blank" rel="noreferrer">{es ? "Abrir" : "Open"}</a>}
               {downloadHref && <a className="inline-flex min-h-10 items-center rounded-md border border-[#d9ced9] px-3 text-sm font-medium text-[#55435c] hover:bg-[#f7f1f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#714e79]" href={downloadHref}>{es ? "Descargar" : "Download"}</a>}
@@ -408,12 +455,18 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
           </article>;
         })}
       </div> : <div className="flex min-h-36 flex-col items-center justify-center rounded-lg border border-dashed border-[#d9ced9] bg-[#fbf9fb] px-5 py-7 text-center">
-        <FileText className="h-7 w-7 text-[#806f85]" /><p className="mt-2 font-semibold text-[#493d4d]">{es ? "No hay evidencia en esta vista" : "No evidence in this view"}</p>
-        <p className="mt-1 max-w-lg text-sm text-[#776a79]">{es ? "Una lista vacía es distinta de los elementos históricos que no están disponibles." : "An empty list is different from historical items that are unavailable."}</p>
+       <FileText className="h-7 w-7 text-[#806f85]" /><p className="mt-2 font-semibold text-[#493d4d]">{query.data?.denied?.length
+          ? (es ? "No hay evidencia visible con el acceso actual" : "No evidence is visible with the current access")
+          : (es ? "No hay evidencia en esta vista" : "No evidence in this view")}</p>
+        <p className="mt-1 max-w-lg text-sm text-[#776a79]">{query.data?.denied?.length
+          ? (es ? "Las fuentes denegadas no pueden interpretarse como carpetas vacías." : "Denied sources cannot be interpreted as empty folders.")
+          : [filters.type, filters.origin, filters.stage, filters.section, filters.module].some(Boolean)
+            ? (es ? "Ningún elemento coincide con los filtros actuales. Restablece filtros para revisar todo el expediente." : "No items match the current filters. Reset filters to review the full dossier.")
+            : (es ? "Una lista vacía es distinta de los elementos históricos que no están disponibles." : "An empty list is different from historical items that are unavailable.")}</p>
       </div>}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#eee7ef] pt-3">
-        <p className="text-xs text-[#776a79]">{es ? "Versión de revisión" : "Review version"}: {query.data?.quoteReviewVersion ?? "—"}</p>
-        <div className="flex gap-2"><Button type="button" variant="outline" size="sm" onClick={() => setOffset(Math.max(0, offset - 24))} disabled={!offset}>{es ? "Anterior" : "Previous"}</Button><Button type="button" variant="outline" size="sm" onClick={() => setOffset(query.data?.nextOffset ?? offset)} disabled={query.data?.nextOffset == null}>{es ? "Siguiente" : "Next"}</Button></div>
+         <p className="text-xs text-[#776a79]">{!compact && <>{es ? "Versión de revisión" : "Review version"}: {query.data?.quoteReviewVersion ?? "—"}</>}</p>
+         <div className="flex gap-2"><Button type="button" variant="outline" size="sm" onClick={() => setOffset(Math.max(0, offset - pageSize))} disabled={!offset}>{es ? "Anterior" : "Previous"}</Button><Button type="button" variant="outline" size="sm" onClick={() => setOffset(query.data?.nextOffset ?? offset)} disabled={query.data?.nextOffset == null}>{es ? "Siguiente" : "Next"}</Button></div>
       </div>
     </>}
   </section>;

@@ -2,6 +2,7 @@ import { z } from "zod";
 import sharp from "sharp";
 import JSZip from "jszip";
 import { DOMParser } from "@xmldom/xmldom";
+import { validateDossierVideo, type DossierVideo } from "./dossierVideo";
 
 export class DossierError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -32,6 +33,7 @@ export async function validateDossierFile(raw: unknown) {
   if (bytes.length !== body.fileSize || !bytes.length || bytes.length > 10 * 1024 * 1024)
     throw new DossierError("File size does not match", 400);
   const mime = body.mimeType.toLowerCase();
+  let video: DossierVideo | undefined;
   if (["image/png", "image/jpeg", "image/webp"].includes(mime)) {
     try {
       const image = sharp(bytes, { limitInputPixels: 40_000_000, animated: false });
@@ -40,6 +42,9 @@ export async function validateDossierFile(raw: unknown) {
         throw new Error("Image mismatch");
       await image.resize({ width: 64, height: 64, fit: "inside" }).png().toBuffer();
     } catch { throw new DossierError("Invalid or oversized image", 415); }
+  } else if (["video/mp4", "video/webm"].includes(mime)) {
+    try { video = await validateDossierVideo(bytes, mime); }
+    catch { throw new DossierError("Invalid or unsupported video. Use MP4 (H.264/AAC) or WebM (VP8/VP9, Opus/Vorbis), up to 5 minutes, 1080p and 60 fps. Retry if validation is busy.", 415); }
   } else if (mime === "application/pdf") {
     if (!bytes.subarray(0, 8).toString("ascii").startsWith("%PDF-") || !bytes.subarray(-2048).includes(Buffer.from("%%EOF")))
       throw new DossierError("Invalid PDF file", 415);
@@ -77,7 +82,7 @@ export async function validateDossierFile(raw: unknown) {
       }
     } catch { throw new DossierError("Invalid or unsafe Office document", 415); }
   } else {
-    throw new DossierError("Unsupported format. Use JPEG, PNG, WebP, PDF, DOCX, XLSX, TXT or CSV.", 415);
+    throw new DossierError("Unsupported format. Use JPEG, PNG, WebP, MP4, WebM, PDF, DOCX, XLSX, TXT or CSV.", 415);
   }
-  return { ...body, mimeType: mime, fileName: safeDossierName(body.fileName), bytes };
+  return { ...body, mimeType: mime, fileName: safeDossierName(body.fileName), bytes, video };
 }

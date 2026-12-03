@@ -19,7 +19,7 @@ export async function recordDossierEntry(tx: any, input: {
   quote: any; service?: any; source: DossierSource; sourceId: string;
   actorId: string | null; section: string; operation: "upload" | "generation";
   system?: boolean; key?: string; fingerprint?: string; materialOrigin?: string;
-  binary?: { bytes: Buffer; mimeType: string };
+  binary?: { bytes: Buffer; mimeType: string; video?: DossierProvenance["video"] };
   variants?: Record<string, { bytes: Buffer; mimeType: string }>;
 }) {
   if (!await dossierReady(tx)) throw new DossierError("Dossier storage is not available", 503);
@@ -38,7 +38,8 @@ export async function recordDossierEntry(tx: any, input: {
     timezone: isValidTimezone(timezone) ? timezone : "UTC",
     materialOrigin: input.materialOrigin || null, originRecordId: service?.id || q.id,
     ...(input.binary ? { verifiedMime: input.binary.mimeType, byteSize: input.binary.bytes.length,
-      sha256: createHash("sha256").update(input.binary.bytes).digest("hex") } : {}),
+      sha256: createHash("sha256").update(input.binary.bytes).digest("hex"),
+      ...(input.binary.video ? { video: input.binary.video } : {}) } : {}),
     ...(input.variants ? { variants: Object.fromEntries(Object.entries(input.variants).map(([variant, binary]) =>
       [variant, { verifiedMime: binary.mimeType, byteSize: binary.bytes.length,
         sha256: createHash("sha256").update(binary.bytes).digest("hex") }])) } : {}),
@@ -119,7 +120,7 @@ export async function uploadDossierFile(input: {
     await recordDossierEntry(tx, { quote: q, service: input.serviceId ? service : undefined,
       source: input.serviceId ? "service_file" : "intake", sourceId: row.id,
       actorId: input.actorId, section: input.section, operation: "upload",
-      key: file.key, fingerprint, binary: { bytes: file.bytes, mimeType: file.mimeType } });
+      key: file.key, fingerprint, binary: { bytes: file.bytes, mimeType: file.mimeType, video: file.video } });
     if (!input.serviceId) await tx.update(quotes).set({
       quoteReviewVersion: q.quoteReviewVersion + 1, updatedAt: new Date(),
     }).where(eq(quotes.id, q.id));

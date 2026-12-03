@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, mkdir } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -43,6 +43,63 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
     let failedOnce = false;
     let conflictOnce = false;
     const reads: URL[] = [];
+    const serviceReads: URL[] = [];
+    const mediaRequests: string[] = [];
+    let serviceState = "ready";
+    const moviePath = path.join(directory, "playable.mp4");
+    execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=purple:s=64x64:r=10:d=1",
+      "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "1", moviePath]);
+    const movie = await readFile(moviePath);
+    await page.route("**/api/admin/content/service-verified-video", route =>
+      route.fulfill({ contentType: "video/mp4", body: movie }));
+    page.on("request", request => {
+      if (request.url().includes("/api/admin/content/service-")) mediaRequests.push(request.url());
+    });
+    await page.route("**/api/admin/services/service-fixture/dossier**", async route => {
+      const url = new URL(route.request().url());
+      serviceReads.push(url);
+      assert.equal(url.searchParams.get("limit"), "6", "embedded service review uses the compact page size");
+      assert.equal(url.searchParams.has("kind"), false, "compact view includes files and generated documents together");
+      if (serviceState === "denied") return route.fulfill({ status: 403, json: { message: "Service read access required" } });
+      if (serviceState === "error") return route.fulfill({ status: 503, json: { message: "The dossier could not be read" } });
+      if (serviceState !== "ready") return route.fulfill({ json: {
+        items: [], nextOffset: null, canUpload: false, quoteReviewVersion: 7,
+        unavailable: serviceState === "storage" ? ["dossier_storage"] : [],
+        denied: serviceState === "restricted" ? ["final_offer"] : [],
+        failed: serviceState === "source" ? ["intake"] : [],
+      } });
+      const video = {
+        id: "service-video-verified", source: "service_file", sourceId: "upload-video-1", fileName: "hallway-walkthrough.mp4",
+        mimeType: "video/mp4", fileSize: 3861240, createdAt: "2025-02-12T15:20:00.000Z", version: 1,
+        documentState: null, thumbnailUrl: null, contentUrl: "/api/admin/content/service-verified-video",
+        playbackSupported: true, historicalActorId: null,
+        provenance: { operation: "upload", module: "service", commercialStage: null, workQueueStage: null, serviceStage: "scheduled",
+          section: "history", actorId: "staff-7", actorName: "Nora Velasco", system: false, createdAt: "2025-02-12T15:20:00.000Z",
+          timezone: "America/Mexico_City", materialOrigin: "Client walkthrough", originRecordId: "service-fixture" },
+      };
+      const historicalVideo = {
+        id: "service-video-historical", source: "service_file", sourceId: "legacy-video-2", fileName: "legacy-loading-area.webm",
+        mimeType: "video/webm", fileSize: 1048576, createdAt: null, version: null, documentState: null,
+        thumbnailUrl: null, contentUrl: "/api/admin/content/service-historical-video", historicalActorId: null,
+        provenance: null,
+      };
+      const generatedDocument = {
+        id: "service-generated-document", source: "final_offer", sourceId: "generated-1", fileName: "Move plan.pdf",
+        mimeType: "application/pdf", fileSize: 28400, createdAt: "2025-02-12T15:22:00.000Z", version: 1,
+        documentState: "prepared", thumbnailUrl: null, contentUrl: "/api/admin/content/service-document",
+        provenance: { operation: "generation", module: "service", commercialStage: null, workQueueStage: null, serviceStage: "scheduled",
+          section: "summary", actorId: "staff-7", actorName: "Nora Velasco", system: true, createdAt: "2025-02-12T15:22:00.000Z",
+          timezone: "America/Mexico_City", materialOrigin: null, originRecordId: "service-fixture" },
+      };
+      const secondPageItem = { ...generatedDocument, id: "service-page-two", fileName: "Page two.pdf" };
+      const type = url.searchParams.get("type");
+      const items = url.searchParams.get("offset") === "6" ? [secondPageItem]
+        : type === "video" ? [video, historicalVideo] : [video, historicalVideo, generatedDocument];
+      await route.fulfill({ json: {
+        items, nextOffset: url.searchParams.get("offset") === "6" ? null : 6,
+        unavailable: [], denied: [], canUpload: false, quoteReviewVersion: 7,
+      } });
+    });
     await page.route("**/api/admin/quotes/dossier-fixture/dossier**", async route => {
       if (route.request().method() === "POST") {
         const rawMetadata = route.request().headers()["x-dossier-metadata"];
@@ -96,6 +153,11 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
     await page.getByRole("alert").filter({ hasText: "Unsupported format" }).waitFor();
     await page.getByRole("button", { name: "Remove unsupported.exe" }).click();
     assert.equal(uploads.length, 0, "invalid formats never reach transport");
+    assert.match(await page.locator('input[type="file"]').getAttribute("accept") || "", /\.mp4/);
+    assert.match(await page.locator('input[type="file"]').getAttribute("accept") || "", /\.webm/);
+    await page.locator('input[type="file"]').setInputFiles({ name: "walkthrough.mp4", mimeType: "video/mp4", buffer: Buffer.from("video") });
+    await page.getByText("Ready", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Remove walkthrough.mp4" }).click();
     const picker = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Select files" }).click();
     await (await picker).setFiles([
@@ -169,6 +231,64 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
     await page.screenshot({ path: "generated-artifacts/dossier-screenshots/mobile.jpg", fullPage: true });
     await page.locator("html").evaluate(element => { element.style.fontSize = "200%"; });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), JSON.stringify(await page.evaluate(() => [...document.querySelectorAll("*")].filter(e => e.getBoundingClientRect().right > innerWidth + 1).slice(0, 5).map(e => e.outerHTML.slice(0, 450)))));
+
+    await page.goto(`http://127.0.0.1:${address.port}/?service-review=1`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("heading", { name: "Shared dossier" }).waitFor();
+    assert.equal(serviceReads[0]?.pathname, "/api/admin/services/service-fixture/dossier", "embedded review uses the service-scoped dossier endpoint");
+    assert.equal(serviceReads[0]?.searchParams.get("offset"), "0");
+    await page.getByTestId("dossier-item-service-generated-document").waitFor();
+    await page.getByText("Nora Velasco", { exact: true }).waitFor();
+    await page.getByText("Playback is unverified; download the original only.", { exact: true }).waitFor();
+    const generatedItem = page.getByTestId("dossier-item-service-generated-document");
+    await generatedItem.locator("details summary").click();
+    await generatedItem.getByText("final_offer · generated-1", { exact: true }).waitFor();
+    assert.equal(await page.getByTestId("dossier-item-service-video-verified").getByRole("link", { name: "Open source record" }).getAttribute("href"), "/admin/dashboard/services/service-fixture");
+    assert.equal(await page.getByTestId("dossier-item-service-video-verified").locator("video").count(), 0, "video player is absent before explicit action");
+    assert.equal(mediaRequests.length, 0, "no media URL is requested before an explicit playback action");
+    assert.match(await page.getByRole("link", { name: "Download" }).first().getAttribute("href") || "", /download=1/);
+    await page.screenshot({ path: "generated-artifacts/dossier-screenshots/service-review.jpg", fullPage: true });
+
+    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByTestId("dossier-item-service-page-two").waitFor();
+    assert.equal(serviceReads.at(-1)?.searchParams.get("offset"), "6");
+    await page.getByRole("button", { name: "Previous" }).click();
+    await page.getByTestId("dossier-item-service-video-verified").waitFor();
+
+    await page.getByRole("button", { name: "Load player" }).click();
+    const player = page.getByTestId("dossier-item-service-video-verified").locator("video");
+    await player.waitFor();
+    assert.equal(await player.getAttribute("preload"), "none");
+    assert.equal(await player.getAttribute("autoplay"), null);
+    assert.match(await player.getAttribute("src") || "", /service-verified-video/);
+    await player.evaluate(element => (element as HTMLVideoElement).play());
+    await page.waitForFunction(() => (document.querySelector("video")?.currentTime || 0) > 0);
+    assert.ok(mediaRequests.length > 0, "explicit playback fetches actual video bytes");
+    await player.evaluate(element => element.dispatchEvent(new Event("error")));
+    await page.getByText("This video could not be played. Download the original file.", { exact: true }).waitFor();
+
+    await page.getByRole("button", { name: /Advanced filters/ }).click();
+    await page.getByRole("combobox", { name: "Type", exact: true }).click();
+    await page.getByRole("option", { name: "Videos", exact: true }).click();
+    await page.getByTestId("dossier-item-service-video-historical").waitFor();
+    assert.equal(serviceReads.at(-1)?.searchParams.get("type"), "video");
+    await page.getByRole("button", { name: "Open Activity & history" }).click();
+    assert.equal(new URL(page.url()).hash, "#activity-history", "history CTA delegates to the authorized full-history navigation");
+    await page.getByRole("button", { name: "Reset filters" }).click();
+    await page.getByTestId("dossier-item-service-generated-document").waitFor();
+    for (const [state, text] of [
+      ["storage", "Some history is unavailable"],
+      ["restricted", "Your current access does not allow reading these sources"],
+      ["source", "These sources could not be read"],
+      ["denied", "Service read access required"],
+      ["error", "The dossier could not be read"],
+      ["empty", "No evidence in this view"],
+    ]) {
+      serviceState = state;
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.getByText(text, { exact: false }).waitFor();
+      assert.equal(await page.getByRole("button", { name: "Select files" }).count(), 0, "compact review remains read-only in every state");
+      assert.equal(await page.getByRole("button", { name: "Open Activity & history" }).isVisible(), true);
+    }
   } finally {
     await browser?.close();
     await vite.close();

@@ -21,6 +21,10 @@ import { recordDossierEntry } from "./services/dossier";
 import { configureApprovedDossierStore, pauseDossierObjectWrites } from "./services/dossierBinaryPersistence";
 import { binaryHash, type PrivateBinaryStore } from "./services/dossierBinaryStore";
 import { recoverDossierOrphan } from "./services/dossierOrphanRecovery";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 test("shared dossier retains server provenance, cross-source security, originals, retries and missing-schema reads", { timeout: 120000 }, async t => {
   process.env.FRESH_LAUNCH_MODE = "true";
@@ -43,10 +47,10 @@ test("shared dossier retains server provenance, cross-source security, originals
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const cookies: Record<string, string> = {};
-  const request = async (actor: string, path: string, method = "GET", body?: unknown) => {
+  const request = async (actor: string, path: string, method = "GET", body?: unknown, headers: Record<string, string> = {}) => {
     const response = await fetch(`http://127.0.0.1:${address.port}/api${path}`, {
       method, headers: { "Content-Type": "application/json", Origin: `http://127.0.0.1:${address.port}`,
-        Cookie: `fixture_provider=${actor}; ${cookies[actor] || ""}` },
+        Cookie: `fixture_provider=${actor}; ${cookies[actor] || ""}`, ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const cookie = response.headers.getSetCookie().find(value => value.startsWith("launch.preferences="));
@@ -60,6 +64,7 @@ test("shared dossier retains server provenance, cross-source security, originals
     const policies: Record<string, string[]> = {
       reader: ["module:quotes"], ops: [C.SERVICE_READ, C.SERVICE_OPERATIONS_EXECUTE],
       both: ["module:quotes", C.SERVICE_READ], denied: [],
+      serviceoverview: ["module:quotes", SALES_SECTIONS.overview, "action:quotes:manage", C.SERVICE_READ],
     };
     for (const actor of ["root", ...Object.keys(policies)]) {
       const response = await request(actor, "/impersonate/current");
@@ -155,7 +160,13 @@ test("shared dossier retains server provenance, cross-source security, originals
       // Existing policy deliberately gives quote-module readers service reads,
       // not service writes. The dossier must preserve that policy.
       assert.equal((await request("reader", serviceBase)).status, 200);
-      assert.equal((await request("ops", serviceBase)).status, 403);
+      const servicePage = await json("ops", serviceBase);
+      assert.equal(servicePage.items.some((i: any) => i.source === "service_file"), true);
+      assert.equal(servicePage.items.some((i: any) => i.source === "intake"), true);
+      assert.ok(servicePage.denied.includes("legacy_pdf"));
+      assert.ok(servicePage.denied.includes("final_offer"));
+      const scopedFile = servicePage.items.find((i: any) => i.source === "service_file");
+      assert.equal((await request("ops", scopedFile.contentUrl.replace("/api", ""))).status, 200);
       assert.equal((await request("denied", base)).status, 403);
       assert.equal((await request("ops", operational.contentUrl.replace("/api", ""))).status, 403);
       assert.equal((await request("ops", operational.contentUrl.replace("/api", "") + "?thumbnail=1")).status, 403);
@@ -188,12 +199,26 @@ test("shared dossier retains server provenance, cross-source security, originals
       assert.equal((await json("reader", base + "?kind=documents")).items.length, 1);
       assert.ok((await json("reader", base + "?kind=documents")).denied.includes("final_offer"));
       assert.equal((await request("reader", base + `/final_offer/${offer.id}/content`)).status, 403);
+      const opsPage = await json("ops", serviceBase + "?kind=documents");
+      assert.equal(opsPage.items.length, 0, "restricted filenames are not projected through service authority");
+      assert.equal((await request("ops", serviceBase + `/legacy_pdf/${old.id}/content`)).status, 403);
+      assert.equal((await request("ops", serviceBase + `/final_offer/${offer.id}/content`, "GET", undefined, { Range: "bytes=0-10" })).status, 403);
+      const scopedOverview = await json("serviceoverview", serviceBase + "?kind=documents");
+      assert.equal(scopedOverview.items.length, 0, "other Sales sections do not grant original quote-document access");
+      assert.equal((await request("serviceoverview", serviceBase + `/final_offer/${offer.id}/content`)).status, 403);
       await storage.createQuoteDocument({ quoteId: q.id, fileName: "new.pdf", pdfData: pdf.toString("base64") });
       assert.equal((await db.select().from(dossierEntries)).length, beforeCount + 1);
       assert.ok((await json("root", base + "?kind=documents")).items.find((i: any) => i.sourceId !== old.id && i.source === "legacy_pdf").provenance.system);
       assert.equal((await json("root", base + "?limit=1")).nextOffset, 1);
     });
     await t.test("optional schema absence does not hide old sources or open-record reads", async () => {
+      await pool.query("ALTER TABLE quote_intake_attachments RENAME COLUMN uploaded_by TO uploaded_by_unavailable");
+      try {
+        const partial = await json("ops", serviceBase);
+        assert.ok(partial.failed.includes("intake"));
+        assert.ok(partial.items.some((i: any) => i.source === "service_file"));
+        assert.equal(partial.unavailable.includes("intake"), false, "failed queries are not missing storage or empty sources");
+      } finally { await pool.query("ALTER TABLE quote_intake_attachments RENAME COLUMN uploaded_by_unavailable TO uploaded_by"); }
       await pool.query("ALTER TABLE dossier_entries RENAME TO dossier_entries_unavailable");
       try {
         const page = await json("root", base);
@@ -210,6 +235,80 @@ test("shared dossier retains server provenance, cross-source security, originals
       const binaryMigration = await readFile("migrations/0094_dossier_binary_storage.sql", "utf8");
       await pool.query(binaryMigration); await pool.query(binaryMigration);
       assert.equal((await db.select().from(serviceEvidenceFiles).where(eq(serviceEvidenceFiles.quoteId, q.id))).length, 1);
+    });
+    await t.test("validated video reuses one source, provenance and event with authenticated ranges and historical fallback", async () => {
+      const directory = await mkdtemp(join(tmpdir(), "dossier-api-video-"));
+      try {
+        const beforeQuote = await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) });
+        const beforeService = await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, service.id) });
+        const countEvents = async () => (await db.select().from(quoteActivityLog).where(eq(quoteActivityLog.quoteId, q.id))).length;
+        let events = await countEvents();
+        for (const [extension, encoder] of [["mp4", "libx264"], ["webm", "libvpx-vp9"]]) {
+          const output = join(directory, `sample.${extension}`);
+          execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=purple:s=64x64:r=10:d=1",
+            "-an", "-c:v", encoder, "-pix_fmt", "yuv420p", "-threads", "1", output]);
+          const bytes = await readFile(output);
+          const payload = { ...file, key: `video-${extension}-stable-key`, fileName: `sample.${extension}`,
+            mimeType: `video/${extension}`, fileSize: bytes.length, dataBase64: bytes.toString("base64") };
+          const { dataBase64: _encoded, ...metadata } = payload;
+          const response = await fetch(`http://127.0.0.1:${address.port}/api${serviceBase}`, {
+            method: "POST", headers: { "Content-Type": "application/octet-stream", Origin: `http://127.0.0.1:${address.port}`,
+              Cookie: `fixture_provider=ops; ${cookies.ops || ""}`, "X-Dossier-Metadata": encodeURIComponent(JSON.stringify(metadata)) },
+            body: bytes,
+          });
+          assert.equal(response.status, 201, await response.clone().text());
+          const id = (await response.json()).id;
+          const retry = await request("ops", serviceBase, "POST", payload);
+          assert.equal(retry.status, 201); assert.equal((await retry.json()).duplicate, true);
+          assert.equal(await countEvents(), ++events, "one upload event, not one per view/retry");
+          const scoped = (await json("ops", serviceBase + "?type=video")).items.find((i: any) => i.sourceId === id);
+          const quoteItem = (await json("root", base + "?type=video")).items.find((i: any) => i.sourceId === id);
+          assert.equal(scoped.id, quoteItem.id); assert.deepEqual(scoped.provenance, quoteItem.provenance);
+          assert.equal(scoped.playbackSupported, true);
+          assert.equal(scoped.provenance.serviceStage, beforeService?.stage);
+          assert.equal(scoped.provenance.section, "history");
+          assert.equal(scoped.provenance.originRecordId, service.id);
+          assert.equal((await db.select().from(serviceEvidenceFiles).where(eq(serviceEvidenceFiles.id, id))).length, 1);
+          const url = scoped.contentUrl.replace(/^\/api/, "");
+          const full = await request("ops", url);
+          assert.equal(full.status, 200); assert.match(full.headers.get("content-disposition")!, /^inline/);
+          assert.equal(full.headers.get("x-content-type-options"), "nosniff");
+          assert.match(full.headers.get("cache-control")!, /no-store/);
+          assert.deepEqual(Buffer.from(await full.arrayBuffer()), bytes);
+          for (const [range, start, end] of [["bytes=0-15", 0, 15], ["bytes=16-", 16, bytes.length - 1],
+            ["bytes=-8", bytes.length - 8, bytes.length - 1]] as const) {
+            const partial = await request("ops", url, "GET", undefined, { Range: range });
+            assert.equal(partial.status, 206); assert.equal(partial.headers.get("content-range"), `bytes ${start}-${end}/${bytes.length}`);
+            assert.deepEqual(Buffer.from(await partial.arrayBuffer()), bytes.subarray(start, end + 1));
+          }
+          for (const range of ["bytes=99999999-", "bytes=0-3,8-10", "bytes=-0", "bytes=8-2", "garbage"]) {
+            const invalid = await request("ops", url, "GET", undefined, { Range: range });
+            assert.equal(invalid.status, 416); assert.equal(invalid.headers.get("content-range"), `bytes */${bytes.length}`);
+          }
+          assert.equal((await request("denied", url, "GET", undefined, { Range: "bytes=0-15" })).status, 403);
+          const [unrelated] = await db.insert(quotes).values({ fromAddress: "Other", toAddress: "Other", homeSize: "studio", serviceMode: "general_point_to_point" }).returning();
+          assert.equal((await request("root", `/admin/quotes/${unrelated.id}/dossier/service_file/${id}/content`, "GET", undefined, { Range: "bytes=0-15" })).status, 404);
+          const download = await request("ops", url + "?download=1", "GET", undefined, { Range: "bytes=0-15" });
+          assert.equal(download.status, 200); assert.match(download.headers.get("content-disposition")!, /^attachment/);
+          assert.equal(await countEvents(), events, "viewing/downloading cannot record review, PDF generation or messaging");
+          await assert.rejects(validateDossierFile({ ...payload, mimeType: extension === "mp4" ? "video/webm" : "video/mp4" }));
+          const corrupt = bytes.subarray(0, Math.floor(bytes.length / 2));
+          await assert.rejects(validateDossierFile({ ...payload, fileSize: corrupt.length, dataBase64: corrupt.toString("base64") }));
+          const rejected = await request("ops", serviceBase, "POST", { ...payload, key: `spoofed-${extension}-key`,
+            fileSize: 13, dataBase64: Buffer.from("not real data").toString("base64") });
+          assert.equal(rejected.status, 415);
+          assert.equal(await countEvents(), events, "rejected bytes cannot create a record or timeline event");
+        }
+        const [historic] = await db.insert(serviceEvidenceFiles).values({ quoteId: q.id, fileName: "legacy.mov",
+          mimeType: "video/mp4", fileSize: 5, fileData: Buffer.from("older").toString("base64") }).returning();
+        const item = (await json("ops", serviceBase + "?type=video")).items.find((i: any) => i.sourceId === historic.id);
+        assert.equal(item.playbackSupported, false); assert.equal(item.provenance, null);
+        const fallback = await request("ops", item.contentUrl.replace(/^\/api/, ""), "GET", undefined, { Range: "bytes=0-2" });
+        assert.equal(fallback.status, 200); assert.match(fallback.headers.get("content-disposition")!, /^attachment/);
+        assert.match(fallback.headers.get("content-type")!, /application\/octet-stream/);
+        assert.deepEqual(await db.query.quotes.findFirst({ where: eq(quotes.id, q.id) }), beforeQuote);
+        assert.deepEqual(await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, service.id) }), beforeService);
+      } finally { await rm(directory, { recursive: true, force: true }); }
     });
     await t.test("invalid bytes, active payloads and bogus encodings are rejected", async () => {
       await assert.rejects(validateDossierFile({ ...file, dataBase64: "!!!!" }));

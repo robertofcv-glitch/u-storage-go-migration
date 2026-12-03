@@ -12,9 +12,12 @@ import { canReadServices, hasPlatformPermission, PLATFORM_CAPABILITIES as C } fr
 import { privateHeaders } from "./tokuRouter";
 import { dossierReady, uploadDossierFile } from "./services/dossier";
 import { DossierError, safeDossierName } from "./services/dossierFiles";
+import { SALES_SECTIONS } from "@shared/sectionPermissions";
+import { binaryHash } from "./services/dossierBinaryStore";
+import { dossierRange } from "./services/dossierRange";
 
 const query = z.object({
-  kind: z.enum(["files", "documents"]).optional(), type: z.enum(["image", "other"]).optional(),
+  kind: z.enum(["files", "documents"]).optional(), type: z.enum(["image", "video", "document", "other"]).optional(),
   module: z.enum(["quote", "service"]).optional(), stage: z.string().max(100).optional(),
   origin: z.string().max(500).optional(),
   section: z.enum(["history", "inventory", "preview", "summary"]).optional(),
@@ -48,7 +51,9 @@ function dossierCsrf(req: any, res: any, next: any) {
 function rights(req: any) {
   const p = req.platformAdminAccess?.effectivePermissions || [];
   return { service: canReadServices(p),
-    offers: hasPlatformPermission(p, "module:quotes") && hasPlatformPermission(p, "action:quotes:manage"),
+    quote: hasPlatformPermission(p, SALES_SECTIONS.quotes),
+    offers: hasPlatformPermission(p, SALES_SECTIONS.quotes) && hasPlatformPermission(p, "module:quotes") &&
+      hasPlatformPermission(p, "action:quotes:manage"),
     uploadQuote: hasPlatformPermission(p, "action:quotes:manage"),
     uploadService: [C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_CX_PREPARE, C.SERVICE_OPERATIONS_EXECUTE].some(c => hasPlatformPermission(p, c)) };
 }
@@ -57,6 +62,7 @@ async function sources(quoteId: string, req: any) {
   const access = rights(req), ready = await dossierReady();
   const unavailable: string[] = ready ? [] : ["dossier_storage"];
   const denied: string[] = [];
+  const failed: string[] = [];
   const definitions = [
     { name: "intake", table: "quote_intake_attachments", allowed: true,
       select: sql`id, file_name, mime_type, file_size, created_at, null::integer as version,
@@ -64,7 +70,7 @@ async function sources(quoteId: string, req: any) {
     { name: "service_file", table: "service_evidence_files", allowed: access.service,
       select: sql`id, file_name, mime_type, file_size, created_at, null::integer as version,
         null::text as document_state, null::varchar as historical_actor_id` },
-    { name: "legacy_pdf", table: "quote_documents", allowed: true,
+     { name: "legacy_pdf", table: "quote_documents", allowed: access.quote,
       select: sql`id, file_name, coalesce(mime_type,'application/pdf') as mime_type, file_size, generated_at as created_at,
         version, 'historical_pdf'::text as document_state, null::varchar as historical_actor_id` },
     { name: "final_offer", table: "quote_offer_revisions", allowed: access.offers,
@@ -92,15 +98,15 @@ async function sources(quoteId: string, req: any) {
         where o.quote_id=${quoteId} and o.snapshot is not null
         ${source.name === "final_offer_bound" ? sql`and s.payment_binding->>'pdfEs' is not null` : sql``}`;
       try { await db.execute(sql`select * from (${part}) probe limit 0`); parts.push(part); }
-      catch { unavailable.push(source.name); }
+      catch { failed.push(source.name); }
     } else {
       const part = sql`select ${sql.raw("'" + source.name + "'")}::text as source, ${source.select}
         from ${sql.identifier(source.table)} where quote_id=${quoteId}`;
       try { await db.execute(sql`select * from (${part}) probe limit 0`); parts.push(part); }
-      catch { unavailable.push(source.name); }
+      catch { failed.push(source.name); }
     }
   }
-  return { ready, unavailable, denied, parts };
+  return { ready, unavailable, denied, failed, parts };
 }
 export function dossierRouter() {
   const r = Router();
@@ -109,11 +115,16 @@ export function dossierRouter() {
     r.use(base, privateHeaders, requireAdmin, async (req: any, res, next) => {
       try {
         if (req.params.serviceId) {
+           if (!rights(req).service) return res.status(403).json({ message: "Service read access required" });
           const [service] = await db.select({ quoteId: operationalServices.quoteId })
             .from(operationalServices).where(eq(operationalServices.id, req.params.serviceId)).limit(1);
           if (!service) return res.status(404).json({ message: "Service not found" });
           req.params.quoteId = service.quoteId;
           req.dossierServiceId = req.params.serviceId;
+           req.dossierQuoteId = service.quoteId;
+           // Service authority is independent of Commercial and inbox access.
+           // Original restricted document sources are still checked separately.
+           return next();
         }
         req.dossierQuoteId = req.params.quoteId;
         await requireQuoteViewing(req, res, () => {
@@ -126,7 +137,7 @@ export function dossierRouter() {
     r.get(base, async (req: any, res) => {
       try {
         const filters = query.parse(req.query), quoteId = req.dossierQuoteId;
-        const { ready, unavailable, denied, parts } = await sources(quoteId, req);
+        const { ready, unavailable, denied, failed, parts } = await sources(quoteId, req);
         const q = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
         const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quoteId) });
         const access = rights(req);
@@ -137,7 +148,13 @@ export function dossierRouter() {
           const provenance = ready ? sql`d.provenance` : sql`null::jsonb`;
           const clauses = [sql`true`];
           if (filters.kind) clauses.push(filters.kind === "documents" ? sql`f.source in ('legacy_pdf','final_offer','final_offer_bound')` : sql`f.source not in ('legacy_pdf','final_offer','final_offer_bound')`);
-          if (filters.type) clauses.push(filters.type === "image" ? sql`f.mime_type in ('image/png','image/jpeg','image/webp')` : sql`f.mime_type not in ('image/png','image/jpeg','image/webp')`);
+           if (filters.type === "image") clauses.push(sql`f.mime_type in ('image/png','image/jpeg','image/webp')`);
+           if (filters.type === "video") clauses.push(sql`f.mime_type like 'video/%'`);
+           const documents = sql`f.mime_type in ('application/pdf','text/plain','text/csv',
+             'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')`;
+           if (filters.type === "document") clauses.push(documents);
+           if (filters.type === "other") clauses.push(sql`f.mime_type not in ('image/png','image/jpeg','image/webp') and f.mime_type not like 'video/%' and not (${documents})`);
           if (filters.module) clauses.push(sql`${provenance}->>'module' = ${filters.module}`);
           if (filters.origin) clauses.push(sql`${provenance}->>'materialOrigin' = ${filters.origin}`);
           if (filters.stage) clauses.push(sql`(${provenance}->>'commercialStage' = ${filters.stage} or ${provenance}->>'serviceStage' = ${filters.stage})`);
@@ -154,10 +171,12 @@ export function dossierRouter() {
               createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
               version: row.version, documentState: row.document_state, provenance: row.provenance,
               historicalActorId: row.historical_actor_id, contentUrl,
+               playbackSupported: ["video/mp4", "video/webm"].includes(row.mime_type) &&
+                 row.provenance?.video?.contract === "dossier-video-v1" && row.provenance?.verifiedMime === row.mime_type,
               thumbnailUrl: ["image/png", "image/jpeg", "image/webp"].includes(row.mime_type) ? contentUrl + "?thumbnail=1" : null };
           });
         }
-        const page: DossierPage = { items: items.slice(0, filters.limit), unavailable, denied, canUpload: !!canUpload,
+        const page: DossierPage = { items: items.slice(0, filters.limit), unavailable, denied, failed, canUpload: !!canUpload,
           nextOffset: items.length > filters.limit ? filters.offset + filters.limit : null, quoteReviewVersion: q?.quoteReviewVersion || 0 };
         res.json(page);
       } catch (e) { errorResponse(res, e); }
@@ -190,7 +209,8 @@ export function dossierRouter() {
     r.get(base + "/:source/:sourceId/content", async (req: any, res) => {
       try {
         const { source, sourceId } = req.params, quoteId = req.dossierQuoteId, access = rights(req);
-        if (source === "service_file" && !access.service || source.startsWith("final_offer") && !access.offers)
+         if (source === "service_file" && !access.service || source === "legacy_pdf" && !access.quote ||
+           source.startsWith("final_offer") && !access.offers)
           return res.status(403).json({ message: "Source access denied" });
         const definitions: Record<string, { table: string; data: string }> = {
           intake: { table: "quote_intake_attachments", data: "file_data" },
@@ -211,10 +231,19 @@ export function dossierRouter() {
             ${source === "intake" ? sql`and status='ready'` : sql``}`)).rows[0];
         }
         if (!row) return res.sendStatus(404);
-        let bytes = await readDossierBinary({ quoteId, source, sourceId, legacyData: row.data });
-        if (!bytes) return res.status(410).json({ message: "Original file is unavailable" });
+        const original = await readDossierBinary({ quoteId, source, sourceId, legacyData: row.data });
+        if (!original) return res.status(410).json({ message: "Original file is unavailable" });
+        let bytes: Buffer = original;
         let mime = row.mime_type || "application/octet-stream";
         const image = ["image/png", "image/jpeg", "image/webp"].includes(mime);
+         const video = ["video/mp4", "video/webm"].includes(mime);
+         let playable = false;
+         if (video && await dossierReady()) {
+           const evidence: any = (await db.execute(sql`select provenance from dossier_entries
+             where quote_id=${quoteId} and source=${source} and source_id=${sourceId}`)).rows[0]?.provenance;
+           playable = evidence?.video?.contract === "dossier-video-v1" && evidence?.verifiedMime === mime &&
+             evidence?.byteSize === bytes.length && evidence?.sha256 === binaryHash(bytes);
+         }
         if (req.query.thumbnail) {
           if (!image) return res.sendStatus(415);
           const signature = mime === "image/jpeg" ? bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))
@@ -226,7 +255,19 @@ export function dossierRouter() {
         }
         res.set({ "Content-Type": mime, "X-Content-Type-Options": "nosniff",
           "Content-Security-Policy": "sandbox; default-src 'none'",
-          "Content-Disposition": `${req.query.download || !image && mime !== "application/pdf" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(safeDossierName(row.file_name))}` });
+           "Content-Disposition": `${req.query.download || !image && mime !== "application/pdf" && !playable ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(safeDossierName(row.file_name))}` });
+         if (video && !playable) res.type("application/octet-stream");
+         if (playable && !req.query.download) {
+           res.set("Accept-Ranges", "bytes");
+           const rangeHeader = req.get("range");
+           if (rangeHeader) {
+             const range = dossierRange(rangeHeader, bytes.length);
+             if (!range) return res.status(416).set("Content-Range", `bytes */${bytes.length}`).end();
+             res.status(206).set("Content-Range", `bytes ${range.start}-${range.end}/${bytes.length}`);
+             bytes = bytes.subarray(range.start, range.end + 1);
+           }
+         }
+         res.set("Content-Length", String(bytes.length));
         res.send(bytes);
       } catch (e) { errorResponse(res, e); }
     });

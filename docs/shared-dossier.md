@@ -1,5 +1,69 @@
 # Expediente compartido de cotizaciones y servicios
 
+## Revisión compacta de evidencia de servicio
+
+`ServiceEvidenceReview` en
+`client/src/components/quote/ServiceEvidenceReview.tsx` es el contrato para
+montar la revisión en Preparación Operaciones. Requiere `serviceId`, `quoteId`,
+`accessKey` (identidad/permisos efectivos actuales), `lang` y `onOpenHistory`;
+`active` es opcional. El padre debe usar `onOpenHistory` para abrir **Actividad
+e historial** del servicio autorizado, no una ficha comercial no autorizada.
+Esta entrega no monta el componente ni modifica la ficha del servicio.
+
+La vista es de solo consulta, muestra seis elementos por página y consulta
+`GET /api/admin/services/:serviceId/dossier` sin `kind` para incluir tanto cargas
+como documentos generados autorizados. Comparte presentación, filtros y fuentes
+con `SharedDossier`; no copia bytes, filas ni hechos. La ausencia o fallo del
+expediente solo afecta este componente: no es un requisito de preparación ni
+debe bloquear guardar notas, aprobar o abrir otras secciones. No se proporciona
+ningún callback de aprobación o de avance de etapa.
+
+La autoridad de lectura del servicio permite consultar sus adjuntos de captura
+y evidencias operativas vinculadas sin permiso Comercial o de bandeja. Los
+PDFs originales de `quote_documents` todavía requieren acceso a cotizaciones;
+las revisiones de oferta requieren además su autoridad comercial original.
+Las fuentes denegadas se omiten antes de consultar nombres, procedencia o URLs,
+y se vuelven a comprobar en cada solicitud de contenido, HEAD y rango. No se
+incluyen conversaciones, documentos privados de Movers ni otros clientes.
+La respuesta distingue `denied` (sin permiso), `unavailable` (dependencia
+ausente) y `failed` (una fuente existente no pudo consultarse); una falla
+parcial conserva las fuentes legibles y ofrece reintentar.
+
+## Videos privados con límites
+
+Se conserva el límite de **10 MiB por archivo**, diez archivos y **50 MiB por
+cola**, y cien cargas por expediente. Las cargas existentes admiten:
+
+- MP4 con H.264 de 8 bits y audio AAC opcional.
+- WebM con VP8/VP9 de 8 bits y audio Opus/Vorbis opcional.
+- Un video y como máximo un audio, hasta cinco minutos, 1920 × 1080 píxeles
+  totales (también orientación vertical) y 60 fps. Otros codecs, adjuntos
+  internos, subtítulos y pistas adicionales se rechazan, sin transcodificar.
+
+El servidor comprueba estructura de contenedor, metadatos y decodificación
+completa con `ffprobe`/`ffmpeg` (dependencia de sistema ya declarada). Usa archivos
+temporales privados, protocolos locales solamente, dos validaciones simultáneas,
+un hilo por decodificador y veinte segundos por proceso; limpia los temporales
+en éxito o fallo. No registra nombres ni salida del decodificador. No genera
+miniaturas de video ni activa proveedores. Los formatos previos conservan sus
+validaciones.
+
+Solo las cargas que tienen contrato de validación de video y evidencia binaria
+coincidente se ofrecen inline. Un video histórico sin validación no se vuelve a
+escribir ni se anuncia reproducible: conserva descarga autenticada como adjunto.
+El reproductor no existe hasta **Cargar reproductor**, usa `preload="none"` y
+controles explícitos, sin autoplay; un error ofrece descargar el original.
+Cambiar filtros/página/contexto o desactivar la vista retira el reproductor.
+
+Los videos admiten un único rango `bytes` autenticado por solicitud, con
+respuestas 206 de hasta 1 MiB, sufijos y rangos abiertos. Rangos inválidos o
+múltiples devuelven 416 con tamaño total. La descarga explícita entrega el
+original completo (como máximo 10 MiB). Antes de recortar el rango se lee y
+verifica el original completo: no es streaming directo del proveedor. Esto
+conserva los controles de integridad y evita enlaces públicos o credenciales
+del proveedor en el navegador. Una lectura privada fallida nunca cambia a otra
+fuente de bytes.
+
 ## Fuentes y límites
 
 - Adjuntos persistidos de captura: se consultan en su registro original.

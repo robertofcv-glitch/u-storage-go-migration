@@ -18,6 +18,7 @@ export type DossierProvenance = {
   verifiedMime?: string;
   byteSize?: number;
   sha256?: string;
+  video?: { contract: "dossier-video-v1"; codecs: string[] };
   variants?: Record<string, { verifiedMime: string; byteSize: number; sha256: string }>;
 };
 export type DossierItem = {
@@ -34,12 +35,15 @@ export type DossierItem = {
   historicalActorId?: string | null;
   contentUrl: string;
   thumbnailUrl: string | null;
+  /** Only validated new videos are offered inline; historical codecs stay downloadable. */
+  playbackSupported?: boolean;
 };
 export type DossierPage = {
   items: DossierItem[];
   nextOffset: number | null;
   unavailable: string[];
   denied?: string[];
+  failed?: string[];
   canUpload: boolean;
   quoteReviewVersion: number;
 };

@@ -1,5 +1,37 @@
 # Dossier upload verification
 
+## Shared service media review verification
+
+The reusable component contract and supported video limits are documented in
+`docs/shared-dossier.md`. Focused commands for this change:
+
+```sh
+flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs \
+  server/services/dossierVideo.test.ts \
+  server/services/dossierBinaryStore.test.ts \
+  server/dossier.integration.test.ts \
+  client/src/components/quote/SharedDossier.browser.test.ts
+npm run check
+```
+
+The new cases exercise real generated MP4/WebM bytes and full decoder validation,
+unsupported codecs, truncated and spoofed files, size limits, single bounded
+ranges, authenticated binary upload/retry, original-context preservation,
+cross-record/source denials and download-only historical videos. Browser cases
+exercise compact service pagination, generated documents, explicit real video
+playback, no pre-action video requests, playback failure/download fallback and
+full-history navigation. All data/storage are synthetic, with outbound providers
+isolated. No storage provider was enabled, historical files moved, production
+changed or service detail page edited by this change.
+
+All four focused files passed, as did `npm run check` (TypeScript and dropdown
+audit). The final API/browser rerun also passed after adding distinct partial
+source-failure and restricted Sales-section cases. The application restarted
+and its public home rendered; existing role-guard/manual-loss/correction startup
+warnings remained. The signed-in application screen was not verified with a
+real account; rendering and interaction checks used the isolated Chromium
+fixture. Safari/Firefox and real private-provider performance remain unverified.
+
 2026-11-27. Tests use newly initialized synthetic databases and provider doubles.
 No real customer data, credentials, messages, payment calls, production transfer
 or production deletion was used.
