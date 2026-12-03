@@ -29,7 +29,7 @@ import { commercialReadSchemaReady } from "./services/quoteReadSchema";
 import { requireQuoteViewing } from "./quoteViewingAccess";
 import { quoteFeatureReadFailure } from "./quoteFeatureReadFailure";
 import type { QuoteFeatureReadStage } from "./quoteReadContract";
-import { logServiceOperationFailure, unexpectedServiceOperationFailure } from "./serviceOperationFailure";
+import { logServiceOperationFailure, unexpectedServiceOperationFailure, serviceCommandFailure } from "./serviceOperationFailure";
 import { sentFollowupSections } from "@shared/sentFollowupRead";
 import { serviceInventoryChatInput, serviceInventoryConversation, previewServiceInventoryRange } from "./services/serviceInventory";
 import { meteredQuoteBudget, sendQuoteBudgetError } from "./services/quoteAbuseBudgets";
@@ -304,10 +304,11 @@ export function registerServiceOperationsRouter() {
   });
   r.post("/admin/services/:serviceId/commands/:command", ...admin, async (req, res) => {
     try {
-      if (req.body.command && req.body.command !== req.params.command) return res.status(400).json({ message: "Command path and payload differ" });
+      if (req.body.command && req.body.command !== req.params.command)
+        throw new ServiceOperationError("Command path and payload differ", 400, "SERVICE_INVALID_INPUT");
       res.json(await serviceCommand(req.params.serviceId, { ...req.body, command: req.params.command },
         getCallerUserId(req)!, (req as any).platformAdminAccess?.activePlatformRole));
-    } catch (e) { errors(res, e); }
+    } catch (e) { serviceCommandFailure(res, e); }
   });
   r.post("/admin/services/:serviceId/inventory/chat", privateHeaders, tokuCsrf, ...admin,
     (req: any, res: any, next: any) => {

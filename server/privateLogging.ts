@@ -143,6 +143,8 @@ export function logEvent(event: Event, metadata: {
   if (metadata.route && (metadata.route === "/[unmatched]" || /^\/[a-zA-Z0-9_/:.*{}-]*$/.test(metadata.route))) record.route = metadata.route;
    if (metadata.stage && (["schema-readiness", "provider-session", "provider-user",
       "local-identity", "preferences", "staff-signup", "client-company", "account-response",
+      "completion-eligibility", "physical-evidence", "completion-feedback", "preparation-version", "service-progression",
+      "commercial-recognition", "completion-history", "completion-receipt", "completion-commit",
       "invitation-authorization", "invitation-roles", "invitation-history", "invitation-operation", "mover-create", "mover-owner-list",
       "mover-owner-check", "mover-profile-insert", "mover-company-insert", "mover-membership-insert", "mover-audit-insert",
       "assisted-start", "assisted-search", "assisted-save", "assisted-resume", "assisted-finalize", "assisted-recovery", "assisted-access", "sales-results"].includes(metadata.stage)
@@ -195,7 +197,7 @@ export function logEvent(event: Event, metadata: {
   if (event.startsWith("auth.") && metadata.failureClass && ["provider-timeout", "provider-transport",
     "provider-throttled", "provider-failure", "provider-rejected", "provider-unknown"].includes(metadata.failureClass)) record.failureClass = metadata.failureClass;
   if (event === "service.operation_failed" && metadata.failureClass &&
-    ["permission", "version-or-eligibility", "validation", "technical"].includes(metadata.failureClass))
+    ["permission", "version-or-eligibility", "validation", "technical", "setup"].includes(metadata.failureClass))
     record.failureClass = metadata.failureClass;
   if (event.startsWith("auth.") && typeof metadata.stageDurationMs === "number" && Number.isFinite(metadata.stageDurationMs) && metadata.stageDurationMs >= 0)
     record.stageDurationMs = Math.min(Math.round(metadata.stageDurationMs), 3600000);

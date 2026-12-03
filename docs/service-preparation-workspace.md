@@ -349,6 +349,17 @@ explain that setup is missing instead of causing unrelated service reads to fail
 Focused checks: `npm run test:service-preparation` and `npm run check`.
 These checks are separate from the Run button.
 
+## Completion eligibility and recoverable failures
+
+Operational readiness does not prove commercial confirmation. In-progress
+services expose a separate completion blocker when the linked quote is only
+administratively advanced, a cancellation is pending, or the reviewed completion
+guard is unavailable. Do not manufacture approvals or payment evidence to resolve
+those blockers. The execution form retains failed-save input across an explicit
+state refresh and shows localized safe errors and copyable support references.
+See [completion diagnosis and verification](physical-service-completion-repair.md)
+for the reproduced transaction rejection and the no-query owner checklist.
+
 ## Quote, service, customer and conversation links
 
 Quotes and operational services are separate records. `operational_services.quote_id`

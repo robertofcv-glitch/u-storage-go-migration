@@ -23,3 +23,14 @@ obligations and duplicate-service protection. Optional supporting documents are
 not a prerequisite for an explicit, audited administrator payment attestation.
 This is not permission to activate providers, modify production schemas, erase
 financial obligations or relax unrelated operational commands.
+
+Operational readiness and administrative scheduling do not authorize successful
+physical completion or commercial recognition without the linked quote's real
+commercial confirmation.
+
+**Why:** The owner required the completion repair to preserve commercial-outcome
+protections, including for already-departed, administratively advanced services.
+
+**How to apply:** Report commercial eligibility separately from operational
+readiness. Resolve the real commercial state through its authorized workflow;
+never invent payment, confirmation, or retrospective preparation approvals.

@@ -135,6 +135,11 @@ test("shared services enforce real active-role requests and round-trip dual work
         // rather than accidentally stopping at the stale-version guard.
         { expectedVersion: command === "edit_cx" ? 1 : 0, key: `synthetic-${actor}-${command}`, evidenceReference: "synthetic" });
       assert.equal(response.status, status, `${actor} ${command}: ${await response.clone().text()}`);
+      if (actor === "root" && command === "depart") {
+        const failure = await response.json();
+        assert.equal(failure.code, "SERVICE_VERSION_CHANGED");
+        assert.match(failure.message, /El servicio cambió/);
+      }
     }
     assert.equal((await request("ops", path + "/transition", "POST", { toStage: "on_hold", reason: "review" })).status, 200);
     assert.equal((await request("ops", path + "/transition", "POST", { toStage: "confirmed" })).status, 200);

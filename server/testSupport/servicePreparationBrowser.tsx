@@ -16,8 +16,9 @@ function Fixture() {
     role === "ops" ? [C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_OPERATIONS_EXECUTE] :
       [C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_OPERATIONS_EXECUTE, C.SERVICE_CX_PREPARE];
   if (!query.data) return null;
-  return <main className="mx-auto max-w-6xl p-4"><ServicePreparationControls key={query.data.preparation.version}
+  return <main className="mx-auto max-w-6xl p-4"><ServicePreparationControls
     {...query.data} serviceId="synthetic" permissions={permissions} lang={lang}
+    onRefresh={() => qc.refetchQueries({ queryKey: ["/api/admin/services/synthetic"], exact: true }, { throwOnError: true })}
     onChanged={() => { qc.invalidateQueries({ queryKey: ["/api/admin/services/synthetic"] }); }} /></main>;
 }
 createRoot(document.getElementById("root")!).render(<QueryClientProvider client={queryClient}><Fixture /></QueryClientProvider>);

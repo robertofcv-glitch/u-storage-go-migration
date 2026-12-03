@@ -28,6 +28,10 @@ import { seedCityTimeFixture } from "../testSupport/cityTimeFixture";
 import { seedReviewPricingFixture } from "../testSupport/reviewPricingFixture";
 import { findActualTruckFleet, recordServiceActualTrucks } from "./serviceActualTrucks";
 import { ACTUAL_TRUCK_EVENT, actualTrucksView, actualTrucksStageAllowed } from "@shared/serviceActualTrucks";
+import { recordAdvisoryOutcome } from "./quoteAdvisoryProgression";
+import { initialServiceWorkingDetails } from "@shared/serviceWorkingDetails";
+import { preparationReviewFingerprint } from "./servicePreparationReview";
+import { serviceCommandFailure } from "../serviceOperationFailure";
 
 test.before(async () => {
   const selected = new Set(["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
@@ -191,7 +195,7 @@ test("ready waiting persists across the scheduled day while explicit departure r
   assert.equal((await getServiceDetail(f.service.id))!.service.stage, "en_route");
 });
 
-async function fixture(frozenQuote: (quote: any) => any = quote => quote) {
+async function fixture(frozenQuote: (quote: any) => any = quote => quote, administrative = false) {
   const n = ++serial;
   const [admin, client, mover, ops, cx, both, finance] = await db.insert(s.users).values(
     ["admin", "client", "mover", "ops", "cx", "both", "finance"].map(role => ({
@@ -221,7 +225,7 @@ async function fixture(frozenQuote: (quote: any) => any = quote => quote) {
   const sentAt = new Date(Date.now() - 3600_000), deadline = new Date(Date.now() + 86400_000);
   const [offer] = await db.insert(s.quoteOfferRevisions).values({ quoteId: q.id, version: 1, amount: "10000.00", sentBy: admin.id,
     deadline, snapshot: { fingerprints: context.fingerprints, paymentPolicy: COMMERCIAL_POLICY,
-      agreedServiceStart: start.toISOString(), serviceTimezone: "America/Mexico_City",
+      agreedServiceStart: start.toISOString(), serviceTimezone: "America/Mexico_City", agreedServiceTimezone: "America/Mexico_City",
       quote: frozenQuote({ ...q, contactName: "Synthetic client", contactEmail: client.email, contactPhone: "+525555555555" }) },
     paymentRequest: { instructions: "Synthetic only", amount: "10000.00", currency: "MXN" } }).returning();
   await db.insert(s.quoteFinalOfferStates).values({ quoteId: q.id, offerRevisionId: offer.id, deliveryState: "accepted", acceptedAt: sentAt,
@@ -231,11 +235,18 @@ async function fixture(frozenQuote: (quote: any) => any = quote => quote) {
   await db.insert(s.quoteOfferPaymentWindows).values({ quoteId: q.id, offerRevisionId: offer.id, sentAt, expiresAt: deadline,
     timezone: "America/Mexico_City", serviceStart: start, policy: COMMERCIAL_POLICY });
   await db.update(s.quotes).set({ commercialStage: "sent", workflowStatus: "sent", priceClientResponse: "accepted" }).where(eq(s.quotes.id, q.id));
+  if (administrative) {
+    await db.transaction(async tx => {
+      const current = (await tx.select().from(s.quotes).where(eq(s.quotes.id, q.id)))[0];
+      await recordAdvisoryOutcome(tx, current, admin.id, "confirmed", "Synthetic administrative scheduling", "Payment not verified");
+    });
+  } else {
   const receipt: any = await financeCommand(q.id, { action: "receipt", key: `synthetic-receipt-${n}`, offerRevisionId: offer.id,
     amount: "10000.00", currency: "MXN", reference: `synthetic-bank-${n}`, evidenceReference: "synthetic-bank",
     effectiveAt: new Date().toISOString(), transactionFee: "0.00", feeEvidence: "synthetic-zero-fee" }, admin.id);
   await financeCommand(q.id, { action: "verify", receiptId: receipt.id, reason: "Synthetic verified settlement", evidenceReference: "synthetic-bank" }, admin.id);
   await financeCommand(q.id, { action: "confirm_booking", offerRevisionId: offer.id, reason: "Synthetic explicit confirmation" }, admin.id);
+  }
   const service = (await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.quoteId, q.id) }))!;
   const [partner] = await db.insert(s.moverProfiles).values({ userId: mover.id, companyName: `Synthetic Mover ${n}`,
     partnerStatus: "active", onboardingComplete: true }).returning();
@@ -661,6 +672,115 @@ test("dual explicit team approvals gate execution; immutable performance and com
   await assert.rejects(transitionService(f.service.id, "confirmed", f.admin.id), /terminal|Historical/i);
   await assert.rejects(db.update(s.servicePhysicalCompletions).set({ evidenceReference: "overwrite" }).where(eq(s.servicePhysicalCompletions.serviceId, f.service.id)), /immutable|Failed query/);
   await assert.rejects(db.update(s.operationalServices).set({ stage: "confirmed" }).where(eq(s.operationalServices.id, f.service.id)), /Terminal|Failed query/);
+});
+
+async function seedDepartedSubsection(f: Awaited<ReturnType<typeof fixture>>) {
+  // Historical subsection/manual cohort already departed before protocol 2.
+  // These are original fixture reviews, not retrospective legacy team approvals.
+  const quote = (await db.query.quotes.findFirst({ where: eq(s.quotes.id, f.q.id) }))!;
+  const working = initialServiceWorkingDetails(f.service, quote);
+  working.allocation = { method: "manual", note: "Synthetic original offline allocation" };
+  working.reviews = Object.fromEntries(["contact", "route", "inventory", "appointment", "allocation", "price"].map(section =>
+    [section, { actorId: f.cx.id, activeRole: f.roles.cx, at: new Date().toISOString() }]));
+  working.preparationCompletion = { actorId: f.cx.id, activeRole: f.roles.cx, at: new Date().toISOString(),
+    fingerprint: preparationReviewFingerprint(working) };
+  await db.insert(s.servicePreparations).values({ serviceId: f.service.id, workingDetails: working, departedAt: new Date() });
+  await db.update(s.operationalServices).set({ stage: "in_progress", startedAt: new Date() }).where(eq(s.operationalServices.id, f.service.id));
+  assert.equal((await f.report()).ready, true);
+}
+
+test("administrative scheduling reproduces service_outcome_guard at service progression and rolls back the entire completion", async () => {
+  const f = await fixture(q => q, true);
+  await seedDepartedSubsection(f);
+  const before = await getServiceDetail(f.service.id);
+  // Exercise the exact rejecting statement independently of the repaired preflight.
+  await assert.rejects(db.transaction(async tx => {
+    await tx.execute(sql.raw(await readFile("migrations/0092_service_subsection_completion.sql", "utf8")));
+    await tx.execute(sql`select set_config('app.service_completion_id',${f.service.id},true),
+      set_config('app.quote_actor',${f.ops.id},true), set_config('app.service_execution_role',${f.roles.ops},true)`);
+    await tx.insert(s.servicePhysicalCompletions).values({ serviceId: f.service.id, quoteId: f.q.id,
+      actorId: f.ops.id, completedAt: new Date(), evidenceReference: "Synthetic signoff", outstandingItems: [], incidents: [] });
+    await tx.update(s.operationalServices).set({ stage: "service_performed", finishedAt: new Date(), completedAt: new Date() })
+      .where(eq(s.operationalServices.id, f.service.id));
+  }), (e: any) => {
+    assert.equal(e.cause?.code, "P0001");
+    assert.match(e.cause?.where || "", /guard_service_outcome/, e.cause?.message);
+    assert.match(e.cause?.message || "", /authorized linked service completion/);
+    return true;
+  });
+  assert.deepEqual(await getServiceDetail(f.service.id), before);
+  for (const table of [s.servicePhysicalCompletions, s.serviceFeedbackRequests, s.quoteServiceCompletions])
+    assert.equal((await db.select().from(table).where(eq(table.serviceId, f.service.id))).length, 0);
+  assert.equal((await f.report()).completionBlocker, "SERVICE_CONFIRMATION_REQUIRED");
+  await assert.rejects(f.command("perform", { outstandingItems: ["Retain pending"], incidents: ["Retain incident"] }),
+    (e: any) => e.status === 409 && e.code === "SERVICE_CONFIRMATION_REQUIRED");
+  assert.deepEqual(await getServiceDetail(f.service.id), before);
+});
+
+test("eligible already-departed subsection services complete under the installed predecessor without retrospective approvals", async () => {
+  const f = await fixture();
+  await seedDepartedSubsection(f);
+  const successor = (await (await import("../serviceHandoffGuardInstall")).handoffGuardSources())[1].statement;
+  await db.execute(sql.raw(await readFile("migrations/0092_service_subsection_completion.sql", "utf8")));
+  try {
+    assert.equal((await f.report()).completionBlocker, null);
+    const completed = await f.command("perform", { outstandingItems: [], incidents: [] });
+    assert.equal(completed.stage, "service_performed");
+    const reloaded = (await getServiceDetail(f.service.id))!;
+    assert.equal(reloaded.service.stage, "service_performed");
+    assert.equal(reloaded.quote.commercialStage, "completed");
+    const state = (await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, f.service.id) }))!;
+    assert.deepEqual(state.approvals, {});
+    assert.equal((state.workingDetails as any).preparationWorkflow, undefined);
+  } finally { await db.execute(sql.raw(successor)); }
+});
+
+test("completion HTTP boundary rolls back a late commercial-history rejection, then saves and replays exactly once", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx); await f.evidence(); await f.approve();
+  await f.command("depart"); await f.command("start");
+  const before = await getServiceDetail(f.service.id);
+  const input = { command: "perform", expectedVersion: (await f.report()).version, key: crypto.randomUUID(),
+    evidenceReference: "Synthetic retained signoff", outstandingItems: ["Pending CX"], incidents: ["Retained incident"] };
+  const app = express(); app.use(express.json());
+  app.post("/commands/perform", async (req, res) => {
+    try { res.json(await serviceCommand(f.service.id, req.body, f.ops.id, f.roles.ops)); }
+    catch (error) { serviceCommandFailure(res, error); }
+  });
+  const server = createServer(app);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const endpoint = `http://127.0.0.1:${(server.address() as any).port}/commands/perform`;
+  const post = () => fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+  try {
+    await db.execute(sql.raw(`CREATE FUNCTION synthetic_completion_history_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.to_status='completed' THEN RAISE EXCEPTION 'Synthetic private SQL rejection'; END IF; RETURN NEW; END $$;
+      CREATE TRIGGER synthetic_completion_history BEFORE INSERT ON quote_status_history
+      FOR EACH ROW EXECUTE FUNCTION synthetic_completion_history_failure()`));
+    try {
+      const failed = await post(), body = await failed.json();
+      assert.equal(failed.status, 500);
+      assert.equal(body.code, "SERVICE_OPERATION_FAILED");
+      assert.match(body.message, /No se pudo confirmar/);
+      assert.match(body.supportReference, /^[0-9a-f-]{36}$/);
+      assert.doesNotMatch(JSON.stringify(body), /Synthetic private|SQL|Pending CX/);
+      assert.deepEqual(await getServiceDetail(f.service.id), before);
+      for (const table of [s.servicePhysicalCompletions, s.serviceFeedbackRequests, s.quoteServiceCompletions])
+        assert.equal((await db.select().from(table).where(eq(table.serviceId, f.service.id))).length, 0);
+    } finally {
+      await db.execute(sql.raw("DROP TRIGGER synthetic_completion_history ON quote_status_history; DROP FUNCTION synthetic_completion_history_failure()"));
+    }
+    const first = await post(), saved = await first.json();
+    assert.equal(first.status, 200);
+    assert.equal(saved.stage, "service_performed");
+    assert.equal((await getServiceDetail(f.service.id))!.service.stage, "service_performed");
+    assert.deepEqual(await (await post()).json(), saved);
+    const stale = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...input, key: crypto.randomUUID() }) });
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).code, "SERVICE_NOT_ELIGIBLE");
+    for (const table of [s.servicePhysicalCompletions, s.serviceFeedbackRequests, s.quoteServiceCompletions])
+      assert.equal((await db.select().from(table).where(eq(table.serviceId, f.service.id))).length, 1);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
 test("service readiness accepts company activation bypass but retains live resources and separate Operations/CX approvals", async () => {

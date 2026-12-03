@@ -223,6 +223,10 @@ unique. No schema rollout is needed for this compatibility strategy.
 
 ## Focused verification
 
+For the completion-specific production diagnosis, eligibility boundary,
+guard compatibility and owner click checklist, see
+[Physical service completion](physical-service-completion-repair.md).
+
 * `npm run check`
 * `node --import tsx --test client/src/lib/workspaceCatalog.test.ts shared/serviceLifecycle.test.ts shared/workflowStages.test.ts`
 * `node scripts/run-isolated-tests.mjs server/sharedServiceAccess.integration.test.ts server/platformAdmin.test.ts server/platformRoleReconciliation.test.ts server/services/serviceOperations.db.test.ts server/services/quoteFinance.db.test.ts`

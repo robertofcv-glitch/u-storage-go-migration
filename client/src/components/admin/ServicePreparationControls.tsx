@@ -7,6 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { serviceBlockerLabel } from "@shared/servicePreparationLabels";
+import { serviceCommandFailureCode, serviceCommandFailureMessage, serviceCommandStatusCode, type ServiceCommandFailureCode } from "@shared/serviceCommandFailure";
+
+class CommandFailure extends Error {
+  constructor(public code: ServiceCommandFailureCode, public supportReference?: string) { super(code); }
+}
 
 const legacyEvidenceKeys = new Set<string>(Object.values(PREPARATION_ITEMS).flat());
 const isFactualBlocker = (blocker: string) => {
@@ -15,16 +20,20 @@ const isFactualBlocker = (blocker: string) => {
     !/^(not_applicable_not_allowed|handoff_not_allowed):/.test(blocker);
 };
 
-export function ServicePreparationControls({ serviceId, stage, preparation, completion, permissions, lang, onChanged }: {
+export function ServicePreparationControls({ serviceId, stage, preparation, completion, permissions, lang, onChanged, onRefresh }: {
   serviceId: string; stage: string; preparation: any; completion?: any; permissions: string[]; lang: "es" | "en"; onChanged: () => void;
+  onRefresh: () => Promise<unknown>;
 }) {
   const es = lang === "es";
   const text = (a: string, b: string) => es ? a : b;
   const [reference, setReference] = useState("");
   const [outstanding, setOutstanding] = useState("");
   const [incidents, setIncidents] = useState("");
+  const [needsRefresh, setNeedsRefresh] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const keys = useRef(new Map<string, string>());
-  const mutation = useMutation({ mutationFn: async ({ command, extra = {} }: { command: string; extra?: any }) => {
+  const mutation = useMutation({ retry: false, mutationFn: async ({ command, extra = {} }: { command: string; extra?: any }) => {
     const payload = {
       command,
       expectedVersion: preparation.version,
@@ -35,10 +44,13 @@ export function ServicePreparationControls({ serviceId, stage, preparation, comp
     if (!keys.current.has(signature)) keys.current.set(signature, crypto.randomUUID());
     const response = await fetch(`/api/admin/services/${serviceId}/commands/${command}`, { method: "POST", credentials: "include",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, key: keys.current.get(signature) }) });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.message || text("No se pudo guardar", "Could not save"));
+    const result = await response.json().catch(() => { throw new CommandFailure("SERVICE_OPERATION_FAILED"); });
+    if (!response.ok) throw new CommandFailure(serviceCommandFailureCode(result.code) ? result.code : serviceCommandStatusCode(response.status),
+      typeof result.supportReference === "string" && /^[0-9a-f-]{36}$/.test(result.supportReference) ? result.supportReference : undefined);
     return result;
-  }, onSuccess: onChanged });
+  }, onError: error => {
+    if (!(error instanceof CommandFailure) || ["SERVICE_VERSION_CHANGED", "SERVICE_OPERATION_FAILED"].includes(error.code)) setNeedsRefresh(true);
+  }, onSuccess: () => { setReference(""); setOutstanding(""); setIncidents(""); setNeedsRefresh(false); onChanged(); } });
   if (!preparation) return null;
   const terminal = ["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(stage);
   const can = (command: string) => serviceCommandPermissions(command).some(permission => hasPlatformPermission(permissions, permission));
@@ -50,6 +62,15 @@ export function ServicePreparationControls({ serviceId, stage, preparation, comp
     in_progress: ["perform", "Registrar servicio realizado", "Record physical completion"],
   };
   const action = actions[stage];
+  const completionBlocker = action?.[0] === "perform" && serviceCommandFailureCode(preparation.completionBlocker)
+    ? preparation.completionBlocker as ServiceCommandFailureCode : null;
+  const failure = mutation.error instanceof CommandFailure ? mutation.error : null;
+  const refresh = async () => {
+    setRefreshing(true);
+    try { await onRefresh(); setNeedsRefresh(false); mutation.reset(); }
+    catch { setNeedsRefresh(true); }
+    finally { setRefreshing(false); }
+  };
   const sectionReviewComplete = preparation.sectionReview?.completed === true;
   const factualBlockers = [...new Set(["operations", "cx"].flatMap(team =>
     (preparation.teams?.[team]?.blockers || []).filter(isFactualBlocker)
@@ -86,6 +107,7 @@ export function ServicePreparationControls({ serviceId, stage, preparation, comp
       </section>}
       {canRunAction && <section className="space-y-3 rounded-lg border p-3">
         <h3 className="font-semibold">{text("Registrar ejecución real", "Record physical execution")}</h3>
+        {completionBlocker && <p role="status" className="text-amber-900">{serviceCommandFailureMessage(completionBlocker, lang)}</p>}
         <label className="block text-sm">{text("Referencia de evidencia de ejecución (obligatoria)", "Execution evidence reference (required)")}
           <Input aria-label="execution evidence reference" value={reference} onChange={event => setReference(event.target.value)} /></label>
         {action[0] === "perform" && <>
@@ -94,7 +116,7 @@ export function ServicePreparationControls({ serviceId, stage, preparation, comp
           <label className="block text-sm">{text("Incidentes (uno por línea; vacío = ninguno)", "Incidents (one per line; blank = none)")}
             <Textarea aria-label="completion incidents" value={incidents} onChange={event => setIncidents(event.target.value)} /></label>
         </>}
-        <Button disabled={!executionReady || mutation.isPending || !reference.trim()} onClick={() => mutation.mutate({ command: action[0],
+        <Button disabled={!executionReady || !!completionBlocker || needsRefresh || refreshing || mutation.isPending || !reference.trim()} onClick={() => mutation.mutate({ command: action[0],
           extra: action[0] === "perform" ? {
             outstandingItems: outstanding.split("\n").map(value => value.trim()).filter(Boolean),
             incidents: incidents.split("\n").map(value => value.trim()).filter(Boolean),
@@ -108,7 +130,22 @@ export function ServicePreparationControls({ serviceId, stage, preparation, comp
         <p>{text("Incidentes", "Incidents")}: {(completion.incidents || []).join("; ") || text("Ninguno", "None")}</p>
         <p>{text("Solicitud de feedback registrada; entrega suprimida. El cierre administrativo es independiente.", "Feedback request recorded; delivery suppressed. Administrative closure is separate.")}</p>
       </section>}
-      {mutation.error && <p role="alert" className="text-red-700">{mutation.error.message}</p>}
+      {(mutation.error || needsRefresh) && <section role="alert" className="space-y-2 text-sm text-red-700">
+        <p>{serviceCommandFailureMessage(failure?.code || "SERVICE_OPERATION_FAILED", lang)}</p>
+        <p>{text("Tu evidencia, pendientes e incidentes se conservan mientras permanezcas en esta página.", "Your evidence, outstanding items and incidents are retained while you stay on this page.")}</p>
+        {failure?.supportReference && <div>
+          <label>{text("Referencia de soporte", "Support reference")}
+            <Input aria-label={text("Referencia de soporte", "Support reference")} readOnly value={failure.supportReference} /></label>
+          <Button variant="outline" onClick={async () => {
+            try { await navigator.clipboard.writeText(failure.supportReference!); setCopyFailed(false); }
+            catch { setCopyFailed(true); }
+          }}>{text("Copiar referencia", "Copy reference")}</Button>
+          {copyFailed && <p>{text("Selecciona y copia la referencia del campo.", "Select and copy the reference from the field.")}</p>}
+        </div>}
+        <Button variant="outline" disabled={refreshing || mutation.isPending} onClick={refresh}>
+          {text("Actualizar estado", "Refresh state")}
+        </Button>
+      </section>}
     </CardContent>
   </Card>;
 }

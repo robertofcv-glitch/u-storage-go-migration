@@ -41,7 +41,7 @@ import { completeInventoryLoad, INVENTORY_LOAD_METHODOLOGY } from "@shared/inven
 import { loadTruckDimensionRows } from "./truckSizeConstraint";
 
 export class ServiceOperationError extends Error {
-  constructor(message: string, public status = 400) { super(message); }
+  constructor(message: string, public status = 400, public code?: import("@shared/serviceCommandFailure").ServiceCommandFailureCode) { super(message); }
 }
 
 export function canTransitionService(fromStage: string, toStage: string) {

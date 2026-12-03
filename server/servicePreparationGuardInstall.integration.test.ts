@@ -4,8 +4,8 @@ import { readFile, mkdtemp, mkdir, copyFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { pool } from "./db";
-import { ensureServicePreparationGuard, servicePreparationGuardSources, SERVICE_PREPARATION_GUARD_SOURCES } from "./servicePreparationGuardInstall";
+import { pool, db } from "./db";
+import { ensureServicePreparationGuard, servicePreparationGuardSources, SERVICE_PREPARATION_GUARD_SOURCES, physicalCompletionGuardReady } from "./servicePreparationGuardInstall";
 
 let predecessor: string;
 const installed = async () => (await pool.query(
@@ -27,6 +27,22 @@ before(async () => {
   predecessor = (await pool.query("SELECT pg_get_functiondef('guard_commercial_physical_completion()'::regprocedure) AS definition")).rows[0].definition;
 });
 after(async () => pool.end());
+
+test("completion readiness recognizes reviewed legacy and subsection contracts without silently installing protocol 2", async () => {
+  await reset();
+  assert.equal(await physicalCompletionGuardReady(db, "legacy"), true);
+  assert.equal(await physicalCompletionGuardReady(db, "subsection"), false);
+  assert.equal(await physicalCompletionGuardReady(db, "protocol2"), false);
+  await ensureServicePreparationGuard();
+  assert.equal(await physicalCompletionGuardReady(db, "legacy"), true);
+  assert.equal(await physicalCompletionGuardReady(db, "subsection"), true);
+  assert.equal(await physicalCompletionGuardReady(db, "protocol2"), false);
+  const prior = await installed();
+  assert.equal(await installed(), prior, "readiness cannot install a successor");
+  await pool.query("ALTER TABLE service_physical_completions DISABLE TRIGGER commercial_physical_completion_guard");
+  assert.equal(await physicalCompletionGuardReady(db, "legacy"), false);
+  await reset();
+});
 
 test("concurrent installation changes only the reviewed function and subsequent starts verify without DDL", async () => {
   await reset();

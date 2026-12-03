@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Pool, type PoolClient } from "pg";
 import { logEvent } from "./privateLogging";
+import { sql } from "drizzle-orm";
 
 export const SERVICE_PREPARATION_GUARD_SOURCES = [
   "0063_commercial_outcomes.sql", "0092_service_subsection_completion.sql",
@@ -60,6 +61,20 @@ const TRIGGER = `SELECT count(*)::int AS count FROM pg_trigger
     AND tgenabled='O' AND tgtype=7 AND tgqual IS NULL AND tgnargs=0
     AND tgconstraint=0
     AND tgfoid=to_regprocedure('public.guard_commercial_physical_completion()')`;
+
+/** Read only: compatibility is not permission to install a newer workflow. */
+export async function physicalCompletionGuardReady(tx: any, mode: "legacy" | "subsection" | "protocol2") {
+  const sources = await Promise.all([servicePreparationGuardSources(),
+    (await import("./serviceHandoffGuardInstall")).handoffGuardSources()]).catch(() => null);
+  if (!sources) return false;
+  const [reviewed, handoff] = sources;
+  const successor = handoff[1].body;
+  const routine = (await tx.execute(sql.raw(ROUTINE))).rows[0];
+  const bodies = mode === "protocol2" ? [successor]
+    : mode === "subsection" ? [reviewed.current, successor] : [reviewed.predecessor, reviewed.current, successor];
+  return bodies.some(body => matches(routine, body)) &&
+    (await tx.execute(sql.raw(TRIGGER))).rows[0]?.count === 1;
+}
 
 /** Approved for the next Publish: installs once; later starts only verify.
  * Never connects until called. Uses only the runtime database URL, not another

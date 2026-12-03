@@ -7,6 +7,7 @@ import {
   serviceTimelineEvents, serviceFeedbackRequests, ratings, users, userRoles, adminPermissions,
   platformRoles, platformRoleModules, dispatchAssignments, assignmentVehicles, assignmentCrews,
   assignmentReservations, crewAssignmentReservations, partnerVehicles, partnerCrews, moverProfiles, truckTypes, companies,
+  quoteCancellations,
 } from "@shared/schema";
 import { PREPARATION_ITEMS, serviceExecutionCommand, serviceCommandPermissions, type PreparationTeam } from "@shared/servicePreparation";
 import { readServicePreparation, saveServiceWorkingCommand, serviceHandoffReady, serviceWorkspaceReady, serviceWorkingView, workingServiceLoad } from "./serviceWorkingDetails";
@@ -20,9 +21,12 @@ import { preparationSectionReview } from "./servicePreparationReview";
 import { effectiveServiceAppointment } from "@shared/serviceWorkingDetails";
 import { assertPreparationProtocol, operationsEvidence, recordPreparationHistory, workflowReadiness } from "./servicePreparationWorkflow";
 import { OPERATIONS_REVIEW_SECTIONS } from "@shared/servicePreparationWorkflow";
+import { physicalCompletionGuardReady } from "../servicePreparationGuardInstall";
+import { tagServiceCompletionFailure } from "../serviceOperationFailure";
+import type { ServiceCommandFailureCode } from "@shared/serviceCommandFailure";
 
 const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
-const fail = (message: string, status = 409): never => { throw new ServiceOperationError(message, status); };
+const fail = (message: string, status = 409, code?: ServiceCommandFailureCode): never => { throw new ServiceOperationError(message, status, code); };
 const terminal = (s: any) => ["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(s.stage)
   || s.finishedAt || s.completedAt || s.cancelledAt;
 const byId = (rows: any[]) => [...rows].sort((a, b) => a.id.localeCompare(b.id));
@@ -168,7 +172,16 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
      teams.operations.valid = !!operationsReview?.approved && handoffAvailable && teams.operations.blockers.length === 0;
    }
    const ready = teams.operations.valid && teams.cx.valid;
+   let completionBlocker: ServiceCommandFailureCode | null = null;
+   if (service.stage === "in_progress") {
+     if (quote.commercialStage !== "confirmed" || !quote.commercialConfirmedAt) completionBlocker = "SERVICE_CONFIRMATION_REQUIRED";
+     else if (await tx.query.quoteCancellations.findFirst({ where: eq(quoteCancellations.quoteId, quote.id) }))
+       completionBlocker = "SERVICE_CANCELLATION_PENDING";
+     else if (!await physicalCompletionGuardReady(tx, workflow ? "protocol2" : working?.preparationCompletion ? "subsection" : "legacy"))
+       completionBlocker = "SERVICE_SETUP_REQUIRED";
+   }
   return { version: state?.version || 0, teams, ready, departedAt: state?.departedAt || null,
+     completionBlocker,
     workspaceAvailable, handoffAvailable, operationsReview, preparationWorkflow: workflow || null,
     compatibility: !workflow && service.stage === "ready_for_service" ? "grandfathered_ready" : !workflow ? "legacy_evidence_only" : "sequential_v2",
     currentAppointment, workingDetails: serviceWorkingView(service, quote, state), sectionReview,
@@ -180,10 +193,12 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
 }
 
 /** Transactional integration evidence, not commercial stage/credit logic. */
-async function recordPhysicalCompletionTx(tx: any, service: any, actorId: string, input: any, at: Date) {
+async function recordPhysicalCompletionTx(tx: any, service: any, actorId: string, input: any, at: Date,
+  setStep: (step: string) => void) {
   if (!input.evidenceReference || !input.outstandingItems || !input.incidents) fail("Completion requires evidence and explicit outstanding-items and incidents lists", 400);
   const [completion] = await tx.insert(servicePhysicalCompletions).values({ serviceId: service.id, quoteId: service.quoteId,
     actorId, completedAt: at, evidenceReference: input.evidenceReference, outstandingItems: input.outstandingItems, incidents: input.incidents }).returning();
+  setStep("completion-feedback");
   const rating = await tx.query.ratings.findFirst({ where: eq(ratings.quoteId, service.quoteId) });
   const feedback = await tx.insert(serviceFeedbackRequests).values({ serviceId: service.id, quoteId: service.quoteId, ratingId: rating?.id || null })
     .onConflictDoNothing({ target: serviceFeedbackRequests.serviceId }).returning();
@@ -194,7 +209,8 @@ async function recordPhysicalCompletionTx(tx: any, service: any, actorId: string
 
 export async function serviceCommand(serviceId: string, raw: unknown, actorId: string, activeRole?: string | null) {
   const input = serviceExecutionCommand.parse(raw);
-  return db.transaction(async tx => {
+  let step = "completion-eligibility";
+  try { return await db.transaction(async tx => {
     const workingCommand = ["begin_preparation", "save_details", "review_section", "complete_preparation"].includes(input.command);
     if (!workingCommand) await (await import("./personnelCredentials")).lockAllocationEvidence(tx);
     const initial = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
@@ -210,7 +226,7 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
     if (terminal(service)) fail("Terminal or historical service requires separately approved reconciliation");
     let state: any = await readServicePreparation(tx, serviceId, true);
     if (state?.workingDetails) assertPreparationProtocol(state.workingDetails);
-    if ((state?.version || 0) !== input.expectedVersion) fail("Service preparation version changed; refresh");
+    if ((state?.version || 0) !== input.expectedVersion) fail("Service preparation version changed; refresh", 409, "SERVICE_VERSION_CHANGED");
     if (!state && service.stage !== "confirmed")
       fail("Historical execution requires separately approved reconciliation");
     if ((input.command.startsWith("edit_") || input.command.startsWith("approve_")) &&
@@ -238,7 +254,7 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
     // A source-trigger invalidation committed while acquiring resource locks must
     // not be overwritten with the earlier state or an earlier approval.
     const lockedState = await readServicePreparation(tx, serviceId, true);
-    if (lockedState.version !== state.version) fail("Service preparation version changed; refresh");
+    if (lockedState.version !== state.version) fail("Service preparation version changed; refresh", 409, "SERVICE_VERSION_CHANGED");
     if (report.teams.operations.blockers.includes("quote_cancelled"))
       fail("Cancelled or lost quote cannot progress in Services");
     const evidence: any = structuredClone(state.evidence);
@@ -307,13 +323,15 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
       state = { ...state, approvals };
       report = await readinessReport(tx, service, quote, state);
     } else if (input.command === "depart" || input.command === "start" || input.command === "perform") {
+      if (input.command === "perform" && report.completionBlocker)
+        fail(report.completionBlocker, report.completionBlocker === "SERVICE_SETUP_REQUIRED" ? 503 : 409, report.completionBlocker);
       if (!report.ready) fail(report.sectionReview
         ? "Finaliza la revisión de preparación y resuelve los requisitos reales de salida: " +
           [...new Set([...report.teams.operations.blockers, ...report.teams.cx.blockers])].join(", ")
-        : "Both current team approvals and all prerequisites are required");
+        : "Both current team approvals and all prerequisites are required", 409, "SERVICE_NOT_READY");
       const expected = { depart: "ready_for_service", start: "en_route", perform: "in_progress" }[input.command];
       if (stage !== expected || (input.command !== "depart" && !state.departedAt) || (input.command === "perform" && !service.startedAt))
-        fail("Execution commands must follow ready, departure, start and physical completion in order");
+        fail("Execution commands must follow ready, departure, start and physical completion in order", 409, "SERVICE_EXECUTION_ORDER");
       if (!input.evidenceReference) fail("Execution evidence required", 400);
       stage = { depart: "en_route", start: "in_progress", perform: "service_performed" }[input.command]!;
       if (input.command === "depart") state.departedAt = now;
@@ -321,28 +339,37 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
          await setAuditActor(tx, actorId, "successful_service_completion");
          await tx.execute(sql`select set_config('app.service_completion_id', ${serviceId}, true),
            set_config('app.service_execution_role', ${role}, true)`);
-         completion = await recordPhysicalCompletionTx(tx, service, actorId, input, now);
+          step = "physical-evidence";
+          completion = await recordPhysicalCompletionTx(tx, service, actorId, input, now, value => { step = value; });
        }
     }
     if (!operationsCommand && !state.departedAt && !["on_hold", "exception"].includes(stage))
       stage = report.ready ? "ready_for_service" : state.workingDetails?.preparationWorkflow
         ? report.operationsReview?.submitted ? "operations_preparing" : "preparing" : "preparing";
     state.version++;
+    step = "preparation-version";
     await tx.update(servicePreparations).set({ version: state.version, evidence, approvals, departedAt: state.departedAt,
       ...(operationsCommand ? { workingDetails: state.workingDetails } : {}) }).where(eq(servicePreparations.serviceId, serviceId));
+    step = "service-progression";
     await tx.update(operationalServices).set({ stage, updatedAt: now,
       ...(input.command === "start" ? { startedAt: now } : {}),
       ...(completion ? { finishedAt: now, completedAt: now } : {}) }).where(eq(operationalServices.id, serviceId));
-     if (completion) await closeQuoteFromPhysicalPerformanceTx(tx, quote, completion);
+     if (completion) { step = "commercial-recognition"; await closeQuoteFromPhysicalPerformanceTx(tx, quote, completion); }
     const result = { serviceId, quoteId: service.quoteId, version: state.version, stage, completion,
       ...(operationsCommand ? { preparationWorkflow: state.workingDetails.preparationWorkflow } : {}) };
+    step = "completion-history";
     await tx.insert(serviceTimelineEvents).values({ serviceId, actorId, type: `service.${input.command}`, fromStage: service.stage,
       toStage: stage, note: input.note, evidenceReference: input.evidenceReference,
       metadata: { version: state.version, activeRole: role, items: input.items, approvals, completionId: completion?.id,
         currentIssues: report.currentIssues, ...(operationsCommand ? { preparationWorkflow: state.workingDetails.preparationWorkflow } : {}) } });
     // Serialize once so first response and duplicate response are identical, including timestamps.
     const response = JSON.parse(JSON.stringify(result));
+    step = "completion-receipt";
     await tx.insert(serviceExecutionReceipts).values({ serviceId, key: input.key, fingerprint, result: response });
+    step = "completion-commit";
     return response;
-  });
+  }); } catch (error) {
+    if (input.command === "perform") tagServiceCompletionFailure(error, step);
+    throw error;
+  }
 }

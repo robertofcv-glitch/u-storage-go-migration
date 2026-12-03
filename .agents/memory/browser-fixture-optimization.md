@@ -24,3 +24,12 @@ leaving the fixture blank or timing out before the page controls render.
 **How to apply:** Keep replacements test-only, use the same aliases during
 dependency discovery and serving, and preserve separate tests of real endpoint
 authorization. Never replace or bypass authentication in the running app.
+
+Browser-evaluated stubs must not depend on Node-side transpiler helpers.
+
+**Why:** A nested function in a Playwright evaluation was transformed to use
+`__name`, which does not exist in the page, despite the application rendering
+correctly.
+
+**How to apply:** Keep such browser-only setup self-contained; a literal
+JavaScript evaluation string avoids transferring the helper-dependent closure.

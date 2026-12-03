@@ -238,8 +238,9 @@ function ServiceDetailsRecord() {
          <QuoteSourcingPanel key={`sourcing-${service.id}`} quoteId={service.quoteId} lang={lang} serviceId={service.id} />}
        <AdminDispatchConsole key={service.id} quoteId={service.quoteId} quote={liveQuote} lang={lang} embedded serviceContext />
      </section> : null;
-   const preparationControls = service.preparation && <ServicePreparationControls key={`${service.id}:${service.preparation.version}`} serviceId={service.id} stage={service.stage || ""}
+   const preparationControls = service.preparation && <ServicePreparationControls key={service.id} serviceId={service.id} stage={service.stage || ""}
      preparation={service.preparation} completion={service.physicalCompletion}
+     onRefresh={() => qc.refetchQueries({ queryKey: [`/api/admin/services/${id}`], exact: true }, { throwOnError: true })}
      permissions={Object.values(service.preparation.teams || {}).some((team: any) => team.blockers?.includes("terminal_or_historical_requires_reconciliation")) ? [] : permissions} lang={lang}
      onChanged={() => {
        qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });

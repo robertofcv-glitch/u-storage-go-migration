@@ -128,6 +128,7 @@ test("physical execution follows subsection completion without duplicate approva
   page.on("pageerror", e => errors.push(e.message));
   const attempts: any[] = [];
   let detail: any;
+  let rejection: { status: number; json: any; stale?: boolean } | undefined;
   const reset = () => { detail = { stage: "ready_for_service", preparation: { version: 0, ready: true, nextResponsibleTeam: "operations",
     sectionReview: { completed: true, missingSections: [], completion: { actorId: "synthetic-cx", at: "2026-10-25T12:00:00Z" } },
     teams: Object.fromEntries(["operations", "cx"].map(team => [team, { items: {}, blockers: [], approval: null, valid: true }])) } }; };
@@ -139,6 +140,10 @@ test("physical execution follows subsection completion without duplicate approva
     assert.ok(body.key.length > 8);
     assert.ok(["depart", "start", "perform"].includes(body.command));
     assert.ok(body.evidenceReference);
+    if (rejection) {
+      if (rejection.stale) detail.preparation.version++;
+      return route.fulfill({ status: rejection.status, json: rejection.json });
+    }
     if (body.command === "depart") detail.stage = "en_route";
     else if (body.command === "start") detail.stage = "in_progress";
     else if (body.command === "perform") {
@@ -182,7 +187,72 @@ test("physical execution follows subsection completion without duplicate approva
         assert.equal(await page.getByRole("button").isEnabled(), true);
       } else assert.equal(await page.getByRole("button").count(), 0);
     }
-    assert.equal(attempts.filter(a => a.command === "perform").length, 2);
+    for (const lang of ["es", "en"]) {
+      reset(); detail.stage = "in_progress";
+      await page.goto(`${origin}/__service-preparation?lang=${lang}&role=ops`);
+      await page.getByLabel("execution evidence reference").fill("Signed evidence");
+      await page.getByLabel("completion outstanding items").fill("Pending follow-up");
+      await page.getByLabel("completion incidents").fill("Incident to retain");
+      const perform = page.getByRole("button", { name: lang === "es" ? "Registrar servicio realizado" : "Record physical completion", exact: true });
+      const reference = "c9b611dc-ace9-4f00-892a-64fa07f62200";
+      rejection = { status: 500, json: { code: "SERVICE_OPERATION_FAILED", supportReference: reference,
+        message: "Technical SQL private-customer@example.test" } };
+      const count = attempts.length;
+      await perform.click();
+      await page.getByRole("alert").waitFor();
+      assert.match(await page.getByRole("alert").innerText(), lang === "es" ? /No se pudo confirmar el guardado/ : /save could not be confirmed/);
+      assert.doesNotMatch(await page.locator("body").innerText(), /Technical SQL|private-customer/);
+      assert.equal(await page.getByLabel(lang === "es" ? "Referencia de soporte" : "Support reference", { exact: true }).inputValue(), reference);
+      await page.evaluate(`Object.defineProperty(navigator, "clipboard", { configurable: true,
+        value: { writeText: async (value) => { window.copied = value; } } })`);
+      await page.getByRole("button", { name: lang === "es" ? "Copiar referencia" : "Copy reference" }).click();
+      assert.equal(await page.evaluate(() => (window as any).copied), reference);
+      assert.equal(await perform.isDisabled(), true);
+      assert.equal(attempts.length, count + 1, "completion is never retried automatically");
+      const refresh = page.getByRole("button", { name: lang === "es" ? "Actualizar estado" : "Refresh state" });
+      await refresh.click();
+      await page.getByRole("alert").waitFor({ state: "hidden" });
+      assert.equal(await page.getByLabel("execution evidence reference").inputValue(), "Signed evidence");
+      assert.equal(await page.getByLabel("completion outstanding items").inputValue(), "Pending follow-up");
+      assert.equal(await page.getByLabel("completion incidents").inputValue(), "Incident to retain");
+      // Same payload after an uncertain failure retains its idempotency key.
+      await perform.click(); await page.getByRole("alert").waitFor();
+      assert.equal(attempts.at(-1).key, attempts[count].key);
+      await refresh.click(); await page.getByRole("alert").waitFor({ state: "hidden" });
+      rejection = { status: 409, stale: true, json: { code: "SERVICE_VERSION_CHANGED", message: "English technical version" } };
+      await perform.click(); await page.getByRole("alert").waitFor();
+      assert.match(await page.getByRole("alert").innerText(), lang === "es" ? /El servicio cambió/ : /service changed/);
+      assert.equal(await perform.isDisabled(), true);
+      await refresh.click(); await page.getByRole("alert").waitFor({ state: "hidden" });
+      await page.locator(`[data-revision="${detail.preparation.version}"]`).waitFor();
+      assert.equal(await page.getByLabel("completion incidents").inputValue(), "Incident to retain", "a changed server version cannot remount and erase the draft");
+      rejection = undefined;
+      await perform.click(); await page.getByTestId("physical-completion").waitFor();
+      assert.equal(attempts.at(-1).expectedVersion, 1);
+      await page.reload(); await page.getByTestId("physical-completion").waitFor();
+      assert.match(await page.getByTestId("physical-completion").innerText(), /Pending follow-up/);
+      assert.match(await page.getByTestId("physical-completion").innerText(), /Incident to retain/);
+    }
+    for (const [status, code, message] of [
+      [403, "SERVICE_PERMISSION_REQUIRED", /Tu rol activo/],
+      [503, "SERVICE_SETUP_REQUIRED", /Falta una protección/],
+      [409, "SERVICE_CONFIRMATION_REQUIRED", /confirmación comercial verificada/],
+      [409, "SERVICE_NOT_READY", /requisitos de ejecución/],
+    ] as const) {
+      reset(); detail.stage = "in_progress";
+      rejection = { status, json: { code, message: "SQL secret" } };
+      await page.goto(`${origin}/__service-preparation?lang=es&role=ops`);
+      await page.getByLabel("execution evidence reference").fill("Retained evidence");
+      await page.getByRole("button", { name: "Registrar servicio realizado", exact: true }).click();
+      await page.getByRole("alert").waitFor();
+      assert.match(await page.getByRole("alert").innerText(), message);
+      assert.equal(await page.getByLabel("execution evidence reference").inputValue(), "Retained evidence");
+    }
+    reset(); detail.stage = "in_progress"; detail.preparation.completionBlocker = "SERVICE_CONFIRMATION_REQUIRED";
+    await page.goto(`${origin}/__service-preparation?lang=es&role=ops`);
+    await page.getByLabel("execution evidence reference").fill("Not eligible");
+    assert.equal(await page.getByRole("button", { name: "Registrar servicio realizado", exact: true }).isDisabled(), true);
+    assert.match(await page.getByTestId("service-preparation").innerText(), /avance administrativo no acredita/);
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error("Synthetic preparation errors", errors, await page.locator("body").innerText());
