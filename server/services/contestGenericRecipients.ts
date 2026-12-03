@@ -4,6 +4,7 @@ import { contestFailure, requireContestAdmin } from "./contestStore";
 import { contestSnapshots } from "@shared/contestSchema";
 import { eq } from "drizzle-orm";
 import { db } from "../db";
+import { contestAccountName } from "./contestAccountNames";
 
 export type GenericRecipient = { id: string; userId: string; name: string; email: string };
 type Staff = { id: string; name: string; email: string };
@@ -47,8 +48,7 @@ export function selectGenericRecipients(staff: Staff[], participants: Participan
 }
 
 export async function genericAudience(tx: any, data: ContestData) {
-  const staff = (await tx.execute(sql`select id,email,coalesce(nullif(trim(full_name),''),
-    nullif(trim(concat_ws(' ',first_name,last_name)),''),'Sin nombre') as name from users where is_active=true
+  const staff = (await tx.execute(sql`select id,email,${contestAccountName("users")} as name from users where is_active=true
     and exists(select 1 from user_roles r where r.user_id=users.id and r.is_active=true and r.role not in ('client','mover'))`)).rows as Staff[];
   // Current explicit assignments can exclude a call-center account from an old photo too.
   const current = (await tx.execute(sql`select user_id as "userId",contest_id as "contestId",

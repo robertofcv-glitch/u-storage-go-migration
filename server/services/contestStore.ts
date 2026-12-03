@@ -12,6 +12,7 @@ import { administrativeWorkStage } from "@shared/quoteAdministrativeProgression"
 import { withIndividualStandings } from "@shared/contestRecognition";
 import { resolvePlatformContext } from "../platformAccessPolicy";
 import { getContestBranches } from "@shared/contestBranches";
+import { contestAccountName } from "./contestAccountNames";
 
 export const contestFailure = (status: number, message: string) => Object.assign(new Error(message), { status });
 export const iso = (date: any) => date ? new Date(date).toISOString() : null;
@@ -32,7 +33,15 @@ export async function requireContestAdmin(tx: any, userId: string) {
 }
 export async function loadContestState(tx: any) {
   const c = await tx.select().from(contests);
-  const p = await tx.select().from(contestParticipants);
+  // Resolve strictly by the saved identity link, including zero-lead entrants.
+  // Keep persisted roster labels as fallback; never relink by email or name.
+  const p = (await tx.execute(sql`select p.id, p.email, p.name, p.kind, p.contest_id as "contestId",
+    p.user_id as "userId", p.team_key as "teamKey", p.team_name as "teamName",
+    p.match_status as "matchStatus", p.multiple_confirmed_by as "multipleConfirmedBy",
+    p.updated_at as "updatedAt",
+    ${contestAccountName("u", "")} as "accountName"
+    from contest_participants p left join users u on u.id=p.user_id`)).rows
+    .map(({ accountName, ...p }: any) => ({ ...p, name: accountName || p.name }));
   const branch = c.find((item: any) => item.id === "branches");
   return { contests: c.map((item: any) => ({ ...item, settings: { ...item.settings,
     ...(item.id === "branches" ? { branchCatalog: getContestBranches(item.settings, p as Participant[]) } : {}),
@@ -44,8 +53,7 @@ export async function initializeContests(actorId: string) {
     if (!await contestAdmin(tx, actorId))
       throw contestFailure(403, "Only the current superadmin can initialize contest administration");
     if ((await tx.select().from(contests)).length) throw contestFailure(409, "Contest already initialized");
-    const people = (await tx.execute(sql`select id,email,coalesce(nullif(trim(full_name),''),
-      nullif(trim(concat_ws(' ',first_name,last_name)),''), 'Sin nombre') as name from users where is_active=true
+    const people = (await tx.execute(sql`select id,email,${contestAccountName("users")} as name from users where is_active=true
       and exists(select 1 from user_roles r where r.user_id=users.id and r.is_active=true and r.role not in ('client','mover'))`)).rows as Array<{ id: string; email: string; name: string }>;
     const owner = people.find(p => p.id === actorId);
     if (!owner) throw contestFailure(403, "Active operator required");
@@ -66,7 +74,7 @@ export async function initializeContests(actorId: string) {
 export async function loadContestLeads(tx: any, asOf: Date): Promise<ContestLeadInput[]> {
   const result = await tx.execute(sql`${cohortProjection(asOf)}
     select s."quoteId" as id,q.quote_number as reference,s."leadGeneratorId" as "generatorId",
-      coalesce(nullif(trim(u.full_name),''),nullif(trim(concat_ws(' ',u.first_name,u.last_name)),''),'Sin atribuir') as "generatorName",
+      ${contestAccountName("u", "Sin atribuir")} as "generatorName",
       s."submittedAt" as "submittedAt",
       (select min(h.created_at) at time zone 'UTC' from quote_status_history h where h.quote_id=q.id
         and h.to_status='confirmed' and h.created_at<=${asOf}) as "programmedAt",
@@ -124,8 +132,7 @@ export async function readContestView(viewerId: string, canInitialize: boolean, 
         from contest_snapshots where deleted_at is null order by captured_at desc,id desc`)).rows.map((r: any) => ({ ...r, cutAt: iso(r.cutAt), capturedAt: iso(r.capturedAt) })) as ContestView["snapshots"];
       base.unmatched = state.participants.filter(p => !p.userId && p.kind !== "admin");
       const assigned = state.participants.filter(p => p.kind !== "unassigned").map(p => p.userId).filter(Boolean);
-      base.unassigned = (await tx.execute(sql`select distinct u.id as "userId",coalesce(nullif(trim(u.full_name),''),
-          nullif(trim(concat_ws(' ',u.first_name,u.last_name)),''),'Sin nombre') as name,u.email
+      base.unassigned = (await tx.execute(sql`select distinct u.id as "userId",${contestAccountName("u")} as name,u.email
         from users u join user_roles ur on ur.user_id=u.id and ur.is_active=true
         where u.is_active=true and ur.role not in ('client','mover') and u.email is not null
         order by name`)).rows.filter((r: any) => !assigned.includes(r.userId)) as ContestView["unassigned"];

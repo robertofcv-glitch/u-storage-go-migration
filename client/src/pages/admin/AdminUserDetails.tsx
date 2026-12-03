@@ -31,6 +31,7 @@ import { tabKeyboardNavigation } from "@/lib/tabKeyboard";
 import { SuperAdminDelete } from "@/components/admin/SuperAdminDelete";
 import { DeletionReturn, useDeletionReturn } from "@/components/admin/DeletionReturn";
 import { invalidateOrganizationQueries } from "@/lib/organization";
+import { invalidateLiveContestNames } from "@/lib/contestQueries";
 import { OrganizationRelationships } from "@/components/admin/OrganizationRelationships";
 import { AccountIdentity } from "@/components/AccountIdentity";
 import { organizationMembershipRoles, organizationRoleLabel } from "@shared/organization";
@@ -319,6 +320,7 @@ export default function AdminUserDetails() {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/users/${userId}`] });
       queryClient.invalidateQueries({ queryKey: ['/api/admin/users'] });
       queryClient.invalidateQueries({ queryKey: ['/api/admin/companies'] });
+      void invalidateLiveContestNames(queryClient);
       void invalidateOrganizationQueries(queryClient);
       queryClient.invalidateQueries({ queryKey: identity.queryKey });
       setIsEditing(false);

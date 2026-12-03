@@ -32,6 +32,17 @@ then leads, and has no eligibility requirement or prize by default.
 **How to apply:** Keep individual recognition distinct from branch/agent prize
 eligibility; an individual prize is optional and starts empty.
 
+Live personal names follow the linked account's explicitly saved name parts,
+with a legacy full-name fallback. A contest team name is not a personal name.
+Never infer identity links or surname boundaries from roster labels.
+
+**Why:** Account edits must appear in existing live rosters without requiring a
+second name edit, while saved photos and prepared/sent communications remain
+evidence of what was captured at the time.
+
+**How to apply:** Resolve current names only for live reports and new captures;
+retain unmatched labels and never hydrate historical photos with today's names.
+
 All contest rankings break equal-point ties by the most valid leads, not by
 conversion rate. Equal points and equal leads share the position.
 

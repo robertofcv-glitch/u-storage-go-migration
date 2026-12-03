@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
+import { invalidateLiveContestNames } from "@/lib/contestQueries";
 import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { format } from "date-fns";
 import { es, enUS } from "date-fns/locale";
@@ -133,6 +134,7 @@ export default function AdminAdminDetails() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [`/api/admin/admins/${adminId}`] });
+      void invalidateLiveContestNames(queryClient);
       toast({
         title: lang === 'es' ? 'Información actualizada' : 'Information updated',
       });

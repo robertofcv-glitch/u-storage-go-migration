@@ -7,6 +7,7 @@ import { db, pool, getAccountDatabase, closeAccountDatabase } from "./db";
 import { users, activityLogs } from "@shared/schema";
 import { accountNameParts, suppliedAccountName } from "@shared/accountNames";
 import { provisionVerifiedIdentity } from "./clerkIdentity";
+import { updateAccount } from "./accountUpdate";
 
 function accountHandler(dependencies: Record<string, unknown>) {
   const source = ts.createSourceFile("routes.ts", readFileSync("server/routes.ts", "utf8"), ts.ScriptTarget.Latest, true);
@@ -31,25 +32,18 @@ test("account name saves use only the account writer, retain audit atomicity and
     await db.insert(users).values([
       { id: "operator", email: "operator@example.test" },
       { id: "unnamed", email: "unnamed@example.test", phone: "123", isActive: false },
-      { id: "privileged", email: "privileged@example.test" },
+      { id: "privileged", email: "privileged@example.test", userType: "admin" },
     ]);
-    const handler = accountHandler({
-      // Reproduce the safeguarded general connection: any attempted write fails.
-      db: { transaction: () => { throw new Error("general pool is read-only"); } },
-      getAccountDatabase, accountNameParts, sql, eq, users, activityLogs,
-      storage: {
-        getUser: async (id: string) => (await db.select().from(users).where(eq(users.id, id)))[0],
-        getUserRoles: async (id: string) => id === "privileged" ? [{ role: "admin" }] : [],
-        getAdminPermissions: async () => ({ isSuperAdmin: false }),
-      },
-      getCallerUserId: () => "operator", getUserId: () => "operator",
-    });
+    await pool.query(`INSERT INTO platform_roles(id,slug,name) VALUES('name-editor','name_editor','Name editor');
+      INSERT INTO platform_role_modules(role_id,module_key) VALUES('name-editor','module:users'),('name-editor','action:users:manage');
+      INSERT INTO user_roles(user_id,role) VALUES('operator','name_editor')`);
+    const handler = accountHandler({ updateAccount });
     const request = async (body: unknown, userId = "unnamed") => {
       const res = { statusCode: 200, body: null as any,
         status(code: number) { this.statusCode = code; return this; },
         json(value: unknown) { this.body = value; return this; },
       };
-      await handler({ params: { userId }, body }, res);
+      await handler({ params: { userId }, body, clerkLocalUserId: "operator" }, res);
       return res;
     };
     await t.test("compound names round trip; profile save cannot reactivate or change email", async () => {

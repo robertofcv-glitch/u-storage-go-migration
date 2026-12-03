@@ -8,6 +8,7 @@ import { contests, contestParticipants, contestLeadOverrides, contestSnapshots }
 import { CONTEST_ZONE, isAnzuresOnlyParticipant } from "@shared/contest";
 import { contestFailure, contestSchemaReady, takeContestSnapshot, initializeContests, readContestView, requireContestAdmin, iso } from "./services/contestStore";
 import { contestBoundary } from "./services/contestCalculation";
+import { contestAccountName } from "./services/contestAccountNames";
 import type { ContestData } from "@shared/contest";
 import { buildContestWorkbook } from "./services/contestExport";
 import { previewContestEmail, sendContestPreview, sendContestTest } from "./services/contestEmail";
@@ -115,8 +116,7 @@ export function contestRouter() {
       // Catalog, settings and roster writes share one lock: no JSON update may
       // discard a concurrently created branch or a retained legacy destination.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('year-end-contest-settings'))`);
-      const person = (await tx.execute(sql`select u.id,u.email,coalesce(nullif(trim(u.full_name),''),
-        nullif(trim(concat_ws(' ',u.first_name,u.last_name)),''),'Sin nombre') as name
+      const person = (await tx.execute(sql`select u.id,u.email,${contestAccountName("u")} as name
         from users u where u.id=${body.userId} and u.is_active=true
         and exists(select 1 from user_roles r where r.user_id=u.id and r.is_active=true and r.role not in ('client','mover'))`)).rows[0];
       if (!person) throw contestFailure(400, "Choose an active registered staff account");
