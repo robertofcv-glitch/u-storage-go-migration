@@ -4,6 +4,7 @@ import { PDFParse } from "pdf-parse";
 import { reservationSummaryPdf, summaryFilename } from "./reservationSummaryPdf";
 import { reservationSummarySections } from "./reservationSummarySections";
 import type { ReservationSummaryData } from "./reservationSummaryData";
+import { reservationSummaryEstimates } from "./reservationSummaryEstimates";
 
 function fixture(): ReservationSummaryData {
   return { quote: { id: "summary", quoteNumber: "Q/../001", contactName: "Saved customer",
@@ -94,4 +95,45 @@ test("missing pricing and a single multi-page note remain explicit and complete"
     assert.match(parsed.text, /Estimación actual: No registrado/);
     assert.doesNotMatch(parsed.text, /0.00 MXN|999999/);
   } finally { await parser.destroy(); }
+});
+
+test("saved route distance, travel minutes and synchronized move hours appear in both PDF languages", async () => {
+  for (const lang of ["es", "en"] as const) {
+    const data = fixture();
+    data.quote.estimatedDistanceKm = "27.35";
+    data.savedEstimates = reservationSummaryEstimates({
+      distance: { km: 25, durationMinutes: 83.5 },
+      pricingBreakdown: { synchronizedHours: 5.75 },
+      privatePayload: "SECRET_ROUTE",
+    });
+    const before = JSON.stringify(data);
+    const parser = new PDFParse({ data: await reservationSummaryPdf(data, lang) });
+    try {
+      const { text } = await parser.getText();
+      assert.match(text, lang === "es" ? /Distancia estimada de la ruta \(km\): 27.35/ : /Estimated route distance \(km\): 27.35/);
+      assert.match(text, lang === "es" ? /Tiempo estimado de traslado \(min\): 83.5/ : /Estimated travel time \(min\): 83.5/);
+      assert.match(text, lang === "es" ? /Duración estimada de la mudanza \(h\): 5.75/ : /Estimated move duration \(h\): 5.75/);
+      assert.doesNotMatch(text, /SECRET_ROUTE/);
+    } finally { await parser.destroy(); }
+    assert.equal(JSON.stringify(data), before);
+  }
+});
+
+test("missing and invalid estimates remain explicit; recorded zero and distance fallback are preserved", () => {
+  assert.deepEqual(reservationSummaryEstimates(undefined), { distanceKm: null, travelMinutes: null, moveHours: null });
+  assert.deepEqual(reservationSummaryEstimates({
+    distance: { km: -2, durationMinutes: Infinity }, pricingBreakdown: { synchronizedHours: "invalid" },
+  }), { distanceKm: null, travelMinutes: null, moveHours: null });
+  const data = fixture();
+  data.savedEstimates = reservationSummaryEstimates({
+    distance: { km: 12.5, durationMinutes: 0 }, pricingBreakdown: { synchronizedHours: 0 },
+  });
+  const text = reservationSummarySections(data, "en").flatMap(s => s.lines).join("\n");
+  assert.match(text, /Estimated route distance \(km\): 12.5/);
+  assert.match(text, /Estimated travel time \(min\): 0/);
+  assert.match(text, /Estimated move duration \(h\): 0/);
+  const absent = reservationSummarySections(fixture(), "es").flatMap(s => s.lines).join("\n");
+  assert.match(absent, /Distancia estimada de la ruta \(km\): No registrado/);
+  assert.match(absent, /Tiempo estimado de traslado \(min\): No registrado/);
+  assert.match(absent, /Duración estimada de la mudanza \(h\): No registrado/);
 });

@@ -1,4 +1,4 @@
-import { formatAmount, formatQuantity } from "@shared/numberPresentation";
+import { finiteQuantity, formatAmount, formatQuantity } from "@shared/numberPresentation";
 import { formatAppointment, formatCalendarDate } from "@shared/cityTime";
 import { requestedDayLabel } from "@shared/quoteDateDisplay";
 import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
@@ -114,6 +114,20 @@ export function reservationSummarySections(data: ReservationSummaryData, lang: "
   current = section(t("Solicitud actual guardada", "Current saved request"));
   scope(q, data.inventory, data.services, ancillarySummarySelections({ ...q, quoteAddOns: data.addOns }), q.finalReview?.details);
   const currentScopeLines = [...current.lines];
+  current = section(t("Distancia y tiempos estimados guardados", "Saved estimated distance and times"));
+  const estimateQuantity = (value: unknown) => {
+    const n = finiteQuantity(value);
+    return n !== null && n >= 0 ? n : null;
+  };
+  const distance = estimateQuantity(q.estimatedDistanceKm) ?? estimateQuantity(data.savedEstimates?.distanceKm);
+  const travelMinutes = estimateQuantity(data.savedEstimates?.travelMinutes);
+  const moveHours = estimateQuantity(data.savedEstimates?.moveHours);
+  line(t("Distancia estimada de la ruta (km)", "Estimated route distance (km)"), distance === null ? null : formatQuantity(distance, lang));
+  line(t("Tiempo estimado de traslado (min)", "Estimated travel time (min)"), travelMinutes === null ? null : formatQuantity(travelMinutes, lang));
+  line(t("Duración estimada de la mudanza (h)", "Estimated move duration (h)"), moveHours === null ? null : formatQuantity(moveHours, lang));
+  line(t("Aviso", "Notice"), t(
+    "Valores guardados, no recalculados para este PDF. El tiempo de traslado y la duración de la mudanza son estimaciones distintas; no se suman ni establecen una cita o duración garantizada. Pueden corresponder a una ruta o inventario anterior.",
+    "Saved values, not recalculated for this PDF. Travel time and move duration are separate estimates; they are not added together and do not establish an appointment or guaranteed duration. They may reflect an earlier route or inventory."));
   current = section(t("Precios preliminares (no son precio final)", "Preliminary pricing (not final pricing)"));
   const original = q.finalReview?.estimateHistory?.original;
   const range = (r: any) => r ? `${money(r.low, r.currency)} – ${money(r.high, r.currency)}` : missing;

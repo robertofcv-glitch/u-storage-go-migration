@@ -19,6 +19,7 @@
 - [PostgreSQL fixture encoding](postgres-fixture-encoding.md) — no-locale fixtures may default to SQL_ASCII; Unicode identity tests need UTF-8.
 - [Traffic estimation policy](traffic-estimation-policy.md) — use 8 am on a weekday as the default time to calculate traffic.
 - [Media runtime compatibility](media-runtime-compatibility.md) — keep PDF loading lazy, preserve XML security pins, and use explicit full-range JPEG video-frame output.
+- [Quote summary generation](quote-summary-generation.md) — owner prefers on-demand PDFs using saved quote data, not previously generated summaries.
 - [Model upgrade validation](model-upgrade-validation.md) — validate real saved request parameters before changing the working model; an accessible model can reject legacy parameters.
 - [Clara recovery policy](clara-recovery-policy.md) — empty additions can be valid; metered recovery needs evidence, and recovered replies must be applied as whole transactions.
 - [Restricted admin compatibility](restricted-admin-compatibility.md) — preserve superadmin wildcard for future sections; missing definitions are not legacy grants; preserve custom policies.

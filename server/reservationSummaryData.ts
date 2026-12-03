@@ -1,8 +1,9 @@
-import { eq, asc, sql } from "drizzle-orm";
+import { eq, asc, desc, and, sql } from "drizzle-orm";
 import { db } from "./db";
 import { quotes, inventoryItems, services, quoteServices, addOns, quoteAddOns, users,
   quoteOfferRevisions, quoteFinalOfferStates, quoteCustomerDecisions, quoteOfferPaymentWindows,
-  quoteAdditionalCharges, quotePaymentReceipts, quoteAdditionalChargeReceipts } from "@shared/schema";
+  quoteAdditionalCharges, quotePaymentReceipts, quoteAdditionalChargeReceipts, activityLogs } from "@shared/schema";
+import { reservationSummaryEstimates } from "./reservationSummaryEstimates";
 import { readExistingStorageMetadata } from "./services/existingStorageMetadata";
 import { commercialEvidence } from "./services/quoteLifecycle";
 import { classifyHistoricalQuote } from "@shared/quoteLifecycle";
@@ -15,6 +16,11 @@ export async function loadReservationSummary(quoteId: string) {
     const raw = await tx.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
     if (!raw) throw Object.assign(new Error("Quote not found"), { status: 404 });
     const quote = await readExistingStorageMetadata(raw, tx);
+    const [calculation] = await tx.select({ details: activityLogs.details }).from(activityLogs).where(and(
+      eq(activityLogs.action, "estimate.calculated"),
+      sql`${activityLogs.details}->>'linkedQuoteId' = ${quoteId}`,
+    )).orderBy(desc(activityLogs.createdAt), desc(activityLogs.id)).limit(1);
+    const savedEstimates = reservationSummaryEstimates(calculation?.details);
     const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.quoteId, quoteId)).orderBy(asc(inventoryItems.id));
     const selectedServices = await tx.select({ name: services.name, nameEs: services.nameEs }).from(quoteServices)
       .innerJoin(services, eq(services.id, quoteServices.serviceId)).where(eq(quoteServices.quoteId, quoteId));
@@ -48,7 +54,7 @@ export async function loadReservationSummary(quoteId: string) {
     const chargeReceipts = await tx.select({ chargeId: quoteAdditionalChargeReceipts.chargeId, amount: quoteAdditionalChargeReceipts.amount,
       currency: quoteAdditionalChargeReceipts.currency, status: quoteAdditionalChargeReceipts.status }).from(quoteAdditionalChargeReceipts)
       .where(eq(quoteAdditionalChargeReceipts.quoteId, quoteId));
-    return { quote, inventory, services: selectedServices, addOns: selectedAddOns,
+    return { quote, savedEstimates, inventory, services: selectedServices, addOns: selectedAddOns,
       customer: await person(quote.userId), creator: await person(quote.createdByAdminId || quote.actingEmployeeId),
       owner: await person(quote.followUpOwnerId), offers, states, decisions, windows, charges, receipts, chargeReceipts,
       stage: classifyHistoricalQuote(quote, await commercialEvidence(tx, quote)).stage, generatedAt: new Date() };
