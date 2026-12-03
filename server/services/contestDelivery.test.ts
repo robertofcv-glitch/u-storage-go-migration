@@ -37,6 +37,38 @@ test("snapshot emails are personalized, Spanish, escaped, mobile-safe and contai
   assert.deepEqual(composeContestMessages(data, "call_center", "all")[0].cc, ["manager@staff.test"]);
   assert.throws(() => composeContestMessages(data, "branches", ["manager"]), /not a matched contestant/);
 });
+test("new snapshots carry lead-based ties into personalized emails, generic emails and Excel", async () => {
+  const participants = ["a", "b", "c"].map(id => person(id, "branches"));
+  const data = calculateContest({ contests: DEFAULT_CONTESTS, participants,
+    leads: participants.flatMap((p, index) =>
+      Array.from({ length: index ? 3 : 1 }, (_, i) => ({
+        id: `${p.id}-${i}`, reference: `${p.id}-${i}`, generatorId: p.userId!, generatorName: p.name,
+        submittedAt: "2026-11-25T18:00:00Z", programmedAt: null,
+        stage: i === 0 ? "confirmed" : "sent", inventory: true,
+        email: `${p.id}-${i}@customer.test`, phone: null,
+      }))),
+    overrides: [], asOf: "2026-11-30T20:00:00Z", capturedAt: "2026-11-30T20:00:00Z" });
+  // JSON roundtrip models the frozen snapshot used by previews and downloads.
+  const snapshot = JSON.parse(JSON.stringify(data)) as ContestData;
+  const before = JSON.stringify(snapshot);
+  const expected = [["b", 1], ["c", 1], ["a", 3]];
+  assert.deepEqual(snapshot.contests[0].rows.map(row => [row.name, row.rank]), expected);
+  const personal = composeContestMessages(snapshot, "branches", "all");
+  const generic = composeGenericContestMessages(snapshot,
+    [{ id: "generic:observer", userId: "observer", email: "observer@staff.test", name: "Observer" }]);
+  for (const message of [...personal, ...generic]) {
+    const ranks = [...message.html.matchAll(/data-ranking-rank="(\d+)"/g)].map(match => Number(match[1]));
+    assert.deepEqual(ranks, [1, 1, 3]);
+    assert.ok(message.html.indexOf("#1 b") < message.html.indexOf("#3 a"));
+    assert.ok(message.html.indexOf("#1 c") < message.html.indexOf("#3 a"));
+  }
+  const bytes = await buildContestWorkbook(snapshot, "Synthetic lead tiebreak snapshot", false);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(bytes as any);
+  const ranking = workbook.getWorksheet("Ranking Sucursales")!;
+  assert.deepEqual([2, 3, 4].map(row => [ranking.getCell(row, 2).value, ranking.getCell(row, 1).value]), expected);
+  assert.equal(JSON.stringify(snapshot), before, "rendering never rewrites frozen standings");
+});
 test("snapshot emails use ordered colored rows, real totals and contextual messages without changing saved data", () => {
   const data = report();
   const row = data.contests[0].rows[0];

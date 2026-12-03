@@ -9,16 +9,15 @@ export function branchRankingRows(rows: Standing[]): Standing[] {
   const leader = visible.find(row => row.eligible);
   return visible.map((row, index) => {
     const previous = visible[index - 1];
-    const tied = previous && previous.points === row.points &&
-      previous.points * row.leads === row.points * previous.leads;
+    const tied = previous && previous.points === row.points && previous.leads === row.leads;
     let first = index;
     if (tied) {
       while (first > 0 && visible[first - 1].points === row.points &&
-        visible[first - 1].points * row.leads === row.points * visible[first - 1].leads) first--;
+        visible[first - 1].leads === row.leads) first--;
     }
     const rank = first + 1;
     return { ...row, rank, change: rank === row.rank ? row.change : null,
-      winner: !!leader && row.eligible && row.points === leader.points && row.conversion === leader.conversion };
+      winner: !!leader && row.eligible && row.points === leader.points && row.leads === leader.leads };
   });
 }
 
@@ -74,8 +73,8 @@ export function nextPosition(rows: Standing[], row: Standing): { rank: number; m
   if (!higher) return null;
   const equalPoints = Math.max(0, higher.points - row.points);
   const leadsAfter = Math.max(row.leads, higher.points);
-  // Guidance assumes conversion of the person's current leads, adding a lead
-  // only when the target point total exceeds their current denominator.
-  const reachesSharedRank = "tag" in row ? leadsAfter >= higher.leads : leadsAfter <= higher.leads;
+  // Converting existing leads adds points; new leads are needed only when
+  // the target point total exceeds the entrant's current lead count.
+  const reachesSharedRank = leadsAfter >= higher.leads;
   return { rank: higher.rank, moves: Math.max(1, equalPoints + (reachesSharedRank ? 0 : 1)) };
 }

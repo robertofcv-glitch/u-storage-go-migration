@@ -27,6 +27,20 @@ test("branch view excludes unassigned personal accounts but retains individuals 
   const assigned = { ...data.contests[0].rows.find(row => row.teamKey === "Roma")!, userIds: ["personal"] };
   assert.equal(branchRankingRows([assigned]).length, 1, "explicit branch assignments remain visible regardless of personal email");
 });
+test("filtering personal placeholders preserves lead-based ranks and shared winners without mutating snapshots", () => {
+  const data = calculateContest({ contests: DEFAULT_CONTESTS,
+    participants: [person("personal", "pending:personal"), person("a"), person("b"), person("c")],
+    leads: [lead("p", "personal"), lead("p2", "personal"),
+      lead("a1", "a"), lead("a2", "a", "sent"),
+      lead("b1", "b"), lead("b2", "b", "sent"), lead("c1", "c")],
+    overrides: [], asOf: "2026-11-30T20:00:00Z", capturedAt: "2026-11-30T20:00:00Z" });
+  data.contests[0].rows.forEach(row => { row.eligible = true; });
+  const before = JSON.stringify(data);
+  const rows = branchRankingRows(data.contests[0].rows);
+  assert.deepEqual(rows.map(row => [row.name, row.rank, row.winner]),
+    [["a", 1, true], ["b", 1, true], ["c", 3, false]]);
+  assert.equal(JSON.stringify(data), before);
+});
 test("individuals use participant windows, point/lead flags, shared ties and leads tiebreak, once per person", () => {
   const data = calculateContest({ contests: DEFAULT_CONTESTS,
     participants: [person("one", "Roma"), person("one", "Condesa"), person("two"), person("three"), person("agent"), person("manager")],
@@ -64,13 +78,13 @@ test("individuals do not inherit outside generators, excluded/duplicate moves or
   assert.equal(data.individuals!.find(r => r.teamKey === "branch")!.points, 1);
   assert.doesNotMatch(JSON.stringify(data.individuals), /customer.test/);
 });
-test("next-place guidance accounts for conversion ties and the individual leads tiebreak", () => {
+test("next-place guidance uses the leads tiebreak for branches and individuals alike", () => {
   const base = { name: "A", teamKey: "a", userIds: [], leads: 3, points: 2, conversion: 66.7,
     rank: 4, eligible: false, eligibilityPending: false, winner: false, change: null };
   const target = { ...base, name: "B", teamKey: "b", rank: 3, leads: 4, points: 3, conversion: 75 };
-  assert.deepEqual(nextPosition([target, base], base), { rank: 3, moves: 1 });
+  assert.deepEqual(nextPosition([target, base], base), { rank: 3, moves: 2 });
   const slower = { ...base, leads: 8 };
-  assert.deepEqual(nextPosition([target, slower], slower), { rank: 3, moves: 2 });
+  assert.deepEqual(nextPosition([target, slower], slower), { rank: 3, moves: 1 });
   const individual = { ...base, tag: "Call center" };
   assert.deepEqual(nextPosition([target, individual], individual), { rank: 3, moves: 2 });
 });

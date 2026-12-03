@@ -110,16 +110,15 @@ export function calculateContest(input: {
       r.missingPoints = Math.max(0, (contest.settings.minPoints || 0) - r.points);
       r.eligible = !r.eligibilityPending && !r.missingLeads && !r.missingPoints;
     });
-    const conversionCompare = (a: Standing, b: Standing) => b.points * a.leads - a.points * b.leads;
-    rows.sort((a, b) => b.points - a.points || conversionCompare(a, b) || a.name.localeCompare(b.name, "es"));
+    rows.sort((a, b) => b.points - a.points || b.leads - a.leads || a.name.localeCompare(b.name, "es"));
     rows.forEach((r, i) => {
-      r.rank = i && rows[i - 1].points === r.points && conversionCompare(rows[i - 1], r) === 0 ? rows[i - 1].rank : i + 1;
+      r.rank = i && rows[i - 1].points === r.points && rows[i - 1].leads === r.leads ? rows[i - 1].rank : i + 1;
       const old = input.previous?.contests.find(c => c.id === contest.id)?.rows.find(p => p.teamKey === r.teamKey);
       r.change = old ? old.rank - r.rank : null;
     });
     // Preserve a true tie instead of inventing a name-based prize decision.
     const firstEligible = rows.find(r => r.eligible);
-    rows.forEach(r => { r.winner = !!firstEligible && r.eligible && r.points === firstEligible.points && r.conversion === firstEligible.conversion; });
+    rows.forEach(r => { r.winner = !!firstEligible && r.eligible && r.points === firstEligible.points && r.leads === firstEligible.leads; });
     return { ...contest, datesPending: !contest.settings.startDate || !contest.settings.endDate, effectiveStart: start, effectiveEnd: end, rows };
   });
   const participantsByUser = new Map(active.map(p => [p.userId!, p]));

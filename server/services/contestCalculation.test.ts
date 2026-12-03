@@ -61,15 +61,47 @@ test("local midnight is exact, overrides require a reason and denied points neve
   assert.equal(r.goal.moves, 0);
   assert.match(r.details.find(d => d.id === "on")!.reason, /Synthetic exclusion/);
 });
-test("conversion breaks ties, ineligible leader is skipped, true ties share winner", () => {
+test("more valid leads breaks point ties regardless of conversion; true ties share rank and winner", () => {
   const contests = structuredClone(DEFAULT_CONTESTS);
   contests[0].settings.minLeads = 1; contests[0].settings.minPoints = 1;
   const r = calculateContest({ contests, participants: [p("ana"), p("bob"), p("cat")],
     leads: [lead("a", { stage: "confirmed" }), lead("b", { generatorId: "bob", stage: "confirmed" }),
       lead("c", { generatorId: "bob" }), lead("d", { generatorId: "cat", stage: "confirmed" })],
     overrides: [], asOf: "2026-11-30T20:00:00Z", capturedAt: "2026-11-30T20:00:00Z" });
-  assert.deepEqual(r.contests[0].rows.map(r => [r.name, r.rank, r.winner]), [["ana", 1, true], ["cat", 1, true], ["bob", 3, false]]);
+  assert.deepEqual(r.contests[0].rows.map(r => [r.name, r.rank, r.winner]), [["bob", 1, true], ["ana", 2, false], ["cat", 2, false]]);
+  assert.equal(r.contests[0].rows[0].conversion, 50);
+  assert.equal(r.contests[0].rows[1].conversion, 100);
+  const tied = calculateContest({ contests, participants: [p("ana"), p("bob"), p("cat")],
+    leads: [lead("a", { stage: "confirmed" }), lead("a2"),
+      lead("b", { generatorId: "bob", stage: "confirmed" }), lead("b2", { generatorId: "bob" }),
+      lead("c", { generatorId: "cat", stage: "confirmed" })],
+    overrides: [], asOf: r.asOf, capturedAt: r.capturedAt });
+  assert.deepEqual(tied.contests[0].rows.map(r => [r.name, r.rank, r.winner]),
+    [["ana", 1, true], ["bob", 1, true], ["cat", 3, false]]);
+  contests[0].settings.minLeads = 3;
+  const pending = calculateContest({ contests, participants: [p("ana"), p("bob")],
+    leads: [lead("a", { stage: "confirmed" }), lead("b", { generatorId: "bob", stage: "confirmed" }),
+      lead("b2", { generatorId: "bob" }), lead("b3", { generatorId: "bob" })],
+    overrides: [], asOf: r.asOf, capturedAt: r.capturedAt });
+  assert.equal(pending.contests[0].rows.find(r => r.name === "ana")!.winner, false);
+  assert.equal(pending.contests[0].rows.find(r => r.name === "bob")!.winner, true);
   assert.equal(r.contests[1].rows.length, 0);
+});
+test("branches and call center rank by points then leads, including zero-point entrants", () => {
+  for (const contestId of ["branches", "call_center"] as const) {
+    const r = calculateContest({ contests: structuredClone(DEFAULT_CONTESTS),
+      participants: ["a", "b", "c", "d", "e"].map(id => p(id, id, contestId)),
+      leads: [
+        lead("a1", { generatorId: "a", stage: "confirmed" }),
+        lead("a2", { generatorId: "a", stage: "confirmed" }),
+        ...["b", "c", "d", "e"].flatMap(id =>
+          Array.from({ length: id === "e" ? 1 : 3 }, (_, i) =>
+            lead(`${id}${i}`, { generatorId: id, stage: i === 0 && id !== "d" && id !== "e" ? "confirmed" : "sent" }))),
+      ], overrides: [], asOf: "2026-11-30T20:00:00Z", capturedAt: "2026-11-30T20:00:00Z" });
+    assert.deepEqual(r.contests.find(c => c.id === contestId)!.rows.map(row =>
+      [row.name, row.points, row.leads, row.rank]),
+    [["a", 2, 2, 1], ["b", 1, 3, 2], ["c", 1, 3, 2], ["d", 0, 3, 4], ["e", 0, 1, 5]]);
+  }
 });
 test("seed roster preserves named agents, sanantonio branch, Pablo exception, pending entries and aliases", () => {
   const r = seedContestRoster([{ id: "roma", email: "SUBGERENTEROMA@U-USTORAGE.COM.MX", name: "Roma" }]);

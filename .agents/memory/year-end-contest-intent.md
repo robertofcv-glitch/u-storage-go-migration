@@ -32,6 +32,17 @@ then leads, and has no eligibility requirement or prize by default.
 **How to apply:** Keep individual recognition distinct from branch/agent prize
 eligibility; an individual prize is optional and starts empty.
 
+All contest rankings break equal-point ties by the most valid leads, not by
+conversion rate. Equal points and equal leads share the position.
+
+**Why:** The owner explicitly corrected conversion-based tie-breaking before
+sending the team communication.
+
+**How to apply:** Apply points then leads to branch and call-center ranks,
+eligible winners and next-position guidance as well as individual recognition.
+New snapshots, emails and exports inherit this rule; do not rewrite frozen
+snapshots or previously sent communication.
+
 Ranking photos are manual, current-time observations, not historical cuts.
 Never reconstruct a past date or add an automatic Monday schedule. The official
 result is a photo taken after the contest ends and explicitly marked final.
