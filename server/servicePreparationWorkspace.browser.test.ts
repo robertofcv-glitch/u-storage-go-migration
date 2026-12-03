@@ -204,6 +204,10 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     assert.equal(await page.locator("#working-proposed-total").isVisible(), false, "money is not part of appointment review");
     await open("allocation");
     await page.getByTestId("service-fulfillment-commitment-pending").waitFor();
+    await page.getByRole("radio", { name: "Asignación manual", exact: true }).check();
+    await page.getByText("Asignación gestionada fuera de la plataforma.", { exact: false }).waitFor();
+    assert.equal(await page.getByTestId("dispatch-console").count(), 0, "manual allocation does not render platform dispatch/customer acceptance gates");
+    await page.getByRole("radio", { name: "Por definir", exact: true }).check();
     await open("delivery");
     await page.locator("#working-proposed-total").fill("1500.00");
     await open("contact");

@@ -149,3 +149,14 @@ with the ability to continue through existing authorized controls after validati
 **How to apply:** Preserve saved working dates and known original city context.
 Do not invent assignments or paid status, change frozen agreements through working
 edits, activate a provider, or add a second payment ledger for Services.
+ 
+Once work is in Servicios, do not recheck commercial payment as an operational
+progression blocker or show legacy collection pending/expiry as service alerts.
+
+**Why:** The owner clarified that commercial handoff already handles payment;
+Servicios should not ask the team to validate it again.
+
+**How to apply:** Keep linked payment records and Finance tools factual and
+unchanged, including late adjustments. Preserve operational readiness, cancellation,
+roles, resource and physical-performance safeguards. This does not authorize
+fabricating paid status or weakening payment requirements before service handoff.

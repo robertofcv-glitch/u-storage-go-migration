@@ -11,7 +11,7 @@ import {
 import { PREPARATION_ITEMS, serviceExecutionCommand, serviceCommandPermissions, type PreparationTeam } from "@shared/servicePreparation";
 import { readServicePreparation, saveServiceWorkingCommand, serviceWorkspaceReady, serviceWorkingView, workingServiceLoad } from "./serviceWorkingDetails";
 import { evaluateGroupSizeFit } from "@shared/vehicleFit";
-import { commercialEvidence, setAuditActor, closeQuoteFromPhysicalPerformanceTx } from "./quoteLifecycle";
+import { setAuditActor, closeQuoteFromPhysicalPerformanceTx } from "./quoteLifecycle";
 import { promotePaidReservations } from "./paidServiceReservations";
 import { lockCompany } from "./vehicleAvailability";
 import { ServiceOperationError } from "./serviceOperations";
@@ -51,12 +51,16 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
   const sectionMode = !!working && (!state?.departedAt || !!working.preparationCompletion);
   const operationalContact = working?.contact || snapshot.contact;
   const operationalAddresses = working?.route ? { from: working.route.fromAddress, to: working.route.toAddress } : snapshot.addresses;
-  const commercial = await commercialEvidence(tx, quote);
+  // Manual means explicitly reviewed offline fulfillment, not a synthetic
+  // platform assignment or an acceptance/reservation by a platform Mover.
+  const manualAllocation = working?.allocation?.method === "manual";
+  const manualAllocationReviewed = manualAllocation && !!working.allocation.note.trim() && !!working.reviews?.allocation;
   const common: string[] = [];
   if (terminal(service)) common.push("terminal_or_historical_requires_reconciliation");
   if (!state && service.stage !== "confirmed") common.push("terminal_or_historical_requires_reconciliation");
-  if (quote.commercialStage !== "confirmed" || !quote.commercialConfirmedAt || !commercial.fullyPaid || !commercial.offer?.snapshot)
-    common.push("verified_paid_booking_required");
+  // Admission to Servicios is the commercial handoff. Do not re-underwrite
+  // payment here: the linked ledger remains authoritative in Finance, while
+  // operational progression depends on preparation and actual resources.
   if (["cancelled", "lost"].includes(quote.commercialStage) || quote.workflowStatus === "cancelled") common.push("quote_cancelled");
   const agreedStart = working?.appointment?.serviceStart ?? working?.price?.serviceStart ?? snapshot.serviceStart;
   const timezone = working?.appointment?.timezone ?? working?.price?.timezone ?? snapshot.timezone;
@@ -68,10 +72,11 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
   const resources: any = {};
   const opsBlockers = [...common];
   const workingLoad = await workingServiceLoad(tx, service, quote, working);
-  if (workingLoad && (!workingLoad.volumeComplete || !workingLoad.weightComplete))
+  if (manualAllocation && !manualAllocationReviewed) opsBlockers.push("reviewed_manual_assignment_required");
+  if (workingLoad && !manualAllocation && (!workingLoad.volumeComplete || !workingLoad.weightComplete))
     opsBlockers.push("working_inventory_capacity_incomplete");
-  if (lockSources && assignment) await lockCompany(tx, assignment.moverProfileId);
-  if (assignment) {
+  if (lockSources && assignment && !manualAllocation) await lockCompany(tx, assignment.moverProfileId);
+  if (assignment && !manualAllocation) {
     if (assignment.quoteId !== service.quoteId || assignment.status !== "accepted") opsBlockers.push("accepted_linked_assignment_required");
     const partner = (await rows(moverProfiles, eq(moverProfiles.id, assignment.moverProfileId)))[0];
     const company = (await rows(companies, eq(companies.moverProfileId, assignment.moverProfileId)))[0];
@@ -108,7 +113,7 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
       resources.vehicleValidation = allocation?.vehicleValidation || null;
     }
   }
-  if (!terminal(service)) {
+  if (!terminal(service) && !manualAllocation) {
     const capacityService = workingLoad ? { ...service, snapshot: { ...snapshot,
       capacity: { ...snapshot.capacity, weightKg: workingLoad.weightKg, volumeM3: workingLoad.volumeM3 } } } : service;
     const resourceCheck = await promotePaidReservations(tx, quote, capacityService,
@@ -220,8 +225,8 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
     // not be overwritten with the earlier state or an earlier approval.
     const lockedState = await readServicePreparation(tx, serviceId, true);
     if (lockedState.version !== state.version) fail("Service preparation version changed; refresh");
-    if (report.teams.operations.blockers.includes("verified_paid_booking_required") || quote.workflowStatus === "cancelled")
-      fail("Verified paid booking required");
+    if (report.teams.operations.blockers.includes("quote_cancelled"))
+      fail("Cancelled or lost quote cannot progress in Services");
     const evidence: any = structuredClone(state.evidence);
     const approvals: any = structuredClone(state.approvals);
     let stage = service.stage;

@@ -67,10 +67,14 @@ export async function proposeAssignment(input: {
       eq(dispatchAssignments.quoteId, quote.id), inArray(dispatchAssignments.status, ["proposed", "accepted"])) });
     if (activeAssignment) throw new DispatchError("An active assignment already exists; use the authorized replacement flow", 409);
     if (quote.workflowMode !== "dispatch") throw new DispatchError("Quote belongs to the legacy bidding workflow", 409);
-    if (quote.priceClientResponse !== "accepted" && quote.commercialStage !== "confirmed") throw new DispatchError("Client price acceptance is required before dispatch", 409);
-    const paymentEvidence = await commercialEvidence(tx, quote);
-    if (paymentEvidence.offer?.snapshot && quote.commercialStage !== "confirmed") throw new DispatchError("Verified payment confirmation is required before operational assignment", 409);
-    if (!["sent", "closed_won", "accepted_pending_booking_payment", DISPATCH_STATUS.DISPATCH_PLANNING, DISPATCH_STATUS.SOLICITED].includes(quote.workflowStatus as any)) throw new DispatchError("Quote is not ready for assignment", 409);
+    if (["cancelled", "lost"].includes(quote.commercialStage || "") || quote.workflowStatus === "cancelled")
+      throw new DispatchError("Cancelled or lost quote cannot be assigned", 409);
+    if (!serviceBefore) {
+      if (quote.priceClientResponse !== "accepted" && quote.commercialStage !== "confirmed") throw new DispatchError("Client price acceptance is required before dispatch", 409);
+      const paymentEvidence = await commercialEvidence(tx, quote);
+      if (paymentEvidence.offer?.snapshot && quote.commercialStage !== "confirmed") throw new DispatchError("Verified payment confirmation is required before operational assignment", 409);
+      if (!["sent", "closed_won", "accepted_pending_booking_payment", DISPATCH_STATUS.DISPATCH_PLANNING, DISPATCH_STATUS.SOLICITED].includes(quote.workflowStatus as any)) throw new DispatchError("Quote is not ready for assignment", 409);
+    }
     // Shared with schedule, closure and deactivation mutations. Acquire before
     // reading active/capacity evidence so a waiter cannot assign a stale vehicle.
     await lockCompany(tx, input.moverProfileId);
@@ -171,15 +175,8 @@ export async function proposeAssignment(input: {
     await setAuditActor(tx, input.actorId, "assignment_proposed");
     await tx.insert(quoteActivityLog).values({ quoteId: input.quoteId, actionType: "dispatch.assignment_proposed", actorType: "admin", actorId: input.actorId, description: "Dispatch assignment proposed", metadata: { assignmentId: assignment.id, vehicleIds: input.vehicleIds } });
     await tx.update(operationalServices).set({ assignmentId: assignment.id, updatedAt: new Date() }).where(and(eq(operationalServices.quoteId, input.quoteId), sql`${operationalServices.assignmentId} IS NULL`));
-    const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, input.quoteId) });
-    if (service) {
-      const collection = await tx.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, service.id) });
-      if (!paymentEvidence.offer?.snapshot && collection && !collection.verifiedAt && [COLLECTION_STATUS.CANCELLED, COLLECTION_STATUS.REJECTED, COLLECTION_STATUS.EXPIRED, COLLECTION_STATUS.FAILED].includes(collection.status as any)) {
-        await tx.update(serviceCollections).set({ status: COLLECTION_STATUS.PENDING, rejectedAt: null, expiredAt: null, refundedAt: null, updatedAt: new Date(), actorId: input.actorId }).where(eq(serviceCollections.id, collection.id));
-        await tx.insert(serviceCollectionEvents).values({ collectionId: collection.id, fromStatus: collection.status, toStatus: COLLECTION_STATUS.PENDING, actorId: input.actorId, notes: "Retry after replacement assignment" });
-        await tx.update(operationalServices).set({ stage: "confirmed", exceptionReason: null, updatedAt: new Date() }).where(eq(operationalServices.id, service.id));
-      }
-    }
+    // Replacement assignment is operational only: it must not reset the
+    // service stage or rewrite legacy financial history as a new payment task.
     return input.key ? allocationReceipt(tx, commandScope, input.key, fingerprint, assignment) : assignment;
   });
 }
@@ -258,12 +255,17 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
         sourcing.moverProfileId !== assignment.moverProfileId || await sourcingIssue(tx, quote, sourcing))
         throw new DispatchError("Sourcing expired or changed; Operations must resolve the commitment", 409);
     }
-    if (quote.workflowMode !== "dispatch" ||
+    const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, assignment.quoteId) });
+    if (service && (service.startedAt || service.completedAt || service.cancelledAt ||
+      ["en_route", "in_progress", "service_performed", "finished", "closed", "cancelled"].includes(service.stage)))
+      throw new DispatchError("Service execution or closure requires protected Operations resolution", 409);
+    if (["cancelled", "lost"].includes(quote.commercialStage || "") || quote.workflowStatus === "cancelled")
+      throw new DispatchError("Cancelled or lost quote cannot be assigned", 409);
+    if (quote.workflowMode !== "dispatch" || (!service && (
         !["sent", "closed_won", "accepted_pending_booking_payment", DISPATCH_STATUS.DISPATCH_PLANNING, DISPATCH_STATUS.SOLICITED, DISPATCH_STATUS.ASSIGNMENT_PENDING_PARTNER].includes(quote.workflowStatus as any) ||
-        quote.priceClientResponse !== "accepted") {
+        quote.priceClientResponse !== "accepted"))) {
       throw new DispatchError("The quote is no longer awaiting this assignment response", 409);
     }
-    const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, assignment.quoteId) });
     const collection = service ? await tx.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, service.id) }) : undefined;
     const paymentConfirmed = (await commercialEvidence(tx, quote)).fullyPaid;
     await setAuditActor(tx, input.actorId, "partner_assignment_response");
@@ -275,7 +277,7 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
       status: input.response === "accepted" ? RESERVATION_STATUS.TENTATIVE : RESERVATION_STATUS.RELEASED,
       releasedAt: input.response === "declined" ? new Date() : null,
     }).where(and(eq(crewAssignmentReservations.assignmentId, assignment.id), eq(crewAssignmentReservations.status, RESERVATION_STATUS.TENTATIVE)));
-    if (input.response === "accepted" && paymentConfirmed && service) {
+    if (input.response === "accepted" && service) {
       const { promotePaidReservations } = await import("./paidServiceReservations");
       const evidence = await commercialEvidence(tx, quote);
       const outcome = service.assignmentId === assignment.id
@@ -287,9 +289,9 @@ export async function respondToAssignment(input: { assignmentId: string; moverPr
     if (input.response === "accepted") {
       await tx.update(quotes).set({
         assignedMoverProfileId: assignment.moverProfileId,
-        ...(!quote.commercialConfirmedAt ? { finalPrice: quote.priceProposalAmount } : {}),
+        ...(!service && !quote.commercialConfirmedAt ? { finalPrice: quote.priceProposalAmount } : {}),
         ...(paymentConfirmed ? { status: "confirmed" } : {}),
-        clientConfirmedAt: quote.priceClientRespondedAt || new Date(), partnerFinalizedAt: new Date(),
+        ...(!service ? { clientConfirmedAt: quote.priceClientRespondedAt || new Date() } : {}), partnerFinalizedAt: new Date(),
          updatedAt: new Date(),
       }).where(eq(quotes.id, quote.id));
     }

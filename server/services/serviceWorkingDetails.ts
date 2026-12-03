@@ -103,11 +103,15 @@ export async function saveServiceWorkingCommand(tx: any, service: any, quote: an
       if (approvals[team]) approvals[team] = { ...approvals[team], invalidatedAt: now.toISOString(),
         invalidationReason: "Saved operational preparation details changed; review the current move." };
   } else if (input.command === "review_section") {
+    if (input.reviewed && input.section === "allocation" && working.allocation.method === "manual" && !working.allocation.note.trim())
+      throw new ServiceOperationError("Registra una nota de la asignación manual antes de marcarla revisada.", 409);
     if (input.reviewed) working.reviews[input.section as keyof typeof working.reviews] ||= {
       actorId, at: now.toISOString(), activeRole,
     };
     else delete working.reviews[input.section as keyof typeof working.reviews];
   } else if (input.command === "complete_preparation") {
+    if (working.allocation.method === "manual" && !working.allocation.note.trim())
+      throw new ServiceOperationError("Registra una nota de la asignación manual antes de finalizar.", 409);
     const review = preparationSectionReview(working);
     if (review.missingSections.length)
       throw new ServiceOperationError("Revisa las secciones antes de finalizar la preparación: " + review.missingSections.join(", "), 409);

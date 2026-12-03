@@ -907,10 +907,9 @@ export async function getServiceDetail(serviceId: string) {
   };
   let readiness = "incomplete";
   const paymentDeadline = collection?.deadline || null;
-  const alerts = [
-    ...(collection && ["pending", "awaiting_validation"].includes(collection.status) ? ["Payment pending"] : []),
-    ...(paymentDeadline && new Date(paymentDeadline) < new Date() && !["verified", "waived", "deferred"].includes(collection?.status || "") ? ["Payment deadline expired"] : []),
-  ];
+  // Legacy collections are retained for financial history, not service-stage
+  // blockers. Payment is handled before handoff and through quote Finance.
+  const alerts: string[] = [];
   const completion = await db.query.quoteServiceCompletions.findFirst({ where: eq(quoteServiceCompletions.serviceId, serviceId) });
   const preparation = await db.transaction(async tx => {
     const { readinessReport } = await import("./serviceExecution");
@@ -925,7 +924,8 @@ export async function getServiceDetail(serviceId: string) {
   // A stale persisted readiness label never appears as a current green light.
   const displayedStage = service.stage === "ready_for_service" && !preparation.ready && !preparation.departedAt ? "preparing" : service.stage;
   if (confirmation) {
-    if (currentReservation.status === "pending_operations") alerts.push("Paid booking: Operations must resolve resource assignment");
+    if (preparation.workingDetails?.allocation?.method !== "manual" && currentReservation.status === "pending_operations")
+      alerts.push("Paid booking: Operations must resolve resource assignment");
     if (confirmation.status !== "provider_accepted") alerts.push(`Customer confirmation: ${confirmation.status}`);
   }
   const timeEvidence = service.snapshot as any;

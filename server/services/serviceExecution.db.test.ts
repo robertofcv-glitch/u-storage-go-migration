@@ -605,7 +605,7 @@ test("justified applicability, handed-off requirements and ambiguous schedules a
   await assert.rejects(f.command("approve_operations"), /authoritative_schedule/);
 });
 
-test("financial cancellation and completion serialize; historical terminal and unverified work cannot be adopted", async () => {
+test("financial cancellation and completion serialize; terminal history and incomplete operations stay protected", async () => {
   const f = await fixture(); await f.evidence(); await f.approve(); await f.command("depart"); await f.command("start");
   const race = await Promise.allSettled([
     f.command("perform", { outstandingItems: [], incidents: [] }),
@@ -633,7 +633,7 @@ test("financial cancellation and completion serialize; historical terminal and u
   assert.equal(entered.stage, "preparing");
   assert.deepEqual((await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, service.id) }))?.approvals, {});
   await assert.rejects(serviceCommand(service.id, { command: "depart", expectedVersion: 1, key: "synthetic-unpaid-depart",
-    evidenceReference: "synthetic" }, h.ops.id), /Verified paid/);
+    evidenceReference: "synthetic" }, h.ops.id), /requisitos reales de salida/);
 });
 
 test("CX enters preparation without approving readiness; duplicate entry, role denial and stale saves stay protected", async () => {
@@ -686,6 +686,10 @@ test("unpaid unassigned preparation can finish, while actual execution still nee
   const [quote] = await db.insert(s.quotes).values({ fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
     homeSize: "small", serviceMode: "general_point_to_point", workflowMode: "dispatch" }).returning();
   const [service] = await db.insert(s.operationalServices).values({ quoteId: quote.id, snapshot: {}, stage: "confirmed" }).returning();
+  const [legacyCollection] = await db.insert(s.serviceCollections).values({
+    serviceId: service.id, method: "manual", status: "pending", amount: "1000.00", currency: "MXN",
+    deadline: new Date(Date.now() - 86400_000),
+  }).returning();
   let version = 0;
   const command = async (command: string, extra: any = {}, actor = f.cx) => {
     const result: any = await serviceCommand(service.id, { command, expectedVersion: version,
@@ -697,18 +701,73 @@ test("unpaid unassigned preparation can finish, while actual execution still nee
   for (const section of ["contact", "route", "inventory", "appointment", "allocation", "price"])
     await command("review_section", { section, reviewed: true });
   assert.equal((await command("complete_preparation")).stage, "ready_for_service");
-  const report: any = (await getServiceDetail(service.id))!.preparation;
+  const detail = (await getServiceDetail(service.id))!;
+  const report: any = detail.preparation;
+  assert.ok(!detail.alerts.some((alert: string) => /payment pending|payment deadline/i.test(alert)));
+  assert.equal(detail.collection?.status, "pending", "financial history remains factual, not silently marked paid");
+  assert.equal(detail.collection?.id, legacyCollection.id);
   assert.equal(report.sectionReview.completed, true);
   assert.equal(report.ready, false);
-  assert.ok(report.teams.operations.blockers.includes("verified_paid_booking_required"));
+  assert.ok(!report.teams.operations.blockers.includes("verified_paid_booking_required"));
+  assert.ok(report.teams.operations.blockers.includes("missing_assignment"));
   assert.ok(!report.teams.operations.blockers.some((value: string) => value.startsWith("preparation:")));
   await transitionService(service.id, "on_hold", f.ops.id, "Synthetic preparation hold");
   await transitionService(service.id, "confirmed", f.ops.id);
   assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, service.id) }))!.stage, "ready_for_service",
     "resuming preserves completed subsection preparation even while departure prerequisites are pending");
   version = (await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, service.id) }))!.version;
-  await assert.rejects(command("depart", { evidenceReference: "synthetic" }, f.ops), /Verified paid/);
+  await assert.rejects(command("depart", { evidenceReference: "synthetic" }, f.ops), /requisitos reales de salida/);
   assert.equal((await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, quote.id))).length, 0);
+});
+
+test("Services readiness does not recheck commercial payment and preserves cancellation and operational guards", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx);
+  await f.evidence(); await f.approve();
+  const service = (await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))!;
+  const quote = (await db.query.quotes.findFirst({ where: eq(s.quotes.id, f.q.id) }))!;
+  const paidBefore = await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id));
+  const collectionsBefore = await db.select().from(s.serviceCollections).where(eq(s.serviceCollections.serviceId, f.service.id));
+  // Model absent historical commercial evidence without rewriting a real
+  // confirmation or changing immutable payment rows.
+  const legacyQuote = { ...quote, commercialStage: null, commercialConfirmedAt: null, priceProposalVersion: null };
+  const report = await db.transaction(tx => readinessReport(tx, service, legacyQuote));
+  assert.equal(report.ready, true, JSON.stringify(report.teams));
+  assert.ok(!report.teams.operations.blockers.some((b: string) => /paid|payment/.test(b)));
+  const cancelled = await db.transaction(tx => readinessReport(tx, service, { ...legacyQuote, commercialStage: "cancelled" }));
+  assert.equal(cancelled.ready, false);
+  assert.ok(cancelled.teams.operations.blockers.includes("quote_cancelled"));
+  await f.command("depart");
+  await f.command("start");
+  assert.deepEqual(await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id)), paidBefore);
+  assert.deepEqual(await db.select().from(s.serviceCollections).where(eq(s.serviceCollections.serviceId, f.service.id)), collectionsBefore);
+});
+
+test("reviewed manual assignment executes without a platform assignment and preserves the accepted agreement", async () => {
+  const f = await fixture();
+  await db.update(s.operationalServices).set({ assignmentId: null }).where(eq(s.operationalServices.id, f.service.id));
+  const offersBefore = await db.select().from(s.quoteOfferRevisions).where(eq(s.quoteOfferRevisions.quoteId, f.q.id));
+  const paymentsBefore = await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id));
+  const assignmentsBefore = await db.select().from(s.dispatchAssignments).where(eq(s.dispatchAssignments.quoteId, f.q.id));
+  await f.command("begin_preparation", {}, f.cx);
+  await f.command("save_details", { section: "allocation", details: { method: "manual", note: "" } }, f.cx);
+  await assert.rejects(f.command("review_section", { section: "allocation", reviewed: true }, f.cx), /nota/);
+  await f.command("save_details", { section: "allocation", details: {
+    method: "manual", note: "Synthetic offline assignment confirmed with the local moving team.",
+  } }, f.cx);
+  assert.ok((await f.report()).teams.operations.blockers.includes("reviewed_manual_assignment_required"));
+  await f.evidence(); await f.approve();
+  assert.equal((await f.report()).ready, true);
+  assert.ok(!(await getServiceDetail(f.service.id))!.alerts.includes("Paid booking: Operations must resolve resource assignment"));
+  await f.command("depart");
+  await f.command("start");
+  await f.command("perform", { outstandingItems: [], incidents: [] });
+  const service = await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) });
+  assert.equal(service?.stage, "service_performed");
+  assert.equal(service?.assignmentId, null, "manual review must not fabricate a platform assignment");
+  assert.deepEqual(await db.select().from(s.dispatchAssignments).where(eq(s.dispatchAssignments.quoteId, f.q.id)), assignmentsBefore);
+  assert.deepEqual(await db.select().from(s.quoteOfferRevisions).where(eq(s.quoteOfferRevisions.quoteId, f.q.id)), offersBefore);
+  assert.deepEqual(await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id)), paymentsBefore);
 });
 
 test("service inventory conversation uses preparation authority and versions without unlocking the paid quote", async () => {

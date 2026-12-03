@@ -52,7 +52,7 @@ function savedProposal(quoteId: string): Record<string, unknown> | null {
   } catch { return null; }
 }
 
-export function AdminDispatchConsole({ quoteId, quote, lang, embedded = false }: { quoteId: string; quote: { workflowMode?: string | null; workflowStatus?: string | null; requiredCount?: number; priceProposalAmount?: string | null; priceProposalCurrency?: string | null; priceProposalNote?: string | null; priceClientResponse?: string | null; priceClientChangeRequest?: string | null; suggestedPrice?: string | null }; lang: Lang; embedded?: boolean }) {
+export function AdminDispatchConsole({ quoteId, quote, lang, embedded = false, serviceContext = false }: { quoteId: string; quote: { workflowMode?: string | null; workflowStatus?: string | null; requiredCount?: number; priceProposalAmount?: string | null; priceProposalCurrency?: string | null; priceProposalNote?: string | null; priceClientResponse?: string | null; priceClientChangeRequest?: string | null; suggestedPrice?: string | null }; lang: Lang; embedded?: boolean; serviceContext?: boolean }) {
   const t = copy[lang];
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -132,7 +132,7 @@ export function AdminDispatchConsole({ quoteId, quote, lang, embedded = false }:
   }, [availability.data, fleet.data, search, searchWindows]);
   const grouped = useMemo(() => available.reduce<Record<string, FleetRow[]>>((acc, row) => { const key = row.partner?.id || row.vehicle.moverProfileId; (acc[key] ||= []).push(row); return acc; }, {}), [available]);
   useEffect(() => { setDate(""); setPartnerId(null); setSelected([]); setPendingProposal(savedProposal(quoteId)); setError(""); }, [quoteId]);
-  const customerAccepted = (detail.data?.quote.priceClientResponse ?? quote.priceClientResponse) === "accepted";
+  const customerAccepted = serviceContext || (detail.data?.quote.priceClientResponse ?? quote.priceClientResponse) === "accepted";
   const planning = quote.workflowStatus === "dispatch_planning" || quote.workflowStatus === "assignment_pending_partner";
 
   const mutation = useMutation({

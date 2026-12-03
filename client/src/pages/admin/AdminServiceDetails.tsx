@@ -341,7 +341,7 @@ function ServiceDetailsRecord() {
             <p className="text-sm">{lang === "es" ? "Operaciones es responsable de asignar unidades. Atención al cliente y Operaciones pueden completar esta preparación compartida. Revisar la sección no reserva recursos." : "Operations is accountable for vehicle assignment. Customer Experience and Operations can complete this shared preparation. Reviewing this section does not reserve resources."}</p>
             {service.fulfillment?.route === "manual" && !service.assignmentId &&
               <QuoteSourcingPanel key={`sourcing-${service.id}`} quoteId={service.quoteId} lang={lang} serviceId={service.id} />}
-            <AdminDispatchConsole key={service.id} quoteId={service.quoteId} quote={liveQuote} lang={lang} embedded />
+            <AdminDispatchConsole key={service.id} quoteId={service.quoteId} quote={liveQuote} lang={lang} embedded serviceContext />
           </section> : null}
         onChanged={() => {
           qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });

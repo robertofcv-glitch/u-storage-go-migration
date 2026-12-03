@@ -13,6 +13,7 @@ import {
   partnerVehicles,
   quoteActivityLog,
   quotes,
+  operationalServices,
   users,
   vehicleAvailabilityWindows,
   truckTypes,
@@ -242,6 +243,18 @@ test("dispatch lifecycle reserves, rejects overlap, releases, and confirms multi
     const [stillProposed] = await db.select().from(dispatchAssignments)
       .where(eq(dispatchAssignments.id, adjacent.id));
     assert.equal(stillProposed.status, "proposed");
+    // Once admitted to Servicios, stale customer-proposal flags are not a
+    // second commercial gate. Mover response and actual resource checks remain.
+    const [linkedService] = await db.insert(operationalServices).values({
+      quoteId: createdQuotes[2].id, assignmentId: adjacent.id, stage: "confirmed", snapshot: {},
+    }).returning();
+    const operationalResponse = await respondToAssignment({
+      assignmentId: adjacent.id, moverProfileId: partner.id, response: "accepted", actorId: mover.id,
+    });
+    assert.equal(operationalResponse.status, "accepted");
+    const afterResponse = await db.query.quotes.findFirst({ where: eq(quotes.id, createdQuotes[2].id) });
+    assert.equal(afterResponse?.priceClientResponse, null, "must not fabricate a customer acceptance");
+    assert.equal((await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, linkedService.id) }))?.stage, "confirmed");
   } finally {
     // Retain guarded allocation history; the isolated database is discarded.
   }

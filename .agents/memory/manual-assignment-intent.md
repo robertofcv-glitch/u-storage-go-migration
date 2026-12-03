@@ -26,3 +26,17 @@ evidence to suffice for preparing the exact saved agreement.
 **How to apply:** Keep subsection completion and downstream immutable offer
 authority separate. Method/choice language is “Método de asignación” and
 “Asignación manual”; geographic “Ruta y bodega” terminology stays unchanged.
+
+In Servicios, saved and explicitly reviewed manual assignment permits operational
+progression without platform Mover acceptance or platform truck/crew reservations.
+Customer proposal acceptance belongs before service handoff, not a second Services gate.
+
+**Why:** The owner clarified that Servicios contains already accepted and paid
+services, and manual assignment must be validatable there without the platform
+dispatch workflow blocking it.
+
+**How to apply:** Keep manual fulfillment as an attributable offline-assignment
+note plus explicit subsection review. Do not invent a platform assignment,
+customer acceptance, reservations or payments. Preserve preparation, appointment,
+contact, cancellation, authorization and actual execution sequence. Platform
+fulfillment still requires its own Mover and resource evidence.
