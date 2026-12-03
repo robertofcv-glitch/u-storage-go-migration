@@ -7,6 +7,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "test:contest-branches": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs shared/contestBranches.test.ts server/services/contestCalculation.test.ts server/contest.integration.test.ts server/contest.browser.test.ts",
     "test:claude-connector": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/claudeConnectorContract.test.ts server/claudeConnector.integration.test.ts server/claudeConnector.browser.test.ts server/clerkAuth.integration.test.ts server/quoteViewingAccess.integration.test.ts server/privateLogging.test.ts server/sessionRecovery.test.ts server/sessionRecovery.browser.test.ts shared/adminPageAccess.test.ts client/src/lib/authRedirect.test.ts client/src/lib/workspaceCatalog.test.ts client/src/lib/dashboardNavigation.test.ts",
     "test:account-suspension": "flock -x .local/state/browser-validation.lock node scripts/run-isolated-tests.mjs server/accountSuspension.integration.test.ts server/accountSuspension.browser.test.ts server/clerkAuth.integration.test.ts server/clerkIdentity.test.ts server/organizationManagement.integration.test.ts server/platformInvitationsExisting.integration.test.ts server/internalAccess.integration.test.ts server/sessionRecovery.test.ts",
     "prepare:closed-quote-release": "node --import tsx scripts/prepare-closed-quote-release.mjs",

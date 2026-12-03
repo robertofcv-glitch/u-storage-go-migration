@@ -22,6 +22,8 @@ export async function contestRequest<T>(path = "", init: RequestInit = {}): Prom
       reason: payload?.reason === "schema_or_access_required" ? payload.reason : undefined,
       messageFromServer: typeof payload?.message === "string" ? payload.message : undefined,
       supportReference: typeof payload?.supportReference === "string" ? payload.supportReference : undefined,
+      existingBranch: payload?.existingBranch && typeof payload.existingBranch.key === "string" &&
+        typeof payload.existingBranch.name === "string" ? payload.existingBranch : undefined,
     });
     throw error;
   }

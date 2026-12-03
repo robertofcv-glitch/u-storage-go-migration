@@ -153,6 +153,76 @@ test("ranking photos are live-only, additive, repeat-safe, private and frozen wi
       "branch transfers cannot bypass the named call-center roster");
     assert.equal((await request("/participants", "admin", "POST", { ...move, userId: "missing-user" })).status, 400,
       "an unmatched email without a registered staff account cannot be assigned");
+    // Only the synthetic isolated database is modified. No outbound command is
+    // exercised by branch creation or transfers.
+    const frozenBeforeTransfer = (await pool.query("select data from contest_snapshots where id=$1", [id])).rows;
+    const emailsBeforeTransfer = (await pool.query("select to_jsonb(e) row from contest_email_log e order by id")).rows;
+    await pool.query(`UPDATE users SET email='sanantonio@u-storage.com.mx',full_name='Synthetic San Antonio' WHERE id='seller';
+      UPDATE contest_participants SET email='sanantonio@u-storage.com.mx',team_key='branch-7',team_name='Periférico San Antonio' WHERE id='seller';
+      UPDATE quotes SET commercial_stage='confirmed' WHERE id='contest-lead'`);
+    const sanMove = { ...move, teamKey: "branch-1", teamName: "FORGED NAME" };
+    for (let i = 0; i < 2; i++)
+      assert.equal((await request("/participants/seller", "admin", "PUT", sanMove)).status, 200, "San Antonio transfer and retry need no multiple exception");
+    let fresh = await readContestView("admin", false);
+    assert.equal(fresh.report!.participants.filter(p => p.userId === "seller").length, 1);
+    assert.equal(fresh.report!.participants.find(p => p.id === "seller")!.teamName, "Roma", "server resolves the canonical name");
+    assert.equal(fresh.report!.contests.find(c => c.id === "branches")!.rows.find(r => r.teamKey === "branch-1")!.points, 1);
+    assert.equal(fresh.report!.contests.find(c => c.id === "branches")!.rows.some(r => r.teamKey === "branch-7" && r.userIds.includes("seller")), false);
+    assert.match(fresh.report!.individuals!.find(r => r.userIds.includes("seller"))!.tag, /Roma/);
+    assert.equal((await request("/participants/seller", "admin", "PUT", { ...sanMove, teamKey: "unknown-forged" })).status, 400);
+    assert.equal((await request("/participants/seller", "admin", "PUT", { ...sanMove, userId: "other" })).status, 409);
+    const second = { ...sanMove, teamKey: "branch-3", confirmMultiple: true, reason: "Synthetic approved dual membership" };
+    assert.equal((await request("/participants", "admin", "POST", second)).status, 200);
+    assert.equal((await request("/participants", "admin", "POST", second)).status, 200, "repeated create is idempotent");
+    assert.equal((await request("/participants/seller", "admin", "PUT", { ...sanMove, teamKey: "branch-2" })).status, 200,
+      "moving the selected member of an approved pair does not need a new exception");
+    assert.equal((await request("/participants/seller", "admin", "PUT", { ...sanMove, teamKey: "branch-3" })).status, 409,
+      "a move cannot collide with the other membership");
+    assert.equal((await request("/participants", "admin", "POST", { ...second, teamKey: "branch-4" })).status, 409, "third memberships remain prohibited");
+    fresh = await readContestView("admin", false);
+    assert.deepEqual(fresh.report!.participants.filter(p => p.userId === "seller").map(p => p.teamKey).sort(), ["branch-2", "branch-3"]);
+    assert.equal(fresh.report!.goal.moves, 1, "approved two-branch credit never doubles the shared goal");
+    assert.equal(fresh.report!.individuals!.find(r => r.userIds.includes("seller"))!.points, 1, "individual points are deduplicated");
+    for (const user of ["", "seller", "other"])
+      assert.equal((await request("/branches", user, "POST", { name: "Unauthorized branch" })).status, user ? 403 : 401);
+    for (const name of ["", "   ", "x".repeat(151)])
+      assert.equal((await request("/branches", "admin", "POST", { name })).status, 400);
+    const branchResponse = await request("/branches", "admin", "POST", { name: "  Nueva   Sucúrsal  " });
+    assert.equal(branchResponse.status, 200);
+    const createdBranch = (await branchResponse.json() as any).branch;
+    assert.equal(createdBranch.name, "Nueva Sucúrsal");
+    assert.match(createdBranch.key, /^challenge-/);
+    const duplicate = await request("/branches", "admin", "POST", { name: "nueva sucursal" });
+    assert.equal(duplicate.status, 409);
+    assert.deepEqual((await duplicate.json() as any).existingBranch, createdBranch);
+    assert.equal((await request("/branches", "admin", "POST", { name: " periférico SAN antonio " })).status, 409);
+    let savedContest = (await db.select().from(contests).where(eq(contests.id, "branches")))[0];
+    const { ownerId: _owner, branchCatalog: _catalog, ...editableSettings } = savedContest.settings as any;
+    const concurrent = await Promise.all([
+      request("/branches", "admin", "POST", { name: "Equipo simultáneo" }),
+      request("/branches/settings", "admin", "PUT", { version: savedContest.version, settings: editableSettings }),
+      request("/participants/seller", "admin", "PUT", { ...sanMove, teamKey: createdBranch.key }),
+    ]);
+    assert.equal(concurrent[0].status, 200);
+    assert.ok([200, 409].includes(concurrent[1].status), "version conflict is explicit if creation wins the shared lock");
+    assert.equal(concurrent[2].status, 200);
+    savedContest = (await db.select().from(contests).where(eq(contests.id, "branches")))[0];
+    assert.equal((await request("/branches/settings", "admin", "PUT", {
+      version: savedContest.version, settings: editableSettings,
+    })).status, 200, "ordinary settings retry retains catalog and owner");
+    const races = await Promise.all(["  Equipo   Único ", "equipo unico"].map(name => request("/branches", "admin", "POST", { name })));
+    assert.deepEqual(races.map(r => r.status).sort(), [200, 409], "concurrent normalized names create exactly one destination");
+    fresh = await readContestView("admin", false);
+    const catalog = fresh.report!.contests.find(c => c.id === "branches")!.settings.branchCatalog!;
+    assert.ok(catalog.some(b => b.key === "roma"), "legitimate persisted legacy identities remain selectable");
+    assert.ok(catalog.some(b => b.key === createdBranch.key));
+    assert.ok(catalog.some(b => b.name === "Equipo simultáneo"), "empty branches survive reload and settings saves");
+    assert.equal(catalog.filter(b => /equipo .nico/i.test(b.name)).length, 1);
+    assert.equal(fresh.report!.contests.find(c => c.id === "branches")!.settings.ownerId, "admin");
+    assert.equal(fresh.report!.participants.filter(p => p.userId === "seller").length, 2, "transfers never resurrect seeded membership");
+    assert.deepEqual((await pool.query("select data from contest_snapshots where id=$1", [id])).rows, frozenBeforeTransfer);
+    assert.deepEqual((await pool.query("select to_jsonb(e) row from contest_email_log e order by id")).rows, emailsBeforeTransfer,
+      "transfers/branch creation never alter prepared or sent communication");
     assert.equal((await request(`/snapshots/${id}`, "admin", "DELETE")).status, 200);
     assert.equal((await request(`/snapshots/${id}`)).status, 404);
     assert.equal((await readContestView("admin", false)).snapshots.length, 0);

@@ -13,6 +13,7 @@ export type ContestSettings = {
   prize: number; stretchPrize: number; goal: number; stretchGoal: number;
   ownerId?: string;
   individualPrize?: number | null;
+  branchCatalog?: import("./contestBranches").ContestBranch[];
 };
 export type Contest = { id: ContestId; name: string; settings: ContestSettings; version: number };
 export type Participant = {

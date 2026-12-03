@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, CalendarDays, Check, Download, RefreshCw, Users } from "lucide-react";
@@ -8,6 +9,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useContest, contestRequest, contestScopeKey } from "@/hooks/useContest";
 import type { Contest, ContestData, ContestDetail, ContestEmailPreview, ContestId, ContestSettings, Participant, Standing } from "@shared/contest";
 import { DEFAULT_CONTEST_INTRO, isAnzuresOnlyParticipant } from "@shared/contest";
+import { getContestBranches, normalizeContestBranchName } from "@shared/contestBranches";
+import type { ContestBranch } from "@shared/contestBranches";
 import { ContestRankings } from "./ContestRankings";
 
 type PhotoMeta = { id: string; label: string; cutAt: string; capturedAt: string; isFinal: boolean };
@@ -19,16 +22,12 @@ const labelClass = "grid min-w-0 gap-1 text-xs font-medium text-[#657269]";
 const inputClass = "h-10 min-w-0 rounded-lg border border-[#cbd4cb] bg-[#fffdf8] px-3 text-sm text-[#293d34] outline-none focus-visible:ring-2 focus-visible:ring-[#a55a37]";
 const subtleButton = "border-[#cbd4cb] bg-[#fffdf8] text-[#31463b]";
 const fieldNumber = (value: number | null) => value == null ? "" : String(value);
-const officialBranches = [
-  ["branch-1", "Roma"], ["branch-2", "Narvarte"], ["branch-3", "Tlalpan 949"],
-  ["branch-4", "Reforma - Hamburgo"], ["branch-5", "Condesa"], ["branch-6", "Anzures - Polanco"],
-  ["branch-7", "Periférico San Antonio"], ["branch-8", "Viaducto"], ["branch-9", "Del Valle"],
-  ["branch-10", "Eje Central"], ["branch-11", "Parques Polanco"], ["branch-12", "Revolución"],
-  ["branch-13", "Anil - Granjas México"], ["branch-14", "Polanco"], ["branch-15", "Circuito"],
-  ["branch-16", "Mariano Escobedo"], ["branch-17", "México - Tacuba"],
-  ["branch-18", "Insurgentes Sur - Guadalupe Inn"], ["branch-19", "Río San Joaquín - Granada"],
-] as const;
-
+const callCenterTeamNames: Record<string, string> = {
+  fcervantes: "F. Cervantes",
+  ggarcia: "G. García",
+  aaguilar: "A. Aguilar",
+  manager: "Call center",
+};
 function formatTime(value: string | null | undefined, spanish: boolean) {
   if (!value || !Number.isFinite(Date.parse(value))) return spanish ? "No disponible" : "Unavailable";
   return new Intl.DateTimeFormat(spanish ? "es-MX" : "en-US", {
@@ -138,6 +137,13 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
   const emailContentLocked = ["email-preview", "email-test", "email-send"].includes(busy);
   const [multipleConfirm, setMultipleConfirm] = useState(false);
   const [multipleReason, setMultipleReason] = useState("");
+  const [additionalBranchKey, setAdditionalBranchKey] = useState("");
+  const [localBranchCatalog, setLocalBranchCatalog] = useState<ContestBranch[]>([]);
+  const [branchName, setBranchName] = useState("");
+  const [branchError, setBranchError] = useState<unknown>(null);
+  const [branchFeedback, setBranchFeedback] = useState("");
+  const [preferredBranchKey, setPreferredBranchKey] = useState("");
+  const [rosterFeedback, setRosterFeedback] = useState("");
   const [rosterUser, setRosterUser] = useState("");
   const [rosterTeam, setRosterTeam] = useState("");
   const [rosterContest, setRosterContest] = useState<ContestId>("branches");
@@ -166,7 +172,9 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
   });
   useEffect(() => {
     clearEmailPreview(); setOpenPhotoId(null); setEmailPhotoId(""); setSelectedDetails(null); setSelectedContestId(null); setSelectedRowOption("");
-    setRosterUser(""); setSendResult([]); setTestResult([]); setTestEmails(""); setSubject(""); setIntro(DEFAULT_CONTEST_INTRO);
+    setRosterUser(""); setRosterTeam(""); setRosterContest("branches"); setPreferredBranchKey(""); setLocalBranchCatalog([]);
+    setBranchName(""); setBranchError(null); setBranchFeedback(""); setRosterFeedback("");
+    setSendResult([]); setTestResult([]); setTestEmails(""); setSubject(""); setIntro(DEFAULT_CONTEST_INTRO);
     setSelectedParticipants([]); setSelectedGenericRecipients([]);
     setSelectedMessage(""); setConfirmSend(false); setActionError(null);
   }, [contest.identityScope]);
@@ -177,12 +185,20 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
     void queryClient.invalidateQueries({ queryKey: contestScopeKey(contest.identityScope) });
   };
   const run = async (key: string, action: () => Promise<unknown>, refresh = true) => {
+    if (busy) return;
     setBusy(key); setActionError(null);
     try { await action(); if (refresh) invalidate(); }
     catch (error) { setActionError(error); }
     finally { setBusy(""); }
   };
   const participants = (view?.report?.participants ?? []).filter(p => p.kind !== "admin");
+  const branchSettings = view?.report?.contests.find(item => item.id === "branches")?.settings;
+  const serverBranchCatalog = getContestBranches(branchSettings, participants);
+  const branchCatalog: ContestBranch[] = [
+    ...serverBranchCatalog,
+    ...localBranchCatalog.filter(branch => !serverBranchCatalog.some(item => item.key === branch.key)),
+  ];
+  const branchNameByKey = new Map(branchCatalog.map(branch => [branch.key, branch.name]));
   const selectedParticipant = rosterUser.startsWith("participant:")
     ? participants.find(person => person.id === rosterUser.slice("participant:".length))
     : undefined;
@@ -221,6 +237,10 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
     setUnassignedSearch("");
     setMultipleConfirm(false);
     setMultipleReason("");
+    setAdditionalBranchKey("");
+    setRosterFeedback("");
+    const selectedBranchPreference = preferredBranchKey;
+    setPreferredBranchKey("");
     const person = value.startsWith("participant:")
       ? participants.find(item => item.id === value.slice("participant:".length))
       : undefined;
@@ -235,31 +255,31 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
       return;
     }
     if (isAnzuresOnlyParticipant(selected.email, selected.name)) {
-      setRosterTeam("branch-6");
+      setRosterTeam(branchCatalog.find(branch => branch.key === "branch-6")?.key ?? "");
       setRosterContest("branches");
       setRosterKind("competitor");
       return;
     }
-    if (selected.email.toLowerCase().split("@")[0] === "sanantonio") {
-      setRosterTeam("branch-7");
+    const pendingSelection = !person || isPendingParticipant(person);
+    if (pendingSelection && selectedBranchPreference && branchNameByKey.has(selectedBranchPreference)) {
       setRosterContest("branches");
+      setRosterTeam(selectedBranchPreference);
       setRosterKind("competitor");
-      return;
-    }
-    const validBranch = officialBranches.some(([key]) => key === (person?.teamKey ?? ""));
-    if (person?.contestId === "call_center") {
+    } else if (person?.contestId === "call_center") {
       setRosterContest("call_center");
       setRosterTeam(person.teamKey);
       setRosterKind(person.kind);
     } else {
       setRosterContest("branches");
-      setRosterTeam(validBranch ? person!.teamKey : "");
+      setRosterTeam(person && branchNameByKey.has(person.teamKey) ? person.teamKey : "");
       setRosterKind("competitor");
     }
   };
 
   const saveSettings = (id: ContestId, version: number, settings: ContestSettings) => {
-    const { ownerId, ...editable } = settings;
+    const editable: ContestSettings = { ...settings };
+    delete editable.ownerId;
+    delete editable.branchCatalog;
     return run(`settings-${id}`, () => contestRequest(`/${id}/settings`, { method: "PUT", body: JSON.stringify({ version, settings: editable }) }));
   };
   const copyMessage = async (message: ContestEmailPreview["messages"][number]) => {
@@ -438,6 +458,101 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
     }, false);
   };
 
+  const createBranch = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const name = branchName.trim();
+    if (!name || !normalizeContestBranchName(name) || busy) return;
+    setBusy("create-branch");
+    setBranchError(null);
+    setBranchFeedback("");
+    try {
+      const result = await contestRequest<{ branch: ContestBranch }>("/branches", {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      });
+      const branch = result.branch;
+      setLocalBranchCatalog(old => old.some(item => item.key === branch.key) ? old : [...old, branch]);
+      setPreferredBranchKey(branch.key);
+      if (!isPablo) {
+        setRosterContest("branches");
+        setRosterTeam(branch.key);
+        setRosterKind("competitor");
+      } else {
+        setBranchFeedback(spanish
+          ? `Sucursal “${branch.name}” creada. Pablo permanece limitado a Anzures - Polanco.`
+          : `Branch “${branch.name}” created. Pablo remains restricted to Anzures - Polanco.`);
+      }
+      setBranchName("");
+      setBranchFeedback(old => old || (spanish
+        ? `Sucursal “${branch.name}” creada y seleccionada como destino.`
+        : `Branch “${branch.name}” created and selected as the destination.`));
+      setRosterFeedback("");
+      void queryClient.invalidateQueries({ queryKey: [...contestScopeKey(contest.identityScope), "live"] });
+    } catch (error) {
+      setBranchError(error);
+      const existing = (error as { existingBranch?: ContestBranch } | null)?.existingBranch;
+      if (existing) {
+        setLocalBranchCatalog(old => old.some(item => item.key === existing.key) ? old : [...old, existing]);
+        setPreferredBranchKey(existing.key);
+        if (!isPablo) {
+          setRosterContest("branches");
+          setRosterTeam(existing.key);
+          setRosterKind("competitor");
+        }
+        setBranchFeedback(isPablo
+          ? spanish ? `Ese nombre ya existe: ${existing.name}. La restricción de Pablo mantiene Anzures - Polanco como único destino.`
+            : `That name already exists: ${existing.name}. Pablo remains restricted to Anzures - Polanco.`
+          : spanish ? `Ese nombre ya existe. Se seleccionó la sucursal existente: ${existing.name}.`
+            : `That name already exists. The existing branch is selected: ${existing.name}.`);
+      }
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const saveRosterAssignment = async (asAdditionalBranch = false, destinationTeamKey = rosterTeam) => {
+    if (!selectedAccount || !selectedUserId || !destinationTeamKey || busy) return;
+    const existing = selectedParticipant;
+    const branch = branchCatalog.find(item => item.key === destinationTeamKey);
+    const destinationContest: ContestId = asAdditionalBranch ? "branches" : rosterContest;
+    const teamName = destinationContest === "branches" ? branch?.name ?? "" : callCenterTeamNames[destinationTeamKey] ?? existing?.teamName ?? destinationTeamKey;
+    if (!teamName) return;
+    const payload = {
+      userId: selectedUserId,
+      email: selectedAccount.email,
+      teamKey: destinationTeamKey,
+      teamName,
+      kind: destinationContest === "call_center" && destinationTeamKey === "manager" ? "manager" : destinationContest === "branches" ? "competitor" : rosterKind,
+      contestId: destinationContest,
+      ...(asAdditionalBranch ? { confirmMultiple: true, reason: multipleReason.trim() } : {}),
+    };
+    setBusy("participant");
+    setActionError(null);
+    setRosterFeedback("");
+    try {
+      if (asAdditionalBranch) {
+        await contestRequest("/participants", { method: "POST", body: JSON.stringify(payload) });
+      } else if (existing) {
+        await contestRequest(`/participants/${encodeURIComponent(existing.id)}`, { method: "PUT", body: JSON.stringify(payload) });
+      } else {
+        await contestRequest("/participants", { method: "POST", body: JSON.stringify(payload) });
+      }
+      setRosterFeedback(asAdditionalBranch
+        ? (spanish ? `Segunda sucursal agregada: ${teamName}.` : `Second branch added: ${teamName}.`)
+        : (spanish ? `${existing && !isPendingParticipant(existing) ? "Asignación movida" : "Cuenta asignada"} a ${teamName}.` : `${existing && !isPendingParticipant(existing) ? "Assignment moved" : "Account assigned"} to ${teamName}.`));
+      setRosterUser("");
+      setRosterTeam("");
+      setMultipleConfirm(false);
+      setMultipleReason("");
+      setAdditionalBranchKey("");
+      void queryClient.invalidateQueries({ queryKey: [...contestScopeKey(contest.identityScope), "live"] });
+    } catch (error) {
+      setActionError(error);
+    } finally {
+      setBusy("");
+    }
+  };
+
   if (contest.isLoading) return <main className="space-y-4 pb-8" aria-label={spanish ? "Cargando reto" : "Loading contest"}>
     <div className="workspace-skeleton h-36 rounded-2xl" /><div className="workspace-skeleton h-56 rounded-2xl" />
   </main>;
@@ -459,7 +574,7 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
         : (spanish ? "Reto de Cierre de Año" : "Year-End Challenge")}</h2>
       <p className="mt-2 max-w-2xl text-sm leading-6 text-[#657269]">{spanish ? "Un seguimiento compartido del esfuerzo de sucursales y call center. La evidencia solo aparece cuando está disponible." : "A shared view of branch and call-center effort. Evidence appears only when available."}</p>
       {isConfiguration && view.canInitialize
-        ? <Button className="mt-4 bg-[#d96d3b] text-white hover:bg-[#bd572d]" disabled={busy === "initialize"} onClick={() => void run("initialize", () => contestRequest("/initialize", { method: "POST", body: JSON.stringify({}) }))}>{spanish ? "Configurar el reto" : "Initialize challenge"}</Button>
+        ? <Button className="mt-4 bg-[#d96d3b] text-white hover:bg-[#bd572d]" disabled={!!busy} onClick={() => void run("initialize", () => contestRequest("/initialize", { method: "POST", body: JSON.stringify({}) }))}>{spanish ? "Configurar el reto" : "Initialize challenge"}</Button>
         : !isConfiguration ? <p className="mt-4 text-sm text-[#657269]">{spanish ? "El reto aún no está configurado. Consulta la configuración del reto con un superadministrador." : "The challenge is not configured yet. Ask a superadmin to configure it."}</p>
         : <p className="mt-4 text-sm text-[#657269]">{!view.schemaReady
           ? (spanish ? "Falta instalar las cinco tablas nuevas del concurso. Se requiere aprobación para publicarlas; Resumen y las cotizaciones siguen sin cambios." : "The five new contest tables have not been installed. Production release requires approval; Overview and quotes remain unchanged.")
@@ -594,22 +709,36 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
     {isConfiguration && view.canManage && <section className={`${basePanel} p-4 sm:p-5`}>
       <div className="mb-4 flex items-center gap-3"><span className="rounded-lg bg-[#e4ebe1] p-2 text-[#486052]"><CalendarDays className="h-5 w-5" /></span><div><h3 className="font-semibold">{spanish ? "Administrar el reto" : "Manage challenge"}</h3><p className="mt-1 text-xs text-[#68736d]">{spanish ? "Los cambios de competencia se guardan por versión." : "Competition changes are saved against their version."}</p></div></div>
       <div className="space-y-4">
-        {report.contests.map(item => <SettingsEditor key={item.id} contest={item} onSave={saveSettings} busy={busy === `settings-${item.id}`} spanish={spanish} />)}
+        {report.contests.map(item => <SettingsEditor key={item.id} contest={item} onSave={saveSettings} busy={!!busy} spanish={spanish} />)}
       </div>
     </section>}
 
     {isConfiguration && view.canManage && <section className={`${basePanel} p-4 sm:p-5`}>
       <div className="flex items-start gap-3"><span className="rounded-lg bg-[#e4ebe1] p-2 text-[#486052]"><Users className="h-5 w-5" /></span><div><h3 className="font-semibold">{spanish ? "Personas y equipos" : "People & teams"}</h3><p className="mt-1 text-xs leading-5 text-[#68736d]">{spanish ? "Asigna las cuentas pendientes a una sucursal o mueve una asignación existente." : "Assign pending accounts to a branch or move an existing assignment."}</p></div></div>
+      <form onSubmit={event => void createBranch(event)} className="mt-4 flex flex-col gap-3 rounded-xl border border-[#dfe4dc] bg-[#f8f8f2] p-3 sm:flex-row sm:items-end">
+        <label className={`${labelClass} flex-1`}>{spanish ? "Crear sucursal" : "Create branch"}
+          <input className={inputClass} value={branchName} disabled={!!busy}
+            onChange={event => { setBranchName(event.target.value); setBranchError(null); setBranchFeedback(""); }}
+            placeholder={spanish ? "Nombre de sucursal" : "Branch name"} maxLength={100} />
+        </label>
+        <Button type="submit" className="bg-[#d96d3b] text-white hover:bg-[#bd572d]"
+          disabled={!!busy || !branchName.trim() || !normalizeContestBranchName(branchName)}>
+          {busy === "create-branch" ? (spanish ? "Creando…" : "Creating…") : (spanish ? "Crear sucursal" : "Create branch")}
+        </Button>
+      </form>
+      {branchFeedback && <p role="status" className="mt-2 rounded-lg border border-[#b9cebd] bg-[#edf5ec] px-3 py-2 text-sm text-[#385444]">{branchFeedback}</p>}
+      {branchError != null && !(branchError as { existingBranch?: ContestBranch } | null)?.existingBranch && <div className="mt-2"><ErrorNotice error={branchError} spanish={spanish} /></div>}
+      {rosterFeedback && <p role="status" className="mt-2 rounded-lg border border-[#b9cebd] bg-[#edf5ec] px-3 py-2 text-sm text-[#385444]">{rosterFeedback}</p>}
       <div className="mt-4 grid gap-4 xl:grid-cols-2">
         <section className="rounded-xl border border-[#e6c8b1] bg-[#fff8f1] p-4" aria-label={spanish ? "Cuentas sin asignar" : "Unassigned accounts"}>
-          <div className="flex items-start justify-between gap-3"><div><h4 className="font-semibold text-[#70452f]">{spanish ? "Cuentas sin asignar" : "Unassigned accounts"}</h4><p className="mt-1 text-xs leading-5 text-[#806b5b]">{spanish ? "Elige una cuenta para asignarla a una sucursal oficial." : "Choose an account to assign it to an official branch."}</p></div><span className="rounded-full bg-[#f3dfcf] px-2.5 py-1 text-xs font-semibold text-[#843f24]">{unassignedAccounts.length}</span></div>
+          <div className="flex items-start justify-between gap-3"><div><h4 className="font-semibold text-[#70452f]">{spanish ? "Pendientes / sin asignar" : "Pending / unassigned"}</h4><p className="mt-1 text-xs leading-5 text-[#806b5b]">{spanish ? "Las cuentas pendientes se distinguen de las asignaciones activas." : "Pending accounts are kept distinct from active assignments."}</p></div><span className="rounded-full bg-[#f3dfcf] px-2.5 py-1 text-xs font-semibold text-[#843f24]">{unassignedAccounts.length}</span></div>
           <label className={`${labelClass} mt-3`}>{spanish ? "Buscar cuenta" : "Search accounts"}
-            <input className={inputClass} value={unassignedSearch} onChange={event => setUnassignedSearch(event.target.value)} placeholder={spanish ? "Nombre o correo" : "Name or email"} />
+            <input className={inputClass} disabled={!!busy} value={unassignedSearch} onChange={event => setUnassignedSearch(event.target.value)} placeholder={spanish ? "Nombre o correo" : "Name or email"} />
           </label>
           {unassignedAccounts.length ? <ul className="mt-3 max-h-64 divide-y divide-[#ead8c8] overflow-auto rounded-lg border border-[#ead8c8] bg-[#fffdf8]">
             {unassignedAccounts.map(person => <li key={person.userId} className="flex flex-wrap items-center justify-between gap-2 p-3">
-              <div className="min-w-0"><p className="truncate text-sm font-semibold text-[#34483e]">{person.name}</p><p className="break-all text-xs text-[#68736d]">{person.email}</p></div>
-              <Button size="sm" variant="outline" className={subtleButton} onClick={() => selectRosterAccount(person.selection)}>{spanish ? "Asignar cuenta" : "Assign account"}</Button>
+              <div className="min-w-0"><p className="truncate text-sm font-semibold text-[#34483e]">{person.name}</p><p className="break-all text-xs text-[#68736d]">{person.email}</p><span className="mt-1 inline-flex rounded-full bg-[#f3dfcf] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#843f24]">{spanish ? "Pendiente / sin asignar" : "Pending / unassigned"}</span></div>
+              <Button size="sm" variant="outline" className={subtleButton} disabled={!!busy} onClick={() => selectRosterAccount(person.selection)}>{spanish ? "Asignar cuenta" : "Assign account"}</Button>
             </li>)}
           </ul> : <p className="mt-3 rounded-lg border border-dashed border-[#d9c6b4] p-3 text-sm text-[#806b5b]">{spanish ? "No hay cuentas pendientes con esta búsqueda." : "No unassigned accounts match this search."}</p>}
         </section>
@@ -617,12 +746,12 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
         <section className="rounded-xl border border-[#dfe4dc] bg-[#f8f8f2] p-4" aria-label={spanish ? "Cuentas asignadas" : "Assigned accounts"}>
           <div className="flex items-start justify-between gap-3"><div><h4 className="font-semibold">{spanish ? "Cuentas asignadas" : "Assigned accounts"}</h4><p className="mt-1 text-xs leading-5 text-[#68736d]">{spanish ? "Selecciona una asignación para revisarla o moverla." : "Select an assignment to review or move it."}</p></div><span className="rounded-full bg-[#e4ebe1] px-2.5 py-1 text-xs font-semibold text-[#385444]">{assignedAccounts.length}</span></div>
           <label className={`${labelClass} mt-3`}>{spanish ? "Buscar cuenta o sucursal" : "Search account or branch"}
-            <input className={inputClass} value={assignedSearch} onChange={event => setAssignedSearch(event.target.value)} placeholder={spanish ? "Nombre, correo o sucursal" : "Name, email or branch"} />
+            <input className={inputClass} disabled={!!busy} value={assignedSearch} onChange={event => setAssignedSearch(event.target.value)} placeholder={spanish ? "Nombre, correo o sucursal" : "Name, email or branch"} />
           </label>
           {assignedAccounts.length ? <ul className="mt-3 max-h-64 divide-y divide-[#e3e7df] overflow-auto rounded-lg border border-[#dfe4dc] bg-[#fffdf8]">
             {assignedAccounts.map(person => <li key={person.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
               <div className="min-w-0"><p className="truncate text-sm font-semibold text-[#34483e]">{person.name}</p><p className="break-all text-xs text-[#68736d]">{person.email}</p><p className="mt-1 text-xs text-[#536158]">{person.contestId === "branches" ? (spanish ? "Sucursal" : "Branch") : "Call center"}: <strong>{person.teamName}</strong><span className="ml-2 rounded-full bg-[#edf0e9] px-2 py-0.5 text-[10px]">{person.matchStatus}</span></p></div>
-              <Button size="sm" variant="outline" className={subtleButton} onClick={() => selectRosterAccount(`participant:${person.id}`)}>{spanish ? "Editar / mover" : "Edit / move"}</Button>
+              <Button size="sm" variant="outline" className={subtleButton} disabled={!!busy} onClick={() => selectRosterAccount(`participant:${person.id}`)}>{spanish ? "Editar asignación" : "Edit assignment"}</Button>
             </li>)}
           </ul> : <p className="mt-3 rounded-lg border border-dashed border-[#cbd4cb] p-3 text-sm text-[#68736d]">{spanish ? "No hay asignaciones que coincidan." : "No assignments match this search."}</p>}
         </section>
@@ -635,47 +764,72 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
 
       {rosterUser && <section aria-label={spanish ? "Editor de asignación" : "Assignment editor"} className="mt-4 rounded-xl border border-[#dfe4dc] bg-[#fffdf8] p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3"><div><h4 className="font-semibold">{selectedParticipant ? (spanish ? "Editar asignación" : "Edit assignment") : (spanish ? "Asignar cuenta" : "Assign account")}</h4><p className="mt-1 text-sm text-[#536158]">{selectedAccount?.name} · {selectedAccount?.email}</p></div>
-          <Button size="sm" variant="outline" className={subtleButton} onClick={() => { setRosterUser(""); setRosterTeam(""); }}>{spanish ? "Cerrar editor" : "Close editor"}</Button></div>
-        {selectedParticipant && <p className="mt-3 rounded-lg bg-[#f4f6ef] px-3 py-2 text-xs text-[#536158]">{spanish ? "Asignación actual" : "Current assignment"}: <strong>{selectedParticipant.contestId === "branches" ? (spanish ? "Sucursales" : "Branches") : "Call center"} · {selectedParticipant.teamName}</strong></p>}
+          <Button size="sm" variant="outline" className={subtleButton} disabled={busy === "participant"} onClick={() => { setRosterUser(""); setRosterTeam(""); setMultipleConfirm(false); setMultipleReason(""); setAdditionalBranchKey(""); }}>{spanish ? "Cerrar editor" : "Close editor"}</Button></div>
+        {selectedParticipant && <p className="mt-3 rounded-lg bg-[#f4f6ef] px-3 py-2 text-xs text-[#536158]">{spanish ? "Origen de esta asignación" : "Source assignment"}: <strong>{selectedParticipant.contestId === "branches" ? (spanish ? "Sucursales" : "Branches") : "Call center"} · {selectedParticipant.teamName}</strong>{isPendingParticipant(selectedParticipant) && <span className="ml-2 rounded-full bg-[#f3dfcf] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#843f24]">{spanish ? "Pendiente" : "Pending"}</span>}</p>}
+        {!selectedParticipant && selectedAccount && <p className="mt-3 rounded-lg bg-[#fff8f1] px-3 py-2 text-xs text-[#765b4b]">{spanish ? "Origen" : "Source"}: <strong>{spanish ? "Sin asignar" : "Unassigned"}</strong></p>}
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <label className={labelClass}>{spanish ? "Competencia destino" : "Destination competition"}
-            <PlatformSelect disabled={isPablo || selectedAccount?.email.toLowerCase().split("@")[0] === "sanantonio"} value={rosterContest} className={`${inputClass} w-full`} onChange={event => { setRosterContest(event.target.value as ContestId); setRosterTeam(""); setRosterKind(event.target.value === "call_center" ? "competitor" : "competitor"); }}>
+            <PlatformSelect disabled={busy === "participant" || isPablo} value={rosterContest} className={`${inputClass} w-full`} onChange={event => { setRosterContest(event.target.value as ContestId); setRosterTeam(""); setRosterKind("competitor"); setRosterFeedback(""); }}>
               {report.contests.map(item => <option key={item.id} value={item.id}>{item.id === "branches" ? (spanish ? "Sucursales" : "Branches") : "Call center"}</option>)}
             </PlatformSelect>
           </label>
           <label className={labelClass}>{rosterContest === "branches" ? (spanish ? "Sucursal destino" : "Destination branch") : (spanish ? "Equipo de Call center" : "Call center team")}
             {rosterContest === "branches" ? <>
-              <PlatformSelect searchable aria-label={spanish ? "Sucursal destino" : "Destination branch"} disabled={isPablo || selectedAccount?.email.toLowerCase().split("@")[0] === "sanantonio"} value={rosterTeam} className={`${inputClass} w-full`} onChange={event => { setRosterTeam(event.target.value); setRosterKind("competitor"); }}>
+              <PlatformSelect searchable aria-label={spanish ? "Sucursal destino" : "Destination branch"} disabled={busy === "participant" || isPablo} value={rosterTeam} className={`${inputClass} w-full`} onChange={event => { setRosterTeam(event.target.value); setRosterKind("competitor"); setRosterFeedback(""); }}>
                 <option value="">{spanish ? "Selecciona una sucursal" : "Choose a branch"}</option>
-                {officialBranches.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+                {branchCatalog.map(branch => <option key={branch.key} value={branch.key}>{branch.name}</option>)}
               </PlatformSelect>
-            </> : <PlatformSelect searchable aria-label={spanish ? "Equipo de Call center" : "Call center team"} value={rosterTeam} className={`${inputClass} w-full`} onChange={event => { setRosterTeam(event.target.value); setRosterKind(event.target.value === "manager" ? "manager" : "competitor"); }}>
+            </> : <PlatformSelect searchable aria-label={spanish ? "Equipo de Call center" : "Call center team"} disabled={busy === "participant"} value={rosterTeam} className={`${inputClass} w-full`} onChange={event => { setRosterTeam(event.target.value); setRosterKind(event.target.value === "manager" ? "manager" : "competitor"); }}>
               <option value="">{spanish ? "Selecciona un equipo" : "Choose a team"}</option>
               <option value="fcervantes">F. Cervantes</option><option value="ggarcia">G. García</option><option value="aaguilar">A. Aguilar</option><option value="manager">{spanish ? "Manager · Call center" : "Manager · Call center"}</option>
             </PlatformSelect>}
           </label>
         </div>
-        <details className="mt-3 rounded-lg border border-[#e6c8b1] bg-[#fff8f1] p-3">
-          <summary className="cursor-pointer text-xs font-semibold text-[#765b4b]">{spanish ? "Excepción: pertenecer a varias sucursales" : "Exception: multiple branch assignments"}</summary>
-          <div className="mt-3 space-y-2">
-            <label className="flex items-start gap-2 text-xs leading-5 text-[#765b4b]"><input type="checkbox" disabled={!isOwner || rosterContest !== "branches"} checked={multipleConfirm} onChange={event => setMultipleConfirm(event.target.checked)} className="mt-1 accent-[#d96d3b]" /><span>{spanish ? "Confirmo que esta cuenta puede pertenecer a dos sucursales. Solo el propietario puede confirmar." : "I confirm this account can belong to two branches. Owner confirmation is required."}{!isOwner && <span className="block">{spanish ? "Tu cuenta no puede confirmar esta excepción." : "Your account cannot confirm this exception."}</span>}</span></label>
-            {multipleConfirm && <label className={labelClass}>{spanish ? "Motivo obligatorio" : "Required reason"}<input className={inputClass} value={multipleReason} onChange={event => setMultipleReason(event.target.value)} /></label>}
+        <div className="mt-3 rounded-lg border border-[#dfe4dc] bg-[#f4f6ef] px-3 py-2 text-xs text-[#536158]">
+          {spanish ? "Destino" : "Destination"}: <strong>{rosterTeam ? (rosterContest === "branches" ? branchNameByKey.get(rosterTeam) ?? rosterTeam : callCenterTeamNames[rosterTeam] ?? rosterTeam) : (spanish ? "Sin seleccionar" : "Not selected")}</strong>
+        </div>
+        {(() => {
+          const noChange = !!selectedParticipant && !isPendingParticipant(selectedParticipant) &&
+            selectedParticipant.contestId === rosterContest && selectedParticipant.teamKey === rosterTeam &&
+            selectedParticipant.kind === (rosterContest === "call_center" && rosterTeam === "manager" ? "manager" : rosterKind);
+          const isMove = !!selectedParticipant && !isPendingParticipant(selectedParticipant);
+          return <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Button className="bg-[#d96d3b] text-white hover:bg-[#bd572d]" disabled={!!busy || !selectedUserId || !rosterTeam || !branchNameByKey.has(rosterTeam) && rosterContest === "branches" || noChange}
+              onClick={() => void saveRosterAssignment(false)}>
+              {busy === "participant" ? (spanish ? "Guardando…" : "Saving…") : noChange
+                ? (spanish ? "Sin cambios" : "No changes")
+                : isMove ? (spanish ? "Mover cuenta" : "Move account")
+                  : (spanish ? "Asignar cuenta" : "Assign account")}
+            </Button>
+            {noChange && <p className="text-xs text-[#68736d]">{spanish ? "Elige un destino distinto para mover esta asignación." : "Choose a different destination to move this assignment."}</p>}
+          </div>;
+        })()}
+        {selectedParticipant?.contestId === "branches" && !isPendingParticipant(selectedParticipant) && <details className="mt-4 rounded-xl border border-[#e6c8b1] bg-[#fff8f1] p-3">
+          <summary className="cursor-pointer text-sm font-semibold text-[#70452f]">{spanish ? "Agregar una segunda sucursal" : "Add a second branch"}</summary>
+          <p className="mt-2 text-xs leading-5 text-[#806b5b]">{spanish ? "Esta excepción agrega una membresía adicional; no mueve ni reemplaza la asignación de origen." : "This exception adds a separate membership; it does not move or replace the source assignment."}</p>
+          {!isOwner && <p className="mt-2 text-xs font-medium text-[#843f24]">{spanish ? "Solo el propietario de la competencia puede confirmar esta acción." : "Only the contest owner can confirm this action."}</p>}
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className={labelClass}>{spanish ? "Segunda sucursal" : "Second branch"}
+              <PlatformSelect searchable aria-label={spanish ? "Segunda sucursal" : "Second branch"} disabled={busy === "participant" || !isOwner || isPablo} value={additionalBranchKey} className={`${inputClass} w-full`} onChange={event => setAdditionalBranchKey(event.target.value)}>
+                <option value="">{spanish ? "Selecciona otra sucursal" : "Choose another branch"}</option>
+                {branchCatalog.filter(branch => branch.key !== selectedParticipant.teamKey).map(branch => <option key={branch.key} value={branch.key}>{branch.name}</option>)}
+              </PlatformSelect>
+            </label>
+            <label className={labelClass}>{spanish ? "Motivo obligatorio" : "Required reason"}
+              <input className={inputClass} disabled={busy === "participant" || !isOwner} value={multipleReason} onChange={event => setMultipleReason(event.target.value)} />
+            </label>
           </div>
-        </details>
-        <Button className="mt-3 bg-[#d96d3b] text-white hover:bg-[#bd572d]" disabled={!!busy || !selectedUserId || !rosterTeam || (multipleConfirm && (!multipleReason.trim() || !isOwner))}
-          onClick={() => {
-            const existing = selectedParticipant;
-            const chosenBranch = officialBranches.find(([key]) => key === rosterTeam);
-            const teamName = rosterContest === "branches" ? chosenBranch?.[1] ?? "" : rosterTeam === "manager" ? "Call center" : rosterTeam;
-            const payload = { userId: selectedUserId, email: selectedAccount?.email ?? "", teamKey: rosterTeam, teamName, kind: rosterContest === "call_center" && rosterTeam === "manager" ? "manager" : rosterKind, contestId: rosterContest, ...(multipleConfirm ? { confirmMultiple: true, reason: multipleReason.trim() } : {}) };
-            void run("participant", async () => {
-              if (existing && !multipleConfirm) await contestRequest(`/participants/${encodeURIComponent(existing.id)}`, { method: "PUT", body: JSON.stringify(payload) });
-              else await contestRequest("/participants", { method: "POST", body: JSON.stringify(payload) });
-              setRosterUser(""); setRosterTeam(""); setMultipleConfirm(false); setMultipleReason("");
-            });
-          }}>{multipleConfirm ? (spanish ? "Añadir segunda sucursal" : "Add second branch") : selectedParticipant && !isPendingParticipant(selectedParticipant) && (selectedParticipant.contestId !== rosterContest || selectedParticipant.teamKey !== rosterTeam)
-            ? (spanish ? "Mover cuenta" : "Move account")
-            : (spanish ? "Asignar cuenta" : "Assign account")}</Button>
+          <label className="mt-3 flex items-start gap-2 text-xs leading-5 text-[#765b4b]">
+            <input type="checkbox" disabled={busy === "participant" || !isOwner || !additionalBranchKey || !multipleReason.trim()} checked={multipleConfirm}
+              onChange={event => setMultipleConfirm(event.target.checked)} className="mt-1 accent-[#d96d3b]" />
+            <span>{spanish ? "Confirmo la membresía adicional y que el motivo anterior es correcto." : "I confirm this additional membership and that the reason above is accurate."}</span>
+          </label>
+          <Button variant="outline" className="mt-3 border-[#c78d69] bg-[#fffdf8] text-[#70452f] hover:bg-[#fff1e5]"
+            disabled={!!busy || !isOwner || !multipleConfirm || !additionalBranchKey || !multipleReason.trim()}
+            onClick={() => void saveRosterAssignment(true, additionalBranchKey)}>
+            {busy === "participant" ? (spanish ? "Guardando…" : "Saving…") : (spanish ? "Agregar segunda sucursal" : "Add second branch")}
+          </Button>
+        </details>}
       </section>}
     </section>}
 

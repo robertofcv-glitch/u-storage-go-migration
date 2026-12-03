@@ -11,6 +11,7 @@ import { seedContestRoster } from "./contestRoster";
 import { administrativeWorkStage } from "@shared/quoteAdministrativeProgression";
 import { withIndividualStandings } from "@shared/contestRecognition";
 import { resolvePlatformContext } from "../platformAccessPolicy";
+import { getContestBranches } from "@shared/contestBranches";
 
 export const contestFailure = (status: number, message: string) => Object.assign(new Error(message), { status });
 export const iso = (date: any) => date ? new Date(date).toISOString() : null;
@@ -34,6 +35,7 @@ export async function loadContestState(tx: any) {
   const p = await tx.select().from(contestParticipants);
   const branch = c.find((item: any) => item.id === "branches");
   return { contests: c.map((item: any) => ({ ...item, settings: { ...item.settings,
+    ...(item.id === "branches" ? { branchCatalog: getContestBranches(item.settings, p as Participant[]) } : {}),
     goal: branch?.settings.goal ?? item.settings.goal, stretchGoal: branch?.settings.stretchGoal ?? item.settings.stretchGoal } })) as Contest[], participants: p as Participant[] };
 }
 export async function initializeContests(actorId: string) {

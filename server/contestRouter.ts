@@ -15,6 +15,7 @@ import { readGenericAudience } from "./services/contestGenericRecipients";
 import { withIndividualStandings } from "@shared/contestRecognition";
 import { SALES_SECTIONS } from "@shared/sectionPermissions";
 import { contestDeliveryFailure } from "./services/contestDeliveryDiagnostics";
+import { cleanContestBranchName, getContestBranches, normalizeContestBranchName } from "@shared/contestBranches";
 
 const contestId = z.enum(["branches", "call_center"]);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s =>
@@ -59,7 +60,8 @@ export function contestRouter() {
           supportReference: diagnostic.supportReference });
       }
       res.status(status).json({ message: e instanceof z.ZodError ? e.issues.map((i: any) => i.message).join("; ") :
-        e.status ? e.message : "Contest data unavailable. Check the five-table schema release; no quotes were changed." });
+        e.status ? e.message : "Contest data unavailable. Check the five-table schema release; no quotes were changed.",
+        ...(e.existingBranch ? { existingBranch: e.existingBranch } : {}) });
     }
   };
   const actor = (req: any) => getCallerUserId(req)!;
@@ -82,16 +84,37 @@ export function contestRouter() {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('year-end-contest-settings'))`);
       const current = (await tx.select().from(contests).where(eq(contests.id, id)))[0];
       if (!current || current.version !== body.version) throw contestFailure(409, "Settings changed; refresh before saving");
-      await tx.update(contests).set({ settings: { ...body.settings, ownerId: current.settings.ownerId },
+      const roster = await tx.select().from(contestParticipants);
+      await tx.update(contests).set({ settings: { ...current.settings, ...body.settings, ownerId: current.settings.ownerId,
+        ...(id === "branches" ? { branchCatalog: getContestBranches(current.settings, roster) } : {}) },
         version: current.version + 1, updatedAt: new Date() }).where(eq(contests.id, id));
       return { success: true };
+    }));
+  }));
+  router.post("/admin/contests/branches", handle(async (req, res) => {
+    const body = z.object({ name: z.string().trim().min(1).max(150) }).strict().parse(req.body);
+    res.json(await mutation(req, async tx => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('year-end-contest-settings'))`);
+      const current = (await tx.select().from(contests).where(eq(contests.id, "branches")))[0];
+      if (!current) throw contestFailure(409, "Primero configura el reto / Initialize the challenge first");
+      const catalog = getContestBranches(current.settings, await tx.select().from(contestParticipants));
+      const name = cleanContestBranchName(body.name);
+      const existingBranch = catalog.find(branch => normalizeContestBranchName(branch.name) === normalizeContestBranchName(name));
+      if (existingBranch) throw Object.assign(contestFailure(409,
+        `Esta sucursal ya existe; selecciónala / This branch already exists; select it: ${existingBranch.name}`), { existingBranch });
+      const branch = { key: `challenge-${randomUUID()}`, name };
+      await tx.update(contests).set({ settings: { ...current.settings, branchCatalog: [...catalog, branch] },
+        version: current.version + 1, updatedAt: new Date() }).where(eq(contests.id, "branches"));
+      return { branch };
     }));
   }));
   const saveParticipant = async (req: any, create: boolean) => {
     const body = create ? member.extend({ contestId, email: z.string().email().max(250) }).strict().parse(req.body)
       : member.extend({ contestId: contestId.optional() }).strict().parse(req.body);
     return mutation(req, async tx => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('year-end-contest-roster'))`);
+      // Catalog, settings and roster writes share one lock: no JSON update may
+      // discard a concurrently created branch or a retained legacy destination.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('year-end-contest-settings'))`);
       const person = (await tx.execute(sql`select u.id,u.email,coalesce(nullif(trim(u.full_name),''),
         nullif(trim(concat_ws(' ',u.first_name,u.last_name)),''),'Sin nombre') as name
         from users u where u.id=${body.userId} and u.is_active=true
@@ -99,6 +122,8 @@ export function contestRouter() {
       if (!person) throw contestFailure(400, "Choose an active registered staff account");
       const existing = create ? null : (await tx.select().from(contestParticipants).where(eq(contestParticipants.id, req.params.id)))[0];
       if (!create && (!existing || existing.kind === "admin")) throw contestFailure(400, "Participant not editable");
+      if (existing && existing.userId && existing.userId !== body.userId)
+        throw contestFailure(409, "La cuenta cambió; vuelve a seleccionarla / Membership account mismatch");
       const id = create ? randomUUID() : existing.id;
       const cId = body.contestId ?? existing.contestId;
       const local = String(person.email).trim().toLowerCase().split("@")[0];
@@ -111,24 +136,45 @@ export function contestRouter() {
         throw contestFailure(400, "Only the three named agents may compete in Call center");
       if (isAnzuresOnlyParticipant(person.email, person.name) && (cId !== "branches" || body.teamKey !== "branch-6"))
         throw contestFailure(400, "Pablo Cárdenas belongs only to Anzures - Polanco");
-      if (local === "sanantonio" && body.teamKey !== "branch-7")
-        throw contestFailure(400, "San Antonio belongs to Periférico San Antonio");
-      const others = (await tx.select().from(contestParticipants)).filter((p: any) =>
-        p.id !== id && p.userId === body.userId && p.kind === "competitor" &&
-        (p.teamKey !== body.teamKey || p.contestId !== cId));
-      const owner = (await tx.select().from(contests).where(eq(contests.id, "branches")))[0]?.settings.ownerId;
-      if (others.length && body.kind === "competitor" && !(actor(req) === owner && body.confirmMultiple && body.reason))
+      const roster = await tx.select().from(contestParticipants);
+      const branchContest = (await tx.select().from(contests).where(eq(contests.id, "branches")))[0];
+      if (!branchContest) throw contestFailure(409, "Initialize the challenge first");
+      const catalog = getContestBranches(branchContest.settings, roster);
+      const destination = catalog.find(branch => branch.key === body.teamKey);
+      if (cId === "branches" && !destination)
+        throw contestFailure(400, "Sucursal desconocida; selecciona una sucursal guardada / Unknown branch; select a saved branch");
+      if (cId === "call_center" && body.teamKey !== (local === "ccarvajal" ? "manager" : local))
+        throw contestFailure(400, "Select the named call center account's own team");
+      const sameTeam = roster.find((p: any) => p.id !== id && p.userId === body.userId &&
+        p.contestId === cId && p.teamKey === body.teamKey);
+      if (sameTeam) {
+        if (create && sameTeam.kind === body.kind) return { success: true, id: sameTeam.id };
+        throw contestFailure(409, "La cuenta ya pertenece a la sucursal destino / Account already belongs to the destination branch");
+      }
+      const others = roster.filter((p: any) =>
+        p.id !== id && p.userId === body.userId && p.kind === "competitor");
+      const owner = branchContest.settings.ownerId;
+      const preservesApprovedMultiple = existing?.userId === body.userId && existing.kind === "competitor" &&
+        existing.contestId === "branches" && cId === "branches" && others.length === 1 &&
+        others[0].contestId === "branches" && !!(existing.multipleConfirmedBy || others[0].multipleConfirmedBy);
+      if (others.length && body.kind === "competitor" && !preservesApprovedMultiple &&
+        !(actor(req) === owner && body.confirmMultiple && body.reason))
         throw contestFailure(409, "Owner confirmation and reason required for multiple teams");
       if (others.length >= 2 && body.kind === "competitor") throw contestFailure(409, "A user may belong to at most two branches");
       // A person may join two branches only; never both competitions.
       if (others.some((p: any) => p.contestId !== cId) && body.kind === "competitor")
         throw contestFailure(409, "A user cannot compete in both competitions");
       const values = { userId: person.id, email: String(person.email).toLowerCase().trim().replace("@u-ustorage.", "@u-storage."),
-        name: person.name, teamKey: body.teamKey, teamName: body.teamName, kind: body.kind, matchStatus: "manual",
-        multipleConfirmedBy: others.length ? `${actor(req)}: ${body.reason}` : null, updatedAt: new Date() };
+        name: person.name, teamKey: body.teamKey, teamName: cId === "branches" ? destination!.name : local === "ccarvajal" ? "Call center" : local,
+        kind: body.kind, matchStatus: "manual",
+        multipleConfirmedBy: preservesApprovedMultiple ? existing.multipleConfirmedBy :
+          others.length ? `${actor(req)}: ${body.reason}` : null, updatedAt: new Date() };
       if (create) await tx.insert(contestParticipants).values({ id, contestId: cId, ...values });
       else await tx.update(contestParticipants).set({ contestId: cId, ...values }).where(eq(contestParticipants.id, id));
-      return { success: true };
+      // Persist compatibility destinations as soon as the roster is edited.
+      await tx.update(contests).set({ settings: { ...branchContest.settings, branchCatalog: catalog } })
+        .where(eq(contests.id, "branches"));
+      return { success: true, id };
     });
   };
   router.post("/admin/contests/participants", handle(async (req, res) => { res.json(await saveParticipant(req, true)); }));

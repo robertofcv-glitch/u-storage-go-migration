@@ -101,6 +101,18 @@ continuous credentials/reload cycle and destroyed unsaved work.
 **How to apply:** Preserve the same-session, same-policy view during successful
 background checks; retire it on actual identity errors or policy/session changes.
 
+Challenge branches are contest teams, not warehouse locations or staff accounts.
+Live standings use the current selected membership; transfers replace that
+membership rather than adding another. Saved photos and prepared/sent messages
+must not be rewritten when assignments change. San Antonio has no permanent
+branch restriction; the separate explicit Pablo/Anzures rule still applies.
+
+**Why:** The owner approved challenge-only team creation and manual transfers,
+not operational location changes, automatic account moves or employment history.
+
+**How to apply:** Require an explicit destination choice, keep a second branch
+as a separate owner-approved exception, and preserve frozen evidence.
+
 Display contest rankings in one ascending list, not a podium. Give positive-point
 top-three places larger gold/silver/bronze rows, with each tied entrant in a
 separate row sharing the same rank and color.

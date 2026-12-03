@@ -13,6 +13,7 @@ import { composeContestMessages } from "./services/contestEmail";
 import { projectContest } from "./services/contestStore";
 import type { ContestEmailPreview } from "@shared/contest";
 import { composeGenericContestMessages } from "./services/contestGenericPresentation";
+import { getContestBranches, normalizeContestBranchName } from "@shared/contestBranches";
 
 test("commercial overview contest: live-only photos, preview-before-send, Spanish/mobile and contestant privacy", { timeout: 180000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "contest-browser-"));
@@ -38,12 +39,14 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
   let currentPreview: ContestEmailPreview | null = null;
   let failTest = false;
   let failPhotoDelete = false, photoDeletes = 0;
+  let failRosterSave = false, failBranchSave = false;
   const genericRecipient = { id: "generic:logistics", userId: "logistics", name: "Equipo Logistics", email: "ops@u-storagelogistics.com" };
   const errors: string[] = [], requests: string[] = [];
   const participants: Participant[] = ["branch", "other", "third", "fourth", "agent"].map(id => ({
     id, userId: id, contestId: id === "agent" ? "call_center" : "branches", email: `${id}@staff.test`,
     name: ({ branch: "Roma", other: "Condesa", third: "Polanco", fourth: "Narvarte", agent: "Agente de ejemplo" } as Record<string, string>)[id],
-    teamKey: id, teamName: ({ branch: "Roma", other: "Condesa", third: "Polanco", fourth: "Narvarte", agent: "Call center" } as Record<string, string>)[id],
+    teamKey: ({ branch: "branch-1", other: "branch-5", third: "branch-14", fourth: "branch-2", agent: "agent" } as Record<string, string>)[id],
+    teamName: ({ branch: "Roma", other: "Condesa", third: "Polanco", fourth: "Narvarte", agent: "Call center" } as Record<string, string>)[id],
     kind: "competitor", matchStatus: "matched",
   }));
   const report = calculateContest({ contests: DEFAULT_CONTESTS, participants, overrides: [],
@@ -60,6 +63,15 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     name: "Cuenta pendiente", teamKey: "pending:pending-person", teamName: "Personal (por confirmar)",
     kind: "competitor", matchStatus: "pending_branch",
   }];
+  liveRoster.push({ id: "san-member", userId: "san-staff", contestId: "branches", email: "sanantonio@u-storage.com.mx",
+    name: "San Antonio", teamKey: "branch-7", teamName: "Periférico San Antonio", kind: "competitor", matchStatus: "matched" },
+    { id: "dual-first", userId: "dual-staff", contestId: "branches", email: "dual@staff.test", name: "Cuenta doble",
+      teamKey: "branch-1", teamName: "Roma", kind: "competitor", matchStatus: "manual", multipleConfirmedBy: "branch: Synthetic approval" },
+    { id: "dual-second", userId: "dual-staff", contestId: "branches", email: "dual@staff.test", name: "Cuenta doble",
+      teamKey: "branch-2", teamName: "Narvarte", kind: "competitor", matchStatus: "manual", multipleConfirmedBy: "branch: Synthetic approval" });
+  const branchCatalog = getContestBranches(undefined, liveRoster);
+  report.contests[0].settings.ownerId = "branch";
+  report.contests[0].settings.branchCatalog = branchCatalog;
   let unassigned = [{ userId: "new-staff", name: "Cuenta nueva", email: "new@staff.test" }];
   const rosterWrites: Array<{ method: string; id: string; body: any }> = [];
   await page.route("**/*", async route => {
@@ -87,15 +99,25 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     }
     if (p.startsWith("/api/admin/contests/participants") && ["PUT", "POST"].includes(method)) {
       const body = route.request().postDataJSON();
+      if (failRosterSave) return route.fulfill({ status: 503, json: { message: "No se pudo guardar la asignación sintética." } });
       const id = method === "PUT" ? decodeURIComponent(p.split("/").at(-1)!) : body.userId;
       rosterWrites.push({ method, id, body });
       if (method === "PUT") Object.assign(liveRoster.find(person => person.id === id)!, body, { matchStatus: "manual" });
       else {
-        const account = unassigned.find(person => person.userId === body.userId)!;
+        const account = unassigned.find(person => person.userId === body.userId) ?? liveRoster.find(person => person.userId === body.userId)!;
         liveRoster.push({ id, name: account.name, ...body, matchStatus: "manual" });
         unassigned = unassigned.filter(person => person.userId !== body.userId);
       }
       return route.fulfill({ json: { success: true } });
+    }
+    if (p === "/api/admin/contests/branches" && method === "POST") {
+      if (failBranchSave) return route.fulfill({ status: 503, json: { message: "No se pudo crear la sucursal sintética." } });
+      const { name } = route.request().postDataJSON();
+      const existingBranch = branchCatalog.find(branch => normalizeContestBranchName(branch.name) === normalizeContestBranchName(name));
+      if (existingBranch) return route.fulfill({ status: 409, json: { message: "La sucursal ya existe.", existingBranch } });
+      const branch = { key: `challenge-synthetic-${branchCatalog.length}`, name: name.trim().replace(/\s+/g, " ") };
+      branchCatalog.push(branch);
+      return route.fulfill({ json: { branch } });
     }
     if (p === "/api/admin/contests/snapshots" && method === "POST") {
       const body = route.request().postDataJSON(); assert.deepEqual(Object.keys(body), ["id"]);
@@ -263,6 +285,80 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     assert.equal(await minimumLeads.inputValue(), "7", "saving roster changes must not reset unrelated settings drafts");
     assert.equal(await page.getByRole("region", { name: "Editor de asignación", exact: true }).count(), 0,
       "a saved assignment closes the editor instead of leaving a blank account");
+    const editor = page.getByRole("region", { name: "Editor de asignación", exact: true });
+    const chooseDestination = async (name: string) => {
+      await page.getByRole("combobox", { name: "Sucursal destino", exact: true }).click();
+      await page.getByRole("option", { name, exact: true }).click();
+    };
+    await assignedAccounts.locator("li").filter({ hasText: "sanantonio@" }).getByRole("button").click();
+    assert.equal(await page.getByRole("combobox", { name: "Sucursal destino", exact: true }).isEnabled(), true);
+    assert.equal(await editor.getByRole("button", { name: "Sin cambios", exact: true }).isDisabled(), true);
+    await chooseDestination("Condesa");
+    await editor.getByText("Origen de esta asignación", { exact: false }).waitFor();
+    failRosterSave = true;
+    await editor.getByRole("button", { name: "Mover cuenta", exact: true }).click();
+    await page.getByText("No se pudo guardar la asignación sintética.", { exact: true }).waitFor();
+    assert.equal(await editor.isVisible(), true, "failed transfer keeps exact selected member");
+    assert.equal(await page.getByRole("combobox", { name: "Sucursal destino", exact: true }).innerText(), "Condesa");
+    failRosterSave = false;
+    await editor.getByRole("button", { name: "Mover cuenta", exact: true }).click();
+    await editor.waitFor({ state: "hidden" });
+    assert.equal(rosterWrites.at(-1)!.id, "san-member");
+    assert.equal(rosterWrites.at(-1)!.method, "PUT");
+    assert.equal(rosterWrites.at(-1)!.body.confirmMultiple, undefined);
+    assert.equal(liveRoster.filter(person => person.userId === "san-staff").length, 1);
+    await assignedAccounts.locator("li").filter({ hasText: "dual@staff.test" }).filter({ hasText: "Narvarte" }).getByRole("button").click();
+    await chooseDestination("Viaducto");
+    await editor.getByRole("button", { name: "Mover cuenta", exact: true }).click();
+    await editor.waitFor({ state: "hidden" });
+    assert.equal(rosterWrites.at(-1)!.id, "dual-second", "selected second membership, not first account match");
+    assert.equal(liveRoster.find(person => person.id === "dual-first")!.teamKey, "branch-1");
+    assert.equal(liveRoster.filter(person => person.userId === "dual-staff").length, 2);
+    await assignedAccounts.locator("li").filter({ hasText: "sanantonio@" }).getByRole("button").click();
+    const createName = page.getByRole("textbox", { name: "Crear sucursal", exact: true });
+    await createName.fill("Equipo Vacío");
+    failBranchSave = true;
+    await page.getByRole("button", { name: "Crear sucursal", exact: true }).click();
+    await page.getByText("No se pudo crear la sucursal sintética.", { exact: true }).waitFor();
+    assert.equal(await createName.inputValue(), "Equipo Vacío");
+    failBranchSave = false;
+    await page.getByRole("button", { name: "Crear sucursal", exact: true }).click();
+    await page.getByText(/Sucursal “Equipo Vacío” creada/).waitFor();
+    assert.match(await editor.innerText(), /San Antonio/);
+    assert.equal(await minimumLeads.inputValue(), "7", "creation retains unrelated draft");
+    assert.match(await page.getByRole("combobox", { name: "Sucursal destino", exact: true }).innerText(), /Equipo Vacío/);
+    assert.equal(liveRoster.some(person => person.teamName === "Equipo Vacío"), false, "creation never invents staff");
+    await createName.fill(" equipo   vacio ");
+    await page.getByRole("button", { name: "Crear sucursal", exact: true }).click();
+    await page.getByText(/Ese nombre ya existe.*Equipo Vacío/).waitFor();
+    assert.equal(branchCatalog.filter(branch => normalizeContestBranchName(branch.name) === "equipo vacio").length, 1);
+    const secondSection = editor.locator("details");
+    await secondSection.locator("summary").click();
+    await page.getByRole("combobox", { name: "Segunda sucursal", exact: true }).click();
+    await page.getByRole("option", { name: "Revolución", exact: true }).click();
+    await page.getByRole("textbox", { name: "Motivo obligatorio", exact: true }).fill("Aprobación sintética de prueba");
+    await secondSection.getByRole("checkbox").check();
+    await secondSection.getByRole("button", { name: "Agregar segunda sucursal", exact: true }).click();
+    await editor.waitFor({ state: "hidden" });
+    assert.equal(rosterWrites.at(-1)!.method, "POST");
+    assert.equal(rosterWrites.at(-1)!.body.confirmMultiple, true);
+    assert.equal(liveRoster.filter(person => person.userId === "san-staff").length, 2);
+    assert.equal(sends, 1, "branch commands never trigger email");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Crear sucursal", exact: true }).waitFor();
+    await assignedAccounts.locator("li").filter({ hasText: "sanantonio@" }).filter({ hasText: "Condesa" }).getByRole("button").click();
+    await chooseDestination("Equipo Vacío");
+    assert.equal(branchCatalog.some(branch => branch.name === "Equipo Vacío"), true, "empty catalog branch survives reload");
+    await page.getByRole("listbox").waitFor({ state: "hidden" });
+    await page.waitForTimeout(350); // Let the platform selector's exit animation finish before evidence capture.
+    await editor.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "generated-artifacts/contest-branches-desktop.png", animations: "disabled" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await editor.scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth + 1);
+    await page.screenshot({ path: "generated-artifacts/contest-branches-mobile.png" });
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await editor.getByRole("button", { name: "Cerrar editor", exact: true }).click();
     await minimumLeads.fill("5");
     await assignedAccounts.scrollIntoViewIfNeeded();
     await page.screenshot({ path: "generated-artifacts/contest-roster-desktop.png" });
