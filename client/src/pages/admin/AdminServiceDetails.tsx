@@ -32,6 +32,7 @@ import { safeServiceReturnUrl } from "@/lib/serviceWorkspaceNavigation";
 import { QuoteActivityWorkspace } from "@/components/quote/QuoteActivityWorkspace";
 import { SALES_SECTIONS } from "@shared/sectionPermissions";
 import { ServiceWorkingDetailsWorkspace } from "@/components/services/ServiceWorkingDetailsWorkspace";
+import { ServiceActualTrucks } from "@/components/services/ServiceActualTrucks";
 
 type Checklist = { key: string; label?: string; labelEs?: string; completed: boolean; notes?: string | null; required?: boolean };
 type Service = { id: string; serviceNumber?: string | null; quote?: any; snapshot?: any; collection?: any; collections?: any[]; checklist?: Checklist[]; assignment?: any; resources?: any; stage?: string; readinessStatus?: string; timeline?: any[]; feedback?: any; paymentDeadline?: string | null; alerts?: string[]; [key: string]: any };
@@ -241,6 +242,10 @@ function ServiceDetailsRecord() {
        <p>{new Date((service as any).completion.completedAt).toLocaleString(lang === "es" ? "es-MX" : "en-US")} · {(service as any).completion.actorId}</p>
        <p>{(service as any).completion.evidenceReference}</p>
      </section>}
+      {(activeTab === "stage" || activeTab === "details") && <ServiceActualTrucks key={`${service.id}:${accessKey}`}
+        serviceId={service.id} service={service} accessKey={accessKey} lang={lang}
+        permissions={identity.data?.isImpersonated ? [] : permissions}
+        onChanged={() => { qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] }); }} />}
        <div id="service-workspace-details" role="tabpanel" aria-labelledby="service-workspace-tab-details" tabIndex={0} hidden={activeTab !== "details"} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
       <Card><CardHeader><CardTitle>{lang === "es" ? "Contacto actual · separado del acuerdo original" : "Current contact · separate from the original agreement"}</CardTitle></CardHeader><CardContent className="text-sm">
       <p>{service.customer?.fullName || liveQuote.contactName || "—"} · {service.customer?.email || liveQuote.contactEmail || "—"} · {service.customer?.phone || liveQuote.contactPhone || "—"}</p>

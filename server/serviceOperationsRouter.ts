@@ -36,6 +36,7 @@ import { meteredQuoteBudget, sendQuoteBudgetError } from "./services/quoteAbuseB
 import { privateHeaders, tokuCsrf } from "./tokuRouter";
 import { isAdminImpersonating } from "./authMiddleware";
 import { previewScheduledCorrection, executeScheduledCorrection } from "./services/scheduledClosureCorrection";
+import { findActualTruckFleet, recordServiceActualTrucks } from "./services/serviceActualTrucks";
 
 const admin = [requireAdmin, async (req: any, res: any, next: any) => {
   if (!req.path.startsWith("/admin/services")) {
@@ -287,6 +288,19 @@ export function registerServiceOperationsRouter() {
   r.get("/admin/services/:serviceId", ...admin, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try { const detail = await getServiceDetail(req.params.serviceId); if (!detail) return res.status(404).json({ message: "Service not found" }); res.json(detail); } catch (e) { errors(res, e); }
+  });
+  r.get("/admin/services/:serviceId/actual-trucks/fleet", privateHeaders, ...admin, async (req, res) => {
+    try {
+      res.json(await findActualTruckFleet(getCallerUserId(req)!, (req as any).platformAdminAccess?.activePlatformRole,
+        typeof req.query.q === "string" ? req.query.q : ""));
+    } catch (e) { errors(res, e); }
+  });
+  r.post("/admin/services/:serviceId/actual-trucks", privateHeaders, tokuCsrf, ...admin, async (req, res) => {
+    try {
+      if (isAdminImpersonating(req)) return res.status(403).json({ message: "Leave impersonation before recording actual trucks" });
+      res.json(await recordServiceActualTrucks(req.params.serviceId, req.body, getCallerUserId(req)!,
+        (req as any).platformAdminAccess?.activePlatformRole));
+    } catch (e) { errors(res, e); }
   });
   r.post("/admin/services/:serviceId/commands/:command", ...admin, async (req, res) => {
     try {

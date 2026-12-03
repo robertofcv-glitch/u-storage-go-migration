@@ -34,6 +34,7 @@ import { migrationModeEnabled } from "../migrationSafety";
 import { estimateInputs } from "@shared/estimateEvidence";
 import { reviewEstimateEvidence } from "./reviewEstimateEvidence";
 import { routeCityReview } from "./routeCityReview";
+import { actualTrucksView } from "@shared/serviceActualTrucks";
 
 import { buildSizeConstraint, fleetLabel, selectSingleTypeFleet, sizeInventoryRows, REVIEW_RECALC_METHODOLOGY } from "@shared/truckSizeConstraint";
 import { completeInventoryLoad, INVENTORY_LOAD_METHODOLOGY } from "@shared/inventoryLoad";
@@ -944,6 +945,7 @@ export async function getServiceDetail(serviceId: string) {
     moveDate: (service.snapshot as any)?.moveDate || null,
   };
   return {
+    actualTrucks: actualTrucksView(timeline),
     preparation, physicalCompletion, completion, amendments, unavailable,
     lifecycle: { ...serviceLifecycleForRecord({ ...service, stage: displayedStage }),
       operationsApproval: preparation.teams.operations.approval, cxApproval: preparation.teams.cx.approval },

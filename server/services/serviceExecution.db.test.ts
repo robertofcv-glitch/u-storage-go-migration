@@ -26,6 +26,8 @@ import { previewServiceInventoryRange, serviceInventoryContext, serviceInventory
 import { storage } from "../storage";
 import { seedCityTimeFixture } from "../testSupport/cityTimeFixture";
 import { seedReviewPricingFixture } from "../testSupport/reviewPricingFixture";
+import { findActualTruckFleet, recordServiceActualTrucks } from "./serviceActualTrucks";
+import { ACTUAL_TRUCK_EVENT, actualTrucksView, actualTrucksStageAllowed } from "@shared/serviceActualTrucks";
 
 test.before(async () => {
   const selected = new Set(["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
@@ -37,6 +39,116 @@ test.before(async () => {
     await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
 });
 test.after(async () => { await pool.end(); });
+const offlineTruck = { source: "off_platform" as const, name: "Unidad externa", licensePlate: "SYN-001",
+  companyName: "Transportista externo", truckType: "Camión de caja", notes: "Registro posterior; sin asignación en plataforma" };
+
+test("actual trucks after physical completion preserve terminal service, commercial, financial and execution evidence", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx);
+  await f.evidence(); await f.approve();
+  await f.command("depart"); await f.command("start");
+  await f.command("perform", { outstandingItems: [], incidents: [] });
+  const protectedState = async () => {
+    const forQuote = async (table: any) => db.select().from(table).where(eq(table.quoteId, f.q.id));
+    const forService = async (table: any) => db.select().from(table).where(eq(table.serviceId, f.service.id));
+    return {
+      service: await forService(s.servicePreparations), record: await db.select().from(s.operationalServices).where(eq(s.operationalServices.id, f.service.id)),
+      quote: await db.select().from(s.quotes).where(eq(s.quotes.id, f.q.id)),
+      offers: await forQuote(s.quoteOfferRevisions), payments: await forQuote(s.quotePaymentReceipts),
+      decisions: await forQuote(s.quoteCustomerDecisions), physical: await forService(s.servicePhysicalCompletions),
+      commercialCompletion: await forQuote(s.quoteServiceCompletions), collections: await forService(s.serviceCollections),
+      assignments: await forQuote(s.dispatchAssignments),
+      vehicles: await db.select().from(s.assignmentVehicles).where(eq(s.assignmentVehicles.assignmentId, f.assignment.id)),
+      reservations: await db.select().from(s.assignmentReservations).where(eq(s.assignmentReservations.assignmentId, f.assignment.id)),
+      people: await db.select().from(s.crewAssignmentReservations).where(eq(s.crewAssignmentReservations.assignmentId, f.assignment.id)),
+    };
+  };
+  const before = await protectedState();
+  const body = { key: crypto.randomUUID(), expectedVersion: 0, reason: "Confirmar unidades que realmente realizaron la mudanza",
+    trucks: [{ source: "platform", vehicleId: f.vehicle.id }, offlineTruck] };
+  const first = await recordServiceActualTrucks(f.service.id, body, f.cx.id, f.roles.cx);
+  assert.equal(first.version, 1);
+  assert.equal(first.trucks[0].name, f.vehicle.name);
+  assert.equal(first.trucks[0].companyName, f.partner.companyName);
+  assert.equal(first.revision.actorId, f.cx.id);
+  assert.equal(first.revision.actorName, f.cx.fullName);
+  assert.deepEqual(first.revision.before, []);
+  assert.deepEqual(await recordServiceActualTrucks(f.service.id, body, f.cx.id, f.roles.cx), first);
+  const correction = await recordServiceActualTrucks(f.service.id, { ...body, key: crypto.randomUUID(), expectedVersion: 1,
+    trucks: [offlineTruck], reason: "Corrección de la unidad realizada" }, f.ops.id, f.roles.ops);
+  assert.deepEqual(correction.revision.before, first.trucks);
+  assert.equal(correction.revision.actorId, f.ops.id);
+  assert.equal(correction.version, 2);
+  const detail = (await getServiceDetail(f.service.id))!;
+  assert.equal(detail.actualTrucks.history.length, 2);
+  assert.deepEqual(detail.actualTrucks.trucks, [offlineTruck]);
+  assert.deepEqual(await protectedState(), before);
+  await assert.rejects(f.command("start"), /Terminal/);
+  await assert.rejects(f.allocate("validate_vehicles", { vehicleIds: [f.vehicle.id] }), /Protected Operations/);
+});
+
+test("actual truck permissions, invalid identities, idempotency conflicts and concurrent corrections fail without losing history", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx);
+  await f.evidence(); await f.approve();
+  const body = { key: crypto.randomUUID(), expectedVersion: 0, reason: "Registro real", trucks: [offlineTruck] };
+  for (const actor of [f.finance, f.client, f.mover])
+    await assert.rejects(recordServiceActualTrucks(f.service.id, body, actor.id), (e: any) => e.status === 403);
+  await assert.rejects(recordServiceActualTrucks(f.service.id, { ...body, trucks: [{ source: "platform", vehicleId: "missing" }] },
+    f.ops.id, f.roles.ops), (e: any) => e.status === 400);
+  await assert.rejects(recordServiceActualTrucks(f.service.id, { ...body, reason: " " }, f.ops.id), /./);
+  await assert.rejects(recordServiceActualTrucks(f.service.id, { ...body, trucks: [] }, f.ops.id), /./);
+  const duplicates = await Promise.all([0, 1].map(() => recordServiceActualTrucks(f.service.id, body, f.ops.id, f.roles.ops)));
+  assert.deepEqual(duplicates[0], duplicates[1]);
+  await assert.rejects(recordServiceActualTrucks(f.service.id, { ...body, reason: "Otro contenido" }, f.ops.id, f.roles.ops),
+    (e: any) => e.status === 409);
+  await assert.rejects(recordServiceActualTrucks(f.service.id, body, f.cx.id, f.roles.cx), (e: any) => e.status === 409);
+  const race = await Promise.allSettled(["Primero", "Segundo"].map(reason => recordServiceActualTrucks(f.service.id,
+    { ...body, key: crypto.randomUUID(), expectedVersion: 1, reason,
+      trucks: [{ ...offlineTruck, name: reason }] }, f.ops.id, f.roles.ops)));
+  assert.equal(race.filter(r => r.status === "fulfilled").length, 1);
+  assert.equal((race.find(r => r.status === "rejected") as PromiseRejectedResult).reason.status, 409);
+  const events = await db.select().from(s.serviceTimelineEvents).where(and(eq(s.serviceTimelineEvents.serviceId, f.service.id),
+    eq(s.serviceTimelineEvents.type, ACTUAL_TRUCK_EVENT)));
+  const current = actualTrucksView(events);
+  assert.equal(current.version, 2);
+  assert.equal(events.length, 2);
+  assert.deepEqual(current.history[0].before, current.history[1].trucks);
+  await db.update(s.platformRoles).set({ isActive: false }).where(eq(s.platformRoles.slug, f.roles.ops));
+  await assert.rejects(recordServiceActualTrucks(f.service.id, body, f.ops.id, f.roles.ops), (e: any) => e.status === 403);
+});
+
+test("off-platform final services need no assignment, and inactive platform fleet is a historical reference, not eligibility", async () => {
+  const f = await fixture();
+  const [q] = await db.insert(s.quotes).values({ fromAddress: "Origen manual", toAddress: "Destino manual", homeSize: "studio",
+    serviceMode: "general_point_to_point" }).returning();
+  // Seed a historical terminal alias, not a new performed outcome.
+  const [service] = await db.insert(s.operationalServices).values({ quoteId: q.id, stage: "post_service", snapshot: { source: "synthetic_manual" } }).returning();
+  const first = await recordServiceActualTrucks(service.id, { key: crypto.randomUUID(), expectedVersion: 0,
+    reason: "Servicio histórico fuera de plataforma", trucks: [offlineTruck] }, f.admin.id);
+  assert.equal(first.trucks[0].source, "off_platform");
+  assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, service.id) }))?.assignmentId, null);
+  assert.deepEqual(await db.select().from(s.dispatchAssignments).where(eq(s.dispatchAssignments.quoteId, q.id)), []);
+  assert.deepEqual(await db.select().from(s.servicePreparations).where(eq(s.servicePreparations.serviceId, service.id)), []);
+  assert.deepEqual(await db.select().from(s.servicePhysicalCompletions).where(eq(s.servicePhysicalCompletions.serviceId, service.id)), []);
+  await db.update(s.partnerVehicles).set({ isActive: false }).where(eq(s.partnerVehicles.id, f.vehicle.id));
+  const fleet = await findActualTruckFleet(f.cx.id, f.roles.cx, f.partner.companyName);
+  assert.ok(fleet.vehicles.some(v => v.vehicleId === f.vehicle.id));
+  const second = await recordServiceActualTrucks(service.id, { key: crypto.randomUUID(), expectedVersion: 1,
+    reason: "Unidad histórica de plataforma", trucks: [{ source: "platform", vehicleId: f.vehicle.id }] }, f.admin.id);
+  assert.equal(second.trucks[0].vehicleId, f.vehicle.id);
+  await db.update(s.partnerVehicles).set({ name: "Renamed after the service" }).where(eq(s.partnerVehicles.id, f.vehicle.id));
+  const third = await recordServiceActualTrucks(service.id, { key: crypto.randomUUID(), expectedVersion: 2,
+    reason: "Agregar una unidad externa sin reescribir la referencia conservada",
+    trucks: [{ source: "platform", vehicleId: f.vehicle.id }, offlineTruck] }, f.admin.id);
+  assert.equal(third.trucks[0].name, second.trucks[0].name, "a correction does not refresh unrelated historical fleet labels");
+  await assert.rejects(recordServiceActualTrucks(service.id, { key: crypto.randomUUID(), expectedVersion: 3,
+    reason: "Duplicate identity", trucks: [{ source: "platform", vehicleId: f.vehicle.id }, { source: "platform", vehicleId: f.vehicle.id }] },
+    f.admin.id), /distinct platform trucks/);
+  for (const stage of ["ready_for_service", "en_route", "in_progress", "service_performed", "closed", "finished", "completed", "post_service", "cancelled"])
+    assert.equal(actualTrucksStageAllowed({ stage }), true, stage);
+  assert.equal(actualTrucksStageAllowed({ stage: "confirmed" }), false);
+});
 let serial = 0;
 async function fixture(frozenQuote: (quote: any) => any = quote => quote) {
   const n = ++serial;

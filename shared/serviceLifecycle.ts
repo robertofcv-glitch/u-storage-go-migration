@@ -69,6 +69,9 @@ export function serviceLifecycleForRecord(record: { stage?: string | null; finis
 
 /** Used by real router middleware and focused API boundary tests. */
 export function canAccessServiceRequest(permissions: string[], method: string, path: string): boolean {
+  if (method === "POST" && path.endsWith("/actual-trucks"))
+    return [C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_CX_PREPARE, C.SERVICE_OPERATIONS_EXECUTE]
+      .some(p => hasPlatformPermission(permissions, p));
   if (method === "GET") return canReadServices(permissions);
   if (/\/inventory\/(chat|estimate)$/.test(path))
     return hasPlatformPermission(permissions, C.SERVICE_OPERATIONS_PREPARE) || hasPlatformPermission(permissions, C.SERVICE_CX_PREPARE);

@@ -132,3 +132,4 @@
 - [Quote load evidence](quote-load-evidence.md) — current category averages do not prove historical values; synthetic reproduction proves a mechanism, not exact historical inputs.
 - [Year-end contest intent](year-end-contest-intent.md) — Commercial Overview only; stage-based points stay separate from finance; photos are manual and current-time, never backdated or scheduled.
 - [MCP OAuth verifier ownership](mcp-oauth-verifier.md) — the SDK omits the verifier after local PKCE validation; test through its token endpoint.
+- [Actual service trucks](actual-service-truck-boundary.md) — historical staff attestations are not assignments or execution; unchanged truck snapshots must survive later fleet edits.

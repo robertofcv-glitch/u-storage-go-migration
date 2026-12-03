@@ -147,6 +147,32 @@ test("shared services enforce real active-role requests and round-trip dual work
     assert.equal((await request("both", "/admin/active-platform-role", "POST", { role: "service_fixture_both" })).status, 200);
     assert.equal((await request("both", path + "/checklist/contact", "PATCH", { completed: true })).status, 200);
 
+    // A historical terminal record remains closed while authorized staff attach
+    // an actual-truck attestation through the real HTTP boundary.
+    await db.update(operationalServices).set({ stage: "post_service" }).where(eq(operationalServices.id, service.id));
+    const truckBody = { key: crypto.randomUUID(), expectedVersion: 0, reason: "Historical actual truck",
+      trucks: [{ source: "off_platform", name: "Manual van", licensePlate: "", companyName: "External Mover", truckType: "", notes: "" }] };
+    for (const actor of ["reader", "finance", "denied"]) {
+      const response = await request(actor, path + "/actual-trucks", "POST", truckBody);
+      assert.equal(response.status, 403, `${actor}: ${await response.clone().text()}`);
+      assert.equal((await request(actor, path + "/actual-trucks/fleet?q=truck")).status, 403);
+    }
+    const actual = await request("cx", path + "/actual-trucks", "POST", truckBody);
+    assert.equal(actual.status, 200, await actual.clone().text());
+    const savedActual = await actual.json();
+    assert.equal(savedActual.version, 1);
+    const detailWithActual = await (await request("reader", path)).json();
+    assert.equal(detailWithActual.service.stage, "post_service");
+    assert.equal(detailWithActual.actualTrucks.trucks[0].source, "off_platform");
+    assert.equal(detailWithActual.actualTrucks.history[0].reason, truckBody.reason);
+    assert.deepEqual(await (await request("cx", path + "/actual-trucks", "POST", truckBody)).json(), savedActual);
+    assert.equal((await request("ops", path + "/actual-trucks", "POST", { ...truckBody, key: crypto.randomUUID() })).status, 409);
+    const crossOrigin = await fetch(`http://127.0.0.1:${address.port}/api${path}/actual-trucks`, {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: "https://other.example.test",
+        Cookie: `fixture_provider=cx; ${cookies.cx || ""}` }, body: JSON.stringify(truckBody),
+    });
+    assert.equal(crossOrigin.status, 403);
+
     const layout = DEFAULT_ADMIN_WORKSPACE_LAYOUT.map(item =>
       item.href === "/admin/dashboard/payments" ? { ...item, workspaceKey: "admin-growth", position: 9 } : item);
     const save = await request("root", "/admin/workspace-layout", "PUT", { layout });
