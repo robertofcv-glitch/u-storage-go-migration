@@ -9,6 +9,7 @@ import { fleetReadIdentifiers } from "./fleetReadContract";
 import { deletionGuardNames } from "./adminDeletion/policy";
 import { assistedWriteStages } from "./services/assistedWriteDiagnostics";
 import { routingFailureCodes, routingFailureStages } from "./services/routingDiagnostics";
+import { contestDeliveryCodes, contestDeliveryStages } from "./contestDeliveryContract";
 
 type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "table" |
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
@@ -16,7 +17,7 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
   "server.stopping" | "server.stopped" | "auth.proxy_failed" | "database.pool_idle_error" |
   "blog.action_failed" | "blog.view_count_failed" | "website.collection_failed" |
   "pricing.configuration_write_failed" | "quote.contact_failed" |
-  "lead_report.failed" | "quote.test_failed" |
+  "lead_report.failed" | "quote.test_failed" | "contest.delivery_failed" |
   "clara.stage" |
    "quote.budget_rejected" | "quote.budget_unavailable" | "quote.budget_readiness" | "quote.budget_rollback_failed" |
   "admin.database_view_audit_unavailable" | "company.creation_failed" | "partner.document_operation_failed" |
@@ -116,6 +117,7 @@ export function logEvent(event: Event, metadata: {
   missingIdentifiers?: readonly string[];
   reportDependencies?: readonly string[];
   routingCode?: string;
+  contestCode?: string;
   routingStage?: string;
   providerStatus?: number;
 } = {}, level: "info" | "warn" | "error" = "info"): void {
@@ -123,6 +125,12 @@ export function logEvent(event: Event, metadata: {
   const requestId = context.getStore()?.requestId ?? metadata.requestId;
   if (requestId && /^[0-9a-f-]{36}$/.test(requestId)) record.requestId = requestId;
   if (metadata.supportReference && /^[0-9a-f-]{36}$/.test(metadata.supportReference)) record.supportReference = metadata.supportReference;
+  if (event === "contest.delivery_failed") {
+    if (contestDeliveryStages.has(metadata.stage ?? "")) record.stage = metadata.stage;
+    if (contestDeliveryCodes.has(metadata.contestCode ?? "") || /^[0-9A-Z]{5}$/.test(metadata.contestCode ?? ""))
+      record.contestCode = metadata.contestCode;
+    if (["failed", "review"].includes(metadata.result ?? "")) record.result = metadata.result;
+  }
   if (event === "provider.routing_failed") {
     if (routingFailureCodes.has(metadata.routingCode as any)) record.routingCode = metadata.routingCode;
     if (routingFailureStages.has(metadata.routingStage as any)) record.routingStage = metadata.routingStage;

@@ -129,7 +129,8 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
       assert.equal(body.previewToken, currentPreview!.previewToken);
       tests++; currentPreview!.testApproved = !failTest;
       return route.fulfill({ json: { testApproved: !failTest, results: [{ email: "contest-admin@staff.test",
-        status: failTest ? "failed" : "accepted", reason: failTest ? "El proveedor rechazó la prueba. Revisa la conexión." : "Aceptado por Gmail; revisa tu bandeja." }] } });
+        status: failTest ? "failed" : "accepted", supportReference: failTest ? "00000000-0000-4000-8000-000000000786" : undefined,
+        reason: failTest ? "Bloqueado antes de enviar. La atención humana registrada bloquea la automatización." : "Aceptado por Gmail; revisa tu bandeja." }] } });
     }
     if (p === "/api/admin/contests/emails/send") {
       const body = route.request().postDataJSON();
@@ -205,7 +206,7 @@ test("commercial overview contest: live-only photos, preview-before-send, Spanis
     await genericPage.close();
     failTest = true;
     await page.getByRole("button", { name: "Enviar prueba", exact: true }).click();
-    await page.getByText(/El proveedor rechazó la prueba/).waitFor();
+    await page.getByText(/Bloqueado antes de enviar.*Referencia de soporte: 00000000-0000-4000-8000-000000000786/).waitFor();
     assert.equal(await page.getByRole("button", { name: "Enviar al equipo", exact: true }).isDisabled(), true);
     failTest = false;
     await page.getByRole("button", { name: "Enviar prueba", exact: true }).click();

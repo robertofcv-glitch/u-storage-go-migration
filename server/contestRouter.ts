@@ -14,6 +14,7 @@ import { previewContestEmail, sendContestPreview, sendContestTest } from "./serv
 import { readGenericAudience } from "./services/contestGenericRecipients";
 import { withIndividualStandings } from "@shared/contestRecognition";
 import { SALES_SECTIONS } from "@shared/sectionPermissions";
+import { contestDeliveryFailure } from "./services/contestDeliveryDiagnostics";
 
 const contestId = z.enum(["branches", "call_center"]);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s =>
@@ -51,6 +52,12 @@ export function contestRouter() {
     try { await fn(req, res); }
     catch (e: any) {
       const status = e instanceof z.ZodError ? 400 : e.status || 503;
+      if (req.path === "/admin/contests/emails/test") {
+        if (e.supportReference) return res.status(status).json({ message: e.message, supportReference: e.supportReference });
+        const diagnostic = contestDeliveryFailure(e, e.supportReference, "prepare");
+        return res.status(status).json({ message: e.status && status < 500 ? e.message : diagnostic.reason,
+          supportReference: diagnostic.supportReference });
+      }
       res.status(status).json({ message: e instanceof z.ZodError ? e.issues.map((i: any) => i.message).join("; ") :
         e.status ? e.message : "Contest data unavailable. Check the five-table schema release; no quotes were changed." });
     }

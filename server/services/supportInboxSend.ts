@@ -154,8 +154,8 @@ async function dispatchIntent(id: string, payload: SendPayload, provider: GmailP
         })).catch(error => {
            if (error instanceof BeforeProviderDispatch &&
                ["25006", "42501"].includes((error.cause as { code?: string })?.code ?? ""))
-            throw new InboxError("EMAIL_DELIVERY_STORAGE_RESTRICTED",
-              "El registro de entregas de correo tiene restricciones de escritura. Revisa ese permiso por separado; no cambies Gmail ni desactives las protecciones de la base de negocio.", 423);
+            throw markBeforeProviderDispatch(new InboxError("EMAIL_DELIVERY_STORAGE_RESTRICTED",
+              "El registro de entregas de correo tiene restricciones de escritura. Revisa ese permiso por separado; no cambies Gmail ni desactives las protecciones de la base de negocio.", 423));
           throw error;
         });
       const result = JSON.parse(accepted);

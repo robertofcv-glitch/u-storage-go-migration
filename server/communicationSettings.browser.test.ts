@@ -80,6 +80,17 @@ test("desktop, mobile and enlarged-text routes expose only authorized communicat
           await summary.focus();
           await page.keyboard.press("Enter");
           await page.getByText("does not query Gmail", { exact: false }).waitFor();
+          // Match the owner's production screenshot: sender ready, no inbox read approval.
+          await context.route("**/api/admin/email-inbox/status", route => route.fulfill({ json: {
+            ...status, environment: "production", identityVerified: true, sendReady: true,
+            sendEnabled: true, reason: "outgoing_sender_ready", ownerCanConfigure: false,
+          } }));
+          await page.reload();
+          await page.getByText("Sending available", { exact: true }).waitFor();
+          await page.getByText("Platform sender verified for sending; mailbox reading is not enabled.", { exact: true }).waitFor();
+          await page.getByText("Sending: Available · Reading: Not enabled", { exact: true }).waitFor();
+          assert.equal(await page.getByText("Pending / paused", { exact: true }).count(), 0);
+          assert.equal(await page.getByText("This environment does not confirm an active binding.", { exact: true }).count(), 0);
           assert.equal(requests.some(p => /email-(templates|campaigns|logs|stats|senders|triggers)/.test(p)), false);
           assert.equal(requests.some(p => /email-inbox\/(?:tickets|staff|connections)/.test(p)), false);
         } else {
@@ -115,7 +126,13 @@ test("desktop, mobile and enlarged-text routes expose only authorized communicat
         await page.goto(base + "/admin/dashboard/communications?tab=connection");
         if (actor === "root" || actor === "settings")
           await page.getByRole("heading", { name: "Communications settings", exact: true }).waitFor();
-        else await page.getByRole("alert").filter({ hasText: /Access (?:denied|changed)/ }).waitFor();
+        else {
+          // Current route recovery returns staff to their permitted module,
+          // rather than exposing settings or rendering a dead-end denial.
+          await page.getByRole("heading", { name: actor === "inbox" ? "Unified inbox" : "Messages, under control", exact: true }).first().waitFor();
+          assert.equal(await page.getByRole("heading", { name: "Communications settings", exact: true }).count(), 0);
+          assert.equal(requests.includes("/api/admin/email-config"), false);
+        }
         await context.close();
       }
     }

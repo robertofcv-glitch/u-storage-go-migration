@@ -18,6 +18,34 @@ const sensitive = {
   customer: { email: privateValues[3], name: privateValues[4], address: privateValues[5] },
 };
 
+test("contest diagnostics retain safe boundary, status and support correlation without private provider errors", async () => {
+  const { contestDeliveryFailure } = await import("./services/contestDeliveryDiagnostics");
+  const { markBeforeProviderDispatch, DefinitiveRejection } = await import("./services/durableDelivery");
+  const lines: string[] = [];
+  const restore = installPrivateConsole(line => lines.push(line));
+  const supportReference = "00000000-0000-4000-8000-000000000786";
+  try {
+    const blocked = contestDeliveryFailure(markBeforeProviderDispatch(Object.assign(new Error(privateValues.join(" ")),
+      { code: "HUMAN_TAKEOVER", status: 423, ...sensitive })), supportReference);
+    const rejected = contestDeliveryFailure(new DefinitiveRejection(privateValues.join(" "), 403), supportReference);
+    const unknown = contestDeliveryFailure(Object.assign(new Error(privateValues.join(" ")), { code: privateValues[3] }), supportReference);
+    const late = contestDeliveryFailure(Object.assign(new Error(privateValues[3]), { code: "42501" }), supportReference, "outcome-write");
+    assert.equal(blocked.status, "failed"); assert.match(blocked.reason, /atención humana/);
+    assert.equal(rejected.stage, "provider-rejected"); assert.equal(rejected.providerStatus, 403);
+    assert.equal(unknown.status, "review"); assert.equal(unknown.code, "UNKNOWN");
+    assert.equal(late.status, "review");
+    logEvent("contest.delivery_failed", { stage: privateValues[3], contestCode: privateValues[3], supportReference: privateValues[3] });
+    const records = lines.map(line => JSON.parse(line));
+    assert.equal(records[0].contestCode, "HUMAN_TAKEOVER");
+    assert.equal(records[0].supportReference, supportReference);
+    assert.equal(records[1].providerStatus, 403);
+    assert.equal(records[4].contestCode, undefined);
+    assert.equal(records[4].stage, undefined);
+    assertPrivate(lines);
+    assertPrivate([JSON.stringify([blocked, rejected, unknown, late])]);
+  } finally { restore(); }
+});
+
 test("correction setup diagnostics distinguish rollout gates without exposing private database errors", () => {
   const lines: string[] = [];
   const restore = installPrivateConsole(line => lines.push(line));

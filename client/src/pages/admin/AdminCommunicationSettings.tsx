@@ -123,6 +123,7 @@ export default function AdminCommunicationSettings() {
           <Badge variant={statusQuery.isError ? "destructive" : ready ? "default" : "secondary"}>
             {statusQuery.isLoading ? (es ? "Consultando" : "Checking")
               : statusQuery.isError ? (es ? "No verificado" : "Unverified")
+                : status?.sendReady ? (es ? "Envío disponible" : "Sending available")
                 : ready ? (es ? "Identidad verificada" : "Identity verified")
                   : (es ? "Pendiente / pausado" : "Pending / paused")}
           </Badge>
@@ -137,11 +138,17 @@ export default function AdminCommunicationSettings() {
             <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{es ? "Estado del vínculo aprobado" : "Approved binding status"}</p>
             <p className="mt-1 font-medium">{status?.approvedAddress || (statusQuery.isLoading ? (es ? "Consultando…" : "Checking…") : "—")}</p>
             <p className="text-sm text-muted-foreground">{status?.senderName || (es ? "Sin confirmar" : "Not confirmed")}</p>
-            <p className="mt-1 text-sm text-muted-foreground">{status?.configured
+            <p className="mt-1 text-sm text-muted-foreground">{status?.reason === "outgoing_sender_ready"
+              ? (es ? "Remitente de plataforma verificado para enviar; la lectura del buzón no está activada." : "Platform sender verified for sending; mailbox reading is not enabled.")
+              : status?.configured
               ? (status.identityVerified ? (es ? "Verificación registrada; no es una comprobación en vivo." : "Stored verification; not a live provider check.")
                 : (es ? "Identidad del vínculo pendiente de verificar." : "Binding identity verification pending."))
               : (es ? "Este entorno no confirma un vínculo activo." : "This environment does not confirm an active binding.")}</p>
           </div>
+          <p className="sm:col-span-2 text-sm">
+            {es ? "Envío" : "Sending"}: {statusQuery.isError || !status ? (es ? "No verificado" : "Unverified") : status.sendReady ? (es ? "Disponible" : "Available") : (es ? "No disponible" : "Unavailable")}
+            {" · "}{es ? "Lectura" : "Reading"}: {statusQuery.isError || !status ? (es ? "No verificada" : "Unverified") : status.readReady ? (es ? "Disponible" : "Available") : (es ? "No activada" : "Not enabled")}
+          </p>
           <div className="sm:col-span-2 flex flex-wrap items-center gap-x-5 gap-y-2 border-t pt-4 text-sm">
             <span className="inline-flex items-center gap-2">{ready ? <CheckCircle2 className="h-4 w-4 text-emerald-700" /> : <CircleAlert className="h-4 w-4 text-amber-700" />}
               {statusQuery.isError ? (es ? "El estado del buzón no está disponible." : "Mailbox status is unavailable.")

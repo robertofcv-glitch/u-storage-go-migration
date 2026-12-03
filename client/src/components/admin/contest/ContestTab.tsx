@@ -424,13 +424,14 @@ export default function ContestTab({ mode = "leaderboard" }: { mode?: ContestTab
       return;
     }
     void run("email-test", async () => {
-      const result = await contestRequest<{ results: Array<{ email: string; status: string; reason?: string }>; testApproved: boolean }>("/emails/test", {
+      publishPreview({ ...preview, testApproved: false });
+      const result = await contestRequest<{ results: Array<{ email: string; status: string; reason?: string; supportReference?: string }>; testApproved: boolean }>("/emails/test", {
         method: "POST",
         body: JSON.stringify({ previewToken: preview.previewToken, recipientId: message.recipientId, ...(addresses.length ? { testEmails: addresses } : {}), key: crypto.randomUUID() }),
       });
       const current = previewRef.current;
       if (current?.previewToken === testedToken && current.contentRevision === testedRevision) {
-        setTestResult(result.results.map(item => `${item.email}: ${item.status}${item.reason ? ` · ${item.reason}` : ""}`));
+        setTestResult(result.results.map(item => `${item.email}: ${item.status}${item.reason ? ` · ${item.reason}` : ""}${item.supportReference ? ` · Referencia de soporte: ${item.supportReference}` : ""}`));
         publishPreview({ ...current, testApproved: result.testApproved });
       }
       return result;

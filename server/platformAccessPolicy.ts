@@ -93,7 +93,7 @@ export async function withCurrentPlatformPolicyLease<T>(command: () => Promise<T
     // Without the installed helper the application's route check stands alone.
     const installed = await tx.execute(sql.raw(PLATFORM_AUTHORITY_INSTALLED_SQL));
     if (installed.rows[0]?.installed === true) await tx.execute(sql`select platform_lock_authority(${context.actorId},
-      ${context.platformRole ?? null}, ${requirements}::text[])`);
+      ${context.platformRole ?? null}, ARRAY[${sql.join(requirements.map(permission => sql`${permission}`), sql`, `)}]::text[])`);
     return policyLease.run(true, command);
   });
 }

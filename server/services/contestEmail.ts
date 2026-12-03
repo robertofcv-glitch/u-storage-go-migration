@@ -7,18 +7,20 @@ import { contestFailure, requireContestAdmin } from "./contestStore";
 import { mailboxStatus } from "./supportMailboxControl";
 import { assertOutboundAllowed } from "../migrationSafety";
 import { sendAutomatedSupportEmail } from "./supportInboxSend";
-import { DefinitiveRejection, isBeforeProviderDispatch } from "./durableDelivery";
+import { contestDeliveryFailure } from "./contestDeliveryDiagnostics";
+import { markBeforeProviderDispatch } from "./durableDelivery";
 import { composeContestMessages, CONTEST_EMAIL_VERSION, type ContestDraft } from "./contestPresentation";
 import { genericAudience } from "./contestGenericRecipients";
 import { composeGenericContestMessages } from "./contestGenericPresentation";
 import { DEFAULT_CONTEST_INTRO } from "@shared/contest";
+import type { GmailProvider } from "./supportGmailProvider";
 export { composeContestMessages, CONTEST_RANKING_URL } from "./contestPresentation";
 export type { ContestMessage } from "@shared/contest";
 
-export async function contestEmailReadiness() {
+export async function contestEmailReadiness(provider?: GmailProvider) {
   try {
     assertOutboundAllowed("Email");
-    const status = await mailboxStatus();
+    const status = await mailboxStatus(false, provider);
     const ready = status.sendReady && status.from === "hola-go@u-storagelogistics.com";
     return { ready, reason: ready ?
       "Remitente verificado: hola-go@u-storagelogistics.com" :
@@ -64,10 +66,20 @@ async function previewRows(tx: any, actorId: string, previewToken: string) {
   return rows as MailLog[];
 }
 async function tested(tx: any, actorId: string, snapshotId: string, contestId: string, revision: string) {
-  const result = await tx.execute(sql`select 1 from contest_email_log where actor_id=${actorId}
-    and snapshot_id=${snapshotId} and contest_id=${contestId}
-    and status='accepted' and payload->>'kind'='test'
-    and payload->>'contentRevision'=${revision} limit 1`);
+  const result = await tx.execute(sql`with latest as (
+    select preview_id from contest_email_log where actor_id=${actorId}
+      and snapshot_id=${snapshotId} and contest_id=${contestId}
+      and payload->>'kind'='test' and payload->>'contentRevision'=${revision}
+      order by coalesce((payload->>'testSequence')::bigint,0) desc,created_at desc,id desc limit 1
+    )
+    select 1 from contest_email_log where preview_id=(select preview_id from latest)
+     and actor_id=${actorId} and snapshot_id=${snapshotId} and contest_id=${contestId}
+     and payload->>'kind'='test' and payload->>'contentRevision'=${revision}
+     and not exists(select 1 from contest_email_log unresolved where unresolved.actor_id=${actorId}
+       and unresolved.snapshot_id=${snapshotId} and unresolved.contest_id=${contestId}
+       and unresolved.payload->>'kind'='test' and unresolved.payload->>'contentRevision'=${revision}
+       and unresolved.status in ('preview','sending','review'))
+     having count(*)>0 and bool_and(status='accepted')`);
   return !!result.rows.length;
 }
 export async function previewContestEmail(actorId: string, snapshotId: string, contestId: ContestId,
@@ -132,24 +144,16 @@ export async function previewContestEmail(actorId: string, snapshotId: string, c
   return { previewToken, expiresAt, ...prepared, readiness: await transport.readiness() };
 }
 
-function failure(error: unknown) {
-  const definite = isBeforeProviderDispatch(error) || error instanceof DefinitiveRejection;
-  const code = String((error as any)?.code ?? "");
-  const reasons: Record<string, string> = {
-    OUTBOUND_PAUSED: "El envío está pausado. Revisa la configuración del correo.",
-    CONTROLLED_TEST_ONLY: "La cuenta de correo solo permite el destinatario de prueba autorizado.",
-    EMAIL_DELIVERY_STORAGE_RESTRICTED: "No se pudo guardar la evidencia de envío. Solicita revisar el almacenamiento.",
-    INVALID_RECIPIENTS: "Revisa las direcciones de correo.",
-    INTENT_CONFLICT: "Esta operación ya tiene otro contenido. Revisa su historial antes de intentar otra.",
-  };
-  return { status: definite ? "failed" : "review",
-    reason: definite ? reasons[code] || "El proveedor rechazó la prueba o no permitió iniciar el envío. Revisa la conexión y los destinatarios." :
-      "No pudimos confirmar si el proveedor aceptó el correo. Requiere revisión; no lo reenvíes automáticamente." };
-}
 async function dispatch(logs: MailLog[], actorId: string, transport: ContestTransport, isTest: boolean) {
-  const results: Array<{ recipientId: string; email: string; status: string; reason?: string }> = [];
+  const results: Array<{ recipientId: string; email: string; status: string; reason?: string; supportReference?: string }> = [];
   for (const log of logs) {
     const payload = log.payload as any;
+    if (log.status !== "preview") {
+      results.push({ recipientId: payload.recipientId, email: log.recipient, status: log.status,
+        reason: payload.reason ?? (log.status === "sending" ? "Envío en proceso o incierto. Requiere revisión; no reenvíes." : undefined),
+        supportReference: payload.supportReference ?? log.id });
+      continue;
+    }
     const claimed = await db.transaction(async tx => {
       // Revalidate authorization and source immediately before every dispatch.
       await previewRows(tx, actorId, isTest ? payload.sourcePreviewId : log.previewId);
@@ -158,23 +162,28 @@ async function dispatch(logs: MailLog[], actorId: string, transport: ContestTran
     });
     if (!claimed) {
       const row = (await db.select().from(contestEmailLog).where(eq(contestEmailLog.id, log.id)))[0];
-      results.push({ recipientId: payload.recipientId, email: log.recipient, status: row?.status || "review", reason: (row?.payload as any)?.reason });
+      const retained = row?.payload as any;
+      results.push({ recipientId: payload.recipientId, email: log.recipient, status: row?.status || "review",
+        reason: retained?.reason ?? (row?.status === "sending" ? "Envío en proceso o incierto. Requiere revisión; no reenvíes." : undefined),
+        supportReference: retained?.supportReference ?? log.id });
       continue;
     }
-    let outcome: { status: string; reason?: string } = { status: "review", reason: "No pudimos confirmar la aceptación del correo; requiere revisión." };
+    let outcome: { status: string; reason?: string; supportReference?: string } = { status: "review" };
     try {
       const accepted = await transport.send(log.recipient, log.subject, payload.html, undefined, payload.operationId,
         { policy: "conversational", templateKey: isTest ? "contest.status.test" : "contest.status",
           plainText: log.bodyText, cc: isTest ? [] : log.cc as string[] });
       if (accepted) outcome = { status: "accepted", reason: "Aceptado por Gmail. Revisa tu bandeja; esto no confirma entrega en la bandeja de entrada." };
-    } catch (error) { outcome = failure(error); }
+      else outcome = contestDeliveryFailure(undefined, log.id);
+    } catch (error) { outcome = contestDeliveryFailure(error, log.id); }
     try {
       await db.update(contestEmailLog).set({ status: outcome.status,
-        payload: { ...payload, ...(isTest ? { reason: outcome.reason } : {}), confirmedAt: new Date().toISOString() },
+        payload: { ...payload, ...outcome, confirmedAt: new Date().toISOString() },
         updatedAt: new Date() }).where(eq(contestEmailLog.id, log.id));
-    } catch {
+    } catch (error) {
       // The persisted sending claim remains; storage failure is not proof of non-delivery.
-      throw contestFailure(503, "El proveedor pudo aceptar el correo, pero no se pudo guardar el resultado. No reenvíes; solicita revisar la evidencia.");
+      const diagnostic = contestDeliveryFailure(error, log.id, "outcome-write");
+      throw Object.assign(contestFailure(503, diagnostic.reason), { supportReference: log.id });
     }
     results.push({ recipientId: payload.recipientId, email: log.recipient, ...outcome });
   }
@@ -192,29 +201,60 @@ export async function sendContestTest(actorId: string, previewToken: string, rec
     if (!addresses.length) throw contestFailure(400, "No hay un correo verificado para la prueba. Escribe el destinatario de prueba.");
     const payload = source.payload as any, operation = `test:${actorId}:${key}`;
     const signature = hash([previewToken, recipientId, addresses, payload.contentRevision]);
+    // Serialize all tests for this revision, not just a caller-generated key.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`contest-test:${actorId}:${source.snapshotId}:${source.contestId}:${payload.contentRevision}`}))`);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${operation}))`);
     const existing = await tx.select().from(contestEmailLog).where(eq(contestEmailLog.previewId, operation));
     if (existing.length) {
       if (existing.some(r => (r.payload as any).testSignature !== signature)) throw contestFailure(409, "La operación de prueba cambió. Revisa el resultado original.");
       return { logs: existing, revision: payload.contentRevision };
     }
-    const uncertain = await tx.execute(sql`select recipient from contest_email_log where actor_id=${actorId}
+    const uncertain = await tx.execute(sql`select id from contest_email_log where actor_id=${actorId}
       and snapshot_id=${source.snapshotId} and contest_id=${source.contestId}
       and payload->>'kind'='test' and payload->>'contentRevision'=${payload.contentRevision}
-      and payload->>'recipientId'=${recipientId} and status in ('sending','review')`);
-    if (uncertain.rows.some(r => addresses.includes(String(r.recipient))))
-      throw contestFailure(409, "Esta prueba tiene un envío en proceso o un resultado incierto. Revisa su evidencia antes de volver a enviarla.");
-    const logs = addresses.map(email => ({
+       and status in ('sending','review')`);
+    if (uncertain.rows.length)
+      throw Object.assign(contestFailure(409, "Esta prueba tiene un envío en proceso o un resultado incierto. Revisa su evidencia antes de volver a enviarla."),
+        { supportReference: uncertain.rows[0].id });
+    // New keys cannot replay accepted or uncertain evidence. A proven failure
+    // may be retried only by a new explicit request, never within dispatch.
+    const retained = await tx.select().from(contestEmailLog).where(sql`actor_id=${actorId}
+      and snapshot_id=${source.snapshotId} and contest_id=${source.contestId}
+      and payload->>'kind'='test' and payload->>'contentRevision'=${payload.contentRevision}
+      and payload->>'recipientId'=${recipientId} and status<>'failed'`);
+    if (retained.length && addresses.every(email => retained.some(row => row.recipient === email))) {
+      return { logs: retained.filter(row => addresses.includes(row.recipient)), revision: payload.contentRevision };
+    }
+    // Transaction-start timestamps and random UUID ordering do not order
+    // concurrent requests. Allocate request order under the revision lock.
+    const sequence = await tx.execute(sql`select count(*)::int+1 as value from contest_email_log
+      where actor_id=${actorId} and snapshot_id=${source.snapshotId} and contest_id=${source.contestId}
+      and payload->>'kind'='test' and payload->>'contentRevision'=${payload.contentRevision}`);
+    const logs = addresses.filter(email => !retained.some(row => row.recipient === email)).map(email => ({
       id: randomUUID(), snapshotId: source.snapshotId, contestId: source.contestId, actorId, previewId: operation,
       recipient: email, cc: [], subject: `[PRUEBA] ${source.subject}`, bodyText: source.bodyText, status: "preview",
-      payload: { ...payload, kind: "test", sourcePreviewId: previewToken, testSignature: signature,
+      payload: { ...payload, kind: "test", sourcePreviewId: previewToken, testSignature: signature, testSequence: sequence.rows[0].value,
         operationId: `contest-test:${hash([operation, email, signature])}` },
     }));
     await tx.insert(contestEmailLog).values(logs);
-    return { logs: logs as MailLog[], revision: payload.contentRevision };
+    return { logs: [...retained.filter(row => addresses.includes(row.recipient)), ...logs] as MailLog[], revision: payload.contentRevision };
   });
-  const readiness = await transport.readiness();
-  if (!readiness.ready) throw contestFailure(423, readiness.reason || "El remitente no está listo.");
+  if (prepared.logs.some(log => log.status === "preview")) {
+    try {
+      const readiness = await transport.readiness();
+      if (!readiness.ready) throw Object.assign(new Error("Readiness blocked"), { code: "READINESS_BLOCKED" });
+    } catch (error) {
+      const results = [];
+      for (const log of prepared.logs) {
+        if (log.status !== "preview") continue;
+        const outcome = contestDeliveryFailure(markBeforeProviderDispatch(error), log.id, "readiness");
+        await db.update(contestEmailLog).set({ status: outcome.status, payload: { ...(log.payload as object), ...outcome },
+          updatedAt: new Date() }).where(eq(contestEmailLog.id, log.id));
+        results.push({ recipientId: (log.payload as any).recipientId, email: log.recipient, ...outcome });
+      }
+      return { results, testApproved: false };
+    }
+  }
   const results = await dispatch(prepared.logs, actorId, transport, true);
   return { results, testApproved: await tested(db, actorId, prepared.logs[0].snapshotId, prepared.logs[0].contestId, prepared.revision) };
 }

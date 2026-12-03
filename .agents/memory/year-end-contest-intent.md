@@ -61,6 +61,18 @@ Editing either requires another test. Tests default to the admin, never the team
 **How to apply:** Enforce the test requirement on the server, log tests separately
 and retain explicit final recipient confirmation; never auto-send during development.
 
+Contest test approval must reflect the latest test request, not merely any
+historical acceptance of that content. Unresolved sending/uncertain evidence
+blocks approval and new destinations for the same revision. A new request key
+alone is never permission to replay previously accepted evidence.
+
+**Why:** An older accepted sample must not make a later failed or uncertain
+self-test appear approved for team delivery.
+
+**How to apply:** Reuse accepted evidence without another send; allow only a
+new explicit request to retry a proven pre-dispatch failure or definite
+rejection. Never use that recovery path for uncertain acceptance.
+
 Generic contest updates are a separate staff audience, not new contest entries
 or a reason to assign someone to a branch. Explicit call-center accounts stay
 out of the generic branch update.

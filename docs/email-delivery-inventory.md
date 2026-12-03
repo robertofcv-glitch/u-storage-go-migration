@@ -225,3 +225,119 @@ work with explicit target/payload approval:
 
 No owner-run SQL is required by this handoff; unavailable privileged evidence stays
 unknown until the existing authenticated verification work can collect it.
+
+## Contest test diagnosis — 2026-12-03
+
+### Published evidence and limits
+
+- The production contest test requests ending at 19:41:34.413Z and
+  19:42:47.806Z both returned HTTP 200 **with retained `failed` test results**.
+  They used the same saved photo, preview and content revision. The retained
+  explanation combined pre-dispatch blocks and definitive provider rejections;
+  the original stage/code was not recorded. Neither request can independently
+  be identified as the screenshot attempt.
+- The read-only managed-production evidence contained no corresponding
+  `contest.status.test` support message or Gmail delivery operation. This is not
+  sufficient to identify a failed boundary: the deployed process's selected
+  support target and process-local state were not independently attested.
+  Preview contained no matching incident records and cannot explain a
+  production failure.
+- Retained invitation evidence showed historical provider acceptance and, more
+  importantly, the independently initiated production resend at
+  **19:51:44Z (13:51:44 Mexico City)** had `provider_accepted` audit evidence, an
+  accepted support message and an accepted Gmail operation with one attempt.
+  The investigation did not initiate that resend. Provider acceptance is not
+  proof of inbox receipt.
+- Invitations use their dedicated approved capability and persistence path.
+  Contest mail uses the shared conversational sender, with additional storage,
+  mailbox and recipient-level human-takeover gates. Working invitations do not
+  establish contest readiness. An absent support identity marker or an inactive
+  canonical content mailbox is not itself a defect in production-only mode:
+  the separately verified platform-sender fallback can supply sending readiness.
+
+**The exact historical error was not retained.** There is no evidence that the
+destination was rejected, human takeover caused these attempts, or Gmail needs
+reconnection. No production data, mailbox approvals, sender identity, outbound
+policy or provider configuration were changed for this investigation.
+
+### Authenticated contest dispatch blocker found and fixed
+
+A second, production-shaped reproduction included the authenticated request's
+permission context, the installed `platform_lock_authority(text,text,text[])`
+helper, production-only support mode, the existing invitation content row,
+and no runtime mailbox row or support-store marker. Unlike the earlier
+transport tests, it exercised **the entire permission lease plus sender-reuse
+path**.
+
+Before the repair, a contest request with multiple required permissions
+generated `($3, $4)::text[]` instead of a PostgreSQL array. PostgreSQL rejected
+this as SQLSTATE **42846**, before mailbox setup, email intent persistence or
+provider dispatch. A single required permission was not encoded correctly
+either. Invitation-only sending does not take this shared mailbox permission
+lease, explaining why its successful delivery did not exercise this defect.
+
+The lease now constructs a parameterized `ARRAY[...]::text[]` and still invokes
+the same authority helper with the same actor, selected role and exact
+permissions. No permission check was removed or widened. The same isolated
+end-to-end reproduction now reaches provider acceptance for an owner-only
+test and explicitly confirmed team message through a controlled provider,
+retains durable evidence, and does not resend accepted tests. Single-permission
+access also works; ungranted permissions and revoked roles still block before
+the protected action.
+
+This is a **demonstrated current implementation blocker**, not just a new error
+message. Its boundary matches the historical absence of support intents.
+Because the old attempts discarded the error and their deployed source SHA is
+unavailable, the reproduction is not a recovered trace of those exact requests.
+Live post-release acceptance/receipt remains separately approval-gated.
+
+### Repair and synthetic evidence
+
+Controlled providers against disposable storage reproduce takeover, changed or
+wrong mailbox binding, profile permission denial, support-intent storage denial,
+durable-ledger storage denial, definitive provider rejection, transport
+uncertainty and acceptance followed by failed local persistence.
+
+This exposed a concrete shared-sender defect: translating a proven
+pre-dispatch durable-storage restriction into `EMAIL_DELIVERY_STORAGE_RESTRICTED`
+discarded the boundary proof. The translated error now retains that proof.
+This is a synthetic reproduction, **not** an attribution of the historical
+incident. No real email was sent by development or verification.
+
+Contest failures now persist authored Spanish reasons, boundary stage, safe
+code/status and a UUID support reference. Structured logs correlate that
+reference with the request without addresses, content or raw provider errors.
+Uncertain and provider-accepted/local-write-failed outcomes remain under review.
+Repeated request keys, new random keys and reopening identical previews retain
+existing test evidence rather than automatically sending another copy. An
+uncertain result cannot be bypassed by choosing another test address for the
+same revision. A failed latest test or any pending/uncertain test prevents team
+approval even when another test of that revision was previously accepted.
+Only a new explicit test request may retry a proven failure; accepted recipients
+are reused, not resent. There is no automatic retry or uncertainty reset.
+
+The settings identity card now distinguishes **sending availability** from
+**Gmail reading approval**. `outgoing_sender_ready` is no longer labeled simply
+“Pendiente / pausado” or described as an unconfirmed active binding.
+
+### Owner verification without queries
+
+1. After merge, republish through the ordinary owner flow. No schema changes,
+   reconnection, queue replay or permission changes are part of this repair.
+2. Open **Configuración de comunicaciones**. Read sending and reading
+   independently. Preview can remain inactive; it is not a production test.
+3. Open contest configuration, select the intended saved photo and generate a
+   preview. Inspect content and recipients without clicking send.
+4. Before any live self-test, explicitly approve the **published target**, the
+   **exact self-test To address**, and **one “Enviar prueba” action** for the
+   reviewed content. Test messages have no team CC/BCC. Approval for this
+   one self-test is not approval for team delivery.
+5. Existing accepted or uncertain tests are not replayed by another click or
+   new request key. A retained uncertain result needs evidence review, not a
+   new preview or random identity. A proven failed test can be retried only as
+   the separately approved explicit action; retain its original evidence.
+6. Record the displayed support reference if blocked/rejected/uncertain. Do not
+   reconnect Gmail, remove takeover, broaden database permissions or resend
+   automatically. A takeover block requires a separate policy decision.
+7. “Aceptado por Gmail” means provider acceptance only. Check the self-test
+   inbox separately. Do not click **Enviar al equipo** as part of verification.
