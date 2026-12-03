@@ -50,3 +50,15 @@ request, even when the source-level duplication is genuine.
 **How to apply:** Assert storage/query call counts through the full middleware
 stack. Preserve independently derived company membership when testing staff-role
 revocation; those are separate authorization inputs.
+
+Treat an upstream socket's inactivity timeout as different from an end-to-end
+authentication request deadline.
+
+**Why:** A successful session-token proxy request remained open for about 108
+seconds despite a configured socket timeout. Socket queueing and a response
+that keeps emitting data are not bounded by an inactivity timeout alone.
+
+**How to apply:** Bound the whole request, including queue and response-body
+waits; cancel only that caller's upstream work and never automatically replay
+an uncertain token operation. Preserve length-delimited proxy responses and
+test queued expiry, trickled bodies, client disconnects and concurrent callers.

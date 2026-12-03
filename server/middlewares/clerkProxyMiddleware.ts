@@ -25,6 +25,7 @@ import { Agent, type AgentOptions } from 'node:https';
 import type { RequestHandler } from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { logEvent } from '../privateLogging';
+import { clerkProxyDeadline, CLERK_PROXY_DEADLINE_MS } from './clerkProxyDeadline';
 
 const CLERK_FAPI = 'https://frontend-api.clerk.dev';
 export const CLERK_PROXY_PATH = '/api/__clerk';
@@ -86,10 +87,12 @@ export function clerkProxyMiddleware(): RequestHandler {
 /** Transport seam for local synthetic upstream tests; never configured by a request. */
 export function createClerkFrontendProxy(
   secretKey: string,
-  { target = CLERK_FAPI, agent = clerkProxyAgent }: { target?: string; agent?: Agent } = {},
+  { target = CLERK_FAPI, agent = clerkProxyAgent, deadlineMs = CLERK_PROXY_DEADLINE_MS }:
+    { target?: string; agent?: Agent; deadlineMs?: number } = {},
 ): RequestHandler {
   type FailureStage = 'proxy-request' | 'proxy-response' | 'proxy-body';
   const report = new WeakMap<IncomingMessage, (stage: FailureStage, status: number, error?: unknown) => void>();
+  const deadlines = new WeakMap<IncomingMessage, ReturnType<typeof clerkProxyDeadline>>();
   const proxy = createProxyMiddleware({
     target,
     // http-proxy otherwise disables pooling and forces Connection: close.
@@ -103,6 +106,7 @@ export function createClerkFrontendProxy(
       path.replace(new RegExp(`^${CLERK_PROXY_PATH}`), ''),
     on: {
       error: (error, req, res) => {
+        if (deadlines.get(req)?.stopped) return;
         report.get(req)?.('proxy-request', 502, error);
         if (!('writeHead' in res)) {
           res.destroy();
@@ -118,6 +122,7 @@ export function createClerkFrontendProxy(
         res.end();
       },
       proxyReq: (proxyReq, req) => {
+        if (!deadlines.get(req)?.trackRequest(proxyReq)) return;
         // The browser/edge's hop-by-hop Connection header must not disable
         // reuse on this independent upstream connection.
         proxyReq.setHeader('Connection', 'keep-alive');
@@ -145,6 +150,7 @@ export function createClerkFrontendProxy(
       // Content-Encoding is preserved. Length-known responses (e.g. /npm/*
       // assets) and body-less responses stream through without buffering.
       proxyRes: (proxyRes, req, res) => {
+        if (!deadlines.get(req)?.trackResponse(proxyRes)) return;
         const headers = { ...proxyRes.headers };
         // Transfer-Encoding/Connection are hop-by-hop (RFC 7230 §6.1).
         delete headers['transfer-encoding'];
@@ -169,6 +175,7 @@ export function createClerkFrontendProxy(
           // stream errors mid-pipe (e.g. ECONNRESET) rather than leaving an
           // unhandled 'error' or a hung client.
           proxyRes.on('error', error => {
+            if (deadlines.get(req)?.stopped) return;
             report.get(req)?.('proxy-body', status, error);
             res.destroy();
           });
@@ -179,12 +186,14 @@ export function createClerkFrontendProxy(
         const chunks: Buffer[] = [];
         proxyRes.on('data', (chunk: Buffer) => chunks.push(chunk));
         proxyRes.on('end', () => {
+          if (deadlines.get(req)?.stopped) return;
           const body = Buffer.concat(chunks);
           headers['content-length'] = String(body.length);
           res.writeHead(status, headers);
           res.end(body);
         });
         proxyRes.on('error', error => {
+          if (deadlines.get(req)?.stopped) return;
           report.get(req)?.('proxy-body', 502, error);
           if (!res.headersSent) {
             // Set a length so the empty 502 isn't sent chunked (which the
@@ -197,13 +206,20 @@ export function createClerkFrontendProxy(
     },
   }) as RequestHandler;
   return (req, res, next) => {
+    const started = performance.now();
     // Pooled sockets can emit callbacks in an earlier caller's async context.
     // Bind diagnostics when this incoming request is admitted, not on error.
     report.set(req, AsyncResource.bind((stage: FailureStage, status: number, error?: unknown) => {
+      if (deadlines.get(req)?.stopped) return;
       logEvent('auth.proxy_failed', {
         method: req.method, route: `${CLERK_PROXY_PATH}/*`, stage, status, error,
+        durationMs: Math.round(performance.now() - started),
       }, 'warn');
     }));
+    const deadline = clerkProxyDeadline(req, res, deadlineMs, () =>
+      report.get(req)?.(deadline.hasResponse ? 'proxy-body' : 'proxy-request', 504,
+        Object.assign(new Error('Proxy deadline'), { code: 'ETIMEDOUT' })));
+    deadlines.set(req, deadline);
     return proxy(req, res, next);
   };
 }

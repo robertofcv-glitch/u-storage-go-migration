@@ -4,12 +4,13 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createServer as createHttpsServer } from 'node:https';
+import { createServer as createHttpsServer, request as httpsRequest } from 'node:https';
 import { createServer, request, type Server, type IncomingHttpHeaders } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import express from 'express';
 import { createClerkFrontendProxy, createClerkProxyAgent, CLERK_PROXY_PATH } from './clerkProxyMiddleware';
 import { installPrivateConsole, requestLogging } from '../privateLogging';
+import { CLERK_PROXY_DEADLINE_MS } from './clerkProxyDeadline';
 
 async function listen(server: Server): Promise<number> {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -53,6 +54,7 @@ function fetchProxy(port: number, pathname: string, options: {
 }
 
 test('Clerk proxy pool is bounded and retains TLS verification', () => {
+  assert.equal(CLERK_PROXY_DEADLINE_MS, 15_000);
   const agent = createClerkProxyAgent();
   try {
     assert.equal(agent.keepAlive, true);
@@ -221,6 +223,137 @@ test('Clerk proxy reuses TLS connections without sharing caller state or retryin
         /synthetic-caller|synthetic-session|synthetic-reset|synthetic-token|synthetic-private-body|synthetic-proxy-secret|untrusted-correlation/);
     } finally {
       agent.destroy();
+      await close(server);
+      await close(upstream);
+      await rm(directory, { recursive: true, force: true });
+      restore();
+    }
+  });
+
+test('Clerk proxy bounds headers, trickled bodies and queued calls without retrying or cancelling other callers',
+  { timeout: 20_000 }, async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'clerk-proxy-deadline-'));
+    const keyPath = path.join(directory, 'key.pem');
+    const certPath = path.join(directory, 'cert.pem');
+    execFileSync('openssl', [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+      '-keyout', keyPath, '-out', certPath, '-subj', '/CN=localhost',
+      '-addext', 'subjectAltName=IP:127.0.0.1',
+    ], { stdio: 'ignore' });
+    const cert = await readFile(certPath);
+    const agent = createClerkProxyAgent({ ca: cert });
+    const queueAgent = createClerkProxyAgent({ ca: cert });
+    queueAgent.maxSockets = 1;
+    queueAgent.maxTotalSockets = 1;
+    const lines: string[] = [];
+    const restore = installPrivateConsole(line => lines.push(line));
+    const seen: string[] = [];
+    const closed: string[] = [];
+    let releaseOccupier: (() => void) | undefined;
+    let signalOccupier!: () => void;
+    const occupied = new Promise<void>(resolve => { signalOccupier = resolve; });
+    let signalAbort!: () => void;
+    const abortStarted = new Promise<void>(resolve => { signalAbort = resolve; });
+    const upstream = createHttpsServer({ key: await readFile(keyPath), cert }, (req, res) => {
+      seen.push(req.url!);
+      res.on('close', () => closed.push(req.url!));
+      if (req.url === '/occupy') {
+        releaseOccupier = () => res.end('occupied');
+        signalOccupier();
+      } else if (req.url?.startsWith('/late-headers')) {
+        const timer = setTimeout(() => res.end('late private response'), 2_000);
+        res.on('close', () => clearTimeout(timer));
+      } else if (req.url === '/trickle') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        const timer = setInterval(() => res.write(' '), 20);
+        res.on('close', () => clearInterval(timer));
+      } else if (req.url === '/known-length-stall') {
+        res.writeHead(200, { 'content-length': '10000' });
+        res.write('partial');
+      } else if (req.url === '/disconnect') {
+        signalAbort();
+      } else {
+        res.end('healthy');
+      }
+    });
+    const upstreamPort = await listen(upstream);
+    const target = `https://127.0.0.1:${upstreamPort}`;
+    const app = express();
+    app.use(requestLogging);
+    const ordinary = createClerkFrontendProxy('synthetic-private-secret', { target, agent, deadlineMs: 250 });
+    const queued = createClerkFrontendProxy('synthetic-private-secret', { target, agent: queueAgent, deadlineMs: 250 });
+    app.use(CLERK_PROXY_PATH, (req, res, next) => (req.path === '/queued' ? queued : ordinary)(req, res, next));
+    const server = createServer(app);
+    try {
+      const port = await listen(server);
+      const started = performance.now();
+      const [slow, healthy] = await Promise.all([
+        fetchProxy(port, '/late-headers?private=synthetic-session', {
+          method: 'POST', body: 'synthetic-private-body',
+          headers: { cookie: 'synthetic-private-cookie' },
+        }),
+        fetchProxy(port, '/healthy'),
+      ]);
+      assert.equal(slow.status, 504);
+      assert.equal(slow.body.length, 0);
+      assert.equal(slow.headers['content-length'], '0');
+      assert.equal(slow.headers['transfer-encoding'], undefined);
+      assert.equal(slow.headers['cache-control'], 'no-store');
+      assert.ok(performance.now() - started < 1_500, 'header wait obeys the total deadline');
+      assert.equal(healthy.status, 200);
+      assert.equal(healthy.body.toString(), 'healthy', 'another caller is not cancelled');
+
+      const trickleStarted = performance.now();
+      const trickled = await fetchProxy(port, '/trickle');
+      assert.equal(trickled.status, 504);
+      assert.equal(trickled.body.length, 0, 'buffered partial content never becomes successful JSON');
+      assert.ok(performance.now() - trickleStarted < 1_500,
+        'incoming chunks must not reset the total deadline');
+      await assert.rejects(fetchProxy(port, '/known-length-stall'), /aborted|reset|closed/i);
+
+      const occupier = new Promise<void>((resolve, reject) => {
+        const req = httpsRequest(`${target}/occupy`, { agent: queueAgent }, res => {
+          res.resume();
+          res.on('end', resolve);
+        });
+        req.on('error', reject);
+        req.end();
+      });
+      await occupied;
+      const queueStarted = performance.now();
+      const queuedResult = await fetchProxy(port, '/queued', { method: 'POST' });
+      assert.equal(queuedResult.status, 504);
+      assert.ok(performance.now() - queueStarted < 1_500, 'pool queue wait is included');
+      releaseOccupier!();
+      await occupier;
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.ok(!seen.includes('/queued'), 'expired queued token work is not sent later');
+
+      const downstream = request({ hostname: '127.0.0.1', port,
+        path: `${CLERK_PROXY_PATH}/disconnect`, method: 'POST', agent: false });
+      downstream.on('error', () => {});
+      downstream.end();
+      await abortStarted;
+      downstream.destroy();
+      await new Promise(resolve => setTimeout(resolve, 350));
+      assert.ok(closed.includes('/disconnect'), 'client disconnect aborts its upstream request');
+      assert.ok(closed.includes('/trickle'), 'deadline stops the upstream body stream');
+      assert.equal((await fetchProxy(port, '/healthy')).status, 200, 'the shared pool remains usable');
+
+      const failures = lines.map(line => JSON.parse(line)).filter(event => event.event === 'auth.proxy_failed');
+      const timeouts = failures.filter(event => event.code === 'ETIMEDOUT');
+      assert.equal(timeouts.length, 4, 'one timeout per expired request, no false timeout after success or disconnect');
+      assert.equal(timeouts.find(event => event.requestId === slow.headers['x-request-id'])?.stage, 'proxy-request');
+      assert.equal(timeouts.find(event => event.requestId === trickled.headers['x-request-id'])?.stage, 'proxy-body');
+      assert.ok(timeouts.every(event => event.status === 504 && event.durationMs >= 200 && event.durationMs < 1_500));
+      assert.equal(seen.filter(url => url.startsWith('/late-headers')).length, 1,
+        'an uncertain token operation is never automatically retried');
+      assert.doesNotMatch(lines.join('\n'),
+        /synthetic-session|synthetic-private|late private response|partial/);
+    } finally {
+      releaseOccupier?.();
+      agent.destroy();
+      queueAgent.destroy();
       await close(server);
       await close(upstream);
       await rm(directory, { recursive: true, force: true });
