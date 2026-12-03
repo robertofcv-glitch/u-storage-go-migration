@@ -227,10 +227,13 @@ function ServiceList({ overview = false }: { overview?: boolean }) {
   const counts = useMemo(() => {
     const all = query.data || [];
     return { total: all.length, preparing: all.filter(s => serviceLifecycleForRecord(s).stage === "preparing").length,
+      operationsPreparing: all.filter(s => serviceLifecycleForRecord(s).stage === "operations_preparing").length,
       unassigned: all.filter(s => !(s.assignmentId || s.assignment?.id)).length, alerts: all.filter(s => s.alerts?.length).length,
       unclassified: all.filter(s => !serviceLifecycleForRecord(s).stage).length,
       stages: SERVICE_LIFECYCLE.map(item => ({ ...item, count: all.filter(s => serviceLifecycleForRecord(s).stage === item.key).length })) };
   }, [query.data]);
+  const cxPreparationLabel = SERVICE_LIFECYCLE.find(item => item.key === "preparing")?.[lang] || (lang === "es" ? "Preparación Experiencia del Cliente" : "Customer Experience preparation");
+  const operationsPreparationLabel = SERVICE_LIFECYCLE.find(item => item.key === "operations_preparing")?.[lang] || (lang === "es" ? "Preparación Operaciones" : "Operations preparation");
   const dashboard = <div className={boardPage ? "services-board-page" : "space-y-5"}>
     <header className={`flex flex-wrap items-end justify-between gap-3${boardPage ? " services-board-heading" : ""}`}><div><p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[.16em] text-[#b85631]"><ClipboardList className="h-4 w-4" />{state.workspace === "admin-customer-care" ? (lang === "es" ? "Atención al cliente" : "Customer Care") : (lang === "es" ? "Operaciones" : "Operations")}</p><h1 className="mt-1 text-3xl font-semibold tracking-tight text-[#351d3d]">{title}</h1><p className="mt-1 text-sm text-muted-foreground">{lang === "es" ? "La preparación y asignación operativa se muestran separadas del estado financiero." : "Operational readiness and assignment stay distinct from financial state."}</p></div>
       {!overview && <WorkspaceViewToggle view={state.view} lang={lang} onChange={view => state.update("view", view)} />}
@@ -243,12 +246,13 @@ function ServiceList({ overview = false }: { overview?: boolean }) {
     {!overview && compatibility.isError && <p role="alert" className={`text-sm text-amber-800${boardPage ? " services-board-notice" : ""}`}>{lang === "es" ? "No se pudo verificar la compatibilidad de numeración." : "Numbering compatibility could not be verified."}</p>}
     {overview ? <section aria-label={lang === "es" ? "Indicadores de servicios autorizados" : "Authorized service indicators"} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       {[{ label: lang === "es" ? "Servicios accesibles" : "Accessible services", count: counts.total, filter: "all", icon: ClipboardList },
-        { label: lang === "es" ? "En preparación" : "Preparing", count: counts.preparing, filter: "preparing", icon: Clock3 },
+        { label: cxPreparationLabel, count: counts.preparing, filter: "preparing", icon: Clock3 },
+        { label: operationsPreparationLabel, count: counts.operationsPreparing, filter: "operations_preparing", icon: GitBranch },
         { label: lang === "es" ? "Sin asignación" : "Unassigned", count: counts.unassigned, filter: "assignment", icon: Truck },
         { label: lang === "es" ? "Con alertas existentes" : "With existing alerts", count: counts.alerts, filter: "alerts", icon: AlertTriangle },
         { label: lang === "es" ? "Sin clasificar / histórico" : "Unclassified / historical", count: counts.unclassified, filter: "unknown", icon: GitBranch }].map(item => <button key={item.label} onClick={() => {
           const params = new URLSearchParams(); if (state.workspace) params.set("workspace", state.workspace);
-          if (item.filter === "preparing") params.set("stage", item.filter);
+          if (item.filter === "preparing" || item.filter === "operations_preparing") params.set("stage", item.filter);
           if (item.filter === "unknown") params.set("stage", item.filter);
           if (item.filter === "assignment") params.set("assignment", "unassigned");
           if (item.filter === "alerts") params.set("alerts", "true");

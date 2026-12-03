@@ -305,7 +305,7 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
           {!compact && <p className="mt-1 max-w-2xl text-sm text-[#776a79]">{es ? "Cada archivo conserva quién lo registró, cuándo y en qué contexto; el origen no se infiere desde el navegador." : "Every file keeps who recorded it, when, and in which context; origin is never inferred in the browser."}</p>}
         </div>
       </div>
-      {compact && onOpenHistory && <Button type="button" variant="outline" onClick={onOpenHistory}>{es ? "Abrir actividad e historial" : "Open Activity & history"}</Button>}
+      {compact && onOpenHistory && <Button type="button" variant="outline" onClick={onOpenHistory}>{es ? "Actividad e historial" : "Activity & history"}</Button>}
     </header>
     {!compact && <div className="flex flex-wrap gap-2" role="tablist" aria-label={es ? "Tipo de evidencia" : "Evidence type"}>
       <Button type="button" role="tab" aria-selected={kind === "files"} variant={kind === "files" ? "default" : "outline"} onClick={() => updateFilters({ ...filters, kind: "files" })}><ImageIcon className="mr-2 h-4 w-4" />{es ? "Fotos y archivos" : "Photos & files"}</Button>

@@ -382,3 +382,12 @@ to exercise.
 and zone using the same canonical serialization as the API. Retire agreement
 authority explicitly when testing stale drafts, and keep valid handoff scenarios
 separate from those intentionally stale states.
+
+Avoid indexed locators when each interaction shrinks the matching collection.
+
+**Why:** Closing several open checklist panels changes the live selector's
+indices; a previously returned indexed locator can skip a panel or wait forever.
+
+**How to apply:** Use fixed panel IDs, or repeatedly act on the first current
+match until no matches remain. Wait for server-controlled review state separately
+from the click rather than assuming a checkbox changes synchronously.

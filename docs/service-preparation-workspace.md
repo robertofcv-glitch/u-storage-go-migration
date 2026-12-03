@@ -16,54 +16,72 @@ confirming appointment or actual assigned resources. Return submissions require
 identified sections and a reason; CX resubmissions require its recorded response.
 Do not infer approvals from green CX sections, role names or a van selection.
 
-The screen redesign is a separate downstream task. The following single-completion
-workspace documentation and click checklist describe the prior UI, **not rollout
-or acceptance instructions for the new backend protocol**. The new reviewed guard
-installer has not been authorized for production by the previous startup approval.
+The client now presents the sequential protocol as three focused stage experiences.
+The UI consumes the server projection and guarded commands below; it does not
+create approvals, resource readiness, or stage transitions optimistically.
+Production publication and rollout remain separate authorization decisions.
 
-## Historical persistent next step
+## Client stage workspaces
 
-In both Operations and Customer Care, **Siguiente paso** sits outside the six
-collapsible sections beside the preparation summary. **Finalizar preparación**
-is available with six saved reviews even when all sections are collapsed. It
-uses `complete_preparation`, never the generic stage-transition endpoint.
-Unsaved changes, inventory work in progress, a stale version, a pending command,
-missing reviews and missing preparation permission have visible explanations.
-A stale version requires an explicit reload that warns it discards local edits.
+The service detail retains its existing `stage`, `details`, `activity`, and
+`finance` destinations and current workspace/query context:
 
-The completion seal and displayed stage come from the server command and a
-fresh detail read; the service list is invalidated as well. Completion is not
-automatic after review six. Execution readiness and its factual blockers remain
-visible before and after completion, outside the accordions. Physical actions
-still use the existing stage-specific commands, execution permission, current
-version, evidence reference and authoritative readiness. Unsaved or unverified
-local work disables physical controls until resolved.
+| Canonical phase | Client view |
+| --- | --- |
+| `preparing` / Preparación Experiencia del Cliente | Existing six editable sections with an always-visible **Enviar a Operaciones** command |
+| `operations_preparing` / Preparación Operaciones | Compact saved-evidence checklist, current appointment and actual resources, notes, evidence browser and return form |
+| `ready_for_service` / Lista para servicio | Waiting summary and existing guarded departure controls |
 
-The separate partner-report warning **Sin asignación aceptada vigente** describes
-availability of the partner's reporting workspace, not a prerequisite for
-completing the six-section review. Real platform-assignment/resource requirements
-for physical execution remain independently enforced.
+Operations section notes and statuses are written with `review_operations`.
+Appointment/allocation confirmations include the server-projected fingerprint.
+General notes use `note_operations`; returns use `return_to_cx` with selected
+sections and a required explanation. CX responses accompany
+`complete_preparation`; server invalidation determines which reviews need to be
+repeated. **Marcar como lista** is outside the collapsible checklist and stays
+disabled until the current server result permits `complete_operations`.
+
+Both preparation phases embed the shared read-only `ServiceEvidenceReview` and
+links to the existing **Actividad e historial** destination. Full editors remain
+in **Todos los detalles** for authorized staff, including while the stage view is
+the compact ready waiting screen. Ready legacy records remain readable without
+fabricated v2 approval evidence. A non-current version refreshes safely while
+retaining recoverable Operations drafts; changing service or active identity
+clears those drafts.
+
+Service-only staff can open the full service dossier in **Actividad e historial**
+without quotation or inbox permission. The service dossier endpoint continues to
+decide read/upload access; this does not expose Commercial activity or conversations.
+
+Stable client selectors are documented alongside the implementation in
+`client/src/components/services/ServicePreparationStageWorkspace.tsx` and
+`client/src/components/services/ServiceWorkingDetailsWorkspace.tsx`.
+
+### Historical single-completion notes
+
+The earlier version of this workspace exposed **Finalizar preparación** as a
+single-stage action. That behavior and the historical checklist below describe
+the previous UI and are superseded by the sequential client phase workspaces
+above. Physical actions continue to use the existing stage-specific commands,
+execution permission, current version, evidence reference and authoritative
+readiness.
 
 ### Republish-and-click verification
 
-After merging, republish only with the owner's separate approval. No SQL or
-manual repair is needed. Use an approved test service, not a historical/live
+After merging, republish only with the owner's separate approval. These screens
+consume the prerequisite's installed handoff protections and never install or
+bypass them; unavailable protections keep approval disabled. Use an approved test service, not a historical/live
 customer service, for any write:
 
-1. Open **Servicios → Espacio de etapa** from Customer Care, then Operations.
+1. Open **Servicios → Espacio de etapa** from Customer Experience, then Operations.
    Use the normal authorized role for each entry point.
-2. On a preparing service with six saved reviews but no completion seal,
-   collapse all six sections. Confirm exactly one **Siguiente paso** area and
-   **Finalizar preparación** button remain visible. Read any physical-execution
-   blockers separately from the partner-report warning.
-3. On an approved test service only, click **Finalizar preparación** once.
-   Confirm **Preparación finalizada**, **Listo para servicio** and the next
-   physical action (or its specific blockers). Reload and return to the list:
-   the same server stage must persist. Do not record a departure for this check.
-4. Edit a section without saving: progression must explain the unsaved work.
-   Saving must invalidate affected reviews and require explicit review and
-   completion again. A read-only role must see its permission explanation,
-   without gaining physical execution authority.
+2. On a CX-preparing service, collapse all six sections. Confirm
+   **Enviar a Operaciones** remains visible and requires all saved reviews.
+3. After CX submits, record an Operations review and confirm the saved status
+   after reload. Test a return with affected sections and a required explanation;
+   CX must see the response field and re-review requirement before resubmitting.
+4. On a fully ready approved test service, confirm the waiting summary shows
+   current appointment/timezone and resources. Do not record a departure during
+   this check.
 5. Repeat visibility checks on a narrow phone screen and at 200% browser zoom.
    No accordion should need reopening to reach the action or its explanation.
 

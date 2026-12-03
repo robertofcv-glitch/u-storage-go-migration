@@ -32,6 +32,9 @@ import { safeServiceReturnUrl } from "@/lib/serviceWorkspaceNavigation";
 import { QuoteActivityWorkspace } from "@/components/quote/QuoteActivityWorkspace";
 import { SALES_SECTIONS } from "@shared/sectionPermissions";
 import { ServiceWorkingDetailsWorkspace } from "@/components/services/ServiceWorkingDetailsWorkspace";
+import { ServicePreparationStageWorkspace } from "@/components/services/ServicePreparationStageWorkspace";
+import { ServiceEvidenceReview } from "@/components/quote/ServiceEvidenceReview";
+import { SharedDossier } from "@/components/quote/SharedDossier";
 import { ServiceActualTrucks } from "@/components/services/ServiceActualTrucks";
 import { ServiceSavedScope } from "@/components/services/ServiceSavedScope";
 import { serviceAppointmentLabel } from "@shared/serviceWorkingDetails";
@@ -193,8 +196,48 @@ function ServiceDetailsRecord() {
      price: lang === "es" ? "Ajustes y pagos" : "Adjustments & payments",
    };
    const reviewMissing = Array.isArray(sectionReview?.missingSections) ? sectionReview.missingSections : [];
+    const preparationWorkflow = service.preparation?.preparationWorkflow || service.preparation?.workingDetails?.preparationWorkflow;
+    const operationsReview = service.preparation?.operationsReview;
+    const operationsMissing = Array.isArray(operationsReview?.missing) ? operationsReview.missing : null;
+    const responsibleTeamLabel = service.preparation?.nextResponsibleTeam === "cx"
+      ? (lang === "es" ? "Experiencia del Cliente" : "Customer Experience")
+      : service.preparation?.nextResponsibleTeam === "operations"
+        ? (lang === "es" ? "Operaciones" : "Operations")
+        : service.preparation?.nextResponsibleTeam === "operations_execution"
+          ? (lang === "es" ? "Operaciones · salida real" : "Operations · actual departure")
+          : (lang === "es" ? "Responsable no disponible" : "Responsible team unavailable");
+    const preparationSummary = !service.preparation
+      ? (lang === "es" ? "Contrato de preparación no disponible" : "Preparation contract unavailable")
+      : preparationWorkflow
+        ? [
+            sectionReview?.completed === true
+              ? (lang === "es" ? "CX revisada 6/6" : "CX reviewed 6/6")
+              : `${lang === "es" ? "CX pendiente" : "CX pending"}${reviewMissing.length ? ` · ${reviewMissing.map((key: string) => sectionReviewLabels[key] || key).join(", ")}` : ""}`,
+            operationsReview?.submitted
+              ? (lang === "es" ? "Entrega CX guardada" : "CX submission saved")
+              : (lang === "es" ? "Entrega CX pendiente" : "CX submission pending"),
+            operationsMissing
+              ? `${lang === "es" ? "Checklist Operaciones" : "Operations checklist"} ${6 - operationsMissing.length}/6`
+              : (lang === "es" ? "Checklist Operaciones no verificable" : "Operations checklist unverified"),
+            operationsReview?.approved === true
+              ? (lang === "es" ? "Aprobación Operaciones vigente" : "Current Operations approval")
+              : (lang === "es" ? "Aprobación Operaciones pendiente" : "Operations approval pending"),
+            `${lang === "es" ? "Siguiente responsable" : "Next responsible"}: ${responsibleTeamLabel}`,
+          ].join(" · ")
+        : `${sectionReview?.completed === true
+          ? (lang === "es" ? "Preparación histórica revisada" : "Historical preparation reviewed")
+          : `${lang === "es" ? "Revisión histórica pendiente" : "Historical review pending"}${reviewMissing.length ? ` · ${reviewMissing.map((key: string) => sectionReviewLabels[key] || key).join(", ")}` : ""}`} · ${responsibleTeamLabel} · ${service.preparation.ready
+            ? (lang === "es" ? "Requisitos de ejecución vigentes" : "Execution prerequisites current")
+            : (lang === "es" ? "Ejecución pendiente" : "Execution pending")}`;
   const vehicles = Array.isArray(service.resources) ? service.resources.map((item: any) => item.vehicle || item) : (service.resources?.vehicles || []);
-   const preparationStage = ["preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage);
+   const preparationStage = ["preparing", "operations_preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage);
+   const allocationContent = canFulfill && service.quoteId && !service.startedAt && !service.completedAt && !service.cancelledAt &&
+     preparationStage ? <section className="space-y-4" aria-label={lang === "es" ? "Resolver asignación" : "Resolve fulfillment"}>
+       <p className="text-sm">{lang === "es" ? "Operaciones es responsable de asignar unidades. Atención al cliente y Operaciones pueden completar esta preparación compartida. Revisar la sección no reserva recursos." : "Operations is accountable for vehicle assignment. Customer Experience and Operations can complete this shared preparation. Reviewing this section does not reserve resources."}</p>
+       {service.fulfillment?.route === "manual" && !service.assignmentId &&
+         <QuoteSourcingPanel key={`sourcing-${service.id}`} quoteId={service.quoteId} lang={lang} serviceId={service.id} />}
+       <AdminDispatchConsole key={service.id} quoteId={service.quoteId} quote={liveQuote} lang={lang} embedded serviceContext />
+     </section> : null;
    const preparationControls = service.preparation && <ServicePreparationControls key={`${service.id}:${service.preparation.version}`} serviceId={service.id} stage={service.stage || ""}
      preparation={service.preparation} completion={service.physicalCompletion}
      permissions={Object.values(service.preparation.teams || {}).some((team: any) => team.blockers?.includes("terminal_or_historical_requires_reconciliation")) ? [] : permissions} lang={lang}
@@ -228,13 +271,7 @@ function ServiceDetailsRecord() {
        <p><span className="text-muted-foreground">{lang === "es" ? "Cliente" : "Customer"}: </span><strong>{service.customer?.fullName || liveQuote.contactName || "—"}</strong></p>
         <p data-testid="service-current-appointment"><span className="text-muted-foreground">{lang === "es" ? "Cita actual" : "Current appointment"}: </span><strong>{serviceAppointmentLabel(service, lang)}</strong></p>
         <p><span className="text-muted-foreground">{lang === "es" ? "Cotización" : "Quote"}: </span><strong>{quoteReference}</strong></p>
-        <p className="sm:col-span-3"><span className="text-muted-foreground">{lang === "es" ? "Preparación / siguiente responsable" : "Preparation / next responsible team"}: </span><strong>{service.preparation
-           ? `${sectionReview?.completed === true
-             ? (lang === "es" ? "Seis subsecciones revisadas" : "Six subsections reviewed")
-             : `${lang === "es" ? "Revisión pendiente" : "Review pending"}${reviewMissing.length ? ` · ${reviewMissing.map((key: string) => sectionReviewLabels[key] || key).join(", ")}` : ""}`} · ${service.preparation.nextResponsibleTeam === "cx" ? (lang === "es" ? "Atención al cliente" : "Customer Care") : service.preparation.nextResponsibleTeam === "operations" ? (lang === "es" ? "Operaciones" : "Operations") : (lang === "es" ? "Responsable no disponible" : "Responsible team unavailable")} · ${service.preparation.ready
-             ? (lang === "es" ? "Ejecución lista" : "Execution ready")
-             : (lang === "es" ? "Ejecución pendiente" : "Execution pending")}`
-           : (lang === "es" ? "Contrato de preparación no disponible" : "Preparation contract unavailable")}</strong></p>
+       <p className="sm:col-span-3"><span className="text-muted-foreground">{lang === "es" ? "Preparación / siguiente responsable" : "Preparation / next responsible team"}: </span><strong>{preparationSummary}</strong></p>
      </div>
       <WorkspaceSectionNav active={activeTab} onChange={navigateTab} lang={lang} panelPrefix="service-workspace" />
        <div id="service-workspace-details" role="tabpanel" aria-labelledby="service-workspace-tab-details" tabIndex={0} hidden={activeTab !== "details"} className="w-full min-w-0 space-y-5 [overflow-wrap:anywhere] [&_fieldset]:min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
@@ -335,9 +372,11 @@ function ServiceDetailsRecord() {
        </CardContent>
      </Card>}
       <h2 className="text-lg font-semibold">{lang === "es" ? "5. Notas y registros de referencia" : "5. Notes and supporting records"}</h2>
-      {preparationStage && service.preparation?.workingDetails && (service.preparation.workspaceAvailable ?? service.workspaceAvailable) === true && <ServiceWorkingDetailsWorkspace serviceId={service.id} service={service} stage={stage} permissions={permissions}
-        accessKey={accessKey} canFinance={canFinance} lang={lang} active={activeTab === "details"} notesOnly
-        onChanged={() => qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] })} />}
+      {preparationStage && service.preparation?.workingDetails && (service.preparation.workspaceAvailable ?? service.workspaceAvailable) === true && <ServiceWorkingDetailsWorkspace key={`${service.id}:${accessKey}`} serviceId={service.id} service={service} stage={stage} permissions={permissions}
+        accessKey={accessKey} canFinance={canFinance} lang={lang} active={activeTab === "details"} notesOnly={!["operations_preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage)}
+        allocationContent={allocationContent}
+        onChanged={() => qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] })}
+        allowSubmission={!["operations_preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage)} />}
       {["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(stage) && preparationControls}
       {service.unavailable?.length ? <p role="status" data-testid="service-unavailable-facts" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{lang === "es" ? "Información no disponible en este entorno (no equivale a un historial vacío): " : "Information unavailable in this environment (not the same as an empty history): "}{service.unavailable.map((key: string) => ({ confirmation_evidence: lang === "es" ? "evidencia de confirmación al cliente" : "customer confirmation evidence", price_adjustments: lang === "es" ? "ajustes de precio" : "price adjustments" } as Record<string, string>)[key] || key).join(", ")}.</p> : null}
       {service.alerts?.length ? <div data-testid="service-reference-alerts" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{service.alerts.join(" · ")}</div> : null}
@@ -357,7 +396,15 @@ function ServiceDetailsRecord() {
       </details>
      </div>
      <div id="service-workspace-stage" role="tabpanel" aria-labelledby="service-workspace-tab-stage" tabIndex={0} hidden={activeTab !== "stage"} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
-      {stage === "confirmed" ? <ServiceWorkingDetailsWorkspace serviceId={service.id} service={service} stage={stage} permissions={permissions}
+      {["operations_preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage) ? <ServicePreparationStageWorkspace
+        serviceId={service.id} service={service} accessKey={accessKey} permissions={permissions} lang={lang} active={activeTab === "stage"}
+        onChanged={() => {
+          qc.invalidateQueries({ queryKey: ["/api/admin/services"] });
+        }}
+        onOpenDetails={() => navigateTab("details")}
+        onOpenHistory={() => navigateTab("activity")}
+        departureControls={["ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage) ? preparationControls : undefined}
+      /> : stage === "confirmed" ? <ServiceWorkingDetailsWorkspace serviceId={service.id} service={service} stage={stage} permissions={permissions}
         accessKey={accessKey} canFinance={canFinance} lang={lang} active={activeTab === "stage"}
         onChanged={() => {
           qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });
@@ -365,14 +412,14 @@ function ServiceDetailsRecord() {
         }} /> : <>
       <ServiceWorkingDetailsWorkspace serviceId={service.id} service={service} stage={stage} permissions={permissions}
         accessKey={accessKey} canFinance={canFinance} lang={lang} active={activeTab === "stage"}
+        onOpenDetails={() => navigateTab("details")}
         nextStageContent={preparationStage ? preparationControls : undefined}
-        allocationContent={canFulfill && service.quoteId && !service.startedAt && !service.completedAt && !service.cancelledAt &&
-          ["preparing", "ready_for_service"].includes(stage) ? <section className="space-y-4" aria-label={lang === "es" ? "Resolver asignación" : "Resolve fulfillment"}>
-            <p className="text-sm">{lang === "es" ? "Operaciones es responsable de asignar unidades. Atención al cliente y Operaciones pueden completar esta preparación compartida. Revisar la sección no reserva recursos." : "Operations is accountable for vehicle assignment. Customer Experience and Operations can complete this shared preparation. Reviewing this section does not reserve resources."}</p>
-            {service.fulfillment?.route === "manual" && !service.assignmentId &&
-              <QuoteSourcingPanel key={`sourcing-${service.id}`} quoteId={service.quoteId} lang={lang} serviceId={service.id} />}
-            <AdminDispatchConsole key={service.id} quoteId={service.quoteId} quote={liveQuote} lang={lang} embedded serviceContext />
-          </section> : null}
+        evidenceContent={stage === "preparing" ? <Card>
+          <CardHeader><CardTitle>{lang === "es" ? "Fotos, videos y archivos" : "Photos, videos & files"}</CardTitle></CardHeader>
+          <CardContent><ServiceEvidenceReview serviceId={service.id} quoteId={serviceQuoteId} accessKey={accessKey}
+            lang={lang} active={activeTab === "stage"} onOpenHistory={() => navigateTab("activity")} /></CardContent>
+        </Card> : undefined}
+        allocationContent={allocationContent}
         onChanged={() => {
           qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });
           qc.invalidateQueries({ queryKey: ["/api/admin/services"] });
@@ -445,6 +492,8 @@ function ServiceDetailsRecord() {
           <QuoteActivityWorkspace key={`${service.id}:${service.quoteId}:activity`} quoteId={String(service.quoteId)} serviceId={service.id} serviceHistory={serviceHistory} lang={lang} active onNavigateToStage={() => navigateTab("stage")} />
        </section> : <>
          <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{service.quoteId ? (lang === "es" ? "La actividad de cotización no está disponible con el acceso actual." : "Quote activity is unavailable with the current access.") : (lang === "es" ? "Este servicio no tiene una cotización vinculada." : "This service has no linked quote.")}</p>
+         {activeTab === "activity" && serviceQuoteId && <SharedDossier quoteId={serviceQuoteId}
+           serviceId={service.id} accessKey={accessKey} lang={lang} active section="history" />}
          {serviceHistory}
        </>}
        <p className="rounded-lg bg-muted/50 p-3 text-sm">Feedback: {service.feedback?.status || service.feedback?.state || (lang === "es" ? "Pendiente de emitir" : "Pending issuance")}</p>

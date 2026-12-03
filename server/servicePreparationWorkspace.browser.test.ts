@@ -27,6 +27,9 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     headless: true, args: ["--no-sandbox"] });
   const context = await browser.newContext();
   const page = await context.newPage();
+  // Reloads below deliberately discard drafts; ordinary users receive the
+  // browser's unsaved-work warning.
+  page.on("dialog", dialog => dialog.accept());
   page.setDefaultTimeout(30000);
   const errors: string[] = [], writes: any[] = [];
   page.on("pageerror", e => errors.push(e.stack || e.message));
@@ -192,7 +195,7 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
   const save = async (section: string) => {
     const next = preparation.version + 1;
     await page.getByTestId(`service-working-save-${section}`).click();
-    await page.locator(`[data-testid="service-working-details-workspace"][data-revision="${next}"]`).waitFor();
+    await page.locator(`[data-testid="service-working-details-workspace"][data-revision="${next}"]`).waitFor({ state: "attached" });
   };
   try {
     await page.goto(`${origin}/admin/dashboard/services/prep?lang=es&workspace=admin-customer-care`, { waitUntil: "domcontentloaded" });
@@ -424,38 +427,36 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     assert.equal(await page.getByTestId("service-complete-preparation").isDisabled(), true);
     assert.match(await page.getByTestId("service-progression-status").innerText(), /verificando/);
     releaseCompletion(); completionGate = null;
-    await page.getByTestId("service-preparation-completion").getByText("Preparación finalizada", { exact: true }).waitFor();
-    await page.getByText("Listo para servicio", { exact: true }).waitFor();
+    await page.getByTestId("service-ready-waiting").waitFor();
+    await page.getByTestId("service-ready-waiting").getByText("Lista para servicio", { exact: true }).waitFor();
     await page.getByTestId("service-preparation").waitFor();
     assert.equal(await page.getByTestId("service-preparation").count(), 1, "readiness is never duplicated");
     assert.equal(writes.filter(item => item.command === "complete_preparation").length, 3, "one failed attempt, one stale attempt, one successful command despite double click");
     assert.equal(writes.some(item => ["approve_operations", "approve_cx", "edit_operations", "edit_cx"].includes(item.command)), false);
     assert.equal(await page.getByTestId("service-complete-preparation").count(), 0);
-    await open("contact");
-    assert.equal(await page.locator("#working-contact-phone").isEnabled(), true,
-      "finishing preparation does not freeze authorized pre-departure edits; saving a material edit retires the completion");
-    await open("delivery");
+    assert.equal(await page.getByTestId("service-working-details-workspace").filter({ visible: true }).count(), 0,
+      "the ready waiting stage does not contain full preparation editors");
     const departure = page.getByRole("button", { name: "Registrar salida real", exact: true });
     assert.equal(await departure.count() === 0 || await departure.isDisabled(), true,
       "actual departure retains factual assignment and execution checks");
-    await collapse();
     await page.getByTestId("service-preparation").scrollIntoViewIfNeeded();
     assert.equal(await page.getByTestId("service-preparation").isVisible(), true);
     await page.evaluate(() => { document.documentElement.style.zoom = "2"; });
-    await page.getByTestId("service-progression").scrollIntoViewIfNeeded();
+    await page.getByTestId("service-ready-waiting").scrollIntoViewIfNeeded();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "progression remains reachable at 200% zoom");
     await page.evaluate(() => { document.documentElement.style.zoom = ""; });
     permissions = [C.SERVICE_READ, C.SERVICE_CX_PREPARE];
-    await page.reload(); await collapse();
+    await page.reload(); await page.getByTestId("service-ready-waiting").waitFor();
     assert.match(await page.getByTestId("service-preparation").innerText(), /Tu rol activo no permite registrar/);
     assert.equal(await page.getByRole("button", { name: "Registrar salida real", exact: true }).count(), 0);
     permissions = ["*"];
     await page.goto(`${origin}/admin/dashboard/services/prep?lang=es&workspace=admin-operations`);
-    await page.getByTestId("service-progression").waitFor(); await collapse();
-    assert.equal(await page.getByTestId("service-preparation").count(), 1, "Operations uses the same persistent progression area");
+    await page.getByTestId("service-ready-waiting").waitFor();
+    assert.equal(await page.getByTestId("service-preparation").count(), 1, "Operations uses the same ready waiting stage");
     await mkdir("generated-artifacts", { recursive: true });
-    await page.getByTestId("service-preparation-completion").scrollIntoViewIfNeeded();
+    await page.getByTestId("service-ready-waiting").scrollIntoViewIfNeeded();
     await page.screenshot({ path: "generated-artifacts/service-subsection-completion.jpg" });
+    await page.getByRole("tab", { name: "Todos los detalles", exact: true }).click();
     await open("route");
     assert.equal(await page.getByTestId("service-branch-browse-from").isEnabled(), true,
       "authorized staff can correct a completed preparation before departure");
@@ -470,6 +471,7 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     assert.equal(preparation.sectionReview.completed, false);
     assert.ok(working.preparationCompletion.invalidatedAt);
     await page.reload();
+    await page.getByRole("tab", { name: "Espacio de etapa", exact: true }).click();
     await open("route");
     assert.equal(await page.getByTestId("service-working-review-route").isChecked(), false);
     assert.equal(await page.getByTestId("service-branch-browse-from").isEnabled(), true);

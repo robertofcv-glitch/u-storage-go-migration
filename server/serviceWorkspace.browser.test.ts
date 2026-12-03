@@ -106,9 +106,17 @@ test("Services destinations, restored views, four spaces and shared finance reta
         const link = page.getByRole("link", { name: label, exact: true });
         await link.waitFor();
       }
+      await page.evaluate(() => localStorage.setItem("admin-service-stage-presentation", JSON.stringify([
+        { key: "preparing", labelEs: "Nombre antiguo de preparación" },
+        { key: "operations_preparing", labelEs: "Nombre antiguo de operaciones" },
+        { key: "ready_for_service", labelEs: "Nombre antiguo de lista" },
+      ])));
       await page.goto(`${origin}/admin/dashboard/service-stages?lang=es&workspace=${workspace}`);
       await page.getByRole("heading", { name: "Etapas del servicio", exact: true }).first().waitFor();
       await page.getByText(/alcance cosmético local/).waitFor();
+      for (const label of ["Preparación Experiencia del Cliente", "Preparación Operaciones", "Lista para servicio"])
+        await page.getByText(label, { exact: true }).waitFor();
+      assert.equal(await page.getByText(/Nombre antiguo/).count(), 0, "saved cosmetics cannot rename the canonical preparation phases");
       await page.goto(`${origin}/admin/dashboard/services?lang=es&workspace=${workspace}&quoteWorkspace=admin-sales&search=Ana&stage=preparing&view=board`);
       await page.getByRole("button", { name: /USG-000123/ }).waitFor();
       assert.match(await page.getByRole("button", { name: /USG-000123/ }).innerText(), /Tijuana.*2019.*22:30/);

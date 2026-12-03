@@ -43,6 +43,11 @@ const stepSummaries: Record<GuidedStepId, [string, string]> = {
   allocation: ["Aclara el método de asignación y revisa los recursos.", "Clarify the allocation method and review resources."],
   delivery: ["Deja notas de entrega y accede a las herramientas financieras autorizadas.", "Add handoff notes and open authorized finance tools."],
 };
+const returnSectionLabels: Record<string, [string, string]> = {
+  contact: ["Contacto", "Contact"], route: ["Ruta y accesos", "Route & access"],
+  inventory: ["Inventario", "Inventory"], appointment: ["Fecha y hora", "Date & time"],
+  allocation: ["Asignación", "Allocation"], handoff: ["Ajustes y entrega", "Adjustments & handoff"],
+};
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
 const createKey = () => crypto.randomUUID();
 
@@ -57,10 +62,10 @@ async function sendCommand(serviceId: string, payload: Record<string, unknown>, 
 }
 
 export function ServiceWorkingDetailsWorkspace({
-  serviceId, service, stage, permissions, accessKey, canFinance, lang, onChanged, active, allocationContent, nextStageContent, notesOnly = false,
+  serviceId, service, stage, permissions, accessKey, canFinance, lang, onChanged, active, allocationContent, nextStageContent, evidenceContent, notesOnly = false, allowSubmission = true, onOpenDetails,
 }: {
   serviceId: string; service: any; stage: string; permissions: string[]; accessKey: string;
-  canFinance: boolean; lang: Lang; onChanged: () => void; active: boolean; allocationContent?: ReactNode; nextStageContent?: ReactNode; notesOnly?: boolean;
+  canFinance: boolean; lang: Lang; onChanged: () => void; active: boolean; allocationContent?: ReactNode; nextStageContent?: ReactNode; evidenceContent?: ReactNode; notesOnly?: boolean; allowSubmission?: boolean; onOpenDetails?: () => void;
 }) {
   const es = lang === "es";
   const text = (a: string, b: string) => es ? a : b;
@@ -68,7 +73,7 @@ export function ServiceWorkingDetailsWorkspace({
   const workspaceAvailable = preparation?.workspaceAvailable ?? service.workspaceAvailable;
   const version = preparation?.version ?? service.preparationVersion ?? 0;
   const isConfirmed = stage === "confirmed";
-  const isPreparationStage = ["preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage);
+  const isPreparationStage = ["preparing", "operations_preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage);
   const canPrepare = serviceCommandPermissions("begin_preparation").some(capability => hasPlatformPermission(permissions, capability));
   const queryClient = useQueryClient();
   const officialBranches = useQuery<{ branches: UStorageBranch[] }>({
@@ -100,6 +105,13 @@ export function ServiceWorkingDetailsWorkspace({
   const [inventoryChatBusy, setInventoryChatBusy] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
+  const [submissionResponse, setSubmissionResponse] = useState("");
+  useEffect(() => {
+    if (!dirty.size && !submissionResponse.trim()) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty.size, submissionResponse]);
   const canEdit = canPrepare && !stale && !preparation?.departedAt && !service.departedAt &&
     !["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(stage);
   const [commandVersion, setCommandVersion] = useState(version);
@@ -110,6 +122,9 @@ export function ServiceWorkingDetailsWorkspace({
   dirtyRef.current = dirty;
   const prepKey = `${accessKey}:${serviceId}`;
   const details = preparation?.workingDetails;
+  const workflow = details?.preparationWorkflow;
+  const workflowHistory = workflow?.history || [];
+  const openReturn = workflow?.returned && !workflow.returned.resolvedAt ? workflow.returned : null;
   const baseDetails = useMemo(() => normalizeServiceWorkingDetails(service, service.quote || {}, details), [details, service]);
   const agreedDetails = useMemo(() => initialServiceWorkingDetails(service, service.quote || {}), [service]);
   const reviewed = (section: ServiceWorkingSection) => !dirty.has(section) && !!baseDetails.reviews?.[section];
@@ -162,6 +177,7 @@ export function ServiceWorkingDetailsWorkspace({
       try { setDateInput(next.appointment.serviceStart && zone ? localInput(next.appointment.serviceStart, zone) : ""); } catch { setDateInput(""); }
       try { setOriginalDateInput(originalStart && next.appointment.timezone ? localInput(originalStart, next.appointment.timezone) : ""); } catch { setOriginalDateInput(""); }
       setDateChoice("");
+      setSubmissionResponse("");
     } else if (details) {
       if (!versionLatched.current && dirtyRef.current.size === 0 && !stale) {
         expectedVersion.current = version;
@@ -201,13 +217,15 @@ export function ServiceWorkingDetailsWorkspace({
 
   const run = async (command: string, extra: Record<string, unknown>, signature: string) => {
     if (lock.current || stale || (inventoryChatBusy && (command === "save_details" || command === "review_section" || command === "complete_preparation")) ||
-      (command === "complete_preparation" && (dirtyRef.current.size > 0 || missingSubsections.length > 0 || !canEdit || preparationCompleted))) return;
+      (command === "complete_preparation" && (!allowSubmission || stage !== "preparing" || dirtyRef.current.size > 0 || missingSubsections.length > 0 || !canEdit))) return;
     lock.current = true; setBusy(true); setError(""); setStale(false);
     const expected = expectedVersion.current;
+    let commandSaved = false;
     const keySignature = `${prepKey}:${command}:${expected}:${signature}`;
     if (!keys.current.has(keySignature)) keys.current.set(keySignature, createKey());
     try {
       const result = await sendCommand(serviceId, { command, expectedVersion: expected, ...extra }, keys.current.get(keySignature)!);
+      commandSaved = true;
       const returnedVersion = result?.version ?? result?.preparation?.version;
       const nextVersion = Number.isInteger(returnedVersion) ? returnedVersion : expected + 1;
       expectedVersion.current = nextVersion;
@@ -237,13 +255,14 @@ export function ServiceWorkingDetailsWorkspace({
       onChanged();
       try {
         await queryClient.invalidateQueries({ queryKey: [`/api/admin/services/${serviceId}`] }, { throwOnError: true });
+        if (command === "complete_preparation") setSubmissionResponse("");
       } catch {
         setStale(true);
         setError(text("El cambio se guardó, pero no se pudo verificar el estado vigente. Recarga antes de continuar.", "The change was saved, but the current state could not be verified. Reload before continuing."));
       }
     } catch (cause: any) {
       setError(cause?.message || text("No se pudo guardar.", "Could not save."));
-      if (cause?.status === 409 || /stale|version|conflict|versión|actualiz/i.test(cause?.message || "")) setStale(true);
+      if (commandSaved || cause?.status === 409 || /stale|version|conflict|versión|actualiz/i.test(cause?.message || "")) setStale(true);
     } finally {
       lock.current = false; setBusy(false);
     }
@@ -581,7 +600,7 @@ export function ServiceWorkingDetailsWorkspace({
   </Card>;
   return <section data-testid="service-working-details-workspace" data-revision={version} className="space-y-3">
     <div className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-[#4e2069]/15 bg-[#f7f1f8] p-4">
-      <div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#b85631]">{text("Espacio de Atención al Cliente", "Customer Care workspace")}</p>
+      <div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#b85631]">{text("Preparación Experiencia del Cliente", "Customer Experience preparation")}</p>
         <h2 className="mt-1 text-xl font-semibold text-[#351d3d]">{text("Detalles de trabajo", "Working details")}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{text("Guarda cada sección antes de marcarla como revisada. El registro comercial original no se reescribe.", "Save each section before marking it reviewed. The original commercial record is never rewritten.")}</p>
       </div>
@@ -590,6 +609,33 @@ export function ServiceWorkingDetailsWorkspace({
     {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
       <span>{error}</span>
     </div>}
+    {openReturn && <section data-testid="service-return-summary" aria-labelledby="service-return-title" className="space-y-3 rounded-xl border-2 border-[#b56d40] bg-[#fff6eb] p-4">
+      <div><p className="text-xs font-bold uppercase tracking-[.14em] text-[#89512e]">{text("Devolución vigente · requiere respuesta", "Current return · response required")}</p>
+        <h2 id="service-return-title" className="mt-1 text-lg font-semibold">{text("Operaciones solicita una corrección", "Operations requested a correction")}</h2>
+        <p className="mt-2 whitespace-pre-wrap text-sm">{openReturn.explanation}</p>
+        <p className="mt-2 text-sm"><strong>{text("Secciones afectadas:", "Affected sections:")}</strong> {openReturn.sections.map((section: string) => returnSectionLabels[section]?.[es ? 0 : 1] || section).join(", ")}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{text("Devolución de", "Returned by")} {openReturn.actorId} · {openReturn.at ? new Date(openReturn.at).toLocaleString(es ? "es-MX" : "en-US") : ""}</p>
+      </div>
+      {workflowHistory.some((event: any) => event.action === "review_operations" && (event.data?.review?.note || event.data?.note)) && <details className="rounded-lg border border-[#e4d3be] bg-white/70 p-3">
+        <summary className="cursor-pointer text-sm font-semibold">{text("Comentarios de revisión originales", "Original review comments")}</summary>
+        <div className="mt-2 space-y-2">{workflowHistory.filter((event: any) => event.action === "review_operations" && (event.data?.review?.note || event.data?.note)).map((event: any, index: number) => <p key={`${event.at}-${index}`} className="whitespace-pre-wrap text-sm">
+          <strong>{event.actorId}</strong> · {event.at ? new Date(event.at).toLocaleString(es ? "es-MX" : "en-US") : ""}: {event.data?.review?.note || event.data?.note}
+        </p>)}</div>
+      </details>}
+      <label className="block text-sm font-medium" htmlFor="service-return-response">{text("Respuesta para Operaciones", "Response to Operations")}
+        <Textarea id="service-return-response" data-testid="service-return-response" value={submissionResponse} maxLength={2000} disabled={!canEdit || busy} onChange={event => setSubmissionResponse(event.target.value)} aria-required="true" className="mt-1 bg-white" />
+      </label>
+      {onOpenDetails && <Button type="button" variant="outline" onClick={onOpenDetails}>{text("Contexto opcional", "Optional context")}</Button>}
+      {workflowHistory.filter((event: any) => event.action === "cx_submitted" || event.action === "return_to_cx").length > 0 && <details className="rounded-lg border border-[#e4d3be] bg-white/70 p-3">
+        <summary className="cursor-pointer text-sm font-semibold">{text("Ciclos anteriores", "Earlier cycles")}</summary>
+        <div className="mt-3 space-y-3">{workflowHistory.filter((event: any) => event.action === "cx_submitted" || event.action === "return_to_cx").map((event: any, index: number) => <div key={`${event.at}-${index}`} className="border-l-2 border-[#c9b99f] pl-3 text-sm">
+          <p className="font-medium">{event.action === "return_to_cx" ? text("Devuelto por Operaciones", "Returned by Operations") : text("Enviado a Operaciones", "Submitted to Operations")} · {text("ciclo", "cycle")} {event.cycle}</p>
+          <p className="text-xs text-muted-foreground">{event.actorId} · {event.at ? new Date(event.at).toLocaleString(es ? "es-MX" : "en-US") : ""}</p>
+          {event.data?.returned?.explanation && <p className="mt-1 whitespace-pre-wrap">{event.data.returned.explanation}</p>}
+          {event.data?.submission?.response && <p className="mt-1 whitespace-pre-wrap">{text("Respuesta:", "Response:")} {event.data.submission.response}</p>}
+        </div>)}</div>
+      </details>}
+    </section>}
     <GuidedReviewSteps lang={lang} steps={guidedSteps} resetKey={prepKey} stepIds={stepIds}
       stepOverrides={Object.fromEntries(stepIds.map(id => [id, { es: stepNames[id][0], en: stepNames[id][1], esSummary: stepSummaries[id][0], enSummary: stepSummaries[id][1] }]))}
       progressLabel={text("secciones revisadas", "sections reviewed")}
@@ -597,24 +643,23 @@ export function ServiceWorkingDetailsWorkspace({
       heading={text("Revisa cada sección por separado", "Review each section separately")}>
       {renderStep}
     </GuidedReviewSteps>
-    <section aria-label={text("Siguiente paso del servicio", "Next service step")} data-testid="service-progression"
+    {evidenceContent}
+    {allowSubmission && <section aria-label={text("Siguiente paso del servicio", "Next service step")} data-testid="service-progression"
       className="min-w-0 space-y-3 break-words rounded-xl border bg-card p-4 [&_button]:h-auto [&_button]:min-h-10 [&_button]:max-w-full [&_button]:whitespace-normal">
       <h2 className="text-lg font-semibold">{text("Siguiente paso", "Next step")}</h2>
       <section className="space-y-3" data-testid="service-preparation-completion">
-        {preparationCompleted ? <div role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950">
+        {preparationCompleted && !openReturn ? <div role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950">
           <p className="font-semibold">{text("Preparación finalizada", "Preparation completed")}</p>
           {sectionReview?.completion && <p className="mt-1">{[sectionReview.completion.completedAt || sectionReview.completion.at, sectionReview.completion.actorId].filter(Boolean).join(" · ")}</p>}
-          <p className="mt-1">{text("Este sello confirma la revisión guardada de las seis secciones; no representa preparación para salida ni ejecución física.", "This seal confirms saved review of all six sections; it does not represent departure readiness or physical execution.")}</p>
-        </div> : <>
-          <p className="text-sm text-muted-foreground">{text("Finaliza explícitamente la revisión de las seis secciones. La aceptación de una asignación en plataforma y los requisitos de salida se verifican por separado; no bloquean este paso.", "Explicitly complete review of all six sections. Platform assignment acceptance and departure prerequisites are checked separately; they do not block this step.")}</p>
-          {missingSubsections.length > 0 && <p role="status" className="text-sm text-amber-900">
-            {text("Falta guardar y revisar:", "Save and review first:")} {missingSubsections.join(", ")}.
-          </p>}
-          <Button data-testid="service-complete-preparation" onClick={() => run("complete_preparation", {}, "section-review")}
-            disabled={!canEdit || dirty.size > 0 || busy || inventoryChatBusy || stale || missingSubsections.length > 0}>
-            {busy ? text("Guardando…", "Saving…") : text("Finalizar preparación", "Finish preparation")}
-          </Button>
-        </>}
+          <p className="mt-1">{text("La revisión se guardó; envíala explícitamente a Operaciones para comenzar su checklist.", "Review is saved; explicitly send it to Operations to begin their checklist.")}</p>
+        </div> : <p className="text-sm text-muted-foreground">{text("Completa las seis revisiones guardadas y envía la preparación a Operaciones. La asignación y la salida se validan por separado.", "Complete all six saved reviews and send preparation to Operations. Assignment and departure are validated separately.")}</p>}
+        {missingSubsections.length > 0 && <p role="status" className="text-sm text-amber-900">
+          {text("Falta guardar y revisar:", "Save and review first:")} {missingSubsections.join(", ")}.
+        </p>}
+        <Button data-testid="service-complete-preparation" onClick={() => run("complete_preparation", openReturn ? { response: submissionResponse.trim() } : {}, JSON.stringify(["section-review", submissionResponse.trim()]))}
+          disabled={!canEdit || dirty.size > 0 || busy || inventoryChatBusy || stale || missingSubsections.length > 0 || !!openReturn && !submissionResponse.trim()}>
+          {busy ? text("Guardando…", "Saving…") : text("Enviar a Operaciones", "Send to Operations")}
+        </Button>
         <div role="status" aria-live="polite" className="space-y-1 text-sm text-amber-900" data-testid="service-progression-status">
           {!canPrepare && <p>{text("Tu rol activo no permite finalizar la preparación.", "Your active role cannot complete preparation.")}</p>}
           {dirty.size > 0 && <p>{text("Hay cambios sin guardar. Guarda y vuelve a revisar las secciones modificadas antes de continuar.", "There are unsaved changes. Save and review the changed sections again before continuing.")}</p>}
@@ -629,7 +674,7 @@ export function ServiceWorkingDetailsWorkspace({
         <legend className="sr-only">{text("Ejecución física independiente", "Separate physical execution")}</legend>
         {preparationCompleted && nextStageContent}
       </fieldset>
-    </section>
+    </section>}
     <div className="flex items-center gap-2 text-xs text-muted-foreground"><CircleCheck className="h-4 w-4 text-[#286044]" />
       {text("Una sección se marca revisada solo mediante la casilla después de guardar; guardar no equivale a revisar.", "A section is reviewed only through its checkbox after saving; saving is not a review.")}</div>
   </section>;

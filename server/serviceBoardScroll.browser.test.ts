@@ -141,7 +141,7 @@ test("Services Kanban bounds the persistent shell and scrolls stages independent
     await search.fill("Cliente 0");
     await page.getByRole("button", { name: /USG-000000/ }).waitFor();
     await page.getByRole("combobox", { name: "Filtrar servicios" }).click();
-    await page.getByRole("option", { name: "En preparación", exact: true }).click();
+    await page.getByRole("option", { name: "Preparación Experiencia del Cliente", exact: true }).click();
     assert.equal(new URL(page.url()).searchParams.get("stage"), "preparing");
     await page.getByRole("button", { name: "Lista", exact: true }).click();
     await page.getByRole("table").waitFor();

@@ -87,9 +87,17 @@ test("Servicios distinguishes a failed load from zero services and retries delib
     await page.getByText("USG-000007", { exact: true }).waitFor();
     await page.getByTestId("tab-services").getByText("1", { exact: true }).waitFor();
     assert.ok(views.every(view => view === "all"));
+    row.stage = "operations_preparing";
+    await page.reload();
+    await page.getByRole("row").filter({ hasText: "USG-000007" }).getByText("Preparación Operaciones", { exact: true }).waitFor();
+    await page.getByRole("combobox", { name: "Filtrar servicios" }).click();
+    await page.getByRole("option", { name: "Preparación Operaciones", exact: true }).click();
+    assert.equal(new URL(page.url()).searchParams.get("stage"), "operations_preparing");
+    await page.getByTestId("tab-services").getByText("1", { exact: true }).waitFor();
     await page.getByText("Visible customer", { exact: true }).click();
     await page.waitForURL(url => url.pathname === "/admin/dashboard/services/visible-service" && url.searchParams.get("workspace") === "admin-customer-care");
     await page.getByRole("heading", { name: /USG-000007/ }).waitFor();
+    await page.getByRole("tab", { name: "Todos los detalles", exact: true }).click();
     await page.getByTestId("service-unavailable-facts").getByText(/evidencia de confirmación al cliente, ajustes de precio/).waitFor();
     await page.getByText("Atención al cliente · Servicios", { exact: true }).waitFor();
     assert.deepEqual(errors, []);

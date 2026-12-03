@@ -20,6 +20,7 @@ type StagePresentation = {
   isActive: boolean;
   isFinal: boolean;
 };
+const hasCanonicalPhaseName = (key: string) => ["preparing", "operations_preparing", "ready_for_service"].includes(key);
 
 const DEFAULT_PRESENTATION: StagePresentation[] = SERVICE_LIFECYCLE.map(definition => {
   return {
@@ -49,7 +50,7 @@ export function ServiceStageManagement() {
         if (!old) return stage;
         return { ...stage, ...Object.fromEntries(
           ["labelEs", "labelEn", "descriptionEs", "descriptionEn", "color", "bgColor"]
-            .filter(key => typeof old[key] === "string").map(key => [key, old[key]])),
+            .filter(key => typeof old[key] === "string" && !(hasCanonicalPhaseName(stage.key) && ["labelEs", "labelEn"].includes(key))).map(key => [key, old[key]])),
         };
       });
       // Cosmetic order may persist; the canonical contract is never read from
@@ -177,9 +178,10 @@ export function ServiceStageManagement() {
               <span className="text-muted-foreground">{lang === "es" ? "Clave protegida" : "Protected key"}: </span><code>{draft.key}</code>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <div><Label>{lang === "es" ? "Nombre (Español)" : "Name (Spanish)"}</Label><Input value={draft.labelEs} onChange={(e) => setDraft({ ...draft, labelEs: e.target.value })} /></div>
-              <div><Label>{lang === "es" ? "Nombre (Inglés)" : "Name (English)"}</Label><Input value={draft.labelEn} onChange={(e) => setDraft({ ...draft, labelEn: e.target.value })} /></div>
+              <div><Label>{lang === "es" ? "Nombre (Español)" : "Name (Spanish)"}</Label><Input value={draft.labelEs} readOnly={hasCanonicalPhaseName(draft.key)} onChange={(e) => setDraft({ ...draft, labelEs: e.target.value })} /></div>
+              <div><Label>{lang === "es" ? "Nombre (Inglés)" : "Name (English)"}</Label><Input value={draft.labelEn} readOnly={hasCanonicalPhaseName(draft.key)} onChange={(e) => setDraft({ ...draft, labelEn: e.target.value })} /></div>
             </div>
+            {hasCanonicalPhaseName(draft.key) && <p className="text-sm text-muted-foreground">{lang === "es" ? "Estas fases conservan el mismo nombre en todos los espacios del servicio." : "These phases keep the same name across all service workspaces."}</p>}
             <div><Label>{lang === "es" ? "Descripción (Español)" : "Description (Spanish)"}</Label><Input value={draft.descriptionEs} onChange={(e) => setDraft({ ...draft, descriptionEs: e.target.value })} /></div>
             <div><Label>{lang === "es" ? "Descripción (Inglés)" : "Description (English)"}</Label><Input value={draft.descriptionEn} onChange={(e) => setDraft({ ...draft, descriptionEn: e.target.value })} /></div>
             <div className="grid gap-4 sm:grid-cols-2">

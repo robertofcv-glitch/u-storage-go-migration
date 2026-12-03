@@ -271,7 +271,7 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
     await page.getByRole("option", { name: "Videos", exact: true }).click();
     await page.getByTestId("dossier-item-service-video-historical").waitFor();
     assert.equal(serviceReads.at(-1)?.searchParams.get("type"), "video");
-    await page.getByRole("button", { name: "Open Activity & history" }).click();
+    await page.getByRole("button", { name: "Activity & history", exact: true }).click();
     assert.equal(new URL(page.url()).hash, "#activity-history", "history CTA delegates to the authorized full-history navigation");
     await page.getByRole("button", { name: "Reset filters" }).click();
     await page.getByTestId("dossier-item-service-generated-document").waitFor();
@@ -287,7 +287,7 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.getByText(text, { exact: false }).waitFor();
       assert.equal(await page.getByRole("button", { name: "Select files" }).count(), 0, "compact review remains read-only in every state");
-      assert.equal(await page.getByRole("button", { name: "Open Activity & history" }).isVisible(), true);
+      assert.equal(await page.getByRole("button", { name: "Activity & history", exact: true }).isVisible(), true);
     }
   } finally {
     await browser?.close();
