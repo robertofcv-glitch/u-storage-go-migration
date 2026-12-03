@@ -335,7 +335,7 @@ function ServiceDetailsRecord() {
         }} /> : <>
       <ServiceWorkingDetailsWorkspace serviceId={service.id} service={service} stage={stage} permissions={permissions}
         accessKey={accessKey} canFinance={canFinance} lang={lang} active={activeTab === "stage"}
-        nextStageContent={preparationStage && stage !== "preparing" ? preparationControls : undefined}
+        nextStageContent={preparationStage ? preparationControls : undefined}
         allocationContent={canFulfill && service.quoteId && !service.startedAt && !service.completedAt && !service.cancelledAt &&
           ["preparing", "ready_for_service"].includes(stage) ? <section className="space-y-4" aria-label={lang === "es" ? "Resolver asignación" : "Resolve fulfillment"}>
             <p className="text-sm">{lang === "es" ? "Operaciones es responsable de asignar unidades. Atención al cliente y Operaciones pueden completar esta preparación compartida. Revisar la sección no reserva recursos." : "Operations is accountable for vehicle assignment. Customer Experience and Operations can complete this shared preparation. Reviewing this section does not reserve resources."}</p>

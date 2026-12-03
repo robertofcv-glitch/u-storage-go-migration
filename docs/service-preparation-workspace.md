@@ -1,5 +1,70 @@
 # Service preparation workspace
 
+## Persistent next step
+
+In both Operations and Customer Care, **Siguiente paso** sits outside the six
+collapsible sections beside the preparation summary. **Finalizar preparación**
+is available with six saved reviews even when all sections are collapsed. It
+uses `complete_preparation`, never the generic stage-transition endpoint.
+Unsaved changes, inventory work in progress, a stale version, a pending command,
+missing reviews and missing preparation permission have visible explanations.
+A stale version requires an explicit reload that warns it discards local edits.
+
+The completion seal and displayed stage come from the server command and a
+fresh detail read; the service list is invalidated as well. Completion is not
+automatic after review six. Execution readiness and its factual blockers remain
+visible before and after completion, outside the accordions. Physical actions
+still use the existing stage-specific commands, execution permission, current
+version, evidence reference and authoritative readiness. Unsaved or unverified
+local work disables physical controls until resolved.
+
+The separate partner-report warning **Sin asignación aceptada vigente** describes
+availability of the partner's reporting workspace, not a prerequisite for
+completing the six-section review. Real platform-assignment/resource requirements
+for physical execution remain independently enforced.
+
+### Republish-and-click verification
+
+After merging, republish only with the owner's separate approval. No SQL or
+manual repair is needed. Use an approved test service, not a historical/live
+customer service, for any write:
+
+1. Open **Servicios → Espacio de etapa** from Customer Care, then Operations.
+   Use the normal authorized role for each entry point.
+2. On a preparing service with six saved reviews but no completion seal,
+   collapse all six sections. Confirm exactly one **Siguiente paso** area and
+   **Finalizar preparación** button remain visible. Read any physical-execution
+   blockers separately from the partner-report warning.
+3. On an approved test service only, click **Finalizar preparación** once.
+   Confirm **Preparación finalizada**, **Listo para servicio** and the next
+   physical action (or its specific blockers). Reload and return to the list:
+   the same server stage must persist. Do not record a departure for this check.
+4. Edit a section without saving: progression must explain the unsaved work.
+   Saving must invalidate affected reviews and require explicit review and
+   completion again. A read-only role must see its permission explanation,
+   without gaining physical execution authority.
+5. Repeat visibility checks on a narrow phone screen and at 200% browser zoom.
+   No accordion should need reopening to reach the action or its explanation.
+
+Automated evidence uses isolated synthetic records with outbound blocked. It
+does not establish that any published service was changed.
+
+### Regression evidence
+
+- `npm run test:service-preparation`: 13 isolated files, 74 passing tests.
+  The workspace browser regression covers six reviews with all panels collapsed,
+  unassigned-partner reporting, unsaved edits, completion failure/retry, stale
+  conflict/reload, double-click admission, authoritative stage refresh,
+  pre-departure review invalidation, Operations/CX roles, mobile and 200% zoom.
+- `server/servicePreparation.browser.test.ts` retains the existing guarded
+  departure/start/performance sequence, required evidence and role checks.
+- The unassigned preparation database regression additionally checks that six
+  reviews alone do not advance stage, a stale completion fails, successful
+  explicit completion returns the stage and seal, and neither assignment nor
+  physical-completion/departure evidence is manufactured. This case was rerun
+  after extending its assertions and passed.
+- `npm run check`: TypeScript and the platform dropdown audit passed.
+
 ## Shared resource assignment
 
 **Servicios → Preparación → Asignación** is an operational workspace, not the

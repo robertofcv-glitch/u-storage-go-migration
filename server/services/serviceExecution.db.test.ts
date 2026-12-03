@@ -700,7 +700,13 @@ test("unpaid unassigned preparation can finish, while actual execution still nee
   await command("begin_preparation");
   for (const section of ["contact", "route", "inventory", "appointment", "allocation", "price"])
     await command("review_section", { section, reviewed: true });
-  assert.equal((await command("complete_preparation")).stage, "ready_for_service");
+  await assert.rejects(serviceCommand(service.id, { command: "complete_preparation", expectedVersion: version - 1,
+    key: crypto.randomUUID() }, f.cx.id), /version changed/);
+  assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, service.id) }))!.stage, "preparing",
+    "six reviews do not automatically advance the service, and a stale completion cannot advance it");
+  const completed = await command("complete_preparation");
+  assert.equal(completed.stage, "ready_for_service");
+  assert.equal(completed.sectionReview.completed, true, "the command returns authoritative completion and stage together");
   const detail = (await getServiceDetail(service.id))!;
   const report: any = detail.preparation;
   assert.ok(!detail.alerts.some((alert: string) => /payment pending|payment deadline/i.test(alert)));
@@ -710,6 +716,9 @@ test("unpaid unassigned preparation can finish, while actual execution still nee
   assert.equal(report.ready, false);
   assert.ok(!report.teams.operations.blockers.includes("verified_paid_booking_required"));
   assert.ok(report.teams.operations.blockers.includes("missing_assignment"));
+  assert.equal(detail.service.assignmentId, null, "completion never manufactures an accepted platform assignment");
+  assert.equal(report.departedAt, null, "review completion is not departure");
+  assert.equal((await db.select().from(s.servicePhysicalCompletions).where(eq(s.servicePhysicalCompletions.serviceId, service.id))).length, 0);
   assert.ok(!report.teams.operations.blockers.some((value: string) => value.startsWith("preparation:")));
   await transitionService(service.id, "on_hold", f.ops.id, "Synthetic preparation hold");
   await transitionService(service.id, "confirmed", f.ops.id);

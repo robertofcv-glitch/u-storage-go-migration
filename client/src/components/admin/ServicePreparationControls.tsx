@@ -73,6 +73,12 @@ export function ServicePreparationControls({ serviceId, stage, preparation, comp
       {!executionReady && <p className="text-sm text-muted-foreground">
         {text("Estos requisitos corresponden a la salida y ejecución física; no bloquean la finalización de las seis revisiones de preparación.", "These requirements apply to departure and physical execution; they do not block completion of the six preparation reviews.")}
       </p>}
+      {stage === "preparing" && <p role="status" className="text-sm">
+        {text("Finaliza la preparación para habilitar el siguiente paso de ejecución. Revisar secciones no registra una salida real.", "Complete preparation to enable the next execution step. Reviewing sections does not record actual departure.")}
+      </p>}
+      {action && !can(action[0]) && <p role="status" className="text-sm">
+        {text("Tu rol activo no permite registrar la ejecución física. Corresponde a Operaciones con permiso de ejecución.", "Your active role cannot record physical execution. This requires Operations execution permission.")}
+      </p>}
       {preparation.currentIssues?.length > 0 && <section role="status" className="rounded-lg border border-amber-300 p-3 text-sm">
         <p className="font-semibold">{text("Incidencias actuales; el historial físico se conserva", "Current issues; physical history is preserved")}</p>
         {preparation.currentIssues.filter(isFactualBlocker)

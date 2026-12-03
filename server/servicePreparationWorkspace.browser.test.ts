@@ -32,6 +32,8 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
   page.on("pageerror", e => errors.push(e.stack || e.message));
   let permissions = [C.SERVICE_READ, C.SERVICE_CX_PREPARE] as string[];
   let service: any, working: any, preparation: any, financeReads = 0, forceConflict = false;
+  let failCompletion = false;
+  let completionGate: Promise<void> | null = null;
   let googleSearches = 0, branchReads = 0;
   let catalogFailed = false;
   let catalogGate: Promise<void> | null = null;
@@ -96,6 +98,10 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     }
     if (p.includes("/commands/")) {
       const body = req.postDataJSON(); writes.push({ path: p, ...body });
+      if (body.command === "complete_preparation") {
+        if (completionGate) await completionGate;
+        if (failCompletion) { failCompletion = false; return route.fulfill({ status: 503, json: { message: "Synthetic completion unavailable" } }); }
+      }
       if (forceConflict) { forceConflict = false; preparation.version++; return route.fulfill({ status: 409, json: { message: "Service preparation version changed; refresh" } }); }
       if (body.expectedVersion !== preparation.version) return route.fulfill({ status: 409, json: { message: "Service preparation version changed; refresh" } });
       if (body.command === "begin_preparation") service.stage = "preparing";
@@ -162,7 +168,7 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     if (p.endsWith("/detail")) return route.fulfill({ json: { quote: { id: "source" }, assignments: [] } });
     if (p.endsWith("/commercial")) return route.fulfill({ json: { stage: "confirmed", transitions: [], audit: [] } });
     if (p.endsWith("/paid-handoff")) return route.fulfill({ json: { service: null, confirmation: null, receipts: [] } });
-    if (p.endsWith("/partner-workspace")) return route.fulfill({ status: 404, json: { message: "No assignment" } });
+    if (p.endsWith("/partner-workspace")) return route.fulfill({ status: 409, json: { message: "No assignment" } });
     if (p.endsWith("/manual-activities")) return route.fulfill({ json: { canManage: false, activities: [] } });
     if (p.endsWith("/timeline")) return route.fulfill({ json: { events: [
       { id: "activity:service:synthetic-entry", occurredAt: "2026-11-22T18:00:00Z", category: "operational",
@@ -320,8 +326,11 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     await open("delivery");
     await page.getByText("Ofertas, pagos y ajustes", { exact: true }).waitFor();
     assert.ok(financeReads > 0);
-    assert.equal(await page.getByTestId("service-preparation").count(), 0,
-      "physical execution controls do not add a second checklist before the subsection review is completed");
+    assert.equal(await page.getByTestId("service-preparation").count(), 1,
+      "factual readiness is visible before subsection completion, without a second checklist");
+    assert.match(await page.getByTestId("service-preparation").innerText(), /Falta una asignación|asignación/i);
+    assert.equal(await page.getByTestId("service-preparation").getByRole("button").count(), 0,
+      "preparing never offers an actual departure command");
     const previousFinanceReads = financeReads;
     await Promise.all([
       page.waitForResponse(response => response.url().includes("/finance") && response.request().method() === "GET"),
@@ -359,15 +368,49 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
         await page.waitForFunction(section => (document.querySelector(`[data-testid="service-working-review-${section}"]`) as HTMLInputElement)?.checked === true, section);
       }
     }
-    await open("delivery");
+    // All sections collapsed reproduces the reported dead end. Both controls
+    // and readiness must remain visible outside every accordion.
+    const collapse = async () => {
+      for (const item of await page.locator('[data-testid^="guided-step-"][aria-expanded="true"]').all()) await item.click();
+      assert.equal(await page.locator('[data-testid^="guided-step-"][aria-expanded="true"]').count(), 0);
+    };
+    await collapse();
     await page.getByTestId("service-complete-preparation").waitFor();
+    assert.equal(await page.getByTestId("service-progression").count(), 1);
+    assert.equal(await page.getByTestId("service-complete-preparation").evaluate(el => !!el.closest("li, details, [hidden]")), false);
+    await page.getByText("Sin asignación aceptada vigente", { exact: true }).waitFor();
     assert.equal(await page.getByTestId("service-complete-preparation").isEnabled(), true,
       "missing assignment/payment readiness is not a prerequisite for completing reviewed subsections");
+    await open("contact");
+    await page.locator("#working-contact-phone").fill("unsaved");
+    await collapse();
+    assert.equal(await page.getByTestId("service-complete-preparation").isDisabled(), true);
+    assert.match(await page.getByTestId("service-progression-status").innerText(), /sin guardar/);
+    await page.reload(); await open("delivery"); await collapse();
+    failCompletion = true;
     await page.getByTestId("service-complete-preparation").click();
+    await page.getByRole("alert").getByText("Synthetic completion unavailable").waitFor();
+    assert.equal(await page.getByTestId("service-complete-preparation").isEnabled(), true);
+    assert.equal(service.stage, "preparing");
+    forceConflict = true;
+    await page.getByTestId("service-complete-preparation").click();
+    await page.getByTestId("service-working-refresh-stale").waitFor();
+    assert.equal(await page.getByTestId("service-complete-preparation").isDisabled(), true);
+    await page.getByTestId("service-working-refresh-stale").click();
+    await page.waitForFunction(() => !(document.querySelector('[data-testid="service-complete-preparation"]') as HTMLButtonElement)?.disabled);
+    let releaseCompletion!: () => void;
+    completionGate = new Promise<void>(resolve => { releaseCompletion = resolve; });
+    const completionRequest = page.waitForRequest(req => req.url().endsWith("/commands/complete_preparation"));
+    await page.getByTestId("service-complete-preparation").dblclick();
+    await completionRequest;
+    assert.equal(await page.getByTestId("service-complete-preparation").isDisabled(), true);
+    assert.match(await page.getByTestId("service-progression-status").innerText(), /verificando/);
+    releaseCompletion(); completionGate = null;
     await page.getByTestId("service-preparation-completion").getByText("Preparación finalizada", { exact: true }).waitFor();
+    await page.getByText("Listo para servicio", { exact: true }).waitFor();
     await page.getByTestId("service-preparation").waitFor();
-    assert.equal(await page.getByTestId("service-preparation").count(), 1, "physical execution controls appear only after the single preparation completion");
-    assert.equal(writes.filter(item => item.command === "complete_preparation").length, 1);
+    assert.equal(await page.getByTestId("service-preparation").count(), 1, "readiness is never duplicated");
+    assert.equal(writes.filter(item => item.command === "complete_preparation").length, 3, "one failed attempt, one stale attempt, one successful command despite double click");
     assert.equal(writes.some(item => ["approve_operations", "approve_cx", "edit_operations", "edit_cx"].includes(item.command)), false);
     assert.equal(await page.getByTestId("service-complete-preparation").count(), 0);
     await open("contact");
@@ -377,6 +420,21 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     const departure = page.getByRole("button", { name: "Registrar salida real", exact: true });
     assert.equal(await departure.count() === 0 || await departure.isDisabled(), true,
       "actual departure retains factual assignment and execution checks");
+    await collapse();
+    await page.getByTestId("service-preparation").scrollIntoViewIfNeeded();
+    assert.equal(await page.getByTestId("service-preparation").isVisible(), true);
+    await page.evaluate(() => { document.documentElement.style.zoom = "2"; });
+    await page.getByTestId("service-progression").scrollIntoViewIfNeeded();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "progression remains reachable at 200% zoom");
+    await page.evaluate(() => { document.documentElement.style.zoom = ""; });
+    permissions = [C.SERVICE_READ, C.SERVICE_CX_PREPARE];
+    await page.reload(); await collapse();
+    assert.match(await page.getByTestId("service-preparation").innerText(), /Tu rol activo no permite registrar/);
+    assert.equal(await page.getByRole("button", { name: "Registrar salida real", exact: true }).count(), 0);
+    permissions = ["*"];
+    await page.goto(`${origin}/admin/dashboard/services/prep?lang=es&workspace=admin-operations`);
+    await page.getByTestId("service-progression").waitFor(); await collapse();
+    assert.equal(await page.getByTestId("service-preparation").count(), 1, "Operations uses the same persistent progression area");
     await mkdir("generated-artifacts", { recursive: true });
     await page.getByTestId("service-preparation-completion").scrollIntoViewIfNeeded();
     await page.screenshot({ path: "generated-artifacts/service-subsection-completion.jpg" });
@@ -469,6 +527,8 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     assert.equal(await page.getByTestId("service-branch-browse-from").isDisabled(), true);
     assert.equal(await page.getByRole("button", { name: "Quitar sucursal seleccionada" }).isDisabled(), true);
     assert.equal(await page.getByTestId("service-working-save-route").isDisabled(), true);
+    assert.equal(await page.getByTestId("service-complete-preparation").isDisabled(), true);
+    assert.match(await page.getByTestId("service-progression-status").innerText(), /Tu rol activo no permite finalizar/);
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error("Synthetic preparation browser failure", JSON.stringify({ writes, errors, body: await page.locator("body").innerText().catch(() => "") }));

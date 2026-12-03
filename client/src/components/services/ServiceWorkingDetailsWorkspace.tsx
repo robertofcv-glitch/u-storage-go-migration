@@ -132,6 +132,9 @@ export function ServiceWorkingDetailsWorkspace({
   const originalCity = agreedDetails.appointment.city;
 
   useEffect(() => {
+    if (initializedKey.current === prepKey && versionLatched.current && version !== expectedVersion.current) {
+      setStale(true);
+    }
     if (initializedKey.current !== prepKey) {
       initializedKey.current = prepKey;
       const next = clone(baseDetails);
@@ -201,6 +204,7 @@ export function ServiceWorkingDetailsWorkspace({
         const queryKey = [`/api/admin/services/${serviceId}`, accessKey];
         queryClient.setQueryData<any>(queryKey, (old: any) => old ? {
           ...old,
+          ...(typeof result?.stage === "string" ? { stage: result.stage } : {}),
           preparation: {
             ...old.preparation,
             ...(result?.preparation && typeof result.preparation === "object" ? result.preparation : {}),
@@ -219,7 +223,12 @@ export function ServiceWorkingDetailsWorkspace({
       }
       if (dirtyRef.current.size === 0) versionLatched.current = false;
       onChanged();
-      await queryClient.invalidateQueries({ queryKey: [`/api/admin/services/${serviceId}`] });
+      try {
+        await queryClient.invalidateQueries({ queryKey: [`/api/admin/services/${serviceId}`] }, { throwOnError: true });
+      } catch {
+        setStale(true);
+        setError(text("El cambio se guardó, pero no se pudo verificar el estado vigente. Recarga antes de continuar.", "The change was saved, but the current state could not be verified. Reload before continuing."));
+      }
     } catch (cause: any) {
       setError(cause?.message || text("No se pudo guardar.", "Could not save."));
       if (cause?.status === 409 || /stale|version|conflict|versión|actualiz/i.test(cause?.message || "")) setStale(true);
@@ -242,7 +251,7 @@ export function ServiceWorkingDetailsWorkspace({
     const queryKey = [`/api/admin/services/${serviceId}`, accessKey];
     try {
       onChanged();
-      await queryClient.invalidateQueries({ queryKey, exact: true });
+      await queryClient.invalidateQueries({ queryKey, exact: true }, { throwOnError: true });
       const latest = queryClient.getQueryData<any>(queryKey);
       const latestPreparation = latest?.preparation;
       if (!latest || !latestPreparation) throw new Error(text("No se pudo recargar la versión vigente.", "Could not reload the current version."));
@@ -497,26 +506,6 @@ export function ServiceWorkingDetailsWorkspace({
         </div>
         <QuoteFinancePanel key={`${service.id}:${service.quoteId}`} quoteId={String(service.quoteId)} lang={lang} contextKey={`${accessKey}:service-preparation`} />
       </section>}
-      <section className="space-y-3 border-t pt-4" data-testid="service-preparation-completion">
-        {preparationCompleted ? <div role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950">
-          <p className="font-semibold">{text("Preparación finalizada", "Preparation completed")}</p>
-          {sectionReview?.completion && <p className="mt-1">{[sectionReview.completion.completedAt || sectionReview.completion.at, sectionReview.completion.actorId].filter(Boolean).join(" · ")}</p>}
-          <p className="mt-1">{text("Este sello confirma la revisión de las seis secciones; no representa preparación para salida ni ejecución física.", "This seal confirms review of all six sections; it does not represent departure readiness or physical execution.")}</p>
-        </div> : <>
-          <div>
-            <h3 className="font-semibold">{text("Finalizar preparación", "Finish preparation")}</h3>
-            <p className="text-sm text-muted-foreground">{text("Cierra la revisión de las seis secciones. Asignación, pago y notas opcionales no son requisitos para este paso.", "Close the review of all six sections. Assignment, payment, and optional notes are not required for this step.")}</p>
-          </div>
-          {missingSubsections.length > 0 && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-            {text("Falta marcar como revisadas estas subsecciones:", "Mark these subsections as reviewed first:")} {missingSubsections.join(", ")}.
-          </p>}
-          <Button data-testid="service-complete-preparation" onClick={() => run("complete_preparation", {}, "section-review")}
-            disabled={!canEdit || dirty.size > 0 || busy || inventoryChatBusy || stale || missingSubsections.length > 0}>
-            {busy ? text("Finalizando…", "Finishing…") : text("Finalizar preparación", "Finish preparation")}
-          </Button>
-        </>}
-      </section>
-      {nextStageContent}
     </div>;
     if (section === "allocation") return <div data-testid="service-working-section-allocation" className="space-y-4">
       {service.fulfillment?.commitment
@@ -562,8 +551,41 @@ export function ServiceWorkingDetailsWorkspace({
       <p className="inline-flex items-center gap-1 rounded-full border bg-white px-3 py-1 text-xs text-muted-foreground"><Clock3 className="h-3.5 w-3.5" />{text("Versión", "Version")} {commandVersion}</p>
     </div>
     {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
-      <span>{error}</span>{staleRecovery}
+      <span>{error}</span>
     </div>}
+    <section aria-label={text("Siguiente paso del servicio", "Next service step")} data-testid="service-progression"
+      className="min-w-0 space-y-3 break-words rounded-xl border bg-card p-4 [&_button]:h-auto [&_button]:min-h-10 [&_button]:max-w-full [&_button]:whitespace-normal">
+      <h2 className="text-lg font-semibold">{text("Siguiente paso", "Next step")}</h2>
+      <section className="space-y-3" data-testid="service-preparation-completion">
+        {preparationCompleted ? <div role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950">
+          <p className="font-semibold">{text("Preparación finalizada", "Preparation completed")}</p>
+          {sectionReview?.completion && <p className="mt-1">{[sectionReview.completion.completedAt || sectionReview.completion.at, sectionReview.completion.actorId].filter(Boolean).join(" · ")}</p>}
+          <p className="mt-1">{text("Este sello confirma la revisión guardada de las seis secciones; no representa preparación para salida ni ejecución física.", "This seal confirms saved review of all six sections; it does not represent departure readiness or physical execution.")}</p>
+        </div> : <>
+          <p className="text-sm text-muted-foreground">{text("Finaliza explícitamente la revisión de las seis secciones. La aceptación de una asignación en plataforma y los requisitos de salida se verifican por separado; no bloquean este paso.", "Explicitly complete review of all six sections. Platform assignment acceptance and departure prerequisites are checked separately; they do not block this step.")}</p>
+          {missingSubsections.length > 0 && <p role="status" className="text-sm text-amber-900">
+            {text("Falta guardar y revisar:", "Save and review first:")} {missingSubsections.join(", ")}.
+          </p>}
+          <Button data-testid="service-complete-preparation" onClick={() => run("complete_preparation", {}, "section-review")}
+            disabled={!canEdit || dirty.size > 0 || busy || inventoryChatBusy || stale || missingSubsections.length > 0}>
+            {busy ? text("Guardando…", "Saving…") : text("Finalizar preparación", "Finish preparation")}
+          </Button>
+        </>}
+        <div role="status" aria-live="polite" className="space-y-1 text-sm text-amber-900" data-testid="service-progression-status">
+          {!canPrepare && <p>{text("Tu rol activo no permite finalizar la preparación.", "Your active role cannot complete preparation.")}</p>}
+          {dirty.size > 0 && <p>{text("Hay cambios sin guardar. Guarda y vuelve a revisar las secciones modificadas antes de continuar.", "There are unsaved changes. Save and review the changed sections again before continuing.")}</p>}
+          {inventoryChatBusy && <p>{text("Espera a que termine la actualización del inventario.", "Wait for the inventory update to finish.")}</p>}
+          {busy && <p>{text("Guardando y verificando el estado con el servidor…", "Saving and verifying the server state…")}</p>}
+          {stale && <p>{text("La versión no está vigente o no pudo verificarse. Recarga antes de continuar.", "The version is stale or could not be verified. Reload before continuing.")}</p>}
+          {(preparation?.departedAt || service.departedAt) && <p>{text("La salida real ya fue registrada; la preparación no se puede modificar.", "Actual departure is already recorded; preparation cannot be changed.")}</p>}
+        </div>
+        {staleRecovery}
+      </section>
+      <fieldset className="min-w-0 space-y-3" disabled={busy || inventoryChatBusy || stale || dirty.size > 0}>
+        <legend className="sr-only">{text("Ejecución física independiente", "Separate physical execution")}</legend>
+        {nextStageContent}
+      </fieldset>
+    </section>
     <GuidedReviewSteps lang={lang} steps={guidedSteps} resetKey={prepKey} stepIds={stepIds}
       stepOverrides={Object.fromEntries(stepIds.map(id => [id, { es: stepNames[id][0], en: stepNames[id][1], esSummary: stepSummaries[id][0], enSummary: stepSummaries[id][1] }]))}
       progressLabel={text("secciones revisadas", "sections reviewed")}

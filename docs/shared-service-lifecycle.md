@@ -7,6 +7,14 @@ schema prerequisites and the owner's no-SQL verification checklist.
 
 # Shared Servicios contract
 
+Preparation progression is always outside the six collapsible sections in
+Operations and Customer Care. The explicit completion action and its server
+seal are separate from physical readiness and actual departure. Factual execution
+blockers remain visible while preparing; the partner-report panel's accepted
+assignment requirement must not become a six-review completion prerequisite.
+See [the workspace checklist](service-preparation-workspace.md#republish-and-click-verification)
+for the owner-friendly post-merge verification steps.
+
 **Current preparation policy:** The owner approved the six subsection reviews
 plus one explicit **Finalizar preparación** action in place of the separate
 Operations/CX preparation approvals and duplicate evidence checklist described
