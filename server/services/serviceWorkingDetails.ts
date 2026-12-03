@@ -20,6 +20,7 @@ export async function readServicePreparation(tx: any, serviceId: string, lock = 
     serviceId: servicePreparations.serviceId, version: servicePreparations.version,
     evidence: servicePreparations.evidence, approvals: servicePreparations.approvals, departedAt: servicePreparations.departedAt,
     workingDetails: sql`to_jsonb(${servicePreparations})->'working_details'`,
+    workingDetailsAvailable: sql<boolean>`to_jsonb(${servicePreparations}) ? 'working_details'`,
   }).from(servicePreparations).where(eq(servicePreparations.serviceId, serviceId));
   if (lock) query = query.for("update");
   return (await query)[0] || null;
@@ -76,9 +77,9 @@ export async function saveServiceWorkingCommand(tx: any, service: any, quote: an
       }
     }
     const appointment = section === "appointment" ? values as ServiceWorkingDetails["appointment"]
-      : section === "price" ? { ...working.appointment,
+      : section === "price" && ["serviceStart", "timezone"].some(key => Object.hasOwn(values, key)) ? { ...working.appointment,
         ...Object.fromEntries(Object.entries(values).filter(([key]) => ["serviceStart", "timezone"].includes(key))) } : null;
-    if (appointment?.serviceStart && !appointment.timezone)
+    if (appointment && (!appointment.serviceStart || !appointment.timezone))
       throw new ServiceOperationError("Elige la zona horaria de la ciudad para guardar la fecha.", 400);
     (working as any)[section] = values;
     if (appointment) {

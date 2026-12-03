@@ -7,6 +7,12 @@ export function preparationReviewFingerprint(working: ServiceWorkingDetails) {
     if (section === "price") return [section, {
       proposedTotal: working.price.proposedTotal, currency: working.price.currency,
     }];
+    // A read/fingerprint must tolerate unknown legacy schedule evidence. Strict
+    // appointment parsing belongs to new saves; readiness still blocks departure.
+    if (section === "appointment") return [section, {
+      serviceStart: working.appointment.serviceStart, timezone: working.appointment.timezone,
+      city: working.appointment.city, cityId: working.appointment.cityId,
+    }];
     return [section, serviceWorkingSchemas[section].parse(working[section])];
   });
   const reviews = SERVICE_REVIEW_SECTIONS.map(section => {

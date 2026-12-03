@@ -20,6 +20,17 @@ external payment-link holds. A historical service date is not evidence that
 execution occurred. Record actual edits and sends at the current time; never
 backdate delivery evidence or rewrite frozen customer documents.
 
+Use the latest explicitly saved operational appointment for the current service,
+not differences from an older frozen quotation as an appointment warning. Keep
+missing historical city/time unknown and retain the original agreement separately.
+
+**Why:** The owner explicitly requested that historical timestamp differences stop
+producing the yellow city-local appointment warning during catch-up.
+**How to apply:** Resolve working appointment authority consistently for current
+reads, displays, readiness and date filtering. Keep strict new/edited appointment
+validation and genuine resource/readiness blockers; do not rewrite historical
+evidence or substitute an edit timestamp for the service appointment.
+
 Historical quotations and existing TOKU/payment links may be kept purely as
 records, including links created earlier or already expired. Creating the
 record need not send anything or create another provider charge. Archival

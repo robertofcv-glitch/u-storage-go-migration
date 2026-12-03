@@ -6,7 +6,7 @@ import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, 
 import { serviceWorkspaceHref, originatingQuoteHref } from "@shared/adminWorkspaces";
 import { SERVICE_LIFECYCLE, serviceLifecycleForRecord } from "@shared/serviceLifecycle";
 import { serviceReference } from "@shared/serviceIdentity";
-import { pickupLabel } from "@shared/quoteDateDisplay";
+import { serviceAppointmentLabel } from "@shared/serviceWorkingDetails";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -51,7 +51,6 @@ function rowsFrom(body: any): Service[] {
       alerts: row.alerts || snapshot.alerts || [], resources: row.resources || snapshot.resources };
   });
 }
-const dateOf = (service: Service) => service.serviceDate || service.moveDate;
 function useServiceRecords() {
   const identity = useCurrentIdentity();
   const principal = identity.data?.isImpersonated ? identity.data.operatorAccess : identity.data?.user;
@@ -86,7 +85,7 @@ function useWorkspaceState() {
 }
 function ServiceRows({ services, lang, open, workspace, quoteWorkspace }: { services: Service[]; lang: Lang; open: (id: string) => void; workspace: string | null; quoteWorkspace: string | null }) {
   return <WorkspaceTableShell className="min-w-0" ariaLabel={lang === "es" ? "Tabla de servicios" : "Services table"}><WorkspaceTableViewport ariaLabel={lang === "es" ? "Recorrer tabla de servicios" : "Browse services table"} tableClassName="w-full min-w-[960px] text-sm">
-    <thead className="border-b bg-[#f7f4f8]"><tr>{(lang === "es" ? ["Cliente", "Servicio / cotización de origen", "Sucursal / empresa", "Fecha acordada", "Cobro", "Preparación", "Recursos", "Etapa", "Alertas"] : ["Customer", "Service / originating quote", "Branch / company", "Agreed date", "Collection", "Readiness", "Resources", "Stage", "Alerts"]).map(label => <th key={label} className="whitespace-nowrap px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{label}</th>)}</tr></thead>
+    <thead className="border-b bg-[#f7f4f8]"><tr>{(lang === "es" ? ["Cliente", "Servicio / cotización de origen", "Sucursal / empresa", "Cita actual", "Cobro", "Preparación", "Recursos", "Etapa", "Alertas"] : ["Customer", "Service / originating quote", "Branch / company", "Current appointment", "Collection", "Readiness", "Resources", "Stage", "Alerts"]).map(label => <th key={label} className="whitespace-nowrap px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{label}</th>)}</tr></thead>
     <tbody>{services.map(service => {
       const resolved = serviceLifecycleForRecord(service); const stage = SERVICE_LIFECYCLE.find(s => s.key === resolved.stage);
       return <tr key={service.id} tabIndex={0} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(service.id); } }} onClick={() => open(service.id)}
@@ -96,7 +95,7 @@ function ServiceRows({ services, lang, open, workspace, quoteWorkspace }: { serv
           ? <a className="underline underline-offset-2" href={originatingQuoteHref(encodeURIComponent(service.quoteId), workspace, quoteWorkspace)} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>{service.quoteNumber || service.quoteId}</a>
           : service.quoteNumber || "—"}</p></td>
         <td className="p-3">{service.branchName || service.companyName || "—"}</td>
-        <td className="whitespace-nowrap p-3"><CalendarDays className="mr-1 inline h-3.5 w-3.5" />{pickupLabel(service.snapshot?.commercialTerms?.snapshot || service.snapshot, lang)}</td>
+        <td className="whitespace-nowrap p-3"><CalendarDays className="mr-1 inline h-3.5 w-3.5" />{serviceAppointmentLabel(service, lang)}</td>
         <td className="p-3"><Badge variant="outline">{service.collectionStatus || "—"}</Badge></td>
         <td className="p-3"><Badge variant={service.readinessStatus === "ready" ? "default" : "outline"}>{service.readinessStatus || "—"}</Badge></td>
         <td className="p-3"><span className="inline-flex items-center gap-1"><Truck className="h-3.5 w-3.5" />{service.fulfillment?.currentReservation?.status === "confirmed" ? (lang === "es" ? "Reservados" : "Reserved") : (lang === "es" ? "Pendiente" : "Pending")}</span>{!(service.assignmentId || service.assignment?.id) && <p className="text-xs text-muted-foreground">{lang === "es" ? "Mover pendiente" : "Mover pending"}</p>}</td>
@@ -174,7 +173,7 @@ function ServiceBoard({ services, lang, open }: { services: Service[]; lang: Lan
           {group.items.length ? group.items.map(service => <button key={service.id} type="button" onClick={() => open(service.id)} className="min-w-0 break-words [overflow-wrap:anywhere] rounded-lg border bg-card p-3 text-left shadow-sm hover:border-[#4e2069]/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
             <span className="font-mono text-xs font-semibold text-[#4e2069]">{serviceReference(service.serviceNumber, lang)}</span><p className="mt-1 font-semibold">{service.customerName || service.customerEmail || "—"}</p>
             {!serviceLifecycleForRecord(service).stage && serviceLifecycleForRecord(service).rawStage && <p className="mt-1 text-xs text-muted-foreground">{lang === "es" ? "Etapa original" : "Raw stage"}: {serviceLifecycleForRecord(service).rawStage}</p>}
-            <p className="mt-2 text-xs text-muted-foreground"><CalendarDays className="mr-1 inline h-3 w-3" />{dateOf(service) ? pickupLabel(service.snapshot?.commercialTerms?.snapshot || service.snapshot, lang) : (lang === "es" ? "Fecha pendiente" : "Date pending")}</p>
+            <p className="mt-2 text-xs text-muted-foreground"><CalendarDays className="mr-1 inline h-3 w-3" />{serviceAppointmentLabel(service, lang)}</p>
             {service.alerts?.length ? <p className="mt-2 text-xs text-amber-800"><AlertTriangle className="mr-1 inline h-3 w-3" />{service.alerts.length} {lang === "es" ? "alertas" : "alerts"}</p> : null}
           </button>) : <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">{lang === "es" ? "Sin servicios en esta etapa." : "No services in this stage."}</p>}
         </WorkspaceBoardColumn>)}

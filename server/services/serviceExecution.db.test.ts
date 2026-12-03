@@ -712,9 +712,12 @@ test("justified applicability, handed-off requirements and ambiguous schedules a
   await f.command("edit_cx", { items: { special_requirements: { status: "handed_off", reference: "case-synthetic", justification: "Operations accepted responsibility in case-synthetic" } } }, f.cx);
   await f.approve(); assert.equal((await f.report()).ready, true);
   const snapshot: any = (await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))!.snapshot;
-  await db.update(s.operationalServices).set({ snapshot: { ...snapshot, timezone: null } }).where(eq(s.operationalServices.id, f.service.id));
+  // Corrupt synthetic working evidence, not the protected accepted agreement.
+  await db.update(s.servicePreparations).set({ workingDetails: { appointment: {
+    serviceStart: snapshot.serviceStart, timezone: "", city: "", cityId: "" },
+    reviews: {} } }).where(eq(s.servicePreparations.serviceId, f.service.id));
   assert.ok((await f.report()).teams.operations.blockers.includes("authoritative_schedule_and_city_timezone_required"));
-  await assert.rejects(f.command("approve_operations"), /authoritative_schedule/);
+  await assert.rejects(f.command("depart"), /authoritative_schedule/);
 });
 
 test("financial cancellation and completion serialize; terminal history and incomplete operations stay protected", async () => {
@@ -1056,6 +1059,70 @@ test("appointment and financial preparation save independently, retaining legacy
     "an older client can still deliberately adjust its combined date/price form");
   assert.deepEqual((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))?.snapshot, original?.snapshot);
   assert.deepEqual(await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, f.q.id)), receipts);
+});
+
+test("current service reads and date filters use saved appointments, not frozen dates or quote edit times", async () => {
+  const f = await fixture();
+  const before = (await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))!.snapshot;
+  const offers = await db.select().from(s.quoteOfferRevisions).where(eq(s.quoteOfferRevisions.quoteId, f.q.id));
+  const fresh = await getServiceDetail(f.service.id);
+  assert.equal(fresh!.currentAppointment.valid, true);
+  const unavailable = await readinessReport(db, f.service, f.q, { workingDetails: null, workingDetailsAvailable: false });
+  assert.equal(unavailable.currentAppointment.available, false, "unavailable working storage cannot be treated as an absent override");
+  assert.equal(unavailable.currentAppointment.serviceStart, "");
+  assert.ok(unavailable.teams.operations.blockers.includes("authoritative_schedule_and_city_timezone_required"));
+  await f.command("begin_preparation", {}, f.cx);
+  const working = (await f.report()).workingDetails;
+  // Save an earlier service date now: "latest" refers to saved authority, not
+  // chronological maximum. Force a different city-local day from UTC.
+  const at = new Date(); at.setUTCHours(6, 30, 0, 0);
+  const appointment = { ...working.appointment, serviceStart: at.toISOString(), timezone: "America/Tijuana", city: "Tijuana" };
+  await f.command("save_details", { section: "appointment", details: appointment }, f.cx);
+  await db.update(s.quotes).set({ updatedAt: new Date() }).where(eq(s.quotes.id, f.q.id));
+  const detail = await getServiceDetail(f.service.id);
+  assert.equal(detail!.service.currentAppointment.serviceStart, appointment.serviceStart);
+  assert.equal(detail!.currentAppointment.timezone, appointment.timezone);
+  assert.equal(detail!.currentAppointment.source, "working_appointment");
+  assert.equal(detail!.alerts.some(a => a.includes("City-local appointment")), false);
+  assert.equal(detail!.preparation.teams.operations.blockers.includes("authoritative_schedule_and_city_timezone_required"), false);
+  assert.ok(detail!.preparation.teams.operations.blockers.includes("agreed_time_outside_assignment"), "real resource schedule protections remain");
+  const { dayInZone } = await import("@shared/cityTime");
+  const today = await listOperationalServices({ quoteId: f.q.id, view: "today" });
+  assert.equal(today.length, dayInZone(at, appointment.timezone) === dayInZone(new Date(), appointment.timezone) ? 1 : 0);
+  assert.deepEqual((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))!.snapshot, before);
+  assert.deepEqual(await db.select().from(s.quoteOfferRevisions).where(eq(s.quoteOfferRevisions.quoteId, f.q.id)), offers);
+});
+
+test("incomplete historical appointment evidence is reference-only but unusable current appointments still block readiness", async () => {
+  const f = await fixture();
+  const [quote] = await db.insert(s.quotes).values({ fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
+    homeSize: "small", serviceMode: "general_point_to_point", workflowMode: "dispatch" }).returning();
+  const [service] = await db.insert(s.operationalServices).values({ quoteId: quote.id, snapshot: {}, stage: "confirmed" }).returning();
+  const command = async (command: string, extra: any = {}) => {
+    const state = await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, service.id) });
+    return serviceCommand(service.id, { command, key: crypto.randomUUID(), expectedVersion: state?.version || 0, ...extra }, f.cx.id);
+  };
+  const detail = await getServiceDetail(service.id);
+  assert.equal(detail!.currentAppointment.serviceStart, "");
+  assert.equal(detail!.currentAppointment.timezone, "");
+  assert.equal(detail!.currentAppointment.valid, false);
+  assert.equal(detail!.alerts.some(a => a.includes("City-local appointment")), false);
+  assert.ok(detail!.preparation.teams.operations.blockers.includes("authoritative_schedule_and_city_timezone_required"));
+  const completedRead = mock.method(db.query.servicePhysicalCompletions, "findFirst", async () => ({ id: "synthetic-retained-completion" } as any));
+  try {
+    assert.deepEqual((await getServiceDetail(service.id))!.alerts, [], "missing historical dates add no alert or alert-filter match");
+  } finally { completedRead.mock.restore(); }
+  await command("begin_preparation");
+  const appointment = (await getServiceDetail(service.id))!.preparation.workingDetails.appointment;
+  for (const invalid of [
+    { serviceStart: "2020-01-01T10:00", timezone: "America/Mexico_City" },
+    { serviceStart: "2020-01-01T10:00:00Z", timezone: "" },
+    { serviceStart: "", timezone: "America/Mexico_City" },
+  ]) await assert.rejects(command("save_details", { section: "appointment", details: { ...appointment, ...invalid } }));
+  await assert.rejects(command("save_details", { section: "price", details: {
+    proposedTotal: "1000", currency: "MXN", serviceStart: "2020-01-01T10:00:00Z" } }), /zona horaria/);
+  await command("save_details", { section: "price", details: { proposedTotal: "1000", currency: "MXN" } });
+  assert.equal((await getServiceDetail(service.id))!.currentAppointment.valid, false, "price-only edits never manufacture an appointment");
 });
 
 test("preparation reviews do not invalidate readiness but material working edits do", async () => {

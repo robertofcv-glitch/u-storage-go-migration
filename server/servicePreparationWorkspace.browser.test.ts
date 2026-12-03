@@ -52,6 +52,7 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
         endpointIdentities: { fromPlaceId: "saved-origin-google", fromBranchId: null,
           toPlaceId: "saved-branch-google", toBranchId: "saved-branch" },
         serviceStart: "2026-10-01T15:00:00-06:00", timezone: "America/Mexico_City",
+        appointmentContext: { pickup: { city: "Ciudad de México", cityId: "synthetic-cdmx", timezone: "America/Mexico_City" } },
         commercialTerms: { amount: "1000.00", currency: "MXN" },
         inventory: [{ id: "box", itemName: "Saved box", category: "boxes", room: null, quantity: 1 }] } };
     working = initialServiceWorkingDetails(service, {});
@@ -65,6 +66,9 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     if (!p.startsWith("/api/")) return url.origin === origin ? route.continue() : route.abort();
     if (p === "/api/impersonate/current") return route.fulfill({ json: { user: { id: "synthetic-cx", fullName: "CX fixture",
       roles: [{ role: "admin" }], activePlatformRole: "fixture-cx", effectivePermissions: permissions } } });
+    if (p === "/api/scheduling/cities") return route.fulfill({ json: [
+      { id: "synthetic-tj", name: "Tijuana", timezone: "America/Tijuana", isActive: true },
+    ] });
     if (p === "/api/ustorage/branches") {
       branchReads++;
       if (catalogGate) await catalogGate;
@@ -471,7 +475,7 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     assert.equal(await page.getByTestId("service-branch-browse-from").isEnabled(), true);
     preparation.workspaceAvailable = false;
     await page.reload();
-    await page.getByTestId("service-working-details-unavailable").waitFor();
+    await page.getByTestId("service-working-details-unavailable").filter({ visible: true }).waitFor();
     await page.getByRole("tab", { name: "Todos los detalles" }).click();
     await page.getByText("Datos capturados en la entrega operativa", { exact: true }).click();
     await page.getByText("Saved origin", { exact: true }).first().waitFor();
@@ -544,6 +548,26 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     assert.equal(await page.getByTestId("service-working-save-route").isDisabled(), true);
     assert.equal(await page.getByTestId("service-complete-preparation").isDisabled(), true);
     assert.match(await page.getByTestId("service-progression-status").innerText(), /Tu rol activo no permite finalizar/);
+    permissions = ["*"];
+    reset(); service.stage = "preparing"; preparation.version = 1;
+    delete service.snapshot.serviceStart;
+    delete service.snapshot.timezone;
+    delete service.snapshot.appointmentContext;
+    working = initialServiceWorkingDetails(service, {});
+    preparation.workingDetails = working;
+    const historicalSnapshot = JSON.stringify(service.snapshot);
+    await page.reload();
+    await open("estimate");
+    assert.equal(await page.getByLabel("Zona horaria", { exact: true }).inputValue(), "");
+    assert.equal(await page.getByTestId("service-working-save-appointment").isDisabled(), true);
+    await page.getByLabel("Seleccionar ciudad configurada", { exact: true }).click();
+    await page.getByRole("option", { name: /Tijuana/ }).click();
+    assert.equal(await page.getByLabel("Zona horaria", { exact: true }).inputValue(), "America/Tijuana");
+    await page.locator("#working-service-start").fill("2020-01-01T10:30");
+    await save("appointment");
+    assert.equal(working.appointment.serviceStart, "2020-01-01T18:30:00.000Z");
+    assert.equal(working.appointment.timezone, "America/Tijuana");
+    assert.equal(JSON.stringify(service.snapshot), historicalSnapshot, "capturing an explicit working appointment leaves unknown history unchanged");
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error("Synthetic preparation browser failure", JSON.stringify({ writes, errors, body: await page.locator("body").innerText().catch(() => "") }));

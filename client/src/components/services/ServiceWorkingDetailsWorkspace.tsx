@@ -13,10 +13,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { PlatformSelect } from "@/components/ui/platform-select";
 import { hasPlatformPermission } from "@shared/platformAdmin";
 import { serviceCommandPermissions } from "@shared/servicePreparation";
 import { SERVICE_WORKING_SECTIONS, acceptedServiceRouteEndpoints, initialServiceWorkingDetails, normalizeServiceWorkingDetails, type ServiceWorkingDetails, type ServiceWorkingSection } from "@shared/serviceWorkingDetails";
-import { localInput, localTimeCandidates, resolveLocalTime } from "@shared/cityTime";
+import { formatAppointment, localInput, localTimeCandidates, resolveLocalTime } from "@shared/cityTime";
 import { isValidTimezone } from "@shared/timezone";
 
 type Lang = "es" | "en";
@@ -123,13 +124,24 @@ export function ServiceWorkingDetailsWorkspace({
   const missingSubsections = subsectionReviews.filter(([section]) => !reviewed(section)).map(([, label]) => label);
   const sectionReview = preparation?.sectionReview;
   const preparationCompleted = sectionReview?.completed === true;
-  const appointmentReady = !dateInput || !!values.appointment.serviceStart;
+  const appointmentReady = !!dateInput && !!values.appointment.serviceStart;
   const currencyReady = /^[A-Z]{3}$/.test(values.price.currency);
   const totalReady = /^(?:|\d{1,9}(?:\.\d{1,2})?)$/.test(values.price.proposedTotal);
-  const timezoneReady = !values.appointment.timezone || isValidTimezone(values.appointment.timezone);
+  const timezoneReady = isValidTimezone(values.appointment.timezone);
   const originalStart = agreedDetails.appointment.serviceStart;
-  const originalTimezone = agreedDetails.appointment.timezone || values.appointment.timezone;
+  const originalTimezone = agreedDetails.appointment.timezone;
   const originalCity = agreedDetails.appointment.city;
+  const missingOriginalZone = !isValidTimezone(agreedDetails.appointment.timezone);
+  const appointmentCities = useQuery<Array<{ id: string; name: string; timezone: string; isActive?: boolean }>>({
+    queryKey: ["/api/scheduling/cities"], enabled: active && canEdit && missingOriginalZone, retry: false,
+    queryFn: async () => {
+      const response = await fetch("/api/scheduling/cities", { credentials: "include" });
+      if (!response.ok) throw new Error("City settings unavailable");
+      const cities = await response.json();
+      if (!Array.isArray(cities)) throw new Error("Invalid city settings");
+      return cities.filter(city => city.isActive !== false && isValidTimezone(city.timezone));
+    },
+  });
 
   useEffect(() => {
     if (initializedKey.current === prepKey && versionLatched.current && version !== expectedVersion.current) {
@@ -453,12 +465,25 @@ export function ServiceWorkingDetailsWorkspace({
       <div className="grid gap-3 sm:grid-cols-2">
         <div><Label htmlFor="working-service-city">{text("Ciudad del servicio", "Service city")}</Label><Input id="working-service-city" value={values.appointment.city || text("Sin ciudad registrada", "City not recorded")} readOnly /></div>
         <div><Label htmlFor="working-service-timezone">{text("Zona horaria", "Time zone")}</Label><Input id="working-service-timezone" value={values.appointment.timezone} readOnly /></div>
+        {missingOriginalZone && canEdit && <div className="sm:col-span-2">
+          <Label htmlFor="working-service-city-choice">{text("Seleccionar ciudad configurada", "Select configured city")}</Label>
+          <PlatformSelect id="working-service-city-choice" value={values.appointment.cityId} disabled={busy || !appointmentCities.isSuccess} onChange={event => {
+            const city = appointmentCities.data?.find(city => city.id === event.target.value);
+            if (!city) return;
+            // An unknown historical zone is never guessed. Changing it retires
+            // the local input so an explicit city-local time must be entered.
+            updateSection("appointment", { ...values.appointment, cityId: city.id, city: city.name, timezone: city.timezone, serviceStart: "" });
+            setDateInput(""); setDateChoice("");
+          }}>
+            <option value="">{text("Seleccionar ciudad", "Select city")}</option>
+            {appointmentCities.data?.map(city => <option key={city.id} value={city.id}>{city.name} · {city.timezone}</option>)}
+          </PlatformSelect>
+          {appointmentCities.isError && <p role="alert">{text("No se pudieron cargar las ciudades.", "Cities could not be loaded.")} <Button variant="outline" onClick={() => appointmentCities.refetch()}>{text("Reintentar", "Retry")}</Button></p>}
+        </div>}
         <div className="sm:col-span-2 rounded-lg border border-[#4e2069]/15 bg-[#f7f1f8]/70 p-3">
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{text("Cita original acordada", "Original agreed appointment")}</p>
           <p className="mt-1 font-medium" data-testid="service-working-original-appointment">
-            {originalStart ? (() => { try { return new Intl.DateTimeFormat(es ? "es-MX" : "en-US", { dateStyle: "long", timeStyle: "short", timeZone: originalTimezone || "UTC" }).format(new Date(originalStart)); } catch { return String(originalStart); } })() : text("Sin fecha original disponible", "No original date available")}
-            {(originalCity || values.appointment.city) ? ` · ${originalCity || values.appointment.city}` : ""}
-            {originalTimezone ? ` · ${originalTimezone}` : ""}
+            {originalStart ? formatAppointment(originalStart, { city: originalCity, timezone: originalTimezone }, lang) : text("Sin fecha original disponible", "No original date available")}
           </p>
         </div>
         <div className="sm:col-span-2"><Label htmlFor="working-service-start">{text("Cita de trabajo", "Working appointment")}</Label>

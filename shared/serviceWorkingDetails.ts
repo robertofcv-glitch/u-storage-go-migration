@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { DIMENSION_LIMITS, dimensionValue } from "./catalogDimensions";
 import { reviewRouteEndpoints } from "./reviewRouteEndpoints";
+import { explicitInstant, formatAppointment } from "./cityTime";
+import { isValidTimezone } from "./timezone";
 
 const text = z.string().max(4000);
 const short = z.string().max(500);
@@ -19,13 +21,13 @@ export const serviceWorkingSchemas = {
     measuredWidthM: dimension(DIMENSION_LIMITS.item.widthM), measuredHeightM: dimension(DIMENSION_LIMITS.item.heightM),
   })).max(2000) }).strict(),
   appointment: z.object({
-    serviceStart: short.refine(value => !value || /(?:Z|[+-]\d\d:\d\d)$/.test(value) && Number.isFinite(Date.parse(value)), "Use a timezone-aware appointment"),
-    timezone: short.refine(value => { try { if (value) new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "Invalid timezone"),
+    serviceStart: short.refine(value => explicitInstant(value), "Use a timezone-aware appointment"),
+    timezone: short.refine(value => isValidTimezone(value), "Invalid timezone"),
     city: short, cityId: short,
   }).strict(),
   price: z.object({
-    serviceStart: short.refine(value => !value || /(?:Z|[+-]\d\d:\d\d)$/.test(value) && Number.isFinite(Date.parse(value)), "Use a timezone-aware appointment").optional(),
-    timezone: short.refine(value => { try { if (value) new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "Invalid timezone").optional(),
+    serviceStart: short.refine(value => explicitInstant(value), "Use a timezone-aware appointment").optional(),
+    timezone: short.refine(value => isValidTimezone(value), "Invalid timezone").optional(),
     proposedTotal: z.string().regex(/^(?:|\d{1,9}(?:\.\d{1,2})?)$/), currency: z.string().regex(/^[A-Z]{3}$/),
   }).strict(),
   allocation: z.object({ method: z.enum(["manual", "platform", "undecided"]), note: text }).strict(),
@@ -70,8 +72,8 @@ export function initialServiceWorkingDetails(service: any, quote: any): ServiceW
   const pickup = agreement.appointmentContext?.pickup || snapshot.appointmentContext?.pickup || {};
   const appointment = {
     serviceStart: str(Object.hasOwn(agreement, "agreedServiceStart") ? agreement.agreedServiceStart : snapshot.serviceStart),
-    timezone: str(Object.hasOwn(agreement, "serviceTimezone") ? agreement.serviceTimezone : snapshot.timezone) || str(pickup.timezone) || "America/Mexico_City",
-    city: str(pickup.city || pickup.cityName) || "Ciudad de México",
+    timezone: str(Object.hasOwn(agreement, "serviceTimezone") ? agreement.serviceTimezone : snapshot.timezone) || str(pickup.timezone),
+    city: str(pickup.city || pickup.cityName),
     cityId: str(pickup.cityId),
   };
   const endpoints = acceptedServiceRouteEndpoints(service);
@@ -125,7 +127,7 @@ export function normalizeServiceWorkingDetails(service: any, quote: any, stored?
     ? { ...initial.appointment, ...stored.appointment }
     : { ...initial.appointment,
       ...(typeof stored.price?.serviceStart === "string" ? { serviceStart: stored.price.serviceStart } : {}),
-      ...(stored.price?.timezone ? { timezone: stored.price.timezone } : {}) };
+      ...(typeof stored.price?.timezone === "string" ? { timezone: stored.price.timezone } : {}) };
   const reviews = { ...stored.reviews };
   const route = { ...initial.route, ...stored.route };
   // Older route shapes omitted selector fields. Keep frozen identity only when
@@ -148,4 +150,29 @@ export function normalizeServiceWorkingDetails(service: any, quote: any, stored?
   return { ...initial, ...stored, route, appointment,
     price: { ...initial.price, ...stored.price, serviceStart: appointment.serviceStart, timezone: appointment.timezone },
     reviews };
+}
+
+/** Current saved authority, not the greatest service date or the last edit time.
+ * Unavailable working storage is not evidence that no override was saved. */
+export function effectiveServiceAppointment(service: any, stored?: Partial<ServiceWorkingDetails> | null, available = true) {
+  const snapshot = service.snapshot || {};
+  const source = !available ? "unavailable" : stored?.appointment ? "working_appointment"
+    : typeof stored?.price?.serviceStart === "string" ? "working_price"
+    : Object.hasOwn(snapshot.commercialTerms?.snapshot || {}, "agreedServiceStart") ? "accepted_offer" : "service_snapshot";
+  const appointment = available ? normalizeServiceWorkingDetails(service, {}, stored).appointment
+    : { serviceStart: "", timezone: "", city: "", cityId: "" };
+  return { ...appointment, source, available,
+    valid: available && explicitInstant(appointment.serviceStart) && isValidTimezone(appointment.timezone) };
+}
+
+export function currentServiceAppointment(service: any): ReturnType<typeof effectiveServiceAppointment> {
+  return service.currentAppointment || service.preparation?.currentAppointment ||
+    effectiveServiceAppointment(service, service.preparation?.workingDetails, service.preparation?.workspaceAvailable !== false);
+}
+
+export function serviceAppointmentLabel(service: any, language: "es" | "en") {
+  const appointment = currentServiceAppointment(service);
+  if (!appointment.available) return language === "es" ? "Cita actual no disponible" : "Current appointment unavailable";
+  if (!appointment.serviceStart) return language === "es" ? "Cita no registrada" : "Appointment not recorded";
+  return formatAppointment(appointment.serviceStart, appointment, language);
 }

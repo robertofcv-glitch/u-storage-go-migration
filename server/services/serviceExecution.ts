@@ -17,6 +17,7 @@ import { lockCompany } from "./vehicleAvailability";
 import { ServiceOperationError } from "./serviceOperations";
 import { resolvePlatformContext } from "../platformAccessPolicy";
 import { preparationSectionReview } from "./servicePreparationReview";
+import { effectiveServiceAppointment } from "@shared/serviceWorkingDetails";
 
 const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const fail = (message: string, status = 409): never => { throw new ServiceOperationError(message, status); };
@@ -45,6 +46,8 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
   const evidence: any = state?.evidence || {};
   const approvals: any = state?.approvals || {};
   const snapshot: any = service.snapshot || {};
+  const workspaceAvailable = state ? state.workingDetailsAvailable !== false : await serviceWorkspaceReady(tx);
+  const currentAppointment = effectiveServiceAppointment(service, state?.workingDetails, workspaceAvailable);
   const working = state?.workingDetails ? serviceWorkingView(service, quote, state) : null;
   const sectionReview = working ? preparationSectionReview(working) : null;
   // Previously departed legacy services keep their real approval history.
@@ -62,11 +65,9 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
   // payment here: the linked ledger remains authoritative in Finance, while
   // operational progression depends on preparation and actual resources.
   if (["cancelled", "lost"].includes(quote.commercialStage) || quote.workflowStatus === "cancelled") common.push("quote_cancelled");
-  const agreedStart = working?.appointment?.serviceStart ?? working?.price?.serviceStart ?? snapshot.serviceStart;
-  const timezone = working?.appointment?.timezone ?? working?.price?.timezone ?? snapshot.timezone;
-  let validTimezone = false;
-  try { if (typeof timezone === "string" && timezone) { new Intl.DateTimeFormat("en", { timeZone: timezone }); validTimezone = true; } } catch {}
-  if (!validTimezone || typeof agreedStart !== "string" || !/(Z|[+-]\d\d:\d\d)$/.test(agreedStart) || !Number.isFinite(Date.parse(agreedStart)))
+   const agreedStart = currentAppointment.serviceStart;
+   const timezone = currentAppointment.timezone;
+   if (!currentAppointment.valid)
     common.push("authoritative_schedule_and_city_timezone_required");
   const assignment = service.assignmentId ? (await rows(dispatchAssignments, eq(dispatchAssignments.id, service.assignmentId)))[0] : null;
   const resources: any = {};
@@ -159,7 +160,7 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
   }
   const ready = teams.operations.valid && teams.cx.valid;
   return { version: state?.version || 0, teams, ready, departedAt: state?.departedAt || null,
-    workspaceAvailable: await serviceWorkspaceReady(tx), workingDetails: serviceWorkingView(service, quote, state), sectionReview,
+    workspaceAvailable, currentAppointment, workingDetails: serviceWorkingView(service, quote, state), sectionReview,
     workingInventoryLoad: workingLoad,
     currentIssues: state?.departedAt ? [...teams.operations.blockers, ...teams.cx.blockers,
       ...Object.values(teams).flatMap((t: any) => t.invalidationReason ? [t.invalidationReason] : [])] : [],

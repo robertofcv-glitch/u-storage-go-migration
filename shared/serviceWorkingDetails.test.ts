@@ -2,9 +2,48 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { serviceBlockerLabel } from "./servicePreparationLabels";
 import { serviceExecutionCommand, serviceCommandPermissions } from "./servicePreparation";
-import { initialServiceWorkingDetails, normalizeServiceWorkingDetails, serviceWorkingSchemas } from "./serviceWorkingDetails";
+import { effectiveServiceAppointment, serviceAppointmentLabel, initialServiceWorkingDetails, normalizeServiceWorkingDetails, serviceWorkingSchemas } from "./serviceWorkingDetails";
 import { canAccessServiceRequest } from "./serviceLifecycle";
 import { PLATFORM_CAPABILITIES as C } from "./platformAdmin";
+
+test("current appointment follows explicit working authority, including earlier dates and zone changes, without changing originals", () => {
+  const service = { updatedAt: "2099-01-01T00:00:00Z", quote: { serviceStart: "2098-01-01T00:00:00Z" },
+    snapshot: { serviceStart: "2042-10-01T21:00:00Z", timezone: "America/Mexico_City",
+      commercialTerms: { snapshot: { agreedServiceStart: "2042-09-01T21:00:00Z", serviceTimezone: "America/Mexico_City" } } } };
+  const original = JSON.stringify(service);
+  assert.equal(effectiveServiceAppointment(service).source, "accepted_offer");
+  const stored = { appointment: { serviceStart: "2020-01-01T06:30:00Z", timezone: "America/Tijuana", city: "Tijuana", cityId: "tj" },
+    price: { serviceStart: "2090-01-01T06:30:00Z", timezone: "UTC", proposedTotal: "", currency: "MXN" } };
+  const current = effectiveServiceAppointment(service, stored);
+  assert.equal(current.source, "working_appointment");
+  assert.equal(current.serviceStart, stored.appointment.serviceStart);
+  assert.equal(current.timezone, "America/Tijuana");
+  assert.equal(current.valid, true);
+  assert.match(serviceAppointmentLabel({ ...service, currentAppointment: current }, "en"), /Dec 31, 2019.*22:30.*America\/Tijuana/);
+  assert.equal(effectiveServiceAppointment(service, { price: stored.price }).source, "working_price");
+  assert.equal(effectiveServiceAppointment(service, { price: stored.price }).serviceStart, stored.price.serviceStart);
+  const invalid = effectiveServiceAppointment(service, { appointment: { ...stored.appointment, serviceStart: "" } });
+  assert.equal(invalid.valid, false, "an explicit clear must not fall back to frozen evidence");
+  assert.equal(invalid.serviceStart, "");
+  const unavailable = effectiveServiceAppointment(service, null, false);
+  assert.equal(unavailable.available, false);
+  assert.equal(unavailable.source, "unavailable");
+  assert.equal(unavailable.serviceStart, "");
+  assert.equal(JSON.stringify(service), original);
+});
+
+test("new appointment edits require explicit instants and zones while historical missing values remain unknown", () => {
+  const base = { serviceStart: "2020-01-01T06:30:00Z", timezone: "America/Tijuana", city: "", cityId: "" };
+  for (const serviceStart of ["", "2020-01-01", "2020-01-01T06:30", "not-a-date"])
+    assert.equal(serviceWorkingSchemas.appointment.safeParse({ ...base, serviceStart }).success, false);
+  for (const timezone of ["", "Not/AZone"])
+    assert.equal(serviceWorkingSchemas.appointment.safeParse({ ...base, timezone }).success, false);
+  assert.equal(serviceWorkingSchemas.appointment.safeParse(base).success, true);
+  const unknown = effectiveServiceAppointment({ snapshot: {}, updatedAt: "2026-12-01T00:00:00Z" });
+  assert.equal(unknown.valid, false);
+  assert.equal(unknown.timezone, "");
+  assert.equal(unknown.serviceStart, "");
+});
 
 test("entry and working review use the existing Operations or CX capability, not quote or finance authority", () => {
   for (const command of ["begin_preparation", "save_details", "review_section", "complete_preparation"]) {
@@ -73,7 +112,7 @@ test("the initial appointment is the confirmed quote appointment, never creation
   assert.match(serviceBlockerLabel("working_inventory_does_not_fit", "en"), /updated item does not fit/);
 });
 
-test("service scheduling carries the accepted city and appointment, with Mexico City defaults only for missing context", () => {
+test("service scheduling carries the accepted city and appointment without inventing missing city context", () => {
   const appointment = initialServiceWorkingDetails({ snapshot: { commercialTerms: { snapshot: {
     agreedServiceStart: "2026-10-01T21:00:00Z", serviceTimezone: "America/Monterrey",
     appointmentContext: { pickup: { cityId: "synthetic-monterrey", city: "Monterrey", timezone: "America/Monterrey" } },
@@ -81,8 +120,9 @@ test("service scheduling carries the accepted city and appointment, with Mexico 
   assert.deepEqual(appointment, { serviceStart: "2026-10-01T21:00:00Z", timezone: "America/Monterrey",
     city: "Monterrey", cityId: "synthetic-monterrey" });
   const missing = initialServiceWorkingDetails({ snapshot: {} }, { moveDate: "2026-12-01" }).appointment;
-  assert.deepEqual(missing, { serviceStart: "", timezone: "America/Mexico_City", city: "Ciudad de México", cityId: "" });
-  assert.ok(serviceWorkingSchemas.appointment.safeParse({ ...missing, serviceStart: "2020-01-01T12:30:00-06:00" }).success);
+  assert.deepEqual(missing, { serviceStart: "", timezone: "", city: "", cityId: "" });
+  assert.equal(serviceWorkingSchemas.appointment.safeParse({ ...missing, serviceStart: "2020-01-01T12:30:00-06:00" }).success, false);
+  assert.ok(serviceWorkingSchemas.appointment.safeParse({ ...missing, timezone: "America/Mexico_City", serviceStart: "2020-01-01T12:30:00-06:00" }).success);
   assert.equal(serviceWorkingSchemas.appointment.safeParse({ ...missing, serviceStart: "2026-12-01T12:30" }).success, false);
   assert.ok(serviceWorkingSchemas.price.safeParse({ proposedTotal: "1500.00", currency: "MXN" }).success,
     "financial edits do not require re-entering the appointment");

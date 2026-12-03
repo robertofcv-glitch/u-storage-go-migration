@@ -34,6 +34,7 @@ import { SALES_SECTIONS } from "@shared/sectionPermissions";
 import { ServiceWorkingDetailsWorkspace } from "@/components/services/ServiceWorkingDetailsWorkspace";
 import { ServiceActualTrucks } from "@/components/services/ServiceActualTrucks";
 import { ServiceSavedScope } from "@/components/services/ServiceSavedScope";
+import { serviceAppointmentLabel } from "@shared/serviceWorkingDetails";
 
 type Checklist = { key: string; label?: string; labelEs?: string; completed: boolean; notes?: string | null; required?: boolean };
 type Service = { id: string; serviceNumber?: string | null; quote?: any; snapshot?: any; collection?: any; collections?: any[]; checklist?: Checklist[]; assignment?: any; resources?: any; stage?: string; readinessStatus?: string; timeline?: any[]; feedback?: any; paymentDeadline?: string | null; alerts?: string[]; [key: string]: any };
@@ -225,7 +226,7 @@ function ServiceDetailsRecord() {
      </WorkspaceRecordHeader>
      <div className="grid gap-2 rounded-xl border border-[#4e2069]/10 bg-card p-3 text-sm sm:grid-cols-3">
        <p><span className="text-muted-foreground">{lang === "es" ? "Cliente" : "Customer"}: </span><strong>{service.customer?.fullName || liveQuote.contactName || "—"}</strong></p>
-       <p><span className="text-muted-foreground">{lang === "es" ? "Fecha acordada" : "Agreed date"}: </span><strong>{pickupLabel(snapshot.commercialTerms?.snapshot || snapshot, lang)}</strong></p>
+        <p data-testid="service-current-appointment"><span className="text-muted-foreground">{lang === "es" ? "Cita actual" : "Current appointment"}: </span><strong>{serviceAppointmentLabel(service, lang)}</strong></p>
         <p><span className="text-muted-foreground">{lang === "es" ? "Cotización" : "Quote"}: </span><strong>{quoteReference}</strong></p>
         <p className="sm:col-span-3"><span className="text-muted-foreground">{lang === "es" ? "Preparación / siguiente responsable" : "Preparation / next responsible team"}: </span><strong>{service.preparation
            ? `${sectionReview?.completed === true
@@ -344,7 +345,7 @@ function ServiceDetailsRecord() {
       <summary className="cursor-pointer font-semibold">{lang === "es" ? "Datos capturados en la entrega operativa" : "Information captured at operational handoff"}</summary>
       <p className="my-3 text-sm text-muted-foreground">{lang === "es" ? "Referencia histórica de la entrega a Servicios; puede diferir de los datos actuales guardados arriba." : "Historical handoff reference; it may differ from the current saved information above."}</p>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      <Card><CardContent className="flex items-center gap-3 pt-6"><CalendarDays className="h-8 w-8 text-[#b85631]" /><div><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Recolección acordada (hora local del origen)" : "Agreed pickup (origin-local time)"}</p><p className="font-semibold">{pickupLabel(snapshot.commercialTerms?.snapshot || snapshot, lang)}</p></div></CardContent></Card>
+      <Card><CardContent className="flex items-center gap-3 pt-6"><CalendarDays className="h-8 w-8 text-[#b85631]" /><div><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Cita al entregar a Servicios (hora local del origen)" : "Appointment at service handoff (origin-local time)"}</p><p className="font-semibold">{pickupLabel(snapshot, lang)}</p></div></CardContent></Card>
        <Card><CardContent className="flex items-center gap-3 pt-6"><PackageCheck className="h-8 w-8 text-[#b85631]" /><div><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Revisión de preparación" : "Preparation review"}</p><p className="font-semibold">{sectionReview?.completed === true ? (lang === "es" ? "Completada" : "Complete") : Array.isArray(sectionReview?.missingSections) ? `${6 - Math.min(6, reviewMissing.length)}/6 ${lang === "es" ? "subsecciones" : "subsections"}` : (lang === "es" ? "Pendiente" : "Pending")}</p></div></CardContent></Card>
       <Card><CardContent className="flex items-center gap-3 pt-6"><Truck className="h-8 w-8 text-[#b85631]" /><div><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Vehículos" : "Vehicles"}</p><p className="font-semibold">{vehicles.length || service.assignment?.vehicleCount || 0}</p></div></CardContent></Card>
       <Card><CardContent className="flex items-center gap-3 pt-6"><Users className="h-8 w-8 text-[#b85631]" /><div><p className="text-xs uppercase text-muted-foreground">{lang === "es" ? "Cuadrillas" : "Crews"}</p><p className="font-semibold">{service.assignment?.crewCountRequired || service.assignment?.crewCount || capacity.crewCount || 0}</p></div></CardContent></Card>

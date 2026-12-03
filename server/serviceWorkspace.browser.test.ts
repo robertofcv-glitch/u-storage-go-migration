@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import express from "express";
 import { chromium } from "playwright";
+import { formatAppointment } from "@shared/cityTime";
 
 test("Services destinations, restored views, four spaces and shared finance retain authority", { timeout: 240_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "service-workspace-"));
@@ -24,12 +25,16 @@ test("Services destinations, restored views, four spaces and shared finance reta
   const origin = `http://127.0.0.1:${address.port}`;
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
   const context = await browser.newContext();
+  const currentAppointment = { serviceStart: "2020-01-01T06:30:00Z", timezone: "America/Tijuana",
+    city: "Tijuana", cityId: "synthetic-tj", source: "working_appointment", available: true, valid: true };
+  const frozenAppointment = { agreedServiceStart: "2042-01-01T18:00:00Z", serviceTimezone: "America/Mexico_City" };
+  const currentLabel = formatAppointment(currentAppointment.serviceStart, currentAppointment, "es");
   let permissions = ["*"], financeReads = 0, activityReads = 0;
   let quoteHistoryDenied = false;
   let unlinked = false;
   const writes: any[] = [], errors: string[] = [];
   const rows = [
-    { id: "current", serviceNumber: "USG-000123", quoteId: "source", quoteNumber: "QUOTE-SOURCE", customerName: "Ana fixture", stage: "preparing", readinessStatus: "pending", snapshot: { contact: { name: "Ana fixture" }, quoteNumber: "QUOTE-SOURCE" }, alerts: ["existing_alert"] },
+    { id: "current", currentAppointment, serviceNumber: "USG-000123", quoteId: "source", quoteNumber: "QUOTE-SOURCE", customerName: "Ana fixture", stage: "preparing", readinessStatus: "pending", snapshot: { commercialTerms: { snapshot: frozenAppointment }, contact: { name: "Ana fixture" }, quoteNumber: "QUOTE-SOURCE" }, alerts: ["existing_alert"] },
     { id: "historical", serviceNumber: "USG-000124", quoteId: "old-source", customerName: "Historical fixture", stage: "finished", snapshot: {} },
     { id: "unknown", quoteId: "unknown-source", customerName: "Unknown fixture", stage: "retained_custom_stage", snapshot: {} },
   ];
@@ -106,14 +111,28 @@ test("Services destinations, restored views, four spaces and shared finance reta
       await page.getByText(/alcance cosmético local/).waitFor();
       await page.goto(`${origin}/admin/dashboard/services?lang=es&workspace=${workspace}&quoteWorkspace=admin-sales&search=Ana&stage=preparing&view=board`);
       await page.getByRole("button", { name: /USG-000123/ }).waitFor();
+      assert.match(await page.getByRole("button", { name: /USG-000123/ }).innerText(), /Tijuana.*2019.*22:30/);
       assert.equal(await page.getByText("Historical fixture", { exact: true }).count(), 0);
       await page.getByRole("button", { name: "Lista", exact: true }).click();
       await page.getByText("USG-000123", { exact: true }).waitFor();
+      await page.getByRole("cell", { name: currentLabel, exact: true }).waitFor();
       assert.equal(await page.getByRole("link", { name: "QUOTE-SOURCE", exact: true }).getAttribute("href"), "/admin/dashboard/quotes/source?workspace=admin-sales");
       await page.getByRole("button", { name: "Kanban", exact: true }).click();
       const listUrl = page.url();
       await page.getByRole("button", { name: /USG-000123/ }).click();
       await page.getByRole("tab", { name: "Espacio de etapa", exact: true }).waitFor();
+      assert.ok((await page.getByTestId("service-current-appointment").innerText()).includes(currentLabel));
+      if (workspace === "admin-operations") {
+        const session = await context.newCDPSession(page);
+        for (const timezoneId of ["Asia/Tokyo", "UTC", "America/Los_Angeles"]) {
+          await session.send("Emulation.setTimezoneOverride", { timezoneId });
+          await page.reload();
+          await page.getByTestId("service-current-appointment").waitFor();
+          assert.ok((await page.getByTestId("service-current-appointment").innerText()).includes(currentLabel),
+            `current service appointment is independent of viewer timezone ${timezoneId}`);
+        }
+        await session.detach();
+      }
       assert.equal(new URL(page.url()).searchParams.get("quoteWorkspace"), "admin-sales");
       await page.getByRole("button", { name: "Ver cotización", exact: true }).click();
       assert.equal(new URL(page.url()).searchParams.get("workspace"), "admin-sales");
@@ -128,6 +147,11 @@ test("Services destinations, restored views, four spaces and shared finance reta
       assert.equal(new URL(page.url()).searchParams.get("space"), "details");
       const detailPanel = page.getByRole("tabpanel", { name: "Todos los detalles", exact: true });
       await detailPanel.getByTestId("service-saved-scope").waitFor();
+      assert.ok((await detailPanel.getByTestId("service-saved-scope").innerText()).includes(currentLabel));
+      const handoff = detailPanel.getByText("Cita al entregar a Servicios (hora local del origen)", { exact: true });
+      await handoff.locator("xpath=ancestor::details").locator("summary").click();
+      await handoff.waitFor();
+      assert.ok((await detailPanel.innerText()).includes("2042"), "the original quotation appointment remains separately labeled");
       const groups = await detailPanel.locator("h2, h3").allTextContents();
       const ordered = groups.filter(text => /^[1-5]\. /.test(text));
       assert.deepEqual(ordered, ["1. Datos actuales del servicio", "2. Asignación y recursos planificados",

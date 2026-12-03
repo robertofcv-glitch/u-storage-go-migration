@@ -25,7 +25,7 @@ import {
 import { hasCommercialConfirmation, moneyMinor } from "@shared/quoteLifecycle";
 import { applyCommercialStage, commercialEvidence, setAuditActor } from "./quoteLifecycle";
 import { serviceLifecycleForRecord, serviceTransitionBlock } from "@shared/serviceLifecycle";
-import { dayInZone, explicitInstant } from "@shared/cityTime";
+import { dayInZone } from "@shared/cityTime";
 import { isValidTimezone } from "@shared/timezone";
 import { createHash, randomUUID } from "node:crypto";
 import { estimateRange, reviewEstimateHistory } from "@shared/reviewPreparation";
@@ -929,15 +929,9 @@ export async function getServiceDetail(serviceId: string) {
       alerts.push("Paid booking: Operations must resolve resource assignment");
     if (confirmation.status !== "provider_accepted") alerts.push(`Customer confirmation: ${confirmation.status}`);
   }
-  const timeEvidence = service.snapshot as any;
-  const frozenTime = timeEvidence?.commercialTerms?.snapshot;
-  const startInstant = timeEvidence?.serviceStart && new Date(timeEvidence.serviceStart).getTime();
-  const conflictingTime = (timeEvidence?.appointmentContext?.pickup?.timezone && timeEvidence.appointmentContext.pickup.timezone !== timeEvidence?.timezone) ||
-    (frozenTime?.agreedServiceStart && frozenTime?.serviceTimezone &&
-    (new Date(frozenTime.agreedServiceStart).getTime() !== startInstant || frozenTime.serviceTimezone !== timeEvidence?.timezone));
-  // Frozen evidence is diagnostic, never a request to rewrite a booking.
-  if (!explicitInstant(timeEvidence?.serviceStart) || !Number.isFinite(startInstant) || !isValidTimezone(timeEvidence?.timezone) || conflictingTime)
-    alerts.push("City-local appointment evidence needs review; original timestamps and frozen offer retained");
+  // Legacy omissions and differences from the frozen agreement are reference
+  // information. Real current-schedule blockers remain in preparation readiness.
+  const currentAppointment = preparation.currentAppointment;
   const queueFields = {
     quoteId: service.quoteId, quoteNumber: quote?.quoteNumber || (service.snapshot as any)?.quoteNumber || null,
     customerName: (service.snapshot as any)?.contact?.name || null,
@@ -946,10 +940,10 @@ export async function getServiceDetail(serviceId: string) {
   };
   return {
     actualTrucks: actualTrucksView(timeline),
-    preparation, physicalCompletion, completion, amendments, unavailable,
+    preparation, currentAppointment, physicalCompletion, completion, amendments, unavailable,
     lifecycle: { ...serviceLifecycleForRecord({ ...service, stage: displayedStage }),
       operationsApproval: preparation.teams.operations.approval, cxApproval: preparation.teams.cx.approval },
-    service: { ...service, fulfillment, unavailable, stage: displayedStage, lifecycle: serviceLifecycleForRecord({ ...service, stage: displayedStage }), ...queueFields, quote, customer, collection, checklist, assignment, mover, resources, personnel, readinessStatus: readiness, paymentDeadline, alerts },
+    service: { ...service, currentAppointment, fulfillment, unavailable, stage: displayedStage, lifecycle: serviceLifecycleForRecord({ ...service, stage: displayedStage }), ...queueFields, quote, customer, collection, checklist, assignment, mover, resources, personnel, readinessStatus: readiness, paymentDeadline, alerts },
     quote, customer, collection, checklist, assignment, resources, readinessStatus: readiness, paymentDeadline, alerts, timeline, feedback, offerRevisions, customerDecisions,
   };
 }
@@ -975,9 +969,9 @@ export async function listOperationalServices(input: { quoteId?: string; view?: 
   const now = new Date();
   return details.filter((detail): detail is NonNullable<typeof detail> => !!detail).filter(detail => {
     const stage = normalizeServiceStage(detail.service.stage);
-    const snapshot = detail.service.snapshot as any;
-    const date = explicitInstant(snapshot?.serviceStart) ? new Date(snapshot.serviceStart) : null;
-    const timezone = snapshot?.timezone;
+    const appointment = detail.currentAppointment;
+    const date = appointment.valid ? new Date(appointment.serviceStart) : null;
+    const timezone = appointment.timezone;
     const today = date && timezone && isValidTimezone(timezone) && Number.isFinite(date.getTime())
       ? dayInZone(date, timezone) === dayInZone(now, timezone) : false;
     const view = input.view || "all";

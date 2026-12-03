@@ -1,6 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { normalizeServiceWorkingDetails } from "@shared/serviceWorkingDetails";
-import { formatAppointment } from "@shared/cityTime";
+import { normalizeServiceWorkingDetails, currentServiceAppointment, serviceAppointmentLabel } from "@shared/serviceWorkingDetails";
 import { formatQuantity } from "@shared/numberPresentation";
 
 /** Reference-only saved operational scope; never writes or replaces the frozen agreement. */
@@ -12,7 +11,7 @@ export function ServiceSavedScope({ service, lang }: { service: any; lang: "es" 
     <dt className="text-xs text-muted-foreground">{label}</dt>
     <dd className="whitespace-pre-wrap break-words text-sm">{value == null || value === "" ? missing : String(value)}</dd>
   </div>;
-  const appointment = working.appointment;
+  const appointment = currentServiceAppointment(service);
   return <section id="service-current-scope" data-testid="service-saved-scope" className="min-w-0 space-y-4">
     <Card><CardHeader>
       <CardTitle><h2>{t("1. Datos actuales del servicio", "1. Current service information")}</h2></CardTitle>
@@ -23,8 +22,7 @@ export function ServiceSavedScope({ service, lang }: { service: any; lang: "es" 
           {field(t("Cliente", "Customer"), working.contact.name)}
           {field(t("Correo", "Email"), working.contact.email)}
           {field(t("Teléfono", "Phone"), working.contact.phone)}
-          {field(t("Fecha y hora operativa", "Working appointment"), appointment.serviceStart && appointment.timezone
-            ? formatAppointment(appointment.serviceStart, { timezone: appointment.timezone }, lang) : appointment.serviceStart)}
+          {field(t("Fecha y hora operativa", "Working appointment"), serviceAppointmentLabel(service, lang))}
           {field(t("Ciudad", "City"), appointment.city)}
           {field(t("Zona horaria", "Time zone"), appointment.timezone)}
         </dl>
