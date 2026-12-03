@@ -182,6 +182,7 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
   const query = useQuery<DossierPage>({
     queryKey,
     enabled: active && !!quoteId && (!serviceId || section === "history"),
+    retry: false,
     queryFn: async () => {
       const response = await fetch(`${base === `/api/admin/quotes/${encodeURIComponent(quoteId)}/dossier/review` ? `/api/admin/quotes/${encodeURIComponent(quoteId)}/dossier` : base}?${params}`, {
         credentials: "include", headers: { Accept: "application/json" },
@@ -268,7 +269,8 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
     setUploading(false);
     if (savedAny) {
       await queryClient.invalidateQueries({ predicate: cached => typeof cached.queryKey[0] === "string" &&
-        (cached.queryKey[0].includes("/dossier") || cached.queryKey[0] === `/api/admin/quotes/${quoteId}/timeline`) });
+        (cached.queryKey[0].includes("/dossier") || cached.queryKey[0] === `/api/admin/quotes/${quoteId}/timeline`
+          || cached.queryKey[0] === `/api/admin/services/${serviceId}`) });
       if (!serviceId) await queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
       onChanged?.();
     }
@@ -376,6 +378,7 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
       <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}><RefreshCw className="mr-2 h-4 w-4" />{es ? "Reintentar" : "Retry"}</Button>
     </div> : <>
       {!!query.data?.unavailable.length && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{es ? "Parte del historial no está disponible en este entorno (no equivale a una carpeta vacía): " : "Some history is unavailable in this environment (not the same as an empty folder): "}{query.data.unavailable.join(", ")}</p>}
+      {!!query.data?.denied?.length && <p role="status" className="rounded-lg border border-[#d9ced9] bg-[#faf7f8] p-3 text-sm text-[#625765]">{es ? "Tu acceso actual no permite consultar estas fuentes; esto no indica que estén vacías: " : "Your current access does not allow reading these sources; this does not mean they are empty: "}{query.data.denied.join(", ")}</p>}
       {shownItems.length ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {shownItems.map((item: DossierItem) => {
           const image = ["image/jpeg", "image/png", "image/webp"].includes(item.mimeType.toLowerCase());

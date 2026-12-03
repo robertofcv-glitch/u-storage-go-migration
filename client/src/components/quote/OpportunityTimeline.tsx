@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { enUS, es } from "date-fns/locale";
@@ -13,6 +13,8 @@ interface OpportunityTimelineProps {
   lang: "es" | "en";
   active: boolean;
   compact?: boolean;
+  accessKey?: string;
+  fallback?: ReactNode;
 }
 
 type DossierTimelineEvent = TimelineEvent & { dossierItem?: { source: string; sourceId: string } };
@@ -104,9 +106,9 @@ function validateTimeline(value: unknown): value is DossierTimelineData {
   return Array.isArray(candidate.events) && !!candidate.sources && typeof candidate.sources === "object";
 }
 
-export function OpportunityTimeline({ quoteId, lang, active, compact }: OpportunityTimelineProps) {
+export function OpportunityTimeline({ quoteId, lang, active, compact, accessKey = "", fallback }: OpportunityTimelineProps) {
   const queryClient = useQueryClient();
-  const timelineKey = [`/api/admin/quotes/${quoteId}/timeline`];
+  const timelineKey = [`/api/admin/quotes/${quoteId}/timeline`, accessKey];
   const queryKeyRef = useRef(timelineKey);
   queryKeyRef.current = timelineKey;
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -114,6 +116,7 @@ export function OpportunityTimeline({ quoteId, lang, active, compact }: Opportun
   const timelineQuery = useQuery<DossierTimelineData>({
     queryKey: timelineKey,
     enabled: !!quoteId && active,
+    retry: false,
     staleTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
@@ -259,7 +262,7 @@ export function OpportunityTimeline({ quoteId, lang, active, compact }: Opportun
       <CardContent>
         {timelineQuery.isLoading ? (
           <TimelineSkeleton lang={lang} />
-        ) : timelineQuery.isError && !data ? (
+         ) : timelineQuery.isError ? (
           <div role="alert" className="rounded-xl border border-[#e7c5bd] bg-[#fbefeb] p-4 sm:p-5">
             <div className="flex items-start gap-3">
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#a24e3f]" />
@@ -281,15 +284,10 @@ export function OpportunityTimeline({ quoteId, lang, active, compact }: Opportun
                 </Button>
               </div>
             </div>
+             {fallback}
           </div>
         ) : (
           <>
-            {timelineQuery.isError && data && (
-              <div role="status" className="mb-4 flex items-start gap-2 rounded-lg border border-[#e7c5bd] bg-[#fbefeb] px-3 py-2 text-sm text-[#713b33]">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{timelineQuery.error instanceof Error ? timelineQuery.error.message : copy.errorTitle}</span>
-              </div>
-            )}
             {unavailableSources.length > 0 && (
               <div role="status" className="mb-4 rounded-lg border border-[#e1d4ac] bg-[#faf5e5] px-3 py-2.5 text-sm text-[#65572f]">
                 <div className="flex items-start gap-2">
@@ -325,7 +323,7 @@ export function OpportunityTimeline({ quoteId, lang, active, compact }: Opportun
                 <p className="mt-1 max-w-sm text-sm text-[#776a79]">{copy.emptyDescription}</p>
               </div>
             ) : (
-              <ol className="max-h-[520px] space-y-0 overflow-y-auto overscroll-contain pr-1">
+              <ol className="space-y-0">
                 {sortedEvents.map((event, index) => {
                   const category = categoryPresentation[event.category];
                   const actorKind = actorKindLabels[event.actor.kind];
@@ -382,6 +380,7 @@ export function OpportunityTimeline({ quoteId, lang, active, compact }: Opportun
                 })}
               </ol>
             )}
+            {data?.sources.service === "unavailable" && fallback}
           </>
         )}
       </CardContent>

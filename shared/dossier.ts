@@ -39,6 +39,7 @@ export type DossierPage = {
   items: DossierItem[];
   nextOffset: number | null;
   unavailable: string[];
+  denied?: string[];
   canUpload: boolean;
   quoteReviewVersion: number;
 };

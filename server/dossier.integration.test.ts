@@ -186,6 +186,7 @@ test("shared dossier retains server provenance, cross-source security, originals
       page = await json("root", base + "?kind=documents");
       assert.equal(page.items.find((i: any) => i.source === "final_offer").documentState, "sent");
       assert.equal((await json("reader", base + "?kind=documents")).items.length, 1);
+      assert.ok((await json("reader", base + "?kind=documents")).denied.includes("final_offer"));
       assert.equal((await request("reader", base + `/final_offer/${offer.id}/content`)).status, 403);
       await storage.createQuoteDocument({ quoteId: q.id, fileName: "new.pdf", pdfData: pdf.toString("base64") });
       assert.equal((await db.select().from(dossierEntries)).length, beforeCount + 1);
@@ -198,6 +199,9 @@ test("shared dossier retains server provenance, cross-source security, originals
         const page = await json("root", base);
         assert.ok(page.unavailable.includes("dossier_storage")); assert.equal(page.canUpload, false);
         assert.ok(page.items.some((i: any) => i.source === "intake"));
+        assert.ok(page.items.some((i: any) => i.source === "service_file"), "missing provenance storage must not hide existing service binaries");
+        const servicePage = await json("root", serviceBase);
+        assert.deepEqual(servicePage.items.map((i: any) => i.id), page.items.map((i: any) => i.id));
         assert.equal((await request("root", serviceBase, "POST", { ...file, key: "missing-schema" })).status, 503);
         assert.equal((await request("root", `/admin/quotes/${q.id}`)).status, 200);
       } finally { await pool.query("ALTER TABLE dossier_entries_unavailable RENAME TO dossier_entries"); }

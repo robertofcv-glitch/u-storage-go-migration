@@ -3,6 +3,10 @@
   overflow-wrap: anywhere;
 }
 
+.quote-activity-section {
+  scroll-margin-top: 6rem;
+}
+
 .quote-activity-working-area {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

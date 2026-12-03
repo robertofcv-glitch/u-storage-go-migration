@@ -25,6 +25,8 @@ test("Services destinations, restored views, four spaces and shared finance reta
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
   const context = await browser.newContext();
   let permissions = ["*"], financeReads = 0, activityReads = 0;
+  let quoteHistoryDenied = false;
+  let unlinked = false;
   const writes: any[] = [], errors: string[] = [];
   const rows = [
     { id: "current", serviceNumber: "USG-000123", quoteId: "source", quoteNumber: "QUOTE-SOURCE", customerName: "Ana fixture", stage: "preparing", readinessStatus: "pending", snapshot: { contact: { name: "Ana fixture" }, quoteNumber: "QUOTE-SOURCE" }, alerts: ["existing_alert"] },
@@ -58,7 +60,7 @@ test("Services destinations, restored views, four spaces and shared finance reta
     if (p === "/api/admin/services/numbering-compatibility") return route.fulfill({ json: { historical_unnumbered: 1, installed: true, sequence_installed: true } });
     if (/^\/api\/admin\/services\/(current|historical|unknown)$/.test(p)) {
       const row = rows.find(item => item.id === p.split("/").at(-1))!;
-      return route.fulfill({ json: { service: { ...row, quoteId: row.quoteId, fulfillment: {}, customer: { fullName: row.customerName } },
+      return route.fulfill({ json: { service: { ...row, quoteId: unlinked ? null : row.quoteId, fulfillment: {}, customer: { fullName: row.customerName } },
         quote: { id: row.quoteId, commercialStage: "confirmed" }, checklist: [],
         timeline: [{ id: "own-event", action: "synthetic_service_event", actorName: "Operations fixture", notes: "Original service history" }] } });
     }
@@ -69,6 +71,8 @@ test("Services destinations, restored views, four spaces and shared finance reta
     if (p === "/api/admin/quotes/source/addon-catalog") return route.fulfill({ json: { addOns: [] } });
     if (p === "/api/admin/quotes/source/attachments") return route.fulfill({ json: { attachments: [] } });
     if (p.endsWith("/manual-activities")) { activityReads++; return route.fulfill({ json: { canManage: false, customerId: null, activities: [] } }); }
+    if (p.endsWith("/dossier")) return route.fulfill({ json: { items: [], unavailable: [], canUpload: false, nextOffset: null, quoteReviewVersion: 0 } });
+    if (p.endsWith("/timeline") && quoteHistoryDenied) return route.fulfill({ status: 403, json: { message: "Cotización restringida" } });
     if (p.endsWith("/timeline")) return route.fulfill({ json: { events: [{
       id: "activity:service:own-event", occurredAt: "2026-11-01T12:00:00Z", category: "operational",
       title: { es: "Actividad del servicio", en: "Service activity" },
@@ -169,7 +173,22 @@ test("Services destinations, restored views, four spaces and shared finance reta
     const readsBefore = financeReads, activityBefore = activityReads;
     await page.getByRole("tab", { name: "Actividad e historial", exact: true }).click();
     await page.getByText(/La actividad de cotización no está disponible/).waitFor();
+    await page.getByRole("region", { name: "Historial del servicio", exact: true }).getByText("Original service history", { exact: true }).waitFor();
     assert.equal(financeReads, readsBefore); assert.equal(activityReads, activityBefore);
+    permissions = ["*"]; quoteHistoryDenied = true;
+    await page.goto(`${origin}/admin/dashboard/services/current?lang=es&space=activity`);
+    await page.getByText("Cotización restringida", { exact: true }).waitFor();
+    await page.getByRole("region", { name: "Historial del servicio", exact: true }).getByText("Original service history", { exact: true }).waitFor();
+    await page.getByRole("link", { name: "Fotos, archivos y documentos", exact: true }).click();
+    await page.getByRole("heading", { name: "Expediente compartido", exact: true }).waitFor();
+    quoteHistoryDenied = false;
+    unlinked = true;
+    const beforeUnlinked = activityReads;
+    await page.goto(`${origin}/admin/dashboard/services/current?lang=es&space=activity`);
+    await page.getByText("Este servicio no tiene una cotización vinculada.", { exact: true }).waitFor();
+    await page.getByRole("region", { name: "Historial del servicio", exact: true }).getByText("Original service history", { exact: true }).waitFor();
+    assert.equal(activityReads, beforeUnlinked, "unlinked services never infer quotation identity from the snapshot");
+    unlinked = false;
     permissions = ["module:quotes", "action:quotes:manage", "policy:split:quotes:v1", "section:sales:overview"];
     await page.goto(`${origin}/admin/dashboard/services/current?lang=es&space=finance`);
     await page.getByText(/El espacio financiero requiere acceso autorizado/).waitFor();

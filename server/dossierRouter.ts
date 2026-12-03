@@ -56,11 +56,12 @@ function rights(req: any) {
 async function sources(quoteId: string, req: any) {
   const access = rights(req), ready = await dossierReady();
   const unavailable: string[] = ready ? [] : ["dossier_storage"];
+  const denied: string[] = [];
   const definitions = [
     { name: "intake", table: "quote_intake_attachments", allowed: true,
       select: sql`id, file_name, mime_type, file_size, created_at, null::integer as version,
         null::text as document_state, uploaded_by as historical_actor_id` },
-    { name: "service_file", table: "service_evidence_files", allowed: access.service && ready,
+    { name: "service_file", table: "service_evidence_files", allowed: access.service,
       select: sql`id, file_name, mime_type, file_size, created_at, null::integer as version,
         null::text as document_state, null::varchar as historical_actor_id` },
     { name: "legacy_pdf", table: "quote_documents", allowed: true,
@@ -80,7 +81,7 @@ async function sources(quoteId: string, req: any) {
   ];
   const parts: any[] = [];
   for (const source of definitions) {
-    if (!source.allowed) continue;
+    if (!source.allowed) { denied.push(source.name); continue; }
     const exists = await db.execute(sql`select to_regclass(${`public.${source.table}`}) is not null as ready`);
     if (!exists.rows[0]?.ready) { unavailable.push(source.name); continue; }
     if (source.name.startsWith("final_offer")) {
@@ -99,7 +100,7 @@ async function sources(quoteId: string, req: any) {
       catch { unavailable.push(source.name); }
     }
   }
-  return { ready, unavailable, parts };
+  return { ready, unavailable, denied, parts };
 }
 export function dossierRouter() {
   const r = Router();
@@ -125,7 +126,7 @@ export function dossierRouter() {
     r.get(base, async (req: any, res) => {
       try {
         const filters = query.parse(req.query), quoteId = req.dossierQuoteId;
-        const { ready, unavailable, parts } = await sources(quoteId, req);
+        const { ready, unavailable, denied, parts } = await sources(quoteId, req);
         const q = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
         const service = await db.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quoteId) });
         const access = rights(req);
@@ -156,7 +157,7 @@ export function dossierRouter() {
               thumbnailUrl: ["image/png", "image/jpeg", "image/webp"].includes(row.mime_type) ? contentUrl + "?thumbnail=1" : null };
           });
         }
-        const page: DossierPage = { items: items.slice(0, filters.limit), unavailable, canUpload: !!canUpload,
+        const page: DossierPage = { items: items.slice(0, filters.limit), unavailable, denied, canUpload: !!canUpload,
           nextOffset: items.length > filters.limit ? filters.offset + filters.limit : null, quoteReviewVersion: q?.quoteReviewVersion || 0 };
         res.json(page);
       } catch (e) { errorResponse(res, e); }

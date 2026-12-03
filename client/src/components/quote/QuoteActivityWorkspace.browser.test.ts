@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -39,12 +39,38 @@ test("composed activity tab preserves manual evidence and customer-wide email wi
    let customerId: string | null = "22222222-2222-4222-8222-222222222222";
    let canManage = true;
    let failSave = false;
+   let failTimeline = false;
+   let failManual = false;
+   let failDossier = false;
+   let serviceUploaded = false;
    const activities: any[] = [];
-   app.get("/api/admin/quotes/activity-fixture/timeline", (_req, res) => res.json({
+   const dossierBases = ["/api/admin/quotes/activity-fixture/dossier", "/api/admin/services/service-fixture/dossier"];
+   const historicalImage = { id: "intake:before-service", source: "intake", sourceId: "before-service", fileName: "Before service.png",
+     mimeType: "image/png", fileSize: 68, createdAt: "2025-01-01T12:00:00Z", version: null, documentState: null,
+     provenance: { module: "quote", originRecordId: "activity-fixture", actorId: "staff", actorName: "Original author",
+       operation: "upload", section: "inventory", commercialStage: "under_review", createdAt: "2025-01-01T12:00:00Z", timezone: "UTC", system: false },
+     contentUrl: "/api/fixture-image", thumbnailUrl: "/api/fixture-image" };
+   const serviceFile = { ...historicalImage, id: "service_file:after-service", source: "service_file", sourceId: "after-service",
+     fileName: "After service.txt", mimeType: "text/plain", thumbnailUrl: null,
+     provenance: { ...historicalImage.provenance, module: "service", originRecordId: "service-fixture", section: "history", serviceStage: "in_progress" } };
+   const document = { ...historicalImage, id: "legacy_pdf:original", source: "legacy_pdf", sourceId: "original",
+     fileName: "Original document.pdf", mimeType: "application/pdf", thumbnailUrl: null, provenance: null };
+   app.get("/api/fixture-image", (_req, res) => res.type("png").send(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64")));
+   app.get(dossierBases, (req, res) => failDossier ? res.status(503).json({ message: "Synthetic dossier interruption" }) : res.json({
+     items: req.query.kind === "documents" ? [document] : [historicalImage, ...(serviceUploaded ? [serviceFile] : [])],
+     unavailable: [], canUpload: req.path.includes("/services/"), nextOffset: null, quoteReviewVersion: 1,
+   }));
+   app.post(dossierBases[1], express.raw({ type: "application/octet-stream" }), (_req, res) => {
+     serviceUploaded = true; res.status(201).json({ id: "after-service", quoteReviewVersion: 1 });
+   });
+   app.get("/api/admin/quotes/activity-fixture/timeline", (_req, res) => failTimeline ? res.status(403).json({ message: "Quote history access denied" }) : res.json({
       events: [...activities.map(item => ({ id: item.id, occurredAt: item.metadata.occurredAt,
        actor: { kind: "staff", name: "Fixture staff", availability: "resolved" },
        title: { en: "Manual evidence", es: "Evidencia manual" }, details: [{ en: item.metadata.notes, es: item.metadata.notes }],
         category: "activity", sources: [] })),
+        ...(serviceUploaded ? [{ id: "service-upload", occurredAt: "2025-01-04T12:00:00Z", category: "activity",
+          actor: { kind: "staff", name: "Original author", availability: "resolved" }, title: { en: "Uploaded service file", es: "Archivo del servicio" },
+          details: [], sources: [], dossierItem: { source: "service_file", sourceId: "after-service" } }] : []),
         ...(new URL(_req.headers.referer || "http://fixture/").searchParams.has("dossierItem") ? [{
           id: "dossier-link", occurredAt: "2025-01-03T12:00:00.000Z",
           actor: { kind: "staff", name: "Fixture staff", availability: "resolved" },
@@ -55,7 +81,7 @@ test("composed activity tab preserves manual evidence and customer-wide email wi
       ],
      sources: { activity: "ok", history: "ok", audit: "ok", platform: "ok", actors: "ok" },
    }));
-   app.get("/api/admin/quotes/activity-fixture/manual-activities", (_req, res) => res.json({
+   app.get("/api/admin/quotes/activity-fixture/manual-activities", (_req, res) => failManual ? res.status(503).json({ message: "Synthetic manual interruption" }) : res.json({
      canManage, customerId, activities,
     followupAttempts: [{ id: "11111111-1111-4111-8111-111111111111", channel: "phone", outcome: "contacted", offerRevisionId: "revision-fixture", evidenceReference: "call-note-14", createdAt: "2025-01-02T12:00:00.000Z" }],
   }));
@@ -164,6 +190,10 @@ test("composed activity tab preserves manual evidence and customer-wide email wi
      assert.equal(await page.getByTestId("activity-working-area").locator("ol").count(), 0, "no historical list precedes the working panels");
      assert.ok(await page.getByTestId("activity-final-timeline").evaluate(el => el === el.parentElement?.lastElementChild), "timeline is the final subsection");
      assert.equal(await page.getByTestId("activity-final-timeline").getByText("Called to confirm the preferred move date.", { exact: true }).count(), 1, "manual evidence is not duplicated in the timeline");
+     for (const link of await page.getByRole("navigation", { name: "Activity sections" }).getByRole("link").all()) {
+       await page.keyboard.press("Tab");
+       assert.equal(await link.evaluate(el => el === document.activeElement), true, "section shortcuts precede the working controls");
+     }
      await page.keyboard.press("Tab");
      assert.equal(await page.getByRole("button", { name: "Record activity", exact: true }).evaluate(el => el === document.activeElement), true);
      await page.keyboard.press("Tab");
@@ -237,6 +267,58 @@ test("composed activity tab preserves manual evidence and customer-wide email wi
      await page.reload();
      await page.getByText(/Read-only view/).waitFor();
      assert.equal(await page.getByRole("button", { name: "Record activity", exact: true }).count(), 0);
+     // The exact same component, populated with pre-handoff evidence, in both
+     // contexts. Missing inbox identity must not suppress the lower sections.
+     for (const width of [1440, 390, 768]) {
+       await page.setViewportSize({ width, height: 844 });
+       const structures: string[][] = [];
+       for (const suffix of ["", "&service=1"]) {
+         await page.goto(`http://127.0.0.1:${address.port}/?inbox=1${suffix}`);
+         if (width === 768) await page.addStyleTag({ content: "html { font-size: 32px; }" });
+         await page.getByText("No linked customer", { exact: true }).waitFor();
+         await page.getByRole("navigation", { name: "Activity sections" }).getByRole("link", { name: "Photos, files & documents" }).click();
+         await page.getByRole("tab", { name: "Photos & files", exact: true }).click();
+         await page.getByTestId("dossier-item-intake:before-service").waitFor();
+         await page.getByRole("img", { name: "Before service.png" }).evaluate((img: HTMLImageElement) => img.decode());
+         assert.equal(await page.getByRole("img", { name: "Before service.png" }).evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0), true);
+         await page.getByRole("tab", { name: "Documents", exact: true }).click();
+         await page.getByText("Original document.pdf", { exact: true }).waitFor();
+         structures.push(await page.locator(".quote-activity-workspace h2, .quote-activity-workspace summary").allTextContents());
+         await page.getByRole("navigation", { name: "Activity sections" }).getByRole("link", { name: "Activity & history", exact: true }).focus();
+         await page.keyboard.press("Enter");
+         const visibleHistory = await page.getByTestId("activity-final-timeline").evaluate(el => {
+           const r = el.getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight;
+         });
+         assert.equal(visibleHistory, true, "keyboard section link reaches history");
+         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+         if (width === 390 && suffix) {
+           await mkdir("generated-artifacts", { recursive: true });
+           await page.screenshot({ path: "generated-artifacts/service-shared-history.jpg", fullPage: true });
+         }
+       }
+       assert.deepEqual(structures[0], structures[1], `RK/USG section parity at ${width}px`);
+     }
+     await page.goto(`http://127.0.0.1:${address.port}/?service=1`);
+     await page.getByRole("tab", { name: "Photos & files", exact: true }).click();
+     await page.getByLabel("Files to upload", { exact: true }).setInputFiles({ name: "After service.txt", mimeType: "text/plain", buffer: Buffer.from("Service evidence") });
+     await page.getByRole("button", { name: "Upload ready files" }).click();
+     await page.getByTestId("dossier-item-service_file:after-service").waitFor();
+     await page.getByTestId("timeline-event-service-upload").waitFor();
+     await page.goto(`http://127.0.0.1:${address.port}/`);
+     await page.getByTestId("dossier-item-service_file:after-service").waitFor();
+     assert.equal(await page.getByTestId("dossier-item-service_file:after-service").count(), 1);
+     await page.getByTestId("timeline-event-service-upload").waitFor();
+     failTimeline = true; failManual = true;
+     await page.goto(`http://127.0.0.1:${address.port}/?service=1`);
+     await page.getByText("Independent service history", { exact: true }).waitFor();
+     await page.getByTestId("dossier-item-intake:before-service").waitFor();
+     await page.getByTestId("activity-manual-history").locator("summary").click();
+     await page.getByText(/Manual records could not be retrieved/).waitFor();
+     assert.equal(await page.getByText("No manual records yet", { exact: true }).count(), 0);
+     failTimeline = false; failManual = false; failDossier = true;
+     await page.reload();
+     await page.getByText("Synthetic dossier interruption", { exact: true }).waitFor();
+     await page.getByTestId("timeline-event-service-upload").waitFor();
   } finally {
     await browser.close();
     await vite.close();

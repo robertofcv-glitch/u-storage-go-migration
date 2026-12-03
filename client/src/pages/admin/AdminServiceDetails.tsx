@@ -128,7 +128,7 @@ function ServiceDetailsRecord() {
       qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });
       qc.invalidateQueries({ queryKey: ["/api/admin/services"] });
       const quoteId = query.data?.quoteId;
-      if (quoteId) for (const suffix of ["", "/commercial", "/history", "/activity-log", "/finance"])
+       if (quoteId) for (const suffix of ["", "/commercial", "/history", "/activity-log", "/finance", "/timeline", "/manual-activities"])
         qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}${suffix}`] });
       for (const key of ["/api/admin/quotes", "/api/admin/quotes/my-sales-results", "/api/admin/analytics/quote-funnel"])
         qc.invalidateQueries({ queryKey: [key] });
@@ -202,7 +202,17 @@ function ServiceDetailsRecord() {
          qc.invalidateQueries({ queryKey: [key] });
        if (service.quoteId) qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${service.quoteId}`] });
      }} />;
-   return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="w-full min-w-0 space-y-4 [&_button]:max-w-full [&_button]:whitespace-normal">
+    // This is current service evidence, never a frozen quote snapshot. Keep it
+    // available if the independent quotation history is denied or unavailable.
+    const serviceHistory = <section className="space-y-3 rounded-xl border bg-card p-4" aria-label={lang === "es" ? "Historial del servicio" : "Service history"}>
+      <h2 className="font-semibold">{lang === "es" ? "Historial del servicio" : "Service history"}</h2>
+      {service.timeline?.length ? service.timeline.map((event: any, i: number) => <div key={event.id || i} className="border-l-2 border-[#d9c4bd] pl-4">
+        <p className="font-medium">{event.label || event.action || event.actionType || event.type || (lang === "es" ? "Actualización" : "Update")}</p>
+        <p className="text-xs text-muted-foreground">{event.actorName || event.actorId || ""}{event.createdAt ? ` · ${new Date(event.createdAt).toLocaleString()}` : ""}</p>
+        <p className="text-sm text-muted-foreground">{event.notes || event.note || event.description || ""}</p>
+      </div>) : <p className="text-sm text-muted-foreground">{lang === "es" ? "Sin eventos todavía." : "No events yet."}</p>}
+    </section>;
+    return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="w-full min-w-0 space-y-4 [&_button]:max-w-full [&_button]:whitespace-normal">
     {historicalCatchup.enabled && <p role="status" data-testid="historical-service-catchup-warning" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{historicalCatchupWarning[lang]}</p>}
      <WorkspaceRecordHeader className="flex flex-col gap-3 sm:flex-row sm:items-start">
       <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -409,18 +419,10 @@ function ServiceDetailsRecord() {
       </div>
      <div id="service-workspace-activity" role="tabpanel" aria-labelledby="service-workspace-tab-activity" tabIndex={0} hidden={activeTab !== "activity"} className="space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
        {service.quoteId && canViewQuoteActivity ? activeTab === "activity" && <section data-testid="shared-service-activity">
-         <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{lang === "es" ? "Actividad compartida de cotización y servicio" : "Shared quote and service activity"}</p>
-         <p className="mb-4 text-sm text-muted-foreground">{lang === "es" ? "Un mismo historial y las conversaciones del cliente vinculado, con tu acceso actual." : "One shared history and the linked customer's conversations, with your current access."}</p>
-          <QuoteActivityWorkspace key={`${service.id}:${service.quoteId}:activity`} quoteId={String(service.quoteId)} serviceId={service.id} lang={lang} active onNavigateToStage={() => navigateTab("stage")} />
+          <QuoteActivityWorkspace key={`${service.id}:${service.quoteId}:activity`} quoteId={String(service.quoteId)} serviceId={service.id} serviceHistory={serviceHistory} lang={lang} active onNavigateToStage={() => navigateTab("stage")} />
        </section> : <>
          <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{service.quoteId ? (lang === "es" ? "La actividad de cotización no está disponible con el acceso actual." : "Quote activity is unavailable with the current access.") : (lang === "es" ? "Este servicio no tiene una cotización vinculada." : "This service has no linked quote.")}</p>
-         <Card><CardHeader><CardTitle>{lang === "es" ? "Historial del servicio" : "Service history"}</CardTitle></CardHeader><CardContent className="space-y-3">
-           {service.timeline?.length ? service.timeline.map((event: any, i: number) => <div key={event.id || i} className="border-l-2 border-[#d9c4bd] pl-4">
-             <p className="font-medium">{event.label || event.action || event.actionType || event.type || (lang === "es" ? "Actualización" : "Update")}</p>
-             <p className="text-xs text-muted-foreground">{event.createdAt ? new Date(event.createdAt).toLocaleString() : ""}</p>
-             <p className="text-sm text-muted-foreground">{event.notes || event.note || event.description || ""}</p>
-           </div>) : <p className="text-sm text-muted-foreground">{lang === "es" ? "Sin eventos todavía." : "No events yet."}</p>}
-         </CardContent></Card>
+         {serviceHistory}
        </>}
        <p className="rounded-lg bg-muted/50 p-3 text-sm">Feedback: {service.feedback?.status || service.feedback?.state || (lang === "es" ? "Pendiente de emitir" : "Pending issuance")}</p>
      </div>

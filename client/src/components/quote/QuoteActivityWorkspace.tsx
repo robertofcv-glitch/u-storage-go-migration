@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { enUS, es } from "date-fns/locale";
@@ -76,6 +76,7 @@ interface Props {
   onNavigateToStage: () => void;
   documents?: ReactNode;
   serviceId?: string;
+  serviceHistory?: ReactNode;
   compact?: boolean;
   onOpenHistory?: () => void;
 }
@@ -255,10 +256,11 @@ export function QuoteActivityWorkspace(props: Props) {
   return <ActivityWorkspace key={`${props.quoteId}:${JSON.stringify(identity.data)}`} {...props} />;
 }
 
-function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, compact, onOpenHistory, serviceId }: Props) {
+function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, compact, onOpenHistory, serviceId, serviceHistory }: Props) {
   const es = lang === "es";
   const queryClient = useQueryClient();
   const identity = useCurrentIdentity();
+  const sectionId = useId();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [draft, setDraft] = useState<ActivityDraft>(initialDraft);
   const [editing, setEditing] = useState<ManualActivity | null>(null);
@@ -270,6 +272,7 @@ function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, compact, 
   const activityQuery = useQuery<ActivitiesResponse>({
     queryKey,
     enabled: !!quoteId && active,
+    retry: false,
     refetchInterval: active ? 15_000 : false,
     refetchIntervalInBackground: false,
     queryFn: async () => {
@@ -306,6 +309,7 @@ function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, compact, 
       void queryClient.invalidateQueries({ queryKey });
       void queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/timeline`] });
        void queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}/final-review`] });
+       if (serviceId) void queryClient.invalidateQueries({ queryKey: [`/api/admin/services/${serviceId}`] });
     },
     onError: (error: Error) => setFormError(error.message),
   });
@@ -360,12 +364,21 @@ function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, compact, 
   return (
     <div className="quote-activity-workspace col-span-full min-w-0 space-y-4">
       {compact ? <div className="space-y-3 rounded-xl border p-4">
-        <OpportunityTimeline quoteId={quoteId} lang={lang} active={active} compact />
+        <OpportunityTimeline quoteId={quoteId} lang={lang} active={active} accessKey={JSON.stringify(identity.data)} compact />
         <div className="flex flex-wrap gap-2">
           {data?.canManage && !activityQuery.isError && <Button size="sm" variant="outline" onClick={openNew}>{es ? "Registrar actividad" : "Record activity"}</Button>}
           <Button size="sm" variant="ghost" onClick={onOpenHistory}>{es ? "Actividad e historial" : "Activity & history"}</Button>
         </div>
       </div> : <>
+      <nav aria-label={es ? "Secciones de actividad" : "Activity sections"} className="flex flex-wrap gap-2 text-sm">
+        {[
+          ["working", es ? "Actividad y conversaciones" : "Activity & conversations"],
+          ["documents", es ? "Fotos, archivos y documentos" : "Photos, files & documents"],
+          ["manual", es ? "Registros manuales" : "Manual records"],
+          ["timeline", es ? "Actividad e historial" : "Activity & history"],
+        ].map(([key, label]) => <a key={key} href={`#${sectionId}-${key}`} className="inline-flex min-h-10 items-center rounded-md border bg-card px-3 py-2 underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-[#714e79]">{label}</a>)}
+      </nav>
+      <section id={`${sectionId}-working`} tabIndex={-1} className="quote-activity-section">
       <div className="quote-activity-working-area" data-testid="activity-working-area">
       <Card className="min-w-0 self-start border-[#4e2069]/15 bg-[#fffdfa] shadow-sm" data-testid="activity-recording">
         <CardHeader className="gap-3">
@@ -402,7 +415,7 @@ function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, compact, 
           <CardContent className="flex min-h-48 flex-col items-center justify-center px-5 py-8 text-center">
             <Mail className="h-8 w-8 text-[#745c7b]" />
             <h2 className="mt-3 font-semibold text-[#443747]">{es ? "No hay un cliente vinculado" : "No linked customer"}</h2>
-            <p className="mt-1 max-w-lg text-sm text-[#776a79]">{es ? "No encontramos una identidad de cliente canónica para esta cotización. No se mostrarán conversaciones generales." : "A canonical customer identity could not be resolved for this quote. General conversations will not be shown."}</p>
+            <p className="mt-1 max-w-lg text-sm text-[#776a79]">{es ? "No encontramos una identidad de cliente canónica para esta cotización. No se mostrarán conversaciones generales. Esto solo afecta las conversaciones; el expediente y el historial se consultan por separado abajo." : "A canonical customer identity could not be resolved for this quote. General conversations will not be shown. This only affects conversations; the dossier and history remain independently available below."}</p>
           </CardContent>
         </Card> : identity.isError || !inboxAllowed ? <Card className="border-[#d9ced9] bg-[#faf7f8]">
           <CardContent className="flex min-h-40 items-start gap-3 p-5 text-sm text-[#625765]">
@@ -414,15 +427,16 @@ function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, compact, 
         </div>}
       </section>
       </div>
+      </section>
 
-      <section className="min-w-0" data-testid="activity-documents">
+      <section id={`${sectionId}-documents`} tabIndex={-1} className="quote-activity-section min-w-0" data-testid="activity-documents">
         <SharedDossier quoteId={quoteId} accessKey={JSON.stringify(identity.data)} serviceId={serviceId} lang={lang} active={active && identity.isSuccess} section="history" />
       </section>
 
-      <details className="min-w-0 rounded-xl border bg-card p-4" data-testid="activity-manual-history">
+      <details id={`${sectionId}-manual`} className="quote-activity-section min-w-0 rounded-xl border bg-card p-4" data-testid="activity-manual-history">
         <summary className="cursor-pointer font-semibold">{es ? "Gestionar registros manuales" : "Manage manual records"} ({rows.length})</summary>
         <p className="my-3 text-sm text-muted-foreground">{es ? "Consulta, corrige o anula registros sin eliminar la evidencia original. El historial completo está abajo." : "Review, correct, or void records without deleting original evidence. Full history is below."}</p>
-            {rows.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center rounded-xl border border-dashed border-[#d9ced9] bg-[#faf7f8] px-5 py-7 text-center">
+            {activityQuery.isError ? <p role="alert">{es ? "Los registros manuales no se pudieron consultar. Reintenta en Registrar actividad; esto no indica que estén vacíos." : "Manual records could not be retrieved. Retry in Record activity; this does not mean they are empty."}</p> : rows.length === 0 ? <div className="flex min-h-36 flex-col items-center justify-center rounded-xl border border-dashed border-[#d9ced9] bg-[#faf7f8] px-5 py-7 text-center">
               <CalendarClock className="h-8 w-8 text-[#745c7b]" />
               <p className="mt-3 font-semibold text-[#443747]">{es ? "Aún no hay registros manuales" : "No manual records yet"}</p>
               <p className="mt-1 max-w-md text-sm text-[#776a79]">{es ? "Registra una conversación o un evento ocurrido fuera de Ruku Move para conservar su evidencia." : "Record an interaction or event that happened outside Ruku Move to preserve its evidence."}</p>
@@ -453,8 +467,8 @@ function ActivityWorkspace({ quoteId, lang, active, onNavigateToStage, compact, 
               })}
             </ol>}
       </details>
-      <section className="min-w-0" data-testid="activity-final-timeline">
-        <OpportunityTimeline quoteId={quoteId} lang={lang} active={active} />
+      <section id={`${sectionId}-timeline`} tabIndex={-1} className="quote-activity-section min-w-0" data-testid="activity-final-timeline">
+        <OpportunityTimeline quoteId={quoteId} lang={lang} active={active} accessKey={JSON.stringify(identity.data)} fallback={serviceHistory} />
       </section>
       </>}
 
