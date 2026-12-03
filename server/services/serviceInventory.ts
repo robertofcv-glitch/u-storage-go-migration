@@ -28,7 +28,7 @@ export async function serviceInventoryContext(serviceId: string, expectedVersion
     const state = await readServicePreparation(tx, serviceId);
     if (!state?.workingDetails)
       throw new ServiceOperationError("Primero pasa el servicio a preparación para editar su copia de inventario.", 409);
-    if (!["preparing", "ready_for_service"].includes(service.stage) || state.departedAt || service.startedAt)
+    if (!["preparing", "operations_preparing", "ready_for_service"].includes(service.stage) || state.departedAt || service.startedAt)
       throw new ServiceOperationError("El inventario editable solo está disponible antes de iniciar la ejecución.", 409);
     if (state.version !== expectedVersion)
       throw new ServiceOperationError("La preparación cambió. Recarga antes de continuar; tus cambios locales se conservan.", 409);

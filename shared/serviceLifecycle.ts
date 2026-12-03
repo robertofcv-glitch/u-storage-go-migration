@@ -3,8 +3,9 @@ import { PLATFORM_CAPABILITIES as C, canReadServices, hasPlatformPermission } fr
 /** Additive contract, not a replacement for persisted legacy stage keys. */
 export const SERVICE_LIFECYCLE = [
   { key: "confirmed", es: "Confirmado", en: "Confirmed", owner: "commercial" },
-  { key: "preparing", es: "En preparación", en: "Preparing", owner: "operations_and_cx" },
-  { key: "ready_for_service", es: "Listo para servicio", en: "Ready for service", owner: "operations_and_cx" },
+  { key: "preparing", es: "Preparación Experiencia del Cliente", en: "Customer Experience preparation", owner: "cx" },
+  { key: "operations_preparing", es: "Preparación Operaciones", en: "Operations preparation", owner: "operations" },
+  { key: "ready_for_service", es: "Lista para servicio", en: "Ready for service", owner: "operations" },
   { key: "en_route", es: "En camino", en: "En route", owner: "operations" },
   { key: "in_progress", es: "En curso", en: "In progress", owner: "operations" },
   { key: "service_performed", es: "Servicio realizado", en: "Service performed", owner: "operations" },
@@ -33,7 +34,7 @@ export function serviceTransitionBlock(from: string, to: string): string | null 
   if (to === "cancelled") return "Use the financially governed quote cancellation workflow";
   if (["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(from))
     return "Historical or terminal work cannot be reopened by stage controls";
-  if (to === "on_hold" && ["confirmed", "scheduled", "team_assigned", "pre_service", "ready", "preparing", "ready_for_service", "en_route", "in_progress"].includes(from)) return null;
+   if (to === "on_hold" && ["confirmed", "scheduled", "team_assigned", "pre_service", "ready", "preparing", "operations_preparing", "ready_for_service", "en_route", "in_progress"].includes(from)) return null;
   if (to === "confirmed" && ["on_hold", "exception"].includes(from)) return null;
   return "Use dual readiness and guarded execution commands; administrative closure remains disabled";
 }
@@ -41,7 +42,8 @@ export function serviceTransitionBlock(from: string, to: string): string | null 
 export type ServiceCommandContract = {
   serviceId: string;
   expectedVersion: number;
-  command: "begin_preparation" | "approve_operations" | "approve_cx" | "depart" | "start" | "perform" | "close" | "hold" | "resume";
+  command: "begin_preparation" | "complete_preparation" | "review_operations" | "note_operations" | "return_to_cx" | "complete_operations" |
+    "approve_operations" | "approve_cx" | "depart" | "start" | "perform" | "close" | "hold" | "resume";
   note?: string;
   evidenceReference?: string;
 };
@@ -53,7 +55,7 @@ export function serviceLifecycleForRecord(record: { stage?: string | null; finis
   const mapping: Record<string, ServiceLifecycleStage> = {
     confirmed: "confirmed", planning: "confirmed", awaiting_collection: "confirmed",
     scheduled: "preparing", team_assigned: "preparing", pre_service: "preparing", ready: "preparing",
-    preparing: "preparing", ready_for_service: "ready_for_service", service_performed: "service_performed", closed: "closed",
+    preparing: "preparing", operations_preparing: "operations_preparing", ready_for_service: "ready_for_service", service_performed: "service_performed", closed: "closed",
     en_route: "en_route", in_progress: "in_progress",
     finished: "service_performed", completed: "service_performed", post_service: "service_performed",
     on_hold: "on_hold", exception: "on_hold", cancelled: "cancelled",
@@ -78,6 +80,8 @@ export function canAccessServiceRequest(permissions: string[], method: string, p
   if (/\/commands\/(begin_preparation|save_details|review_section|complete_preparation|edit_operations|edit_cx)$/.test(path))
     return hasPlatformPermission(permissions, C.SERVICE_OPERATIONS_PREPARE) || hasPlatformPermission(permissions, C.SERVICE_CX_PREPARE);
   if (/\/commands\/(edit_operations|approve_operations)$/.test(path))
+    return hasPlatformPermission(permissions, C.SERVICE_OPERATIONS_PREPARE);
+  if (/\/commands\/(review_operations|note_operations|return_to_cx|complete_operations)$/.test(path))
     return hasPlatformPermission(permissions, C.SERVICE_OPERATIONS_PREPARE);
   if (/\/commands\/(edit_cx|approve_cx)$/.test(path))
     return hasPlatformPermission(permissions, C.SERVICE_CX_PREPARE);

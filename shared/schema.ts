@@ -649,6 +649,9 @@ export const RESERVATION_STATUS = {
 } as const;
 
 export const SERVICE_STAGE = {
+  PREPARING: "preparing",
+  OPERATIONS_PREPARING: "operations_preparing",
+  READY_FOR_SERVICE: "ready_for_service",
   PLANNING: "planning",
   AWAITING_COLLECTION: "awaiting_collection",
   CONFIRMED: "confirmed",

@@ -7,6 +7,8 @@ export function preparationReviewFingerprint(working: ServiceWorkingDetails) {
     if (section === "price") return [section, {
       proposedTotal: working.price.proposedTotal, currency: working.price.currency,
     }];
+    if (section === "allocation" && working.preparationWorkflow?.protocol === 2)
+      return [section, { method: working.allocation.method }];
     // A read/fingerprint must tolerate unknown legacy schedule evidence. Strict
     // appointment parsing belongs to new saves; readiness still blocks departure.
     if (section === "appointment") return [section, {

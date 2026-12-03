@@ -33,7 +33,7 @@ test.before(async () => {
   const selected = new Set(["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
     "0027_partner_document_library.sql", "0059_paid_service_handoff.sql", "0060_operational_personnel.sql",
     "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0069_mover_lifecycle.sql", "0084_service_first_allocation.sql",
-    "0091_service_working_details.sql", "0092_service_subsection_completion.sql"]);
+    "0091_service_working_details.sql", "0092_service_subsection_completion.sql", "0099_service_preparation_handoff.sql"]);
   // Exercise the same filename-order manifest consumed by npm run db:migrate.
   for (const file of (await migrationFilesInOrder("migrations")).filter(file => selected.has(file)))
     await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
@@ -249,10 +249,21 @@ async function fixture(frozenQuote: (quote: any) => any = quote => quote) {
   };
   const approve = async () => {
     const state = await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, service.id) });
-    if (state?.workingDetails) await command("complete_preparation", {}, cx);
+    if (state?.workingDetails) {
+      await command("complete_preparation", {}, cx);
+      await approveOperations();
+    }
     else { await command("approve_operations"); await command("approve_cx", {}, cx); }
   };
-  return { q, service, admin, client, mover, ops, cx, both, finance, roles, assignment, vehicle, person, partner, command, report, evidence, approve, approvePerson, allocate };
+  const approveOperations = async () => {
+    for (const section of ["contact", "route", "inventory", "appointment", "allocation", "handoff"] as const) {
+      const current = await report();
+      await command("review_operations", { operationsReview: { section, status: "confirmed",
+        evidenceFingerprint: current.operationsReview!.fingerprints[section] } });
+    }
+    return command("complete_operations");
+  };
+  return { q, service, admin, client, mover, ops, cx, both, finance, roles, assignment, vehicle, person, partner, command, report, evidence, approve, approveOperations, approvePerson, allocate };
 }
 
 async function newPerson(f: Awaited<ReturnType<typeof fixture>>, approved = true) {
@@ -627,9 +638,9 @@ test("service readiness accepts company activation bypass but retains live resou
   assert.equal((await f.report()).ready, true);
   await db.update(s.partnerVehicles).set({ isActive: false }).where(eq(s.partnerVehicles.id, f.vehicle.id));
   assert.equal((await f.report()).ready, false, "company activation never bypasses resource identity");
-  assert.equal((await listOperationalServices({ quoteId: f.q.id, view: "ready_for_service" })).length, 0,
-    "A stale persisted ready label must not match the current ready filter");
-  assert.equal((await listOperationalServices({ quoteId: f.q.id, view: "preparing" })).some(row => row.id === f.service.id), true);
+  assert.equal((await listOperationalServices({ quoteId: f.q.id, view: "ready_for_service" })).length, 1,
+    "Legacy ready placement is grandfathered without fabricating current resource readiness");
+  assert.equal((await listOperationalServices({ quoteId: f.q.id, view: "preparing" })).some(row => row.id === f.service.id), false);
   await db.update(s.partnerVehicles).set({ isActive: true }).where(eq(s.partnerVehicles.id, f.vehicle.id));
   const [active] = await db.select().from(s.moverProfiles).where(eq(s.moverProfiles.id, f.partner.id));
   await setMoverOperatingAccess(f.partner.id, { userId: f.admin.id, role: "super_admin" }, {
@@ -768,7 +779,7 @@ test("CX enters preparation without approving readiness; duplicate entry, role d
   await assert.rejects(f.command("save_details", { expectedVersion: 0, section: "delivery", details: { note: "stale" } }, f.cx), /version changed/);
 });
 
-test("the six subsection reviews alone finish preparation, with no legacy approvals, required reference or duplicate history", async () => {
+test("the six CX subsection reviews submit to Operations without legacy approvals or duplicate history", async () => {
   const f = await fixture();
   await f.command("begin_preparation", {}, f.cx);
   await assert.rejects(f.command("complete_preparation", { evidenceReference: undefined }, f.cx), /secciones/);
@@ -779,16 +790,18 @@ test("the six subsection reviews alone finish preparation, with no legacy approv
   const input = { command: "complete_preparation", expectedVersion: state!.version, key: "synthetic-finish-preparation" };
   await assert.rejects(serviceCommand(f.service.id, input, f.finance.id), /does not authorize/);
   const result: any = await serviceCommand(f.service.id, input, f.cx.id);
-  assert.equal(result.stage, "ready_for_service");
+  assert.equal(result.stage, "operations_preparing");
   assert.deepEqual(await serviceCommand(f.service.id, input, f.cx.id), result);
   const report = await f.report();
   assert.equal(report.sectionReview.completed, true, JSON.stringify(report.sectionReview));
-  assert.equal(report.ready, true, JSON.stringify(report.teams.operations.blockers));
+  assert.equal(report.ready, false, "CX completion is not Operations approval");
   const after = await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, f.service.id) });
   assert.deepEqual(after!.approvals, {}, "completion never impersonates either team's legacy approval");
   assert.deepEqual(after!.evidence, {}, "no second preparation checklist is manufactured");
   assert.equal((await db.select().from(s.serviceTimelineEvents).where(and(eq(s.serviceTimelineEvents.serviceId, f.service.id),
     eq(s.serviceTimelineEvents.type, "service.complete_preparation")))).length, 1);
+  await assert.rejects(f.command("depart"), /Finaliza/);
+  await f.approveOperations();
   await f.command("depart");
   await f.command("start");
   await f.command("perform", { outstandingItems: [], incidents: [] });
@@ -820,7 +833,7 @@ test("unpaid unassigned preparation can finish, while actual execution still nee
   assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, service.id) }))!.stage, "preparing",
     "six reviews do not automatically advance the service, and a stale completion cannot advance it");
   const completed = await command("complete_preparation");
-  assert.equal(completed.stage, "ready_for_service");
+  assert.equal(completed.stage, "operations_preparing");
   assert.equal(completed.sectionReview.completed, true, "the command returns authoritative completion and stage together");
   const detail = (await getServiceDetail(service.id))!;
   const report: any = detail.preparation;
@@ -837,8 +850,8 @@ test("unpaid unassigned preparation can finish, while actual execution still nee
   assert.ok(!report.teams.operations.blockers.some((value: string) => value.startsWith("preparation:")));
   await transitionService(service.id, "on_hold", f.ops.id, "Synthetic preparation hold");
   await transitionService(service.id, "confirmed", f.ops.id);
-  assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, service.id) }))!.stage, "ready_for_service",
-    "resuming preserves completed subsection preparation even while departure prerequisites are pending");
+  assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, service.id) }))!.stage, "operations_preparing",
+    "resuming cannot turn a CX submission into Operations approval");
   version = (await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, service.id) }))!.version;
   await assert.rejects(command("depart", { evidenceReference: "synthetic" }, f.ops), /requisitos reales de salida/);
   assert.equal((await db.select().from(s.quotePaymentReceipts).where(eq(s.quotePaymentReceipts.quoteId, quote.id))).length, 0);
@@ -867,7 +880,7 @@ test("Services readiness does not recheck commercial payment and preserves cance
   assert.deepEqual(await db.select().from(s.serviceCollections).where(eq(s.serviceCollections.serviceId, f.service.id)), collectionsBefore);
 });
 
-test("reviewed manual assignment executes without a platform assignment and preserves the accepted agreement", async () => {
+test("a reviewed offline note submits CX but cannot replace actual assigned fleet in the new protocol", async () => {
   const f = await fixture();
   await db.update(s.operationalServices).set({ assignmentId: null }).where(eq(s.operationalServices.id, f.service.id));
   const offersBefore = await db.select().from(s.quoteOfferRevisions).where(eq(s.quoteOfferRevisions.quoteId, f.q.id));
@@ -880,14 +893,14 @@ test("reviewed manual assignment executes without a platform assignment and pres
     method: "manual", note: "Synthetic offline assignment confirmed with the local moving team.",
   } }, f.cx);
   assert.ok((await f.report()).teams.operations.blockers.includes("reviewed_manual_assignment_required"));
-  await f.evidence(); await f.approve();
-  assert.equal((await f.report()).ready, true);
+  await f.evidence();
+  await f.command("complete_preparation", {}, f.cx);
+  await assert.rejects(f.approveOperations(), /Actual assigned fleet/);
+  assert.equal((await f.report()).ready, false);
   assert.ok(!(await getServiceDetail(f.service.id))!.alerts.includes("Paid booking: Operations must resolve resource assignment"));
-  await f.command("depart");
-  await f.command("start");
-  await f.command("perform", { outstandingItems: [], incidents: [] });
+  await assert.rejects(f.command("depart"), /Finaliza/);
   const service = await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) });
-  assert.equal(service?.stage, "service_performed");
+  assert.equal(service?.stage, "operations_preparing");
   assert.equal(service?.assignmentId, null, "manual review must not fabricate a platform assignment");
   assert.deepEqual(await db.select().from(s.dispatchAssignments).where(eq(s.dispatchAssignments.quoteId, f.q.id)), assignmentsBefore);
   assert.deepEqual(await db.select().from(s.quoteOfferRevisions).where(eq(s.quoteOfferRevisions.quoteId, f.q.id)), offersBefore);
@@ -1047,11 +1060,11 @@ test("appointment and financial preparation save independently, retaining legacy
   current = changed.workingDetails;
   assert.equal(current.price.proposedTotal, "1800.00", "a schedule edit never re-enters or changes money");
   assert.equal(current.price.serviceStart, current.appointment.serviceStart, "older readers retain the current schedule alias");
-  assert.equal(current.reviews.appointment, undefined);
-  assert.equal(current.reviews.price, undefined);
-  assert.equal(current.reviews.allocation, undefined);
+  assert.ok(current.reviews.appointment, "CX submission remains; Operations must reconfirm the appointment");
+  assert.ok(current.reviews.price);
+  assert.ok(current.reviews.allocation);
   assert.equal(changed.teams.operations.valid, false);
-  assert.equal(changed.teams.cx.valid, false);
+  assert.equal(changed.teams.cx.valid, true);
   assert.equal(changed.ready, false);
   await f.command("save_details", { section: "price", details: { ...current.price,
     serviceStart: "2020-10-02T15:00:00-06:00" } }, f.cx);
@@ -1225,4 +1238,164 @@ test("edited inventory uses its current estimated load for actual vehicle capaci
   assert.equal(report.ready, false);
   assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))?.stage, "preparing",
     "capacity issues are not a blocker for preparation entry or saving");
+});
+
+test("Operations returns retain multiple cycles, require CX responses and re-review, and exact retries do not duplicate notes or returns", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx);
+  await f.evidence();
+  await f.command("complete_preparation", {}, f.cx);
+  for (const actor of [f.cx, f.finance, f.client]) {
+    await assert.rejects(f.command("return_to_cx", { unresolvedSections: ["route"], note: "Confirm access" }, actor), /role|authorize/i);
+    await assert.rejects(f.command("complete_operations", {}, actor), /role|authorize/i);
+  }
+  await assert.rejects(f.command("return_to_cx", { unresolvedSections: ["route"], note: " " }), /nonblank/);
+  await assert.rejects(f.command("return_to_cx", { unresolvedSections: [], note: "Access" }));
+  const routeReview = (await f.report()).workingDetails.reviews.route;
+  for (let cycle = 1; cycle <= 2; cycle++) {
+    const current = await f.report();
+    const body = { command: "return_to_cx", expectedVersion: current.version, key: crypto.randomUUID(),
+      unresolvedSections: ["route"], note: `Confirm access ${cycle}` };
+    const returned: any = await serviceCommand(f.service.id, body, f.ops.id);
+    assert.deepEqual(await serviceCommand(f.service.id, body, f.ops.id), returned);
+    assert.equal(returned.stage, "preparing");
+    const after = await f.report();
+    assert.ok(after.workingDetails.reviews.contact, "unaffected reviews retained");
+    assert.equal(after.workingDetails.reviews.route, undefined);
+    await assert.rejects(f.command("complete_preparation", {}, f.cx), /respuesta/);
+    await assert.rejects(f.command("complete_preparation", { response: "Resolved" }, f.cx), /secciones/);
+    await f.command("review_section", { section: "route", reviewed: true }, f.cx);
+    await f.command("complete_preparation", { response: `Resolved ${cycle}` }, f.cx);
+  }
+  let current = await f.report();
+  const body = { command: "note_operations", expectedVersion: current.version, key: crypto.randomUUID(), note: "General handoff note" };
+  const results = await Promise.all([0, 1].map(() => serviceCommand(f.service.id, body, f.ops.id)));
+  assert.deepEqual(results[0], results[1]);
+  await assert.rejects(serviceCommand(f.service.id, { ...body, note: "Other" }, f.ops.id), /different command/);
+  await assert.rejects(f.command("note_operations", { expectedVersion: current.version, note: "Stale" }), /version changed/);
+  current = await f.report();
+  const history = current.preparationWorkflow!.history;
+  assert.equal(history.filter(h => h.action === "return_to_cx").length, 2);
+  assert.equal(history.filter(h => h.action === "cx_submitted").length, 3);
+  assert.equal(history.filter(h => h.action === "note_operations").length, 1);
+  assert.deepEqual((history.find(h => h.action === "cx_submitted")!.data as any).reviews.route, routeReview);
+  await assert.rejects(f.command("review_operations", { operationsReview: { section: "appointment", status: "confirmed" } }), /authoritative/);
+  await assert.rejects(f.command("review_operations", { operationsReview: { section: "allocation", status: "confirmed",
+    evidenceFingerprint: "0".repeat(64) } }), /authoritative/);
+  await assert.rejects(f.command("complete_operations"), /checklist incomplete/);
+  await assert.rejects(transitionService(f.service.id, "ready_for_service", f.ops.id), /guarded/);
+  await f.approveOperations();
+  assert.equal((await f.report()).ready, true);
+});
+
+test("operational-only edits and source changes target Operations; CX scope edits retain untouched review evidence", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx); await f.evidence(); await f.approve();
+  const before = await f.report();
+  await f.command("save_details", { section: "appointment", details: { ...before.workingDetails.appointment,
+    city: "Current service city" } }, f.cx);
+  let current = await f.report();
+  assert.equal(current.operationsReview!.submitted, true, "current CX submission remains valid");
+  assert.equal(current.workingDetails.reviews.contact!.at, before.workingDetails.reviews.contact!.at);
+  assert.equal(current.preparationWorkflow!.reviews.appointment, undefined);
+  await f.approveOperations();
+  await f.command("save_details", { section: "allocation", details: {
+    ...current.workingDetails.allocation, note: "Optional context only" } }, f.cx);
+  assert.equal((await f.report()).ready, true);
+  await db.update(s.partnerVehicles).set({ isActive: false }).where(eq(s.partnerVehicles.id, f.vehicle.id));
+  await db.update(s.partnerVehicles).set({ isActive: true }).where(eq(s.partnerVehicles.id, f.vehicle.id));
+  current = await f.report();
+  assert.equal(current.operationsReview!.submitted, true);
+  assert.equal(current.preparationWorkflow!.reviews.allocation, undefined);
+  await assert.rejects(f.command("depart"), /Finaliza/);
+  await f.approveOperations();
+  await f.command("save_details", { section: "contact", details: { ...current.workingDetails.contact, phone: "5511112222" } }, f.cx);
+  current = await f.report();
+  assert.equal(current.operationsReview!.submitted, false);
+  assert.equal(current.workingDetails.reviews.contact, undefined);
+  assert.ok(current.workingDetails.reviews.inventory);
+  assert.equal(current.preparationWorkflow!.reviews.contact, undefined);
+});
+
+test("new-flow hold/resume and physical completion cannot skip Operations; valid personnel swaps retain the original approval", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx); await f.evidence();
+  await f.command("complete_preparation", {}, f.cx);
+  await transitionService(f.service.id, "on_hold", f.ops.id, "Wait for Operations");
+  const resumed = await transitionService(f.service.id, "confirmed", f.ops.id);
+  assert.equal(resumed.stage, "operations_preparing");
+  await assert.rejects(f.command("approve_operations"), /subsecciones/);
+  await f.approveOperations();
+  const before = await f.report(), next = await newPerson(f);
+  await f.allocate("confirm", { roster: [{ crewId: next.id, vehicleId: f.vehicle.id, function: "driver" }] });
+  const after = await f.report();
+  assert.equal(after.ready, true);
+  assert.equal(after.preparationWorkflow!.approval!.actorId, before.preparationWorkflow!.approval!.actorId);
+  assert.equal(after.preparationWorkflow!.approval!.at, before.preparationWorkflow!.approval!.at);
+  await f.command("depart"); await f.command("start");
+  await f.command("perform", { outstandingItems: [], incidents: [] });
+  await assert.rejects(f.command("complete_preparation", {}, f.cx), /Terminal/);
+});
+
+test("mutable source contacts and routes invalidate only affected reviews; requested dates cannot replace the working appointment", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx); await f.evidence(); await f.approve();
+  const before = await f.report();
+  // Exercise the source trigger on an editable synthetic quote. A real paid
+  // quote's commercial-term guard must NOT be disabled to mutate its date/route.
+  const [q] = await db.insert(s.quotes).values({ homeSize: "studio", fromAddress: "Source origin",
+    toAddress: "Source destination", contactName: "Source contact", serviceMode: "general_point_to_point" }).returning();
+  const [service] = await db.insert(s.operationalServices).values({ quoteId: q.id, stage: "operations_preparing",
+    snapshot: f.service.snapshot }).returning();
+  const working = structuredClone(before.workingDetails);
+  delete working.preparationWorkflow!.approval;
+  await db.insert(s.servicePreparations).values({ serviceId: service.id, workingDetails: working });
+  const report = async () => (await getServiceDetail(service.id))!.preparation;
+  await db.update(s.quotes).set({ moveDate: new Date("2020-01-01T00:00:00Z") }).where(eq(s.quotes.id, q.id));
+  assert.equal((await report()).operationsReview!.submitted, true);
+  await db.update(s.quotes).set({ contactPhone: "5599998888" }).where(eq(s.quotes.id, q.id));
+  let current = await report();
+  assert.equal(current.workingDetails.reviews.contact, undefined);
+  assert.deepEqual(current.workingDetails.reviews.inventory, before.workingDetails.reviews.inventory);
+  assert.deepEqual(current.preparationWorkflow!.reviews.appointment, before.preparationWorkflow!.reviews.appointment);
+  await db.update(s.quotes).set({ fromAddress: "Updated source route" }).where(eq(s.quotes.id, q.id));
+  current = await report();
+  assert.equal(current.workingDetails.reviews.route, undefined);
+  assert.deepEqual(current.workingDetails.reviews.inventory, before.workingDetails.reviews.inventory);
+  assert.ok(current.workingDetails.reviews.appointment);
+});
+
+test("missing handoff guards and unsupported protocol states fail closed without disabling ordinary detail reads", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx); await f.evidence();
+  const { saveServiceWorkingCommand, readServicePreparation } = await import("./serviceWorkingDetails");
+  await assert.rejects(db.transaction(async tx => {
+    await tx.execute(sql`alter table service_physical_completions disable trigger commercial_physical_completion_guard`);
+    const state = await readServicePreparation(tx, f.service.id);
+    await assert.rejects(saveServiceWorkingCommand(tx, { ...f.service, stage: "preparing" }, f.q, state,
+      { command: "complete_preparation" }, f.cx.id, f.roles.cx, new Date()), (e: any) => e.status === 503);
+    assert.ok((await readinessReport(tx, f.service, f.q, state)).workingDetails.contact);
+    throw new Error("synthetic-rollback");
+  }), /synthetic-rollback/);
+  await db.execute(sql`update service_preparations set working_details=jsonb_set(working_details,'{preparationWorkflow,protocol}','999')
+    where service_id=${f.service.id}`);
+  assert.ok(await getServiceDetail(f.service.id));
+  await assert.rejects(f.command("complete_preparation", {}, f.cx), /Unsupported/);
+  await assert.rejects(f.command("approve_operations"), /Unsupported/);
+});
+
+test("the database refuses new-flow physical completion without explicit Operations evidence even with legacy approval objects", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx); await f.evidence();
+  await f.command("complete_preparation", {}, f.cx);
+  await assert.rejects(db.transaction(async tx => {
+    await tx.execute(sql`update operational_services set stage='in_progress',started_at=now() where id=${f.service.id}`);
+    await tx.execute(sql`update service_preparations set departed_at=now(),
+      approvals='{"operations":{},"cx":{}}'::jsonb where service_id=${f.service.id}`);
+    await tx.execute(sql`select set_config('app.service_completion_id',${f.service.id},true),
+      set_config('app.quote_actor',${f.ops.id},true)`);
+    await tx.insert(s.servicePhysicalCompletions).values({ serviceId: f.service.id, quoteId: f.q.id,
+      actorId: f.ops.id, completedAt: new Date(), evidenceReference: "Forged sequence",
+      outstandingItems: [], incidents: [] });
+  }), (e: any) => /readiness-guarded/.test(e.cause?.message || e.message));
 });

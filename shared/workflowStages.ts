@@ -124,7 +124,7 @@ export function isQuoteStage(value: string | null | undefined): value is QuoteSt
 }
 
 export function normalizeServiceStage(value: string | null | undefined): ServiceStage {
-  if (value === "preparing") return "scheduled";
+  if (value === "preparing" || value === "operations_preparing") return "scheduled";
   if (value === "ready_for_service") return "team_assigned";
   if (value === "service_performed" || value === "closed") return "finished";
   return serviceLegacyMap[String(value || "").toLowerCase()] || "confirmed";

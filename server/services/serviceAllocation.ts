@@ -262,6 +262,30 @@ export async function serviceAllocationCommand(assignmentId: string, raw: unknow
             note: "System rechecked approved staffing; original Operations approval retained", metadata: revalidation });
         }
       }
+      if (before?.ready && before.preparationWorkflow?.approval && service && !prep?.departedAt &&
+          state?.confirmedAt && sameRosterSlots(state.confirmed, roster)) {
+        const { readServicePreparation } = await import("./serviceWorkingDetails");
+        const { preparationHash, recordPreparationHistory } = await import("./servicePreparationWorkflow");
+        const current = await readServicePreparation(tx, service.id, true);
+        const after = await readinessReport(tx, service, q, current);
+        if (!after.teams.operations.blockers.length && after.operationsReview &&
+            before.teams.operations.nonPersonnelFingerprint === after.teams.operations.nonPersonnelFingerprint) {
+          const working = after.workingDetails;
+          const flow = working.preparationWorkflow!;
+          flow.reviews.allocation = { ...before.preparationWorkflow.reviews.allocation!,
+            fingerprint: after.operationsReview.fingerprints.allocation };
+          flow.approval = { ...before.preparationWorkflow.approval,
+            fingerprint: preparationHash(after.operationsReview.fingerprints) };
+          recordPreparationHistory(flow, { actorId: actor.userId, activeRole: actor.activeRole || "allocation",
+            at: new Date().toISOString() }, "validated_personnel_swap", { before: state.confirmed, after: roster,
+            originalApproval: before.preparationWorkflow.approval });
+          await tx.update(servicePreparations).set({ workingDetails: working }).where(eq(servicePreparations.serviceId, service.id));
+          await tx.update(operationalServices).set({ stage: "ready_for_service" }).where(eq(operationalServices.id, service.id));
+          await tx.insert(serviceTimelineEvents).values({ serviceId: service.id, actorId: actor.userId,
+            type: "service.roster_revalidated", metadata: { originalApproval: before.preparationWorkflow.approval,
+              before: state.confirmed, after: roster } });
+        }
+      }
     }
     if (b.command !== "confirm") await tx.insert(allocations).values({ assignmentId, companyId: a.moverProfileId, ...patch })
       .onConflictDoUpdate({ target: allocations.assignmentId, set: patch });

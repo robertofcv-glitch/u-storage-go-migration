@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PLATFORM_CAPABILITIES as C } from "./platformAdmin";
 import { SERVICE_WORKING_SECTIONS } from "./serviceWorkingDetails";
+import { OPERATIONS_REVIEW_SECTIONS, operationsReviewInput } from "./servicePreparationWorkflow";
 
 export const PREPARATION_ITEMS = {
   operations: ["equipment", "maneuvers", "operational_blockers"],
@@ -17,7 +18,7 @@ export const preparationEvidence = z.object({
 });
 export type PreparationEvidence = z.infer<typeof preparationEvidence>;
 export const serviceExecutionCommand = z.object({
-  command: z.enum(["begin_preparation", "save_details", "review_section", "complete_preparation", "edit_operations", "edit_cx", "approve_operations", "approve_cx", "depart", "start", "perform"]),
+  command: z.enum(["begin_preparation", "save_details", "review_section", "complete_preparation", "review_operations", "note_operations", "return_to_cx", "complete_operations", "edit_operations", "edit_cx", "approve_operations", "approve_cx", "depart", "start", "perform"]),
   expectedVersion: z.number().int().nonnegative(),
   key: z.string().min(8).max(150),
   items: z.record(z.string(), preparationEvidence).optional(),
@@ -28,7 +29,16 @@ export const serviceExecutionCommand = z.object({
   section: z.enum(SERVICE_WORKING_SECTIONS).optional(),
   details: z.unknown().optional(),
   reviewed: z.boolean().optional(),
+  operationsReview: operationsReviewInput.optional(),
+  unresolvedSections: z.array(z.enum(OPERATIONS_REVIEW_SECTIONS)).min(1).max(6).optional(),
+  response: z.string().trim().min(1).max(2000).optional(),
 }).strict().superRefine((v, ctx) => {
+  if ((v.command === "review_operations") !== !!v.operationsReview ||
+      (v.command === "return_to_cx") !== !!v.unresolvedSections ||
+      v.response !== undefined && v.command !== "complete_preparation")
+    ctx.addIssue({ code: "custom", message: "Handoff fields do not match the command" });
+  if (["return_to_cx", "note_operations"].includes(v.command) && !v.note?.trim())
+    ctx.addIssue({ code: "custom", message: "A nonblank explanation or note is required" });
   if (v.items && !v.command.startsWith("edit_"))
     ctx.addIssue({ code: "custom", message: "Only preparation edits accept items" });
   if ((v.outstandingItems || v.incidents) && v.command !== "perform")
@@ -46,6 +56,7 @@ export const serviceExecutionCommand = z.object({
 });
 export type ServiceExecutionCommand = z.infer<typeof serviceExecutionCommand>;
 export function serviceCommandPermission(command: string) {
+  if (["review_operations", "note_operations", "return_to_cx", "complete_operations"].includes(command)) return C.SERVICE_OPERATIONS_PREPARE;
   if (["edit_operations", "approve_operations", "begin_preparation"].includes(command)) return C.SERVICE_OPERATIONS_PREPARE;
   if (["edit_cx", "approve_cx"].includes(command)) return C.SERVICE_CX_PREPARE;
   return C.SERVICE_OPERATIONS_EXECUTE;

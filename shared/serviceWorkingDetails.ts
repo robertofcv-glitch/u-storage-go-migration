@@ -37,6 +37,7 @@ export const SERVICE_WORKING_SECTIONS = ["contact", "route", "inventory", "appoi
 export type ServiceWorkingSection = typeof SERVICE_WORKING_SECTIONS[number];
 export type ServiceWorkingValues = { [K in ServiceWorkingSection]: z.infer<typeof serviceWorkingSchemas[K]> };
 export type ServiceWorkingDetails = ServiceWorkingValues & {
+  preparationWorkflow?: import("./servicePreparationWorkflow").PreparationWorkflow;
   reviews: Partial<Record<ServiceWorkingSection, { actorId: string; at: string; activeRole: string }>>;
   preparationCompletion?: { actorId: string; activeRole: string; at: string; fingerprint: string; invalidatedAt?: string };
 };

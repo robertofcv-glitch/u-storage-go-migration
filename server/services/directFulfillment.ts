@@ -13,7 +13,7 @@ export async function protectedDirectFulfillment(tx: any, q: any, expected?: Ful
   const reference = snapshot?.fulfillment;
   const reject = (reason: string): never => { throw new SourcingError(`Protected manual fulfillment: ${reason}`); };
   if (!service || q.workflowMode !== "dispatch" || q.isPartial || q.commercialStage !== "confirmed" ||
-      q.finalReview?.sourcingRoute !== "manual" || !["confirmed", "preparing", "ready_for_service"].includes(service.stage) ||
+      q.finalReview?.sourcingRoute !== "manual" || !["confirmed", "preparing", "operations_preparing", "ready_for_service"].includes(service.stage) ||
       service.assignmentId || service.startedAt || service.completedAt || service.cancelledAt ||
       reference?.mode !== "deferred_mover" || !reference.manualSourcingAuthorityId ||
       !reference.offerRevisionId || !snapshot.serviceStart || !snapshot.timezone)

@@ -9,7 +9,7 @@ import {
   assignmentReservations, crewAssignmentReservations, partnerVehicles, partnerCrews, moverProfiles, truckTypes, companies,
 } from "@shared/schema";
 import { PREPARATION_ITEMS, serviceExecutionCommand, serviceCommandPermissions, type PreparationTeam } from "@shared/servicePreparation";
-import { readServicePreparation, saveServiceWorkingCommand, serviceWorkspaceReady, serviceWorkingView, workingServiceLoad } from "./serviceWorkingDetails";
+import { readServicePreparation, saveServiceWorkingCommand, serviceHandoffReady, serviceWorkspaceReady, serviceWorkingView, workingServiceLoad } from "./serviceWorkingDetails";
 import { evaluateGroupSizeFit } from "@shared/vehicleFit";
 import { setAuditActor, closeQuoteFromPhysicalPerformanceTx } from "./quoteLifecycle";
 import { promotePaidReservations } from "./paidServiceReservations";
@@ -18,6 +18,8 @@ import { ServiceOperationError } from "./serviceOperations";
 import { resolvePlatformContext } from "../platformAccessPolicy";
 import { preparationSectionReview } from "./servicePreparationReview";
 import { effectiveServiceAppointment } from "@shared/serviceWorkingDetails";
+import { assertPreparationProtocol, operationsEvidence, recordPreparationHistory, workflowReadiness } from "./servicePreparationWorkflow";
+import { OPERATIONS_REVIEW_SECTIONS } from "@shared/servicePreparationWorkflow";
 
 const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const fail = (message: string, status = 409): never => { throw new ServiceOperationError(message, status); };
@@ -158,13 +160,23 @@ export async function readinessReport(tx: any, service: any, quote: any, prepara
       valid: sectionMode ? !!sectionReview?.completed && blockers.length === 0 : !!approval && !approval.invalidatedAt && !invalidationReason,
       invalidationReason: sectionMode ? null : approval?.invalidationReason || invalidationReason };
   }
-  const ready = teams.operations.valid && teams.cx.valid;
+   const workflow = working?.preparationWorkflow;
+   const operationsReview = workflow && working ? workflowReadiness(working, operationsEvidence(working, resources, service, quote)) : null;
+   const handoffAvailable = workflow ? await serviceHandoffReady(tx) : true;
+   if (workflow) {
+     teams.cx.valid = !!operationsReview?.submitted && teams.cx.blockers.length === 0;
+     teams.operations.valid = !!operationsReview?.approved && handoffAvailable && teams.operations.blockers.length === 0;
+   }
+   const ready = teams.operations.valid && teams.cx.valid;
   return { version: state?.version || 0, teams, ready, departedAt: state?.departedAt || null,
-    workspaceAvailable, currentAppointment, workingDetails: serviceWorkingView(service, quote, state), sectionReview,
+    workspaceAvailable, handoffAvailable, operationsReview, preparationWorkflow: workflow || null,
+    compatibility: !workflow && service.stage === "ready_for_service" ? "grandfathered_ready" : !workflow ? "legacy_evidence_only" : "sequential_v2",
+    currentAppointment, workingDetails: serviceWorkingView(service, quote, state), sectionReview,
     workingInventoryLoad: workingLoad,
     currentIssues: state?.departedAt ? [...teams.operations.blockers, ...teams.cx.blockers,
       ...Object.values(teams).flatMap((t: any) => t.invalidationReason ? [t.invalidationReason] : [])] : [],
-    nextResponsibleTeam: !teams.operations.valid ? "operations" : !teams.cx.valid ? "cx" : "operations_execution" };
+    nextResponsibleTeam: workflow ? !operationsReview?.submitted ? "cx" : !ready ? "operations" : "operations_execution"
+      : !teams.operations.valid ? "operations" : !teams.cx.valid ? "cx" : "operations_execution" };
 }
 
 /** Transactional integration evidence, not commercial stage/credit logic. */
@@ -197,6 +209,7 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
     if (prior) { if (prior.fingerprint !== fingerprint) fail("Idempotency key belongs to a different command"); return prior.result; }
     if (terminal(service)) fail("Terminal or historical service requires separately approved reconciliation");
     let state: any = await readServicePreparation(tx, serviceId, true);
+    if (state?.workingDetails) assertPreparationProtocol(state.workingDetails);
     if ((state?.version || 0) !== input.expectedVersion) fail("Service preparation version changed; refresh");
     if (!state && service.stage !== "confirmed")
       fail("Historical execution requires separately approved reconciliation");
@@ -232,8 +245,51 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
     const approvals: any = structuredClone(state.approvals);
     let stage = service.stage;
     let completion: any = null;
+    const operationsCommand = ["review_operations", "note_operations", "return_to_cx", "complete_operations"].includes(input.command);
     const team: PreparationTeam = input.command.endsWith("_cx") ? "cx" : "operations";
-    if (input.command.startsWith("edit_")) {
+    if (operationsCommand) {
+      if (!report.handoffAvailable) fail("Falta instalar las protecciones de entrega a Operaciones.", 503);
+      const working = serviceWorkingView(service, quote, state);
+      const flow = working.preparationWorkflow;
+      const review = report.operationsReview;
+      if (!flow || flow.protocol !== 2 || !review?.submitted || service.stage !== "operations_preparing" || state.departedAt)
+        throw new ServiceOperationError("A current CX submission in Operations preparation is required", 409);
+      const actor = { actorId, activeRole: role, at: now.toISOString() };
+      if (input.command === "review_operations") {
+        const item = input.operationsReview!;
+        const fingerprint = review.fingerprints[item.section];
+        if (item.status === "confirmed" && ["appointment", "allocation"].includes(item.section) && item.evidenceFingerprint !== fingerprint)
+          fail("Confirm the current authoritative appointment or assigned vehicles; refresh");
+        flow.reviews[item.section] = { ...actor, status: item.status, note: item.note, fingerprint };
+        delete flow.approval;
+      } else if (input.command === "return_to_cx") {
+        const sections = [...new Set(input.unresolvedSections!)];
+        flow.returned = { ...actor, sections, explanation: input.note! };
+        for (const section of sections) {
+          delete flow.reviews[section];
+          delete working.reviews[section === "handoff" ? "price" : section];
+        }
+        flow.submission!.invalidatedAt = now.toISOString();
+        working.preparationCompletion!.invalidatedAt = now.toISOString();
+        delete flow.approval;
+        stage = "preparing";
+      } else if (input.command === "complete_operations") {
+        if (review.missing.length) fail("Operations checklist incomplete: " + review.missing.join(", "));
+        const blockers = [...new Set([...report.teams.operations.blockers, ...report.teams.cx.blockers])];
+        if (blockers.length) fail("Operations readiness blocked: " + blockers.join(", "));
+        // Offline assignment notes and historical actual-truck attestations are
+        // not an authoritative fleet assignment for this protocol.
+        if (working.allocation.method === "manual" || !service.assignmentId)
+          fail("Actual assigned fleet and validated resources are required");
+        flow.approval = { ...actor, fingerprint: review.fingerprint };
+        stage = "ready_for_service";
+      }
+      recordPreparationHistory(flow, actor, input.command, {
+        review: input.operationsReview ? flow.reviews[input.operationsReview.section] : undefined,
+        note: input.note, returned: flow.returned, approval: flow.approval,
+      });
+      state.workingDetails = working;
+    } else if (input.command.startsWith("edit_")) {
       if (!input.items || !Object.keys(input.items).length || Object.keys(input.items).some(key => !(PREPARATION_ITEMS[team] as readonly string[]).includes(key)))
         fail("Provide evidence only for the active team's preparation items", 400);
       evidence[team] = { ...evidence[team], ...input.items };
@@ -268,18 +324,22 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
          completion = await recordPhysicalCompletionTx(tx, service, actorId, input, now);
        }
     }
-    if (!state.departedAt && !["on_hold", "exception"].includes(stage)) stage = report.ready ? "ready_for_service" : "preparing";
+    if (!operationsCommand && !state.departedAt && !["on_hold", "exception"].includes(stage))
+      stage = report.ready ? "ready_for_service" : state.workingDetails?.preparationWorkflow
+        ? report.operationsReview?.submitted ? "operations_preparing" : "preparing" : "preparing";
     state.version++;
-    await tx.update(servicePreparations).set({ version: state.version, evidence, approvals, departedAt: state.departedAt }).where(eq(servicePreparations.serviceId, serviceId));
+    await tx.update(servicePreparations).set({ version: state.version, evidence, approvals, departedAt: state.departedAt,
+      ...(operationsCommand ? { workingDetails: state.workingDetails } : {}) }).where(eq(servicePreparations.serviceId, serviceId));
     await tx.update(operationalServices).set({ stage, updatedAt: now,
       ...(input.command === "start" ? { startedAt: now } : {}),
       ...(completion ? { finishedAt: now, completedAt: now } : {}) }).where(eq(operationalServices.id, serviceId));
      if (completion) await closeQuoteFromPhysicalPerformanceTx(tx, quote, completion);
-    const result = { serviceId, quoteId: service.quoteId, version: state.version, stage, completion };
+    const result = { serviceId, quoteId: service.quoteId, version: state.version, stage, completion,
+      ...(operationsCommand ? { preparationWorkflow: state.workingDetails.preparationWorkflow } : {}) };
     await tx.insert(serviceTimelineEvents).values({ serviceId, actorId, type: `service.${input.command}`, fromStage: service.stage,
       toStage: stage, note: input.note, evidenceReference: input.evidenceReference,
       metadata: { version: state.version, activeRole: role, items: input.items, approvals, completionId: completion?.id,
-        currentIssues: report.currentIssues } });
+        currentIssues: report.currentIssues, ...(operationsCommand ? { preparationWorkflow: state.workingDetails.preparationWorkflow } : {}) } });
     // Serialize once so first response and duplicate response are identical, including timestamps.
     const response = JSON.parse(JSON.stringify(result));
     await tx.insert(serviceExecutionReceipts).values({ serviceId, key: input.key, fingerprint, result: response });

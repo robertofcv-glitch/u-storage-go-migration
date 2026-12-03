@@ -51,7 +51,7 @@ Customer Care closure and timed warnings from that dependency.
 physical-performance evidence. Never restore legacy paid-service progression
 as a shortcut, and never use the execution operator as inferred salesperson credit.
 
-Service preparation has one checklist: the six subsection reviews, followed by
+For legacy compatibility, service preparation has one checklist: the six subsection reviews, followed by
 one explicit completion action. These replace the separate Operations/CX
 preparation approvals, nine evidence forms and duplicate legacy checklist.
 Payment issues and optional notes do not prevent finishing the preparation review.
@@ -59,6 +59,19 @@ Payment issues and optional notes do not prevent finishing the preparation revie
 **Why:** The owner explicitly approved subsection reviews instead of separate
 approvals to avoid green sections remaining blocked by another validation system.
 This supersedes the older independent-team-approval policy for preparation.
+
+The owner subsequently superseded single-completion progression for new-flow
+preparation with sequential CX submission, Operations review, documented return
+cycles and explicit Operations readiness approval. Shared authorized preparation
+editing remains available; handoff ownership does not restrict those edits.
+
+**Why:** The owner explicitly requested Operations review and return-to-CX before
+Lista, rather than readiness directly after CX's six subsection reviews.
+
+**How to apply:** Use the current sequential contract in the authoritative
+workflow documentation. Preserve legacy-ready and already-departed evidence;
+do not reinstate deprecated dual-team checklists or expand startup installation
+approval to activate the new protocol.
 
 **How to apply:** Consolidate both visible controls and backend/database
 requirements, not just the panel. Preserve historical evidence without inventing

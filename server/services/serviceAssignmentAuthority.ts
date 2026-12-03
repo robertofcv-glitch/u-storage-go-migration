@@ -21,7 +21,7 @@ export async function serviceAssignmentAuthority(tx: any, actorId: string, quote
     const preparation = await tx.query.servicePreparations.findFirst({
       columns: { departedAt: true }, where: eq(servicePreparations.serviceId, service.id),
     });
-    if (!["confirmed", "preparing", "ready_for_service"].includes(service.stage) ||
+    if (!["confirmed", "preparing", "operations_preparing", "ready_for_service"].includes(service.stage) ||
         service.startedAt || service.completedAt || service.cancelledAt || preparation?.departedAt)
       throw new ServiceOperationError("Protected Operations resolution required after service departure, execution or closure", 409);
   }

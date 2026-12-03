@@ -681,7 +681,9 @@ export async function transitionService(serviceId: string, toStage: string, acto
         if (!readiness.ready && (lockedService?.startedAt || preparation.departedAt))
           throw new ServiceOperationError("Both current approvals and prerequisites required to resume execution", 409);
         patch.stage = lockedService?.startedAt ? "in_progress" : preparation.departedAt ? "en_route"
-          : readiness.sectionReview?.completed || readiness.ready ? "ready_for_service" : "preparing";
+          : readiness.preparationWorkflow ? readiness.operationsReview?.approved && readiness.ready ? "ready_for_service"
+            : readiness.operationsReview?.submitted ? "operations_preparing" : "preparing"
+          : lockedService.stage === "ready_for_service" || readiness.sectionReview?.completed || readiness.ready ? "ready_for_service" : "preparing";
       }
       const approvals: any = preparation.approvals;
       if (toStage === "on_hold" && approvals.operations) {
@@ -923,7 +925,8 @@ export async function getServiceDetail(serviceId: string) {
   readiness = preparation.ready ? "ready" : "incomplete";
   if (!preparation.ready && !physicalCompletion) alerts.push("Current Operations and Customer Care approvals required");
   // A stale persisted readiness label never appears as a current green light.
-  const displayedStage = service.stage === "ready_for_service" && !preparation.ready && !preparation.departedAt ? "preparing" : service.stage;
+  const displayedStage = service.stage === "ready_for_service" && preparation.preparationWorkflow && !preparation.ready && !preparation.departedAt
+    ? preparation.operationsReview?.submitted ? "operations_preparing" : "preparing" : service.stage;
   if (confirmation) {
     if (preparation.workingDetails?.allocation?.method !== "manual" && currentReservation.status === "pending_operations")
       alerts.push("Paid booking: Operations must resolve resource assignment");
@@ -978,7 +981,7 @@ export async function listOperationalServices(input: { quoteId?: string; view?: 
     const matchView = view === "all"
       || (view === "upcoming" && !!date && date >= now)
       || (view === "today" && !!today)
-      || (["preparing", "ready_for_service", "service_performed", "closed"].includes(view)
+      || (["preparing", "operations_preparing", "ready_for_service", "service_performed", "closed"].includes(view)
         ? view === detail.lifecycle.stage : view === stage);
     const text = JSON.stringify({ serviceNumber: detail.service.serviceNumber, snapshot: detail.service.snapshot, customer: detail.customer, quote: detail.quote }).toLowerCase();
     return matchView && (!input.search || text.includes(input.search.toLowerCase()));

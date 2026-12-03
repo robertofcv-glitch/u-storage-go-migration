@@ -1,6 +1,27 @@
 # Service preparation workspace
 
-## Persistent next step
+## Sequential handoff backend contract
+
+The authoritative protocol is now described in
+[the sequential preparation contract](shared-service-lifecycle.md#current-sequential-preparation-contract).
+The existing workspace's `complete_preparation` command submits the six CX reviews
+to **Preparación Operaciones**, not **Lista para servicio**.
+
+Subsequent CX/Operations/Lista screen work must consume the server's
+`preparationWorkflow`, `operationsReview`, `handoffAvailable` and
+`nextResponsibleTeam` projection. Operations commands are `review_operations`,
+`note_operations`, `return_to_cx` and `complete_operations`, using the existing
+version and idempotency envelope. Echo the current section fingerprint when
+confirming appointment or actual assigned resources. Return submissions require
+identified sections and a reason; CX resubmissions require its recorded response.
+Do not infer approvals from green CX sections, role names or a van selection.
+
+The screen redesign is a separate downstream task. The following single-completion
+workspace documentation and click checklist describe the prior UI, **not rollout
+or acceptance instructions for the new backend protocol**. The new reviewed guard
+installer has not been authorized for production by the previous startup approval.
+
+## Historical persistent next step
 
 In both Operations and Customer Care, **Siguiente paso** sits outside the six
 collapsible sections beside the preparation summary. **Finalizar preparación**

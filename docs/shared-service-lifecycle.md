@@ -7,6 +7,84 @@ schema prerequisites and the owner's no-SQL verification checklist.
 
 # Shared Servicios contract
 
+## Current sequential preparation contract
+
+For newly entered preparation and the next explicit submission of existing CX
+preparation, the authoritative flow is:
+
+**Confirmado → Preparación Experiencia del Cliente (`preparing`) →
+Preparación Operaciones (`operations_preparing`) → Lista para servicio
+(`ready_for_service`) → existing execution stages.**
+
+This explicitly supersedes the single-completion preparation policy below for
+protocol 2 only. The deprecated independent legacy team checklists are not an
+additional requirement. Existing preparation editing remains shared between
+authorized CX and Operations operators; ownership is not a new editing restriction.
+
+* Six CX subsection reviews plus `complete_preparation` submit to Operations.
+  They attest neither payment nor fleet readiness. CX submission never makes a
+  new-flow service ready automatically.
+* Operations saves `review_operations` for contact, route/access,
+  inventory/special handling, appointment, allocation/resources and
+  adjustments/handoff. Each review retains the real active-role actor, time,
+  status, optional note and a source-data fingerprint.
+* Appointment and allocation confirmations must echo the current server
+  `operationsReview.fingerprints` value. The allocation evidence includes the
+  actual assigned vehicles, personnel, reservations and current validations,
+  not historical truck attestations or a proposed vehicle.
+* `note_operations` appends optional general context. `return_to_cx` requires at
+  least one identified section and a nonblank explanation. It retains the prior
+  submission, reviews and actors and retires only affected reviews. CX explicitly
+  re-reviews those sections and supplies a response with its resubmission.
+* Only the current Operations preparation capability authorizes final
+  `complete_operations` or return decisions. Combined roles and superadmin must
+  take the same attributable explicit actions.
+* Final approval requires a current CX submission, all Operations reviews, the
+  authoritative appointment/timezone and actual accepted assignment/resource
+  readiness in the same transaction. Manual allocation notes alone cannot satisfy
+  actual assigned-fleet readiness under this protocol. No review creates holds,
+  performs a reservation or substitutes for existing allocation validation.
+* Customer/scope edits retire affected CX and Operations evidence. Operational
+  appointment or allocation edits require Operations revalidation, not another
+  review of unchanged customer information. Optional comments and files are not
+  readiness evidence. A requested quote date cannot supersede a working service
+  appointment. Past appointments remain valid during historical catch-up.
+* Generic transitions and legacy approval commands cannot bypass this protocol.
+  Hold/resume restores the required phase, not readiness inferred from CX alone.
+  Departure always rechecks live authoritative evidence. The existing narrow
+  validated personnel-swap exception preserves the original reviewer and time,
+  records the actual command actor and does not authorize a different vehicle.
+* Optimistic preparation versions, quote/resource locks and actor/payload-bound
+  idempotency receipts apply to every command. Current review projections may be
+  replaced, but earlier submissions, returns, notes, responses and actor/time
+  evidence remain in handoff history and the append-only service timeline.
+
+### Compatibility and installation
+
+No backfill or retrospective approval is performed. Legacy ready services retain
+their ready placement, while departure still checks their actual evidence and
+resources. Legacy preparing services adopt protocol 2 on explicit CX submission.
+Departed/terminal and ambiguous historical services retain their prior policy;
+unknown protocol versions fail closed without disabling unrelated reads.
+
+Protocol 2 uses the existing `working_details` JSON storage, optimistic version,
+service identity and receipt/timeline tables. `0099_service_preparation_handoff.sql`
+contains reviewed replacements for physical-completion and source invalidation
+guards. The additive ORM contract is not proof those guards exist.
+
+`installServiceHandoffGuards` is a separately approved, atomic installer for
+exact reviewed predecessors. It verifies prerequisites and refuses routine or
+trigger drift; it neither replays migrations nor grants employee permissions.
+Build packaging retains all reviewed source files. **The earlier startup install
+approval is not expanded:** startup only recognizes an already installed successor
+and will not install this protocol. New handoffs return an explicit setup error
+until that separate rollout is approved and installed. No owner-run SQL is needed;
+this task performs installation tests only in isolated databases.
+
+The sections below describe historical milestones and compatibility contracts.
+Any older preparation progression wording is superseded by the protocol above;
+later physical execution, cancellation and commercial semantics are unchanged.
+
 Preparation progression is always outside the six collapsible sections in
 Operations and Customer Care. The explicit completion action and its server
 seal are separate from physical readiness and actual departure. Factual execution
@@ -15,7 +93,7 @@ assignment requirement must not become a six-review completion prerequisite.
 See [the workspace checklist](service-preparation-workspace.md#republish-and-click-verification)
 for the owner-friendly post-merge verification steps.
 
-**Current preparation policy:** The owner approved the six subsection reviews
+**Historical single-completion preparation policy:** The owner approved the six subsection reviews
 plus one explicit **Finalizar preparación** action in place of the separate
 Operations/CX preparation approvals and duplicate evidence checklist described
 in the original milestones below. See [the preparation workspace](service-preparation-workspace.md).
@@ -34,7 +112,7 @@ decisions it depends on, is drafted in
 
 ## Canonical stages and commands
 
-Confirmado → En preparación → Listo para servicio → En camino → En curso →
+Historical flow: Confirmado → En preparación → Listo para servicio → En camino → En curso →
 Servicio realizado → Cerrado. En pausa is a reasoned operational exception;
 cancellation always uses the existing financial authorization/refund path.
 

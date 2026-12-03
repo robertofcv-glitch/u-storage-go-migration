@@ -6,6 +6,12 @@ import { dimensionValue } from "@shared/catalogDimensions";
 import { quoteInventoryLoad } from "./inventoryLoad";
 import { ServiceOperationError } from "./serviceOperations";
 import { preparationReviewFingerprint, preparationSectionReview } from "./servicePreparationReview";
+import { assertPreparationProtocol, invalidateWorkingWorkflow, preparationHash, recordPreparationHistory } from "./servicePreparationWorkflow";
+
+/** A new protocol cannot run under the old physical-completion/invalidation guards. */
+export async function serviceHandoffReady(tx: any): Promise<boolean> {
+  return (await import("../serviceHandoffGuardInstall")).serviceHandoffGuardReady(tx);
+}
 
 export async function serviceWorkspaceReady(tx: any): Promise<boolean> {
   const result = await tx.execute(sql`select exists(select 1 from pg_attribute
@@ -58,11 +64,13 @@ export async function saveServiceWorkingCommand(tx: any, service: any, quote: an
     throw new ServiceOperationError("Falta instalar la actualización del espacio de preparación. Los datos originales se conservan.", 503);
   if (input.command === "begin_preparation" && service.stage !== "confirmed")
     throw new ServiceOperationError("El servicio ya pasó a preparación. Actualiza para ver su estado.", 409);
-  if (state?.departedAt || service.startedAt || !["confirmed", "preparing", "ready_for_service"].includes(service.stage))
+  if (state?.departedAt || service.startedAt || !["confirmed", "preparing", "operations_preparing", "ready_for_service"].includes(service.stage))
     throw new ServiceOperationError("La preparación editable solo está disponible antes de iniciar la ejecución.", 409);
   if (["cancelled", "lost"].includes(quote.commercialStage) || quote.workflowStatus === "cancelled")
     throw new ServiceOperationError("La cotización está cancelada o perdida.", 409);
   const working = serviceWorkingView(service, quote, state);
+  assertPreparationProtocol(working);
+  if (input.command === "begin_preparation") working.preparationWorkflow = { protocol: 2, cycle: 0, reviews: {}, history: [] };
   const before = structuredClone(working);
   const approvals = structuredClone(state?.approvals || {});
   if (input.command === "save_details") {
@@ -86,16 +94,20 @@ export async function saveServiceWorkingCommand(tx: any, service: any, quote: an
       working.appointment = appointment;
       working.price = { ...working.price, serviceStart: appointment.serviceStart, timezone: appointment.timezone };
     }
-    delete working.reviews[section];
+    const material = (w: ServiceWorkingDetails) => section === "price" ? [w.price.proposedTotal, w.price.currency]
+      : section === "allocation" ? w.allocation.method : section === "delivery" ? null : w[section];
+    const materiallyChanged = preparationHash(material(before)) !== preparationHash(material(working));
+    if (materiallyChanged && section !== "delivery" && !(section === "allocation" && before.allocation.method === working.allocation.method))
+      delete working.reviews[section];
     const scheduleChanged = before.appointment.serviceStart !== working.appointment.serviceStart ||
       before.appointment.timezone !== working.appointment.timezone || before.appointment.cityId !== working.appointment.cityId ||
       before.appointment.city !== working.appointment.city;
-    if (scheduleChanged) {
+    if (scheduleChanged && !working.preparationWorkflow) {
       delete working.reviews.appointment;
       delete working.reviews.allocation;
       delete working.reviews.price;
     }
-    if (["route", "inventory"].includes(section)) {
+    if (materiallyChanged && ["route", "inventory"].includes(section)) {
       delete working.reviews.price;
       delete working.reviews.allocation;
     }
@@ -103,6 +115,11 @@ export async function saveServiceWorkingCommand(tx: any, service: any, quote: an
     for (const team of scopeChanged ? ["operations", "cx"] : section === "contact" ? ["cx"] : [])
       if (approvals[team]) approvals[team] = { ...approvals[team], invalidatedAt: now.toISOString(),
         invalidationReason: "Saved operational preparation details changed; review the current move." };
+    if (working.preparationWorkflow && ["appointment", "allocation"].includes(section)) {
+      // Operations owns revalidation of current operational scheduling/resources.
+      working.reviews = { ...working.reviews, ...(before.reviews[section] ? { [section]: before.reviews[section] } : {}) };
+    }
+    invalidateWorkingWorkflow(working, before, now.toISOString());
   } else if (input.command === "review_section") {
     if (input.reviewed && input.section === "allocation" && working.allocation.method === "manual" && !working.allocation.note.trim())
       throw new ServiceOperationError("Registra una nota de la asignación manual antes de marcarla revisada.", 409);
@@ -111,6 +128,14 @@ export async function saveServiceWorkingCommand(tx: any, service: any, quote: an
     };
     else delete working.reviews[input.section as keyof typeof working.reviews];
   } else if (input.command === "complete_preparation") {
+    if (!["preparing", "confirmed"].includes(service.stage))
+      throw new ServiceOperationError("La entrega de CX requiere la fase de preparación de CX.", 409);
+    if (!await serviceHandoffReady(tx))
+      throw new ServiceOperationError("Falta instalar las protecciones de entrega a Operaciones.", 503);
+    working.preparationWorkflow ||= { protocol: 2, cycle: 0, reviews: {}, history: [] };
+    const flow = working.preparationWorkflow;
+    if (flow.returned && !flow.returned.resolvedAt && !input.response?.trim())
+      throw new ServiceOperationError("Registra la respuesta de CX a la devolución.", 400);
     if (working.allocation.method === "manual" && !working.allocation.note.trim())
       throw new ServiceOperationError("Registra una nota de la asignación manual antes de finalizar.", 409);
     const review = preparationSectionReview(working);
@@ -118,6 +143,13 @@ export async function saveServiceWorkingCommand(tx: any, service: any, quote: an
       throw new ServiceOperationError("Revisa las secciones antes de finalizar la preparación: " + review.missingSections.join(", "), 409);
     working.preparationCompletion = { actorId, activeRole, at: now.toISOString(),
       fingerprint: preparationReviewFingerprint(working) };
+    flow.cycle++;
+    flow.submission = { actorId, activeRole, at: now.toISOString(), fingerprint: working.preparationCompletion.fingerprint,
+      ...(input.response ? { response: input.response } : {}) };
+    if (flow.returned) flow.returned.resolvedAt = now.toISOString();
+    delete flow.approval;
+    recordPreparationHistory(flow, { actorId, activeRole, at: now.toISOString() }, "cx_submitted",
+      { submission: flow.submission, reviews: working.reviews, completion: working.preparationCompletion });
   }
   if (input.command !== "complete_preparation" && working.preparationCompletion &&
       !preparationSectionReview(working).completed)
@@ -128,13 +160,17 @@ export async function saveServiceWorkingCommand(tx: any, service: any, quote: an
   else await tx.update(servicePreparations).set({ workingDetails: working, version, approvals }).where(eq(servicePreparations.serviceId, service.id));
   // Entering preparation does not attest payment, readiness, execution or customer acceptance.
   const reviewed = preparationSectionReview(working).completed;
-  const stage = reviewed ? "ready_for_service"
-    : input.command === "begin_preparation" || service.stage === "ready_for_service" ? "preparing" : service.stage;
+  const flow = working.preparationWorkflow;
+  const stage = input.command === "complete_preparation" ? "operations_preparing"
+    : flow ? !flow.submission || flow.submission.invalidatedAt || !reviewed ? "preparing"
+      : flow.approval && !flow.approval.invalidatedAt ? service.stage : "operations_preparing"
+    : input.command === "begin_preparation" || service.stage === "ready_for_service" && !reviewed ? "preparing" : service.stage;
   if (stage !== service.stage) await tx.update(operationalServices).set({ stage, updatedAt: now }).where(eq(operationalServices.id, service.id));
   await tx.insert(serviceTimelineEvents).values({
     serviceId: service.id, actorId, type: `service.${input.command}`, fromStage: service.stage, toStage: stage,
     metadata: { version, activeRole, section: input.section, reviewed: input.reviewed,
       ...(input.command === "save_details" ? { before: (before as any)[input.section], after: (working as any)[input.section] } : {}),
+       preparationWorkflow: working.preparationWorkflow,
       paymentNotAttested: true },
   });
   return { serviceId: service.id, quoteId: service.quoteId, stage, version, workingDetails: working,

@@ -87,11 +87,16 @@ export async function ensureServicePreparationGuard(connectionString = process.e
           (await client.query(TRIGGER)).rows[0]?.count !== 1)
         throw fail("SERVICE_PREPARATION_INSTALL_PREREQUISITES");
       const routine = (await client.query(ROUTINE)).rows[0];
-      const current = matches(routine, reviewed.current);
+      // Recognize the separately installed successor, but NEVER install it
+      // using the older startup approval.
+      const successor = (await import("./serviceHandoffGuardInstall")).handoffGuardSources;
+      const successorBody = await successor().then(sources => sources[1].body).catch(() => null);
+      const isSuccessor = !!successorBody && matches(routine, successorBody);
+      const current = isSuccessor || matches(routine, reviewed.current);
       if (!current && !matches(routine, reviewed.predecessor))
         throw fail("SERVICE_PREPARATION_INSTALL_DRIFT");
       if (!current) await client.query(reviewed.statement);
-      if (!matches((await client.query(ROUTINE)).rows[0], reviewed.current) ||
+      if (!matches((await client.query(ROUTINE)).rows[0], isSuccessor ? successorBody! : reviewed.current) ||
           (await client.query(TRIGGER)).rows[0]?.count !== 1)
         throw fail("SERVICE_PREPARATION_INSTALL_VERIFY");
       await client.query("COMMIT");
