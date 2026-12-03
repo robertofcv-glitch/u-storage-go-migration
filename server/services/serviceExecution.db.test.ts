@@ -150,6 +150,47 @@ test("off-platform final services need no assignment, and inactive platform flee
   assert.equal(actualTrucksStageAllowed({ stage: "confirmed" }), false);
 });
 let serial = 0;
+test("connected rendered CX to Operations journeys persist media, corrections and explicit readiness through real routes", { timeout: 300_000 }, async () => {
+  const { preparationJourneys } = await import("../testSupport/preparationJourney");
+  await preparationJourneys(fixture);
+});
+
+test("ready waiting persists across the scheduled day while explicit departure retains current resource guards", async () => {
+  const f = await fixture();
+  await f.command("begin_preparation", {}, f.cx); await f.evidence(); await f.approve();
+  const before = await f.report();
+  const timeline = await db.select().from(s.serviceTimelineEvents).where(eq(s.serviceTimelineEvents.serviceId, f.service.id));
+  // Move application time beyond the service day, without editing appointment,
+  // resource windows or database evidence to manufacture a historical service.
+  // Advance current-time reads while retaining native PostgreSQL Date values
+  // and normal constructor behavior for explicit appointment instants.
+  const RealDate = Date, future = +f.assignment.endsAt + 2 * 86400_000;
+  globalThis.Date = new Proxy(RealDate, {
+    construct: (target, args) => Reflect.construct(target, args.length ? args : [future]),
+    get: (target, key, receiver) => key === "now" ? () => future : Reflect.get(target, key, receiver),
+  });
+  try {
+    for (let reload = 0; reload < 2; reload++) {
+      const detail = (await getServiceDetail(f.service.id))!;
+      assert.equal(detail.service.stage, "ready_for_service");
+      assert.equal(detail.preparation.ready, false, "elapsed resource windows do not become valid departure evidence");
+      assert.ok(detail.preparation.teams.operations.blockers.includes("expired_operating_window"));
+      assert.deepEqual(detail.preparation.preparationWorkflow, before.preparationWorkflow);
+      const rows = await listOperationalServices({ view: "all" });
+      assert.equal(rows.find(row => row.id === f.service.id)?.stage, "ready_for_service");
+    }
+    assert.deepEqual(await db.select().from(s.serviceTimelineEvents).where(eq(s.serviceTimelineEvents.serviceId, f.service.id)), timeline);
+    await assert.rejects(f.command("depart", {}, f.cx), /role|authorize/i);
+    await assert.rejects(f.command("depart"), (error: any) =>
+      error.status === 409 && error.message.includes("expired_operating_window"));
+    assert.equal((await getServiceDetail(f.service.id))!.service.stage, "ready_for_service");
+  } finally { globalThis.Date = RealDate; }
+  // With a current operating window, only the explicit authorized command
+  // changes the persisted stage (the other execution cases cover late repairs).
+  await f.command("depart");
+  assert.equal((await getServiceDetail(f.service.id))!.service.stage, "en_route");
+});
+
 async function fixture(frozenQuote: (quote: any) => any = quote => quote) {
   const n = ++serial;
   const [admin, client, mover, ops, cx, both, finance] = await db.insert(s.users).values(

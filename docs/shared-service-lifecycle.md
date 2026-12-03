@@ -9,6 +9,9 @@ schema prerequisites and the owner's no-SQL verification checklist.
 
 ## Current sequential preparation contract
 
+See [connected acceptance and the owner checklist](preparation-handoff-verification.md)
+for isolated journey results and the separate installation/publication boundary.
+
 For newly entered preparation and the next explicit submission of existing CX
 preparation, the authoritative flow is:
 

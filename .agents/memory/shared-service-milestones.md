@@ -65,6 +65,18 @@ preparation with sequential CX submission, Operations review, documented return
 cycles and explicit Operations readiness approval. Shared authorized preparation
 editing remains available; handoff ownership does not restrict those edits.
 
+An explicitly ready service remains in Lista across the scheduled day until an
+authorized departure; time passing alone is not a return to preparation.
+Current operational readiness is still required for departure, so an expired
+resource window must remain a blocker even while the saved phase remains Lista.
+
+**Why:** The owner's integrated acceptance contract distinguishes saved waiting
+placement from live permission to depart, and preserves existing resource guards.
+
+**How to apply:** Keep date-only changes separate from material evidence changes.
+Do not manufacture current readiness or erase the original Operations approval
+to make a past scheduled service appear consistent.
+
 **Why:** The owner explicitly requested Operations review and return-to-CX before
 Lista, rather than readiness directly after CX's six subsection reviews.
 

@@ -281,6 +281,24 @@ replay an unsaved appointment. Changing an appointment invalidates the affected
 allocation/price reviews and the preparation completion; changing only the
 proposed money does not silently change or uncheck the appointment.
 
+# Service preparation workspace
+
+## Republish-and-click verification
+
+Use the [release boundary and browser checklist](preparation-handoff-verification.md)
+for the current sequential CX → Operations → Lista workflow, isolated acceptance
+evidence and the separate installation/publication approvals. **Republishing
+alone does not install protocol 2.**
+
+The older milestone notes below describe the single-completion predecessor.
+For new protocol-2 preparation, `complete_preparation` submits to Operations;
+only explicit `complete_operations` can mark Lista after current Operations
+reviews and factual readiness. Historical evidence is retained, not converted
+into checklist approvals. The [current contract](shared-service-lifecycle.md#current-sequential-preparation-contract)
+takes precedence over the predecessor progression/installation wording below.
+
+## Predecessor milestone notes
+
 The final finance refresh reloads platform financial state through the existing
 quote-finance API. It does not activate Toku, invoke a provider reconciliation
 operation, fabricate paid status or authorize a charge.

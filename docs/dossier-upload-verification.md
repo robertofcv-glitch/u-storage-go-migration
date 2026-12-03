@@ -1,5 +1,11 @@
 # Dossier upload verification
 
+For the connected CX → Operations → Lista acceptance journey and the
+browser-only owner checklist, see
+[preparation handoff verification](preparation-handoff-verification.md).
+That journey uses persisted private images, documents and video on the same
+quote-linked service; file reads do not manufacture review evidence.
+
 ## Shared service media review verification
 
 The reusable component contract and supported video limits are documented in

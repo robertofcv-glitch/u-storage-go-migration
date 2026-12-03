@@ -254,6 +254,13 @@ test("sequential service workspaces review current evidence, return to CX and wa
     assert.equal(writes.some(item => item.command === "depart"), false, "past appointment cannot automatically depart");
     await page.reload(); await page.getByTestId("service-ready-waiting").waitFor();
     assert.equal(service.stage, "ready_for_service");
+    preparation.teams.operations.blockers = ["expired_operating_window"];
+    await page.reload(); await page.getByTestId("service-ready-waiting").waitFor();
+    assert.equal(preparation.ready, false, "saved Lista placement does not manufacture current departure readiness");
+    assert.equal(await page.getByTestId("service-operations-workspace").count(), 0,
+      "an elapsed operating window alone does not reopen the Operations checklist");
+    assert.equal(writes.some(item => item.command === "depart"), false);
+    preparation.teams.operations.blockers = [];
     const stageTab = page.getByRole("tab", { name: "Espacio de etapa", exact: true });
     await stageTab.focus(); await page.keyboard.press("ArrowRight");
     await page.getByRole("tab", { name: "Todos los detalles", exact: true }).waitFor({ state: "visible" });

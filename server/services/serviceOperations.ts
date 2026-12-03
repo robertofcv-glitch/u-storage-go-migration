@@ -924,8 +924,15 @@ export async function getServiceDetail(serviceId: string) {
     : { items: [], ledger: null, reconciliationRequired: false, pending: null, unavailable: true };
   readiness = preparation.ready ? "ready" : "incomplete";
   if (!preparation.ready && !physicalCompletion) alerts.push("Current Operations and Customer Care approvals required");
-  // A stale persisted readiness label never appears as a current green light.
-  const displayedStage = service.stage === "ready_for_service" && preparation.preparationWorkflow && !preparation.ready && !preparation.departedAt
+  // Time passing is not an administrative return to Operations. Retain the
+  // explicit ready placement when only the operating window has elapsed, but
+  // keep readiness false and departure guarded. Changed evidence still demotes.
+  const readinessBlockers = [...preparation.teams.operations.blockers, ...preparation.teams.cx.blockers];
+  const waitingPastWindow = preparation.operationsReview?.approved && preparation.handoffAvailable &&
+    readinessBlockers.includes("expired_operating_window") &&
+    readinessBlockers.every(blocker => blocker === "expired_operating_window");
+  const displayedStage = service.stage === "ready_for_service" && preparation.preparationWorkflow && !preparation.ready &&
+    !preparation.departedAt && !waitingPastWindow
     ? preparation.operationsReview?.submitted ? "operations_preparing" : "preparing" : service.stage;
   if (confirmation) {
     if (preparation.workingDetails?.allocation?.method !== "manual" && currentReservation.status === "pending_operations")
