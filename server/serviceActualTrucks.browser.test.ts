@@ -73,7 +73,10 @@ test("final service actual trucks support mixed records, exact retries, correcti
     return route.fulfill({ json: [] });
   });
   try {
-    await page.goto(origin + "/admin/dashboard/services/actual?lang=en");
+    await page.goto(origin + "/admin/dashboard/services/actual?lang=en", { timeout: 60000 });
+    await page.getByRole("tab", { name: "Stage workspace", exact: true }).waitFor();
+    assert.equal(await page.getByTestId("service-actual-trucks").count(), 0, "historical trucks do not compete with stage actions");
+    await page.getByRole("tab", { name: "All details", exact: true }).click();
     const panel = page.getByTestId("service-actual-trucks");
     await panel.getByRole("button", { name: "Add external", exact: true }).click();
     await panel.getByLabel("Name *", { exact: true }).fill("Actual external van");
@@ -110,6 +113,7 @@ test("final service actual trucks support mixed records, exact retries, correcti
     await page.waitForFunction(() => (document.querySelector('input[id^="truck-name-"]') as HTMLInputElement)?.value === "Corrected external van");
     assert.equal(record.history.length, 2);
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth + 1);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "historical trucks fit the phone viewport");
     permissions = [C.SERVICE_READ];
     await page.reload();
@@ -125,7 +129,7 @@ test("final service actual trucks support mixed records, exact retries, correcti
     console.error("Historical truck browser failure:", { pageErrors: errors,
       overflow: await page.evaluate(() => [...document.querySelectorAll("*")].filter(e => {
         const r = e.getBoundingClientRect(); return r.width && r.right > innerWidth + 1;
-      }).slice(-15).map(e => ({ tag: e.tagName, cls: e.className, text: e.textContent?.slice(0, 100), right: e.getBoundingClientRect().right }))),
+      }).slice(0, 20).map(e => ({ tag: e.tagName, id: e.id, cls: e.className, text: e.textContent?.slice(0, 100), right: e.getBoundingClientRect().right }))),
       text: (await page.locator("body").innerText()).slice(0, 2000) });
     throw error;
   } finally {

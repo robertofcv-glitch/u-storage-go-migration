@@ -326,10 +326,9 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     await open("delivery");
     await page.getByText("Ofertas, pagos y ajustes", { exact: true }).waitFor();
     assert.ok(financeReads > 0);
-    assert.equal(await page.getByTestId("service-preparation").count(), 1,
-      "factual readiness is visible before subsection completion, without a second checklist");
-    assert.match(await page.getByTestId("service-preparation").innerText(), /Falta una asignación|asignación/i);
-    assert.equal(await page.getByTestId("service-preparation").getByRole("button").count(), 0,
+    assert.equal(await page.getByTestId("service-preparation").count(), 0,
+      "execution readiness follows completed preparation instead of crowding the checklist");
+    assert.equal(await page.getByRole("button", { name: "Registrar salida real", exact: true }).count(), 0,
       "preparing never offers an actual departure command");
     const previousFinanceReads = financeReads;
     await Promise.all([
@@ -378,7 +377,22 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     await page.getByTestId("service-complete-preparation").waitFor();
     assert.equal(await page.getByTestId("service-progression").count(), 1);
     assert.equal(await page.getByTestId("service-complete-preparation").evaluate(el => !!el.closest("li, details, [hidden]")), false);
+    assert.equal(await page.getByText("Sin asignación aceptada vigente", { exact: true }).count(), 0,
+      "partner reference reports are not stage prerequisites");
+    assert.equal(await page.getByTestId("service-preparation").count(), 0, "execution follows completion of preparation, not its checklist");
+    assert.equal(await page.getByTestId("guided-review-steps").evaluate(el => {
+      const next = document.querySelector('[data-testid="service-progression"]');
+      return !!next && !!(el.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING);
+    }), true, "checklist is followed by the next action");
+    await page.getByRole("tab", { name: "Todos los detalles", exact: true }).click();
     await page.getByText("Sin asignación aceptada vigente", { exact: true }).waitFor();
+    await page.getByTestId("service-optional-notes").waitFor();
+    await page.locator("#working-delivery-note").fill("Saved optional handoff note");
+    await page.getByTestId("service-working-save-delivery").click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="service-working-save-delivery"]') as HTMLButtonElement)?.disabled);
+    assert.equal(working.delivery.note, "Saved optional handoff note");
+    await page.getByRole("tab", { name: "Espacio de etapa", exact: true }).click();
+    assert.equal(await page.getByTestId("service-optional-notes").isVisible(), false);
     assert.equal(await page.getByTestId("service-complete-preparation").isEnabled(), true,
       "missing assignment/payment readiness is not a prerequisite for completing reviewed subsections");
     await open("contact");
@@ -459,6 +473,7 @@ test("service entry and editable preparation retain drafts, manual reviews, fina
     await page.reload();
     await page.getByTestId("service-working-details-unavailable").waitFor();
     await page.getByRole("tab", { name: "Todos los detalles" }).click();
+    await page.getByText("Datos capturados en la entrega operativa", { exact: true }).click();
     await page.getByText("Saved origin", { exact: true }).first().waitFor();
 
     // Independently exercise legacy route projections, catalog recovery and

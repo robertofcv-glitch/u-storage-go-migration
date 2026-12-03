@@ -88,6 +88,7 @@ test("Services destinations, restored views, four spaces and shared finance reta
     return route.fulfill({ json: [] });
   });
   const page = await context.newPage(); page.setDefaultTimeout(15000);
+  page.setDefaultNavigationTimeout(60000);
   page.on("pageerror", error => errors.push(error.stack || error.message));
   try {
     await mkdir("generated-artifacts", { recursive: true });
@@ -121,8 +122,18 @@ test("Services destinations, restored views, four spaces and shared finance reta
       if (workspace === "admin-operations") await page.screenshot({ path: "generated-artifacts/services-detail.jpg" });
       assert.equal(await page.getByRole("tab", { name: "Espacio de etapa", exact: true }).getAttribute("aria-selected"), "true");
       assert.equal(await page.getByRole("button", { name: "Programar servicio", exact: true }).count(), 0);
+      assert.equal(await page.getByTestId("service-performance-records").isVisible(), false);
+      assert.equal(await page.getByTestId("service-reference-alerts").isVisible(), false);
       await page.getByRole("tab", { name: "Todos los detalles", exact: true }).click();
       assert.equal(new URL(page.url()).searchParams.get("space"), "details");
+      const detailPanel = page.getByRole("tabpanel", { name: "Todos los detalles", exact: true });
+      await detailPanel.getByTestId("service-saved-scope").waitFor();
+      const groups = await detailPanel.locator("h2, h3").allTextContents();
+      const ordered = groups.filter(text => /^[1-5]\. /.test(text));
+      assert.deepEqual(ordered, ["1. Datos actuales del servicio", "2. Asignación y recursos planificados",
+        "3. Registro de lo realizado", "4. Acuerdo original y ajustes", "5. Notas y registros de referencia"]);
+      assert.equal(await page.getByTestId("service-performance-records").isVisible(), true);
+      assert.equal(await page.getByTestId("service-reference-alerts").isVisible(), true);
       await page.reload();
       assert.equal(await page.getByRole("tab", { name: "Todos los detalles", exact: true }).getAttribute("aria-selected"), "true");
       await page.getByRole("tab", { name: "Actividad e historial", exact: true }).click();

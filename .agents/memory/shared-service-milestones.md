@@ -160,3 +160,18 @@ Servicios should not ask the team to validate it again.
 unchanged, including late adjustments. Preserve operational readiness, cancellation,
 roles, resource and physical-performance safeguards. This does not authorize
 fabricating paid status or weakening payment requirements before service handoff.
+
+Espacio de etapa exists only for the current service stage's work and its next
+progression action. Supporting reference records belong in Todos los detalles,
+ordered as current scope, planned resources, performed-service records, original
+agreement, then optional notes and supporting evidence.
+
+**Why:** The owner rejected historical trucks and unrelated reference panels
+crowding the stage workspace, and explicitly requested a review of both placement
+and section order.
+
+**How to apply:** Keep preparation's checklist before its next action and show
+physical execution controls when preparation has been completed. Preserve
+historical truck corrections, partner reports and optional note editing in the
+reference tab with existing authority. Keep finance and activity in their own
+destinations; moving a panel never changes lifecycle, permissions or saved evidence.

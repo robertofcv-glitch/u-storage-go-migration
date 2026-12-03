@@ -56,10 +56,10 @@ async function sendCommand(serviceId: string, payload: Record<string, unknown>, 
 }
 
 export function ServiceWorkingDetailsWorkspace({
-  serviceId, service, stage, permissions, accessKey, canFinance, lang, onChanged, active, allocationContent, nextStageContent,
+  serviceId, service, stage, permissions, accessKey, canFinance, lang, onChanged, active, allocationContent, nextStageContent, notesOnly = false,
 }: {
   serviceId: string; service: any; stage: string; permissions: string[]; accessKey: string;
-  canFinance: boolean; lang: Lang; onChanged: () => void; active: boolean; allocationContent?: ReactNode; nextStageContent?: ReactNode;
+  canFinance: boolean; lang: Lang; onChanged: () => void; active: boolean; allocationContent?: ReactNode; nextStageContent?: ReactNode; notesOnly?: boolean;
 }) {
   const es = lang === "es";
   const text = (a: string, b: string) => es ? a : b;
@@ -542,6 +542,18 @@ export function ServiceWorkingDetailsWorkspace({
     return null;
   };
 
+  if (notesOnly) return <Card data-testid="service-optional-notes">
+    <CardHeader><CardTitle>{text("Notas operativas opcionales", "Optional operational notes")}</CardTitle></CardHeader>
+    <CardContent className="space-y-3">
+      <Label htmlFor="working-delivery-note">{text("Notas para la entrega", "Handoff notes")}</Label>
+      <Textarea id="working-delivery-note" value={values.delivery.note} onChange={e => setField("delivery", "note", e.target.value)} disabled={!canEdit} />
+      <Button variant="outline" data-testid="service-working-save-delivery" disabled={!canEdit || busy || !dirty.has("delivery")} onClick={() => save("delivery")}>
+        {text("Guardar notas", "Save notes")}
+      </Button>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {staleRecovery}
+    </CardContent>
+  </Card>;
   return <section data-testid="service-working-details-workspace" data-revision={version} className="space-y-3">
     <div className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-[#4e2069]/15 bg-[#f7f1f8] p-4">
       <div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#b85631]">{text("Espacio de Atención al Cliente", "Customer Care workspace")}</p>
@@ -553,6 +565,13 @@ export function ServiceWorkingDetailsWorkspace({
     {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
       <span>{error}</span>
     </div>}
+    <GuidedReviewSteps lang={lang} steps={guidedSteps} resetKey={prepKey} stepIds={stepIds}
+      stepOverrides={Object.fromEntries(stepIds.map(id => [id, { es: stepNames[id][0], en: stepNames[id][1], esSummary: stepSummaries[id][0], enSummary: stepSummaries[id][1] }]))}
+      progressLabel={text("secciones revisadas", "sections reviewed")}
+      eyebrow={text("Preparación de mudanza", "Move preparation")}
+      heading={text("Revisa cada sección por separado", "Review each section separately")}>
+      {renderStep}
+    </GuidedReviewSteps>
     <section aria-label={text("Siguiente paso del servicio", "Next service step")} data-testid="service-progression"
       className="min-w-0 space-y-3 break-words rounded-xl border bg-card p-4 [&_button]:h-auto [&_button]:min-h-10 [&_button]:max-w-full [&_button]:whitespace-normal">
       <h2 className="text-lg font-semibold">{text("Siguiente paso", "Next step")}</h2>
@@ -583,23 +602,9 @@ export function ServiceWorkingDetailsWorkspace({
       </section>
       <fieldset className="min-w-0 space-y-3" disabled={busy || inventoryChatBusy || stale || dirty.size > 0}>
         <legend className="sr-only">{text("Ejecución física independiente", "Separate physical execution")}</legend>
-        {nextStageContent}
+        {preparationCompleted && nextStageContent}
       </fieldset>
     </section>
-    <GuidedReviewSteps lang={lang} steps={guidedSteps} resetKey={prepKey} stepIds={stepIds}
-      stepOverrides={Object.fromEntries(stepIds.map(id => [id, { es: stepNames[id][0], en: stepNames[id][1], esSummary: stepSummaries[id][0], enSummary: stepSummaries[id][1] }]))}
-      progressLabel={text("secciones revisadas", "sections reviewed")}
-      eyebrow={text("Preparación de mudanza", "Move preparation")}
-      heading={text("Revisa cada sección por separado", "Review each section separately")}>
-      {renderStep}
-    </GuidedReviewSteps>
-    <details className="rounded-xl border bg-muted/20 p-4" data-testid="service-working-legacy-notes">
-      <summary className="cursor-pointer font-semibold">{text("Notas operativas opcionales", "Optional operational notes")}</summary>
-      <div className="space-y-3 pt-3">
-        <div><Label htmlFor="working-delivery-note">{text("Notas para la entrega", "Handoff notes")}</Label><Textarea id="working-delivery-note" value={values.delivery.note} onChange={e => setField("delivery", "note", e.target.value)} disabled={!canEdit} /></div>
-        {saveReviewControls("delivery")}
-      </div>
-    </details>
     <div className="flex items-center gap-2 text-xs text-muted-foreground"><CircleCheck className="h-4 w-4 text-[#286044]" />
       {text("Una sección se marca revisada solo mediante la casilla después de guardar; guardar no equivale a revisar.", "A section is reviewed only through its checkbox after saving; saving is not a review.")}</div>
   </section>;
