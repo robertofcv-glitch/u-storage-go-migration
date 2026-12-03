@@ -69,10 +69,15 @@ try {
     "server", "shared", "client/src/components/quote", "client/src/components/dispatch", "client/src/components/admin/email-inbox", "client/src/pages/mover", "client/src/pages/admin", "client/src/lib",
   ].map(findTests))).flat().sort();
   const args = process.argv.slice(2);
+  // Pass Node's standard test-name filter through without weakening target isolation.
+  const namePatterns = args.filter(arg => arg.startsWith("--test-name-pattern="));
+  if (namePatterns.length > 1 || namePatterns.some(arg => !arg.slice("--test-name-pattern=".length)))
+    throw new Error("Pass one nonempty --test-name-pattern=expression");
   const productionSmoke = args.includes("--production-smoke");
   const preview = args.includes("--preview");
   const missingRoles = args.includes("--fixture-profile=missing-platform-roles");
-  const requested = args.filter(arg => !["--fixture-profile=missing-platform-roles", "--production-smoke", "--preview"].includes(arg));
+  const requested = args.filter(arg => !namePatterns.includes(arg) && !["--fixture-profile=missing-platform-roles", "--production-smoke", "--preview"].includes(arg));
+  if (productionSmoke && namePatterns.length) throw new Error("Production smoke cannot filter tests");
   if (productionSmoke && (requested.length || missingRoles)) throw new Error("Production smoke uses its own standard fixture only");
   if (preview && !productionSmoke) throw new Error("--preview requires --production-smoke");
   if (requested.some(file => !allTests.includes(file))) throw new Error("Pass existing server/shared, client quote/dispatch/inbox-component, mover/admin-page or client-library .test.ts paths only");
@@ -119,7 +124,7 @@ try {
       await required(process.execPath, ["--import", "tsx", "scripts/test-fixtures.ts"], testEnv);
       console.log(`\n=== ${file} (fresh synthetic database) ===`);
       const result = await command(process.execPath, ["--import", "tsx", "--import",
-        resolve("scripts/test-preload.mjs"), ...(productionSmoke ? [] : ["--test"]), file], testEnv);
+        resolve("scripts/test-preload.mjs"), ...(productionSmoke ? [] : ["--test", ...namePatterns]), file], testEnv);
       if (result.code !== 0) failed++;
       // Even failed assertions/cleanup leave nothing shared with the next file.
       await admin.query(`DROP DATABASE "${database}" WITH (FORCE)`);

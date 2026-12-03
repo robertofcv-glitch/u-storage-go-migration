@@ -1,5 +1,100 @@
 # Service preparation workspace
 
+## Shared resource assignment
+
+**Servicios → Preparación → Asignación** is an operational workspace, not the
+Commercial route editor. Operations is accountable for vehicle assignment.
+For the interim collaboration policy, an active role with Services read and
+either Operations preparation or CX preparation can fill every working section,
+validate exact vehicles and draft/confirm eligible individual rosters on the same
+service. No employee grants are rewritten. Existing credential approval,
+internal-Mover terms confirmation, external company acceptance and protected
+execution/closure authorities remain separate.
+
+1. Maintain the actual company's vans in **Socios → Mover → Vehículos**. Name,
+   active status and the official truck/capacity association refer to the same
+   canonical vehicle IDs used by Services.
+2. In **Disponibilidad**, company managers can preview and save a versioned
+   recurring schedule for a selected van. Existing commitments prevent unsafe
+   changes. Saving a schedule is not approval, a reservation or service fit.
+   The effective calendar incorporates closures, exceptions and reservations.
+3. In Services, select the **company first**, then its actual units. A company
+   change clears draft unit choices. Inactive vehicles and missing capacity/type
+   evidence have explicit explanations. Validation checks the exact interval,
+   size fit, capacity, availability and existing reservations.
+4. Load that saved vehicle validation into the Mover terms. An eligible paid
+   deferred-Mover service can do this while preparing; its original manual
+   agreement, amount, appointment, frozen offer and payment evidence are retained.
+   A working allocation preference and the subsection's reviewed checkbox are
+   never Mover acceptance or resource reservation.
+5. Use the existing, distinct internal confirmation or external company response.
+   Staff preparation authority cannot accept for an external Mover. After real
+   acceptance, use the dispatch controls below to propose the exact units/window.
+   The real company still responds to the dispatch proposal through its own
+   authorized account. Draft, tentative and confirmed states remain distinct.
+6. The assignment's resource panel validates vehicles and explicitly assigns
+   individual people by vehicle/function. A habitual driver, company or generic
+   crew count never creates an approved roster. CX can use the same preparation
+   controls but cannot approve credentials. Accepted or started obligations need
+   their existing controlled resolution, not another assignment.
+
+Successful commands refresh the linked service, dispatch resources and source
+commitment. Unknown command outcomes retain their exact retry payload/key;
+definitive version conflicts require reloading and comparing saved state.
+Source/evidence read failures are unavailable states, not an empty eligible list.
+Ordinary commercial route-change restrictions are not fulfillment failures.
+
+### Republish-and-click checklist
+
+Use only an intended real operation; verifying the screen is not permission to
+make a live reservation or accept anyone's terms.
+
+- Republish, then open **Socios → the intended Mover → Vehículos**. Create or edit
+  a test-approved van, save and reopen it. Confirm its company and official type.
+- Open **Disponibilidad**. For an approved test unit/window, preview and save a
+  schedule; reload and confirm the saved pattern and effective calendar.
+- Open service **8791219d-fa5c-41ce-b137-fe871f388f05 → Preparación → Asignación**.
+  Confirm that the original manual agreement is read-only and no Commercial
+  route change is required. Choose the company and verify its own vans appear;
+  switch companies and confirm that old selections clear.
+- In approved test work, validate units, load the saved selection and continue
+  through the permitted terms/dispatch/personnel actions. Pending acceptance,
+  tentative reservations and confirmed resources must remain distinguishable.
+- Open the same service with CX and Operations accounts. Both should see saved
+  edits/resources after refresh and can edit preparation. Original actor names
+  and times must remain attributed to the person who performed each command.
+
+The reported real service was **not inspected in an authorized session** during
+this change. Its independent sourcing-readiness warning has not been diagnosed
+as a schema, permission or evidence failure. Isolated tests are not proof that
+this record is eligible. If it remains blocked, retain the exact displayed
+prerequisite for an authorized read-only diagnosis; do not infer or approve a
+migration, financial correction, identity change or Mover acceptance.
+
+### Verification evidence and limits
+
+- `npm run check` passed, including the platform dropdown audit.
+- `npm run test:service-preparation` passed all 13 isolated test files. It now
+  includes rendered company/van switching, Socios schedule save/reload, real
+  request authorization, missing-schema classification, existing-resource status
+  and exact dispatch retry after a page reload.
+- Focused sourcing integration/rendered tests, dispatch transactions, allocation
+  rendering, fleet creation and company-resource integration passed. The paid
+  deferred-Mover transaction also passed with CX/Operations request-audit
+  authority, real reservations, explicit approved personnel and unchanged
+  original commercial evidence.
+- The broader `server/services/finalOffers.db.test.ts` file still has five
+  managed-payment fixture failures. The same five failures were reproduced on
+  unchanged source in a separate isolated checkout. The older
+  `server/services/vehicleAvailability.db.test.ts` also fails on unchanged source
+  because its dispatch fixture lacks the current allocation setup. These were
+  not hidden, treated as passes or repaired as part of this handoff.
+- The app restarted and served the protected route, but its unauthenticated
+  service API returned 401. The screenshot showed the public landing page, not
+  the signed-in service. Signed-in rendering was verified only with isolated
+  fixtures. No live reservations, provider activation, messages, employee-grant
+  changes or target-specific migrations were performed.
+
 ## Entry and scope
 
 The first service stage has one explicit **Pasar a preparación** action. It uses

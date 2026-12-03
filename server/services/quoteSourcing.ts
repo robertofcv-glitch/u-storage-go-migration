@@ -70,8 +70,10 @@ export async function internalConfirmationAuthority(actorId: string, executor?: 
     context.access.effectivePermissions.includes("module:quotes") &&
     context.access.effectivePermissions.includes("action:quotes:manage"));
 }
-export async function requireSourcingStaffAuthority(tx: any, actorId: string) {
-  if (!await internalConfirmationAuthority(actorId, tx))
+export async function requireSourcingStaffAuthority(tx: any, actorId: string, fulfillmentQuoteId?: string, activeRole?: string | null) {
+  if (fulfillmentQuoteId) {
+    await (await import("./serviceAssignmentAuthority")).serviceAssignmentAuthority(tx, actorId, fulfillmentQuoteId, activeRole);
+  } else if (!await internalConfirmationAuthority(actorId, tx))
     throw new SourcingError("Active quote administration authority required", 403);
 }
 function requireReview(q: any) {
@@ -233,13 +235,13 @@ export async function record(tx: any, q: any, kind: string, b: any, actorId: str
       ...(result.confirmation ? { confirmation: result.confirmation } : {}) } });
   return serialized;
 }
-export async function selectDirect(quoteId: string, input: unknown, actorId: string) {
+export async function selectDirect(quoteId: string, input: unknown, actorId: string, activeRole?: string | null) {
   const b = directSelectionInput.refine(b => +b.startsAt < +b.endsAt && +b.endsAt - +b.startsAt <= 7 * 86400000,
     "Select an ordered proposed service interval of at most seven days").parse(input);
   const payloadHash = hash({ b, actorId, kind: "select" });
   return db.transaction(async tx => {
     await (await import("./personnelCredentials")).lockAllocationEvidence(tx);
-    await requireSourcingStaffAuthority(tx, actorId);
+    await requireSourcingStaffAuthority(tx, actorId, b.fulfillment ? quoteId : undefined, activeRole);
     await requireSourcingCommandSchema(tx);
     const q = await lockedQuote(tx, quoteId);
     const previous = await replay(tx, q, b.key, payloadHash); if (previous) return previous;
@@ -353,12 +355,13 @@ export async function respondDirect(quoteId: string, input: unknown, actorId: st
     return record(tx, q, "respond", b, actorId, payloadHash, result, companyId, membershipId);
   });
 }
-export async function cancelDirect(quoteId: string, input: unknown, actorId: string) {
+export async function cancelDirect(quoteId: string, input: unknown, actorId: string, activeRole?: string | null) {
   const b = sourcingCancelInput.parse(input), payloadHash = hash({ b, actorId, kind: "cancel" });
   return db.transaction(async tx => {
-    await requireSourcingStaffAuthority(tx, actorId);
     await requireSourcingCommandSchema(tx);
     const q = await lockedQuote(tx, quoteId);
+    const current = await currentSourcing(tx, q.id);
+    await requireSourcingStaffAuthority(tx, actorId, current?.packet?.fulfillment ? quoteId : undefined, activeRole);
     const previous = await replay(tx, q, b.key, payloadHash); if (previous) return previous;
     versions(q, b);
     const c = await currentSourcing(tx, q.id);
@@ -494,9 +497,10 @@ export async function sourcingSummary(quoteId: string, actorId?: string) {
   const cityReview = await routeCityReview(db, q).catch(() => ({ pickup: { issue: "unavailable" } }));
   const staffAuthority = !!actorId && await internalConfirmationAuthority(actorId);
   let fulfillment = null;
+  let fulfillmentBlocker: string | null = null;
   if (q.commercialStage === "confirmed" && q.finalReview?.sourcingRoute === "manual") {
     try { fulfillment = await protectedDirectFulfillment(db, q); }
-    catch (error) { if (!(error instanceof SourcingError)) throw error; }
+    catch (error) { if (!(error instanceof SourcingError)) throw error; fulfillmentBlocker = error.message; }
   }
   let protectedReason: string | null = null;
   try { await protect(db, q); } catch (error) {
@@ -515,7 +519,7 @@ export async function sourcingSummary(quoteId: string, actorId?: string) {
     ...(route !== "manual" && !enabled && !round ? ["direct_setup_disabled"] : []),
   ];
   return { enabled, required: q.sourcingRequired, version: q.sourcingVersion,
-    route, fulfillment,
+    route, fulfillment, fulfillmentBlocker,
     requestedSchedule: requestedAgreementSchedule(q, "timezone" in cityReview.pickup ? cityReview.pickup.timezone || "" : ""),
     finalAppointment: q.finalReview?.guidedPriceEvidence?.appointmentInstant ? {
       instant: q.finalReview.guidedPriceEvidence.appointmentInstant, timezone: draft?.serviceTimezone || null,

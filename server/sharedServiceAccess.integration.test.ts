@@ -3,18 +3,20 @@ import assert from "node:assert/strict";
 import express from "express";
 import { createServer } from "node:http";
 import { clerkClient } from "@clerk/express";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
 import { registerRoutes } from "./routes";
 import { INITIAL_ADMIN_EMAIL } from "./clerkIdentity";
 import { freshLaunchState, users, userRoles, platformRoles, platformRoleModules, quotes, operationalServices, adminWorkspaceSections } from "@shared/schema";
 import { PLATFORM_CAPABILITIES as C } from "@shared/platformAdmin";
 import { DEFAULT_ADMIN_WORKSPACE_LAYOUT, SHARED_SERVICE_DESTINATIONS } from "@shared/adminWorkspaces";
+import { installSyntheticAllocationGuards } from "./testSupport/serviceAllocationFixture";
 
 test("shared services enforce real active-role requests and round-trip dual workspace layouts", { timeout: 120_000 }, async () => {
   process.env.FRESH_LAUNCH_MODE = "true";
   process.env.CLERK_SECRET_KEY = "sk_test_synthetic_not_a_provider_credential";
   process.env.SESSION_SECRET = "synthetic_service_test_secret";
+  await installSyntheticAllocationGuards();
   await db.insert(freshLaunchState).values({ key: "setup-imported", manifestDigest: "synthetic" }).onConflictDoNothing();
   mock.method(clerkClient.sessions, "getSession", async (subject: string) => ({ status: "active", userId: subject }));
   mock.method(clerkClient.users, "getUser", async (subject: string) => ({
@@ -62,6 +64,31 @@ test("shared services enforce real active-role requests and round-trip dual work
       .catch(error => { throw error.cause || error; });
     const [service] = await db.insert(operationalServices).values({ quoteId: quote.id, snapshot: {}, stage: "confirmed" }).returning();
     const path = `/admin/services/${service.id}`;
+    for (const actor of ["ops", "cx"]) {
+      const vehicles = await request(actor, `/admin/dispatch/quotes/${quote.id}/vehicle-selection?companyId=synthetic-company`);
+      assert.equal(vehicles.status, 200, `${actor}: ${await vehicles.clone().text()}`);
+      assert.equal((await vehicles.json()).canSelect, true, "shared preparation needs no Commercial management grant");
+      const dispatch = await request(actor, `/admin/dispatch/quotes/${quote.id}/detail`);
+      assert.equal(dispatch.status, 200);
+      assert.equal((await dispatch.json()).quote.id, quote.id);
+      assert.equal((await request(actor, `/admin/quotes/${quote.id}/sourcing/select`, "POST", {})).status, 400,
+        "shared preparation reaches command validation without Commercial section access");
+      assert.equal((await request(actor, `/admin/quotes/${quote.id}/sourcing/route`, "POST", {})).status, 403,
+        "shared preparation does not authorize commercial route changes");
+      assert.equal((await request(actor, `/admin/quotes/${quote.id}/sourcing/confirm-internal`, "POST", {})).status, 403,
+        "shared preparation does not expand internal acceptance authority");
+    }
+    assert.equal((await request("finance", `/admin/dispatch/quotes/${quote.id}/vehicle-selection`)).status, 403);
+    await db.execute(sql`alter table service_preparations rename column departed_at to fixture_hidden_departure`);
+    try {
+      const unavailable = await request("cx", `/admin/quotes/${quote.id}/sourcing/select`, "POST", {});
+      const body = await unavailable.json();
+      assert.equal(unavailable.status, 503, JSON.stringify(body));
+      assert.equal(body.code, "SERVICE_ASSIGNMENT_SETUP_REQUIRED");
+      assert.doesNotMatch(body.message, /select .*from|parameters:|fixture_hidden_departure/i, "setup responses never expose SQL or customer data");
+    } finally {
+      await db.execute(sql`alter table service_preparations rename column fixture_hidden_departure to departed_at`);
+    }
     for (const actor of ["root", "ops", "cx", "both", "reader"]) {
       for (const workspace of ["admin-operations", "admin-customer-care"]) {
         const detail = await request(actor, `${path}?workspace=${workspace}`);
@@ -99,7 +126,7 @@ test("shared services enforce real active-role requests and round-trip dual work
       ["ops", "begin_preparation", 200], ["cx", "begin_preparation", 409],
        ["ops", "complete_preparation", 409], ["cx", "complete_preparation", 409],
        ["reader", "complete_preparation", 403], ["finance", "complete_preparation", 403],
-      ["cx", "edit_cx", 410], ["ops", "edit_cx", 403],
+      ["cx", "edit_cx", 410], ["ops", "edit_cx", 410],
       ["cx", "approve_operations", 403], ["ops", "approve_cx", 403],
       ["finance", "depart", 403], ["reader", "perform", 403], ["root", "depart", 409],
     ] as const) {

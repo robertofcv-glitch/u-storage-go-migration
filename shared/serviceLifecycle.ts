@@ -72,7 +72,7 @@ export function canAccessServiceRequest(permissions: string[], method: string, p
   if (method === "GET") return canReadServices(permissions);
   if (/\/inventory\/(chat|estimate)$/.test(path))
     return hasPlatformPermission(permissions, C.SERVICE_OPERATIONS_PREPARE) || hasPlatformPermission(permissions, C.SERVICE_CX_PREPARE);
-  if (/\/commands\/(begin_preparation|save_details|review_section|complete_preparation)$/.test(path))
+  if (/\/commands\/(begin_preparation|save_details|review_section|complete_preparation|edit_operations|edit_cx)$/.test(path))
     return hasPlatformPermission(permissions, C.SERVICE_OPERATIONS_PREPARE) || hasPlatformPermission(permissions, C.SERVICE_CX_PREPARE);
   if (/\/commands\/(edit_operations|approve_operations)$/.test(path))
     return hasPlatformPermission(permissions, C.SERVICE_OPERATIONS_PREPARE);

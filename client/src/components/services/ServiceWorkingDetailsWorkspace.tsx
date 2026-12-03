@@ -534,6 +534,7 @@ export function ServiceWorkingDetailsWorkspace({
             {text("No hay un compromiso confirmado de Operaciones. La cita de trabajo no representa una asignación.", "There is no confirmed Operations commitment. The working appointment is not an allocation.")}
           </p>}
       <fieldset disabled={!canEdit} className="grid gap-3 sm:grid-cols-2">
+        <p className="sm:col-span-2 text-xs text-muted-foreground">{text("Preferencia de trabajo solamente. No cambia el método comercial original, no acredita aceptación del Mover y no reserva vehículos ni personal.", "Working preference only. It does not change the original commercial method, prove Mover acceptance or reserve vehicles or personnel.")}</p>
         <legend className="sr-only">{text("Método de asignación", "Allocation method")}</legend>
         {(["undecided", "manual", "platform"] as const).map(method => <label key={method} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
           <input type="radio" name="working-allocation-method" checked={values.allocation.method === method} onChange={() => setField(section, "method", method)} />
@@ -541,7 +542,7 @@ export function ServiceWorkingDetailsWorkspace({
         </label>)}
         <div className="sm:col-span-2"><Label htmlFor="working-allocation-note">{text("Nota de asignación", "Allocation note")}</Label><Textarea id="working-allocation-note" value={values.allocation.note} onChange={e => setField(section, "note", e.target.value)} /></div>
       </fieldset>
-        {(service.assignmentId || service.assignment?.id) && <ServiceAllocation assignmentId={String(service.assignmentId || service.assignment.id)} companyId={service.mover?.id || service.assignment?.moverProfileId} admin lang={lang} />}
+        {!allocationContent && (service.assignmentId || service.assignment?.id) && <ServiceAllocation assignmentId={String(service.assignmentId || service.assignment.id)} companyId={service.mover?.id || service.assignment?.moverProfileId} admin lang={lang} />}
         {allocationContent}
       {saveReviewControls(section)}
     </div>;

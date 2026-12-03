@@ -109,14 +109,14 @@ function assertEffectiveDate(pattern: VehiclePattern, timezone: string) {
   if (!historicalCatchup.enabled && pattern.effectiveFrom < formatDateOnly(new Date(), { timezone }))
     throw new AvailabilityError("Recurring changes must start today or later in the company timezone / La vigencia debe comenzar hoy o después en la zona horaria de la empresa");
 }
-export async function saveSchedule(vehicleId: string, companyId: string, pattern: VehiclePattern, revision: number) {
+export async function saveSchedule(vehicleId: string, companyId: string, pattern: VehiclePattern, revision: number, actorId?: string) {
   const parsed = schedulePatternSchema.parse(pattern);
   return mutateVehicle(vehicleId, companyId, async (tx, vehicle) => {
     if (vehicle.availabilityRevision !== revision) throw new AvailabilityError("Schedule changed. Reload and preview again.", 409);
     const company = await tx.query.moverProfiles.findFirst({ where: eq(moverProfiles.id, companyId) });
     assertEffectiveDate(parsed, company?.operatingTimezone || "America/Mexico_City");
     conflict(await commitments(tx, vehicleId));
-    await record(tx, vehicle, "pattern", { before: vehicle.availabilityPattern, after: parsed });
+    await record(tx, vehicle, "pattern", { before: vehicle.availabilityPattern, after: parsed, ...(actorId ? { actorId } : {}) });
     const [row] = await tx.update(partnerVehicles).set({ availabilityPattern: parsed }).where(eq(partnerVehicles.id, vehicleId)).returning();
     return row;
   });

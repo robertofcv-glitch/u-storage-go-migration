@@ -8,7 +8,8 @@ import { partnerVehicles, partnerCrews, truckTypes, users, personnelAllocations,
   assignmentCrews, assignmentVehicles, dispatchAssignments, documentTypes, partnerDocuments } from "@shared/schema";
 import { personnelProfileSchema } from "@shared/personnel";
 import { savePerson } from "./services/personnel";
-import { updateVehicle } from "./services/vehicleAvailability";
+import { updateVehicle, schedulePreview, saveSchedule } from "./services/vehicleAvailability";
+import { schedulePatternSchema } from "@shared/vehicleAvailability";
 import { assertFleetReadReady, assertPersonnelCommandReady } from "./fleetReadiness";
 import { requirePartnerPersonnelSchema } from "./partnerTeamReadiness";
 import { dispatchErrors } from "./dispatchRouter";
@@ -88,6 +89,20 @@ export function operationsResourcesRouter() {
     res.json({ documents, history });
   }));
   const write = [noImpersonation, requireAdminPermission("canManageMovers")];
+  r.post("/fleet/:resourceId/schedule/preview", ...write, handle(async (req, res) => {
+    const input = z.object({ expectedCompanyId: z.string(), pattern: schedulePatternSchema,
+      from: z.coerce.date(), to: z.coerce.date() }).strict().parse(req.body);
+    if (input.expectedCompanyId !== req.params.id) return res.status(409).json({ message: "Company changed. Reopen this editor" });
+    await assertFleetReadReady("availability");
+    res.json(await schedulePreview(req.params.resourceId, req.params.id, input.pattern, input.from, input.to));
+  }));
+  r.put("/fleet/:resourceId/schedule", ...write, handle(async (req, res) => {
+    const input = z.object({ expectedCompanyId: z.string(), pattern: schedulePatternSchema,
+      expectedRevision: z.number().int().nonnegative(), confirmed: z.literal(true) }).strict().parse(req.body);
+    if (input.expectedCompanyId !== req.params.id) return res.status(409).json({ message: "Company changed. Reopen this editor" });
+    await assertFleetReadReady("availability");
+    res.json(await saveSchedule(req.params.resourceId, req.params.id, input.pattern, input.expectedRevision, getCallerUserId(req)!));
+  }));
   for (const kind of ["fleet", "personnel"] as const) {
     for (const editing of [false, true]) {
       const middleware = kind === "personnel" ? [...write, requirePartnerPersonnelSchema] : write;

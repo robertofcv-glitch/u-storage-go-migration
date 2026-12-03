@@ -18,7 +18,7 @@ type Window = { id: string; vehicleId: string; startsAt: string; endsAt: string;
 type FleetRow = { vehicle: Vehicle; partner: { id: string; companyName: string; operatingTimezone?: string | null } | null };
 type Assignment = { id: string; moverProfileId: string; startsAt: string; endsAt: string; status: string; updatedAt: string; staffingStatus?: "pending" | "staffed"; partner: { companyName: string; operatingTimezone?: string | null } | null; vehicles: Array<{ vehicle: Vehicle; reservation?: { status: string } | null }> };
 type DispatchDetail = { quote: { sourcingRequired?: boolean; workflowMode: string; workflowStatus: string; priceProposalAmount?: string | null; priceProposalVersion?: number; priceProposalCurrency?: string | null; priceProposalNote?: string | null; priceClientResponse?: string | null; priceClientChangeRequest?: string | null }; assignments: Assignment[] };
-type SourcingWindow = { current: { id: string; status: string; moverProfileId: string; startsAt: string; endsAt: string; timezone: string; validUntil: string } | null; issue: string | null };
+type SourcingWindow = { current: { id: string; status: string; moverProfileId: string; startsAt: string; endsAt: string; timezone: string; validUntil: string; packet?: { vehicleValidation?: { vehicleIds?: string[] } } } | null; issue: string | null };
 
 const copy = {
   es: { title: "Planificación de despacho", sub: "Selecciona fecha, disponibilidad, flota y equipo después de que el cliente acepte la propuesta.", dispatch: "Operación", plan: "Planificación de despacho", window: "Ventana operativa", morning: "Mañana · 08:00–13:00", afternoon: "Tarde · 13:00–18:00", search: "Buscar vehículo o matrícula", available: "Vehículos disponibles", partner: "Mover", choose: "Selecciona vehículos de un solo Mover", propose: "Proponer asignación", locked: "La selección bloqueará inventario temporalmente hasta la respuesta del Mover.", acceptanceRequired: "La asignación estará disponible cuando el cliente acepte la propuesta comercial vigente.", history: "Historial de asignaciones", noHistory: "Aún no hay asignaciones", cancel: "Cancelar", conflict: "Conflicto de disponibilidad", response: "Respuesta del Mover", noVehicles: "No hay vehículos para esta ventana.", success: "Operación actualizada", error: "No se pudo completar la operación" },
@@ -37,13 +37,19 @@ const statusLabels: Record<string, { es: string; en: string }> = {
 };
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
-  if (!res.ok) throw new Error((await res.json().catch(() => null))?.message || "Dispatch operation failed");
+   if (!res.ok) throw Object.assign(new Error((await res.json().catch(() => null))?.message || "Dispatch operation failed"), { status: res.status });
   return res.json();
 }
 
 function isoRange(date: string, period: "morning" | "afternoon", timezone: string) {
   const [start, end] = period === "morning" ? ["08:00", "13:00"] : ["13:00", "18:00"];
   return { startsAt: resolveClock(`${date}T${start}`, timezone).toISOString(), endsAt: resolveClock(`${date}T${end}`, timezone).toISOString() };
+}
+function savedProposal(quoteId: string): Record<string, unknown> | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(`dispatch-proposal-retry:${quoteId}`) || "null");
+    return saved?.quoteId === quoteId && typeof saved.body?.key === "string" ? saved.body : null;
+  } catch { return null; }
 }
 
 export function AdminDispatchConsole({ quoteId, quote, lang, embedded = false }: { quoteId: string; quote: { workflowMode?: string | null; workflowStatus?: string | null; requiredCount?: number; priceProposalAmount?: string | null; priceProposalCurrency?: string | null; priceProposalNote?: string | null; priceClientResponse?: string | null; priceClientChangeRequest?: string | null; suggestedPrice?: string | null }; lang: Lang; embedded?: boolean }) {
@@ -56,10 +62,18 @@ export function AdminDispatchConsole({ quoteId, quote, lang, embedded = false }:
   const [partnerId, setPartnerId] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState("");
+  const [pendingProposal, setPendingProposal] = useState<Record<string, unknown> | null>(() => savedProposal(quoteId));
+  const rememberProposal = (body: Record<string, unknown> | null) => {
+    setPendingProposal(body);
+    try {
+      if (body) sessionStorage.setItem(`dispatch-proposal-retry:${quoteId}`, JSON.stringify({ quoteId, body }));
+      else sessionStorage.removeItem(`dispatch-proposal-retry:${quoteId}`);
+    } catch { /* Keep the exact in-memory payload when browser storage is unavailable. */ }
+  };
   const quoteIdRef = useRef(quoteId);
   quoteIdRef.current = quoteId;
 
-  const detail = useQuery<DispatchDetail>({ queryKey: [`/api/admin/dispatch/quotes/${quoteId}/detail`], queryFn: () => api(`/api/admin/dispatch/quotes/${quoteId}/detail`) });
+  const detail = useQuery<DispatchDetail>({ queryKey: [`/api/admin/dispatch/quotes/${quoteId}/detail`], refetchOnMount: "always", queryFn: () => api(`/api/admin/dispatch/quotes/${quoteId}/detail`) });
   const sourcingRequired = detail.data?.quote.sourcingRequired === true;
   const sourcing = useQuery<SourcingWindow>({
     queryKey: ["/api/admin/quotes", quoteId, "sourcing"], enabled: sourcingRequired,
@@ -73,6 +87,7 @@ export function AdminDispatchConsole({ quoteId, quote, lang, embedded = false }:
   const date = sourcingRequired ? acceptedSource?.startsAt.slice(0, 10) || "" : requestedDate;
   const fleet = useQuery<FleetRow[]>({ queryKey: ["/api/admin/dispatch/fleet"], queryFn: () => api("/api/admin/dispatch/fleet") });
   const assignments = detail.data?.assignments || [];
+  const activeAssignment = assignments.find(a => ["proposed", "accepted"].includes(a.status));
   const selectedFleetRow = (fleet.data || []).find(row => row.vehicle.moverProfileId === partnerId);
   const rangeTimezone = acceptedSource?.timezone || selectedFleetRow?.partner?.operatingTimezone || "America/Mexico_City";
   const range = sourcingRequired ? acceptedSource ? { startsAt: acceptedSource.startsAt, endsAt: acceptedSource.endsAt } : null
@@ -87,7 +102,8 @@ export function AdminDispatchConsole({ quoteId, quote, lang, embedded = false }:
       if (!acceptedSource) return [];
       return [{ timezone: acceptedSource.timezone, startsAt: acceptedSource.startsAt, endsAt: acceptedSource.endsAt,
         vehicleIds: (fleet.data || []).filter(row => row.vehicle.isActive &&
-          row.vehicle.moverProfileId === acceptedSource.moverProfileId).map(row => row.vehicle.id) }];
+          row.vehicle.moverProfileId === acceptedSource.moverProfileId &&
+          (!acceptedSource.packet?.vehicleValidation?.vehicleIds || acceptedSource.packet.vehicleValidation.vehicleIds.includes(row.vehicle.id))).map(row => row.vehicle.id) }];
     }
     if (!date) return [];
     const groups = new Map<string, string[]>();
@@ -111,10 +127,11 @@ export function AdminDispatchConsole({ quoteId, quote, lang, embedded = false }:
   });
   const available = useMemo(() => {
     const ids = new Set((availability.data || []).filter(w => w.isAvailable).map(w => w.vehicleId));
-    return (fleet.data || []).filter(row => row.vehicle.isActive && ids.has(row.vehicle.id) && (!search || `${row.vehicle.name} ${row.vehicle.registration || ""}`.toLowerCase().includes(search.toLowerCase())));
-  }, [availability.data, fleet.data, search]);
+    const permitted = new Set(searchWindows.flatMap(window => window.vehicleIds));
+    return (fleet.data || []).filter(row => row.vehicle.isActive && ids.has(row.vehicle.id) && permitted.has(row.vehicle.id) && (!search || `${row.vehicle.name} ${row.vehicle.registration || ""}`.toLowerCase().includes(search.toLowerCase())));
+  }, [availability.data, fleet.data, search, searchWindows]);
   const grouped = useMemo(() => available.reduce<Record<string, FleetRow[]>>((acc, row) => { const key = row.partner?.id || row.vehicle.moverProfileId; (acc[key] ||= []).push(row); return acc; }, {}), [available]);
-  useEffect(() => { setDate(""); setPartnerId(null); setSelected([]); setError(""); }, [quoteId]);
+  useEffect(() => { setDate(""); setPartnerId(null); setSelected([]); setPendingProposal(savedProposal(quoteId)); setError(""); }, [quoteId]);
   const customerAccepted = (detail.data?.quote.priceClientResponse ?? quote.priceClientResponse) === "accepted";
   const planning = quote.workflowStatus === "dispatch_planning" || quote.workflowStatus === "assignment_pending_partner";
 
@@ -124,8 +141,8 @@ export function AdminDispatchConsole({ quoteId, quote, lang, embedded = false }:
       return api(`/api/admin/dispatch/quotes/${quoteId}/assignments`, { method: "POST", body: JSON.stringify(body) });
     },
     onMutate: () => ({ quoteId }),
-    onSuccess: (_, __, context) => { if (context?.quoteId !== quoteIdRef.current) return; setError(""); qc.invalidateQueries({ queryKey: [`/api/admin/dispatch/quotes/${quoteId}/detail`] }); qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }); qc.invalidateQueries({ queryKey: ["/api/admin/services"] }); qc.invalidateQueries({ predicate: q => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith("/api/admin/services/") }); toast({ title: t.success }); },
-    onError: (e: Error, _, context) => { if (context?.quoteId !== quoteIdRef.current) return; setError(e.message); toast({ title: t.error, description: e.message, variant: "destructive" }); },
+    onSuccess: (_, __, context) => { if (context?.quoteId !== quoteIdRef.current) return; setError(""); rememberProposal(null); qc.invalidateQueries({ queryKey: [`/api/admin/dispatch/quotes/${quoteId}/detail`] }); qc.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] }); qc.invalidateQueries({ queryKey: ["/api/admin/quotes", quoteId, "sourcing"] }); qc.invalidateQueries({ queryKey: ["/api/admin/dispatch/availability/search"] }); qc.invalidateQueries({ queryKey: ["/api/admin/services"] }); qc.invalidateQueries({ predicate: q => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith("/api/admin/services/") }); toast({ title: t.success }); },
+    onError: (e: Error & { status?: number }, _, context) => { if (context?.quoteId !== quoteIdRef.current) return; if (e.status && e.status < 500 && e.status !== 408) rememberProposal(null); setError(e.message); toast({ title: t.error, description: e.message, variant: "destructive" }); },
   });
   const toggleVehicle = (row: FleetRow) => {
     const id = row.vehicle.id;
@@ -137,8 +154,11 @@ export function AdminDispatchConsole({ quoteId, quote, lang, embedded = false }:
     });
   };
   const propose = () => {
+    if (pendingProposal) { mutation.mutate({ kind: "assignment", body: pendingProposal }); return; }
     if (!range || !partnerId || selected.length === 0) return;
-    mutation.mutate({ kind: "assignment", body: { moverProfileId: partnerId, vehicleIds: selected, ...range } });
+    const body = { key: crypto.randomUUID(), moverProfileId: partnerId, vehicleIds: [...selected], ...range };
+    rememberProposal(body);
+    mutation.mutate({ kind: "assignment", body });
   };
 
   return <section className="space-y-4" data-testid="dispatch-console">
@@ -148,6 +168,9 @@ export function AdminDispatchConsole({ quoteId, quote, lang, embedded = false }:
         <Badge className="border border-white/20 bg-white/10 text-white">{statusLabels[quote.workflowStatus || ""]?.[lang] || quote.workflowStatus || t.dispatch}</Badge>
       </div>
     </div>}
+    {detail.isError && <p role="alert">{detail.error.message}</p>}
+    {activeAssignment && <p role="status" className="rounded-lg border p-3 text-sm">{lang === "es" ? "Ya existe una asignación. Revisa sus unidades y plantilla abajo; no se creará otra. Si espera aceptación, el Mover debe responder en su empresa." : "An assignment already exists. Review its vehicles and roster below; another will not be created. If awaiting acceptance, the Mover must respond in its company workspace."}</p>}
+    {!activeAssignment && <fieldset disabled={mutation.isPending || !!pendingProposal || detail.isError || !detail.data}>
     <div>
       <Card className="border-[#eadfd5]">
         <CardHeader className="pb-3"><CardTitle className="flex items-center gap-2 text-base"><CalendarDays className="h-4 w-4 text-[#ef7521]" />{t.plan}</CardTitle><CardDescription>{t.window} — ISO boundaries are sent to the dispatch service.</CardDescription></CardHeader>
@@ -176,6 +199,8 @@ export function AdminDispatchConsole({ quoteId, quote, lang, embedded = false }:
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4"><span className="text-sm text-muted-foreground">{selected.length} {lang === "es" ? "vehículos seleccionados" : "vehicles selected"}</span><Button onClick={propose} disabled={!customerAccepted || !range || !partnerId || selected.length === 0 || mutation.isPending} data-testid="dispatch-propose-assignment"><LockKeyhole className="mr-2 h-4 w-4" />{t.propose}</Button></div>
       </CardContent>
     </Card>
+    </fieldset>}
+    {pendingProposal && !mutation.isPending && <div role="status" className="space-y-2 rounded-lg border border-amber-300 p-3 text-sm"><p>{lang === "es" ? "Resultado sin confirmar. Reintenta exactamente el comando guardado; no cambies sus recursos mientras se resuelve." : "Unconfirmed outcome. Retry the exact saved command; do not change its resources until resolved."}</p><Button variant="outline" onClick={propose}>{lang === "es" ? "Reintentar asignación" : "Retry assignment"}</Button></div>}
     {error && <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><span><strong>{t.conflict}:</strong> {error}</span></div>}
     <Card className="border-[#eadfd5]"><CardHeader className="pb-3"><CardTitle className="flex items-center gap-2 text-base"><History className="h-4 w-4 text-[#ef7521]" />{t.history}</CardTitle></CardHeader><CardContent className="space-y-3">{assignments.length === 0 ? <p className="text-sm text-muted-foreground">{t.noHistory}</p> : assignments.map(a => <article key={a.id} className="rounded-lg border bg-[#fcfaf8] p-3"><div className="flex flex-wrap items-center justify-between gap-2"><div className="flex flex-wrap items-center gap-2 text-sm font-semibold">{a.partner?.companyName || t.partner}<Badge variant="outline">{a.status}</Badge></div>{a.status === "proposed" && <Button variant="outline" size="sm" onClick={() => mutation.mutate({ kind: "cancel", id: a.id })} disabled={mutation.isPending} data-testid={`dispatch-cancel-${a.id}`}><X className="mr-1 h-3.5 w-3.5" />{t.cancel}</Button>}</div><p className="mt-1 text-xs text-muted-foreground">{lang === "es" ? "Intervalo de recursos (zona operativa)" : "Resource interval (operating timezone)"}: {intervalLabel(a.startsAt, a.endsAt, a.partner?.operatingTimezone || (fleet.data || []).find(row => row.vehicle.moverProfileId === a.moverProfileId)?.partner?.operatingTimezone, lang)} · {a.vehicles?.map(v => v.vehicle.name).join(", ")}</p><ServiceAllocation assignmentId={a.id} companyId={(fleet.data || []).find(row => row.vehicle.moverProfileId === a.moverProfileId)?.partner?.id || a.moverProfileId} admin lang={lang} /></article>)}</CardContent></Card>
   </section>;

@@ -19,18 +19,23 @@ export async function quoteVehicleSelection(quoteId: string, actor: AllocationAc
     await requireAllocationSchema(tx);
     const row = await tx.query.quoteVehicleSelections.findFirst({ where: eq(quoteVehicleSelections.quoteId, quoteId) });
     let canSelect = false;
-    try { await operationsAuthority(tx, actor); canSelect = true; } catch (e) { if ((e as any).status !== 403) throw e; }
+    try { await vehiclePreparationAuthority(tx, actor, quoteId); canSelect = true; } catch (e) { if ((e as any).status !== 403) throw e; }
     if (!canSelect || !companyId) return { version: row?.version || 0, selection: row?.selection || null, canSelect };
     // Operations only: inherited truck-type dimensions so the shared fit rule flags
     // a too-small selection before saving. The save path re-checks on the server.
     const sizeRequirements = await quoteSizeRequirements(tx, quoteId);
-    const fleet = await tx.select({ id: partnerVehicles.id, needsReview: partnerVehicles.legacyCapacityNeedsReview, type: truckTypes })
+    const fleet = await tx.select({ id: partnerVehicles.id, active: partnerVehicles.isActive, needsReview: partnerVehicles.legacyCapacityNeedsReview, type: truckTypes })
       .from(partnerVehicles).leftJoin(truckTypes, eq(truckTypes.id, partnerVehicles.truckTypeId))
-      .where(and(eq(partnerVehicles.moverProfileId, companyId), eq(partnerVehicles.isActive, true)));
+      .where(eq(partnerVehicles.moverProfileId, companyId));
     const vehicleTrucks = fleet.map((r: any) => ({ vehicleId: r.id, truck: r.type?.isActive && !r.needsReview ? {
       id: r.type.id, name: r.type.name, cargoLengthM: r.type.cargoLengthM, cargoWidthM: r.type.cargoWidthM,
       cargoHeightM: r.type.cargoHeightM, doorWidthM: r.type.doorWidthM, doorHeightM: r.type.doorHeightM } : null }));
-    return { version: row?.version || 0, selection: row?.selection || null, canSelect, sizeRequirements, vehicleTrucks };
+    const vehicleIssues = fleet.map((r: any) => ({ vehicleId: r.id, issues: [
+      ...(!r.active ? ["inactive_vehicle"] : []),
+      ...(!r.type?.isActive ? ["active_truck_type_required"] : []),
+      ...(r.needsReview ? ["capacity_review_required"] : []),
+    ] }));
+    return { version: row?.version || 0, selection: row?.selection || null, canSelect, sizeRequirements, vehicleTrucks, vehicleIssues };
   });
 }
 export async function selectQuoteVehicles(quoteId: string, raw: unknown, actor: AllocationActor) {
@@ -38,15 +43,15 @@ export async function selectQuoteVehicles(quoteId: string, raw: unknown, actor: 
   return db.transaction(async tx => {
     await lockAllocationEvidence(tx);
     await requireAllocationSchema(tx);
-    await operationsAuthority(tx, actor);
+    await vehiclePreparationAuthority(tx, actor, quoteId);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + quoteId},0))`);
     const q = await tx.query.quotes.findFirst({ where: eq(quotes.id, quoteId) });
     if (!q) throw new PersonnelError("Cotización no encontrada / Quote not found", 404);
     const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quoteId) });
+    const prior = await allocationReplay(tx, scope, b.key, fingerprint); if (prior) return prior;
     if (service?.assignmentId || service && (service.startedAt || service.completedAt || service.cancelledAt ||
       ["en_route", "in_progress", "service_performed", "finished", "completed", "post_service", "closed", "cancelled"].includes(service.stage)))
       throw new PersonnelError("Valida las unidades en la asignación del servicio / Validate units in the service allocation");
-    const prior = await allocationReplay(tx, scope, b.key, fingerprint); if (prior) return prior;
     const row = await tx.query.quoteVehicleSelections.findFirst({ where: eq(quoteVehicleSelections.quoteId, quoteId) });
     if ((row?.version || 0) !== b.expectedVersion) throw new PersonnelError("La selección cambió; recarga / Vehicle selection changed");
     await lockCompany(tx, b.moverProfileId);
@@ -56,4 +61,10 @@ export async function selectQuoteVehicles(quoteId: string, raw: unknown, actor: 
       .onConflictDoUpdate({ target: quoteVehicleSelections.quoteId, set: { version: b.expectedVersion + 1, selection } });
     return allocationReceipt(tx, scope, b.key, fingerprint, { version: b.expectedVersion + 1, selection, canSelect: true });
   });
+}
+
+async function vehiclePreparationAuthority(tx: any, actor: AllocationActor, quoteId: string) {
+  const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quoteId) });
+  if (service) await (await import("./serviceAssignmentAuthority")).serviceAssignmentAuthority(tx, actor.userId, quoteId, actor.activeRole);
+  else await operationsAuthority(tx, actor);
 }

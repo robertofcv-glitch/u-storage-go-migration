@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { PREPARATION_ITEMS, serviceCommandPermission } from "@shared/servicePreparation";
+import { PREPARATION_ITEMS, serviceCommandPermissions } from "@shared/servicePreparation";
 import { hasPlatformPermission } from "@shared/platformAdmin";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -41,7 +41,7 @@ export function ServicePreparationControls({ serviceId, stage, preparation, comp
   }, onSuccess: onChanged });
   if (!preparation) return null;
   const terminal = ["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(stage);
-  const can = (command: string) => hasPlatformPermission(permissions, serviceCommandPermission(command));
+  const can = (command: string) => serviceCommandPermissions(command).some(permission => hasPlatformPermission(permissions, permission));
   const actions: Record<string, [string, string, string]> = {
     ready_for_service: ["depart", "Registrar salida real", "Record actual departure"],
     ready_for_departure: ["depart", "Registrar salida real", "Record actual departure"],

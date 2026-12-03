@@ -117,8 +117,9 @@ function ServiceDetailsRecord() {
     hasPlatformPermission(permissions, "action:quotes:manage");
   const canManageServiceCollections = hasPlatformPermission(permissions, "module:payments");
   const canViewQuoteActivity = hasPlatformPermission(permissions, SALES_SECTIONS.quotes);
-  const canFulfill = !identity.data?.isImpersonated && hasPlatformPermission(permissions, SALES_SECTIONS.quotes) &&
-    hasPlatformPermission(permissions, "action:quotes:manage");
+   const canFulfill = !identity.data?.isImpersonated && [
+     PLATFORM_CAPABILITIES.SERVICE_OPERATIONS_PREPARE, PLATFORM_CAPABILITIES.SERVICE_CX_PREPARE,
+   ].some(permission => hasPlatformPermission(permissions, permission));
   const [note, setNote] = useState(""); const [reason, setReason] = useState(""); const [transfer, setTransfer] = useState({ amount: "", currency: "MXN", reference: "", evidenceReference: "", notes: "" }); const [review, setReview] = useState<Record<string, string>>({});
   const query = useQuery({ queryKey: [`/api/admin/services/${id}`, accessKey], enabled: !!id && identity.isSuccess, retry: false, queryFn: async () => read(await request(`/api/admin/services/${id}`, "GET")) });
   const mutate = useMutation({
@@ -336,9 +337,10 @@ function ServiceDetailsRecord() {
         accessKey={accessKey} canFinance={canFinance} lang={lang} active={activeTab === "stage"}
         nextStageContent={preparationStage && stage !== "preparing" ? preparationControls : undefined}
         allocationContent={canFulfill && service.quoteId && !service.startedAt && !service.completedAt && !service.cancelledAt &&
-          ["preparing"].includes(stage) ? <section className="space-y-4" aria-label={lang === "es" ? "Resolver asignación" : "Resolve fulfillment"}>
+          ["preparing", "ready_for_service"].includes(stage) ? <section className="space-y-4" aria-label={lang === "es" ? "Resolver asignación" : "Resolve fulfillment"}>
+            <p className="text-sm">{lang === "es" ? "Operaciones es responsable de asignar unidades. Atención al cliente y Operaciones pueden completar esta preparación compartida. Revisar la sección no reserva recursos." : "Operations is accountable for vehicle assignment. Customer Experience and Operations can complete this shared preparation. Reviewing this section does not reserve resources."}</p>
             {service.fulfillment?.route === "manual" && !service.assignmentId &&
-              <QuoteSourcingPanel key={`sourcing-${service.id}`} quoteId={service.quoteId} lang={lang} />}
+              <QuoteSourcingPanel key={`sourcing-${service.id}`} quoteId={service.quoteId} lang={lang} serviceId={service.id} />}
             <AdminDispatchConsole key={service.id} quoteId={service.quoteId} quote={liveQuote} lang={lang} embedded />
           </section> : null}
         onChanged={() => {

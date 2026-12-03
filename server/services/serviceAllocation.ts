@@ -121,9 +121,16 @@ export async function allocationView(tx: any, assignmentId: string, actor: Alloc
       habitualVehicleId: p.profile.habitualVehicleId, approvals: p.approvals,
       available: coversInterval(available.find((r: any) => r.crew.id === p.person.id)?.intervals || [], occupied.startsAt, occupied.endsAt) };
   }));
-  let canReview = false;
+  let canReview = false, canPrepare = false;
   if (admin) { try { await operationsAuthority(tx, actor); canReview = true; } catch (e) { if ((e as any).status !== 403) throw e; } }
   const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.assignmentId, assignmentId) });
+  if (admin) {
+    try {
+      if (service) await (await import("./serviceAssignmentAuthority")).serviceAssignmentAuthority(tx, actor.userId, assignment.quoteId, actor.activeRole);
+      else await operationsAuthority(tx, actor);
+      canPrepare = true;
+    } catch (e) { if (![403, 409].includes((e as any).status)) throw e; }
+  }
   const preparation = service && await tx.query.servicePreparations.findFirst({ columns: { workingDetails: false }, where: eq(servicePreparations.serviceId, service.id) });
   const report = service && quote && await (await import("./serviceExecution")).readinessReport(tx, service, quote, preparation);
   return { assignment, version: state?.version || 0, draft: state?.draft || [], confirmed: state?.confirmed || [],
@@ -135,7 +142,7 @@ export async function allocationView(tx: any, assignmentId: string, actor: Alloc
       state.vehicleValidation.jobKey === vehicleJobKey(quote, assignment) &&
       state.vehicleValidation.resourceKey === await vehicleEvidenceKey(tx, links.map((l: any) => l.vehicleId)) &&
       selectedVehicleKey(state.vehicleValidation.vehicleIds) === selectedVehicleKey(links.map((l: any) => l.vehicleId)) },
-    canReview, sizeRequirements, requests: await tx.select().from(requests).where(eq(requests.assignmentId, assignmentId)) };
+     canReview, canPrepare, sizeRequirements, requests: await tx.select().from(requests).where(eq(requests.assignmentId, assignmentId)) };
 }
 export async function serviceAllocationCommand(assignmentId: string, raw: unknown, actor: AllocationActor, admin: boolean) {
   const b = allocationCommand.parse(raw), fingerprint = allocationHash({ b, actor, admin }), scope = "allocation:" + assignmentId;
@@ -147,7 +154,11 @@ export async function serviceAllocationCommand(assignmentId: string, raw: unknow
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + initial.quoteId},0))`);
     await (await import("./partnerParticipation")).lockPartnerParticipation(tx, initial.moverProfileId);
     await lockCompany(tx, initial.moverProfileId);
-    if (admin) await operationsAuthority(tx, actor); else await managerAuthority(tx, actor, initial.moverProfileId);
+    if (admin) {
+      const linked = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.assignmentId, assignmentId) });
+      if (linked) await (await import("./serviceAssignmentAuthority")).serviceAssignmentAuthority(tx, actor.userId, initial.quoteId, actor.activeRole);
+      else await operationsAuthority(tx, actor);
+    } else await managerAuthority(tx, actor, initial.moverProfileId);
     const { moverProfiles, companies } = await import("@shared/schema");
     const { companyOperationalAccess } = await import("@shared/companyOperationalAccess");
     const [company] = await tx.select().from(companies).where(eq(companies.moverProfileId, initial.moverProfileId)).for("share");

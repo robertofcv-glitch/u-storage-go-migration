@@ -5,6 +5,7 @@ import test, { before, after, mock } from "node:test";
 import { readFile } from "node:fs/promises";
 import { eq, and, sql } from "drizzle-orm";
 import { db, pool, closeQuoteDatabase } from "../db";
+import { quoteAuditContext } from "../quoteAuditContext";
 import { users, userRoles, quotes, adminPermissions, inventoryItems, quoteFinalOfferStates,
   quoteOfferRevisions, quoteOfferPaymentWindows, quoteCustomerDecisions, operationalServices, serviceCollections, tokuLinks, tokuOperations,
   platformRoles, platformRoleModules, quoteActivityLog, quoteFollowupAttempts, activityLogs } from "@shared/schema";
@@ -1266,6 +1267,18 @@ async function verifyDeferredPaidFulfillment() {
   assert.equal((await db.select().from(dispatchAssignments).where(eq(dispatchAssignments.quoteId, f.q.id))).length, 0);
   assert.deepEqual(await (await import("./paidServiceReservations")).currentPaidReservation(db, services[0]),
     { status: "pending_operations", issues: ["missing_assignment"] });
+  // Reproduce the real screen's preparation stage, not the formerly accepted
+  // confirmed-only shortcut. These are synthetic service records, not live data.
+  await db.update(operationalServices).set({ stage: "preparing" }).where(eq(operationalServices.id, services[0].id));
+  const staff: Record<string, { id: string; role: string }> = {};
+  for (const team of ["cx", "operations"]) {
+    const [user] = await db.insert(users).values({ email: `deferred-${team}-${crypto.randomUUID()}@example.test` }).returning();
+    const [role] = await db.insert(platformRoles).values({ slug: `deferred_${team}_${crypto.randomUUID().slice(0, 8)}`, name: team }).returning();
+    await db.insert(userRoles).values([{ userId: user.id, role: "admin" }, { userId: user.id, role: role.slug }]);
+    await db.insert(platformRoleModules).values(["capability:services:read", `capability:services:${team === "cx" ? "cx" : "operations"}_prepare`]
+      .map(moduleKey => ({ roleId: role.id, moduleKey })));
+    staff[team] = { id: user.id, role: role.slug };
+  }
   const frozenOffer = JSON.parse(JSON.stringify(offer.snapshot)), frozenService = services[0].snapshot;
   await db.insert(sourcingLaunch).values({ id: "direct", directEnabled: true, reviewedBy: f.actor, evidenceReference: "Synthetic protected fulfillment only" })
     .onConflictDoUpdate({ target: sourcingLaunch.id, set: { directEnabled: true, reviewedBy: f.actor, evidenceReference: "Synthetic only" } });
@@ -1273,7 +1286,7 @@ async function verifyDeferredPaidFulfillment() {
   assert.equal(summary.fulfillment?.serviceId, services[0].id);
   await selectQuoteVehicles(f.q.id, { moverProfileId: partner.id, vehicleIds: [resources.vehicle.id],
     startsAt: start, endsAt: end, reason: "Explicit synthetic Operations selection for deferred fulfillment",
-    key: crypto.randomUUID(), expectedVersion: 0 }, { userId: f.actor, activeRole: "super_admin" });
+    key: crypto.randomUUID(), expectedVersion: 0 }, { userId: staff.cx.id, activeRole: staff.cx.role });
   const command = { ...f.fields(), ...{ expectedVersion: summary.version, expectedReviewVersion: summary.reviewVersion,
     expectedCommercialVersion: summary.commercialVersion }, moverProfileId: partner.id, reason: "Resolve confirmed deferred service",
     terms: "Explicit independently reviewed partner terms", compensation: "700", currency: "MXN", vehicleIds: [resources.vehicle.id],
@@ -1283,11 +1296,17 @@ async function verifyDeferredPaidFulfillment() {
   await assert.rejects(selectDirect(f.q.id, { ...command, fulfillment: { serviceId: "unrelated", offerRevisionId: offer.id } }, f.actor), /Protected manual fulfillment/);
   const fulfillment = { serviceId: services[0].id, offerRevisionId: offer.id };
   await assert.rejects(selectDirect(f.q.id, { ...command, fulfillment, startsAt: new Date(+start + 60000) }, f.actor), /frozen customer appointment/);
-  const pending = await selectDirect(f.q.id, { ...command, fulfillment }, f.actor);
-  assert.deepEqual(await selectDirect(f.q.id, { ...command, fulfillment }, f.actor), pending);
+  await assert.rejects(selectDirect(f.q.id, { ...command, fulfillment }, f.customer), (e: any) => e.status === 403);
+  const pending = await quoteAuditContext.run({ actorId: staff.cx.id, platformRole: staff.cx.role,
+    platformRequirements: new Set(["capability:services:read", "capability:services:cx_prepare"]) },
+    () => selectDirect(f.q.id, { ...command, fulfillment }, staff.cx.id, staff.cx.role));
+  assert.equal(pending.selectedBy, staff.cx.id);
+  assert.deepEqual(await selectDirect(f.q.id, { ...command, fulfillment }, staff.cx.id, staff.cx.role), pending);
   const next = await sourcingSummary(f.q.id, f.actor);
   const fields = { key: crypto.randomUUID(), expectedVersion: next.version, expectedReviewVersion: next.reviewVersion,
     expectedCommercialVersion: next.commercialVersion };
+  await assert.rejects(confirmInternalAllocation(f.q.id, { ...fields, commitmentId: pending.id,
+    note: "CX preparation is not internal terms authority" }, staff.cx.id), (e: any) => e.status === 403);
   await confirmInternalAllocation(f.q.id, { ...fields, commitmentId: pending.id, note: "Reviewed exact deferred service and compensation" }, f.actor);
   const accepted = await sourcingSummary(f.q.id, f.actor);
   assert.equal(accepted.route, "manual", "frozen commercial route stays manual");
@@ -1302,15 +1321,30 @@ async function verifyDeferredPaidFulfillment() {
   assert.equal(original.service.fulfillment.route, "manual");
   assert.equal(original.service.fulfillment.currentReservation.status, "pending_operations");
   const allocation = { quoteId: f.q.id, moverProfileId: partner.id, vehicleIds: [resources.vehicle.id],
-    startsAt: start, endsAt: end, actorId: f.actor };
+    startsAt: start, endsAt: end, actorId: staff.operations.id, activeRole: staff.operations.role };
   await assert.rejects(proposeAssignment({ ...allocation, endsAt: new Date(+end + 60000) }), /exact service window/);
-  const proposals = await Promise.allSettled([proposeAssignment(allocation), proposeAssignment(allocation)]);
+  const proposals = await quoteAuditContext.run({ actorId: staff.operations.id, platformRole: staff.operations.role,
+    platformRequirements: new Set(["capability:services:read", "capability:services:operations_prepare"]) },
+    () => Promise.allSettled([proposeAssignment(allocation), proposeAssignment(allocation)]));
   assert.equal(proposals.filter(r => r.status === "fulfilled").length, 1);
   const first = (proposals.find(r => r.status === "fulfilled") as PromiseFulfilledResult<any>).value;
   await releaseAssignment(first.id);
   assert.equal((await getServiceDetail(services[0].id))!.service.fulfillment.currentReservation.status, "pending_operations");
-  const assignment = await proposeAssignment(allocation);
+  const exactProposal = { ...allocation, key: crypto.randomUUID() };
+  const assignment = await proposeAssignment(exactProposal);
+  assert.equal((await proposeAssignment(exactProposal)).id, assignment.id, "uncertain proposal retries never duplicate reservations");
+  await assert.rejects(proposeAssignment({ ...exactProposal, vehicleIds: ["foreign-unit"] }), /key reused/);
   await confirmSyntheticDriver(assignment, resources.driver.id, resources.vehicle.id, f.actor);
+  const { serviceAllocationCommand, allocationView } = await import("./serviceAllocation");
+  const cxActor = { userId: staff.cx.id, activeRole: staff.cx.role };
+  let shared = await db.transaction(tx => allocationView(tx, assignment.id, cxActor, true));
+  assert.equal(shared.canPrepare, true);
+  assert.equal(shared.canReview, false, "preparation does not expand credential approval");
+  shared = await serviceAllocationCommand(assignment.id, { command: "validate_vehicles", expectedVersion: shared.version,
+    key: crypto.randomUUID(), vehicleIds: [resources.vehicle.id], reason: "CX shared preparation validates exact saved units" }, cxActor, true);
+  await serviceAllocationCommand(assignment.id, { command: "confirm", expectedVersion: shared.version, key: crypto.randomUUID(),
+    roster: [{ crewId: resources.driver.id, vehicleId: resources.vehicle.id, function: "driver" }],
+    reason: "CX confirms the existing explicitly credentialed service roster" }, cxActor, true);
   assert.equal(assignment.sourcingCommitmentId, pending.id);
   await respondToAssignment({ assignmentId: assignment.id, moverProfileId: partner.id, response: "accepted", actorId: f.actor });
   await assert.rejects(respondToAssignment({ assignmentId: assignment.id, moverProfileId: partner.id, response: "accepted", actorId: f.actor }), /no longer awaiting/);

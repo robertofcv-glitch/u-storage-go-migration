@@ -1,5 +1,28 @@
 # Manual assignment and exact-agreement authorization
 
+## Operational fulfillment after the sale
+
+The saved commercial method is not changed in order to supply an existing
+service. Services has a dedicated fulfillment context: it displays the manual
+agreement read-only and reuses exact company/vehicle selection, reviewed Mover
+terms and dispatch/personnel commands without the Commercial route editor or a
+second manual-send approval.
+
+The protected deferred-Mover contract accepts an unstarted service in
+`confirmed`, `preparing` or `ready_for_service`, provided it has not departed.
+It retains the exact service and offer identities, frozen manual authority,
+current customer-send evidence, full payment, exact appointment/timezone and
+version checks. An existing active assignment, bidding obligation, started,
+completed or cancelled service remains blocked. Fulfillment eligibility failures
+carry their own reason instead of being silently presented as no fulfillment.
+
+Shared preparation authority is narrowly scoped to the linked service. CX does
+not receive Commercial route management, internal-terms confirmation, credential
+approval or an Operations role. An external Mover must still respond through its
+own authorized company. Selection and review reserve nothing; real dispatch
+reservations and their statuses remain separate. See
+`service-preparation-workspace.md` for the owner click-through checklist.
+
 ## Release boundary
 
 `migrations/0082_manual_deferred_sourcing.sql` is an additive, separately

@@ -78,6 +78,26 @@ test("Operations manages shared Mover resources without identity, approval or ac
     assert.equal((await request(`${base}/personnel/${person.id}`, "PATCH", { expectedCompanyId: company.id, expectedUpdatedAt: person.updatedAt, name: "Stale edit" })).status, 409);
     const concurrent = await Promise.all(["One", "Two"].map(name => request(`${base}/fleet/${vehicle.id}`, "PATCH", { expectedCompanyId: company.id, expectedUpdatedAt: vehicle.updatedAt, name })));
     assert.deepEqual(concurrent.map(res => res.status).sort(), [200, 409]);
+    const pattern = { baseline: "available", weekdays: [0, 1, 2, 3, 4, 5, 6], blockCount: 1,
+      closingTime: "18:00", effectiveFrom: "2040-06-04" };
+    const previewBody = { expectedCompanyId: company.id, pattern, from: "2040-06-04T06:00:00Z", to: "2040-06-05T06:00:00Z" };
+    for (const actor of ["reader", "owner", "foreign", "sales"])
+      assert.equal((await request(`${base}/fleet/${vehicle.id}/schedule/preview`, "POST", previewBody, actor)).status, 403);
+    assert.equal((await request(`${base}/fleet/${vehicle.id}/schedule/preview`, "POST",
+      { ...previewBody, expectedCompanyId: foreign.id })).status, 409);
+    const schedule = await json(await request(`${base}/fleet/${vehicle.id}/schedule/preview`, "POST", previewBody));
+    const scheduleBody = { expectedCompanyId: company.id, pattern, expectedRevision: schedule.revision, confirmed: true };
+    await json(await request(`${base}/fleet/${vehicle.id}/schedule`, "PUT", scheduleBody));
+    assert.equal((await request(`${base}/fleet/${vehicle.id}/schedule`, "PUT", scheduleBody)).status, 409,
+      "uncertain schedule retries cannot create another revision");
+    const savedFleet = await json(await request(`${base}/fleet`));
+    assert.deepEqual(savedFleet.find((v: any) => v.id === vehicle.id).availabilityPattern, pattern);
+    const dispatchFleet = await json(await request("/admin/dispatch/fleet", "GET", undefined, "root"));
+    const sharedVan = dispatchFleet.find((row: any) => row.vehicle.id === vehicle.id);
+    assert.equal(sharedVan.vehicle.moverProfileId, company.id);
+    assert.deepEqual(sharedVan.vehicle.availabilityPattern, pattern, "Services reads the same Socios fleet, not a copied catalog");
+    const availability = await json(await request(`${base}/effective-availability?from=2040-06-04T06:00:00Z&to=2040-06-05T06:00:00Z`));
+    assert.ok(availability.vehicles.find((v: any) => v.vehicle.id === vehicle.id).intervals.length);
     assert.equal((await request(`${base}/personnel/${person.id}`, "PATCH", { expectedCompanyId: company.id, expectedUpdatedAt: edited.updatedAt, memberUserId: actors.foreign })).status, 400);
     assert.equal((await request(`${base}/personnel`, "POST", { ...personBody, licenseExpiresOn: "2040-02-30" })).status, 400);
     const [foreignPerson] = await db.insert(partnerCrews).values({ moverProfileId: foreign.id, name: "Foreign", identityKind: "individual" }).returning();

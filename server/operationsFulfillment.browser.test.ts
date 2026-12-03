@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import express from "express";
 import { chromium } from "playwright";
+import { initialServiceWorkingDetails } from "@shared/serviceWorkingDetails";
 
 test("Operations opens paid manual, direct and bidding fulfillment on the same service and plans only the accepted company interval", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "operations-fulfillment-"));
@@ -24,6 +25,7 @@ test("Operations opens paid manual, direct and bidding fulfillment on the same s
     headless: true, args: ["--no-sandbox"] });
   const context = await browser.newContext();
   let method = "direct", accepted = true, proposed = false, proposals = 0;
+  let uncertainDispatch: any = null;
   const start = "2038-04-01T15:17:00.000Z", end = "2038-04-01T18:43:00.000Z";
   const vehicle = { id: "real-unit", name: "Reviewed unit", moverProfileId: "real-mover", isActive: true };
   const source = () => accepted ? { id: "source", status: "accepted", moverProfileId: "real-mover", startsAt: start, endsAt: end,
@@ -36,15 +38,28 @@ test("Operations opens paid manual, direct and bidding fulfillment on the same s
     if (!p.startsWith("/api/")) return route.continue();
     if (p === "/api/impersonate/current") return route.fulfill({ json: { user: { id: "staff", fullName: "Synthetic Operations staff", email: "operations@example.test", roles: [{ role: "super_admin" }],
       platformRoles: ["super_admin"], effectivePermissions: ["*"] } } });
-    if (p === "/api/admin/services/paid-service") return route.fulfill({ json: { service: {
-      id: "paid-service", quoteId: "quote", serviceNumber: "USG-000073", stage: "confirmed", assignmentId: proposed ? "assignment" : null,
+    if (p === "/api/admin/services/paid-service") {
+      const service: any = {
+      id: "paid-service", quoteId: "quote", serviceNumber: "USG-000073", stage: "preparing", assignmentId: proposed ? "assignment" : null,
       quote, resources: [], personnel: [], snapshot: { serviceStart: start, timezone: "America/Mexico_City",
         commercialTerms: { amount: "1160", currency: "MXN", snapshot: { agreedServiceStart: start, serviceTimezone: "America/Mexico_City" } } },
       fulfillment: { route: method, commitment: source(), currentReservation: { status: "pending_operations", issues: [proposed ? "partner_acceptance_pending" : "missing_assignment"] },
         originalReservation: { status: "pending_operations", issues: ["missing_assignment"] }, vehicleReservations: [], personnelReservations: [] },
-    } } });
+      };
+      service.preparation = { workspaceAvailable: true, version: 1, workingDetails: initialServiceWorkingDetails(service, {}),
+        ready: false, teams: { operations: { blockers: ["missing_assignment"], items: {} }, cx: { blockers: [], items: {} } } };
+      return route.fulfill({ json: { service } });
+    }
     if (p.endsWith("/partner-workspace")) return route.fulfill({ status: 409, json: { message: "No accepted assignment" } });
-    if (p === "/api/admin/dispatch/quotes/quote/detail") return route.fulfill({ json: { quote, assignments: [] } });
+    if (p === "/api/admin/dispatch/quotes/quote/detail") return route.fulfill({ json: { quote, assignments: proposed ? [{
+      id: "assignment", moverProfileId: "real-mover", status: "proposed", startsAt: start, endsAt: end,
+      partner: { companyName: "Accepted Mover" }, vehicles: [{ vehicle }], personnel: [],
+    }] : [] } });
+    if (p === "/api/admin/dispatch/assignments/assignment/allocation") return route.fulfill({ json: {
+      assignment: { id: "assignment", moverProfileId: "real-mover", startsAt: start, endsAt: end, updatedAt: "2038-03-01T00:00:00Z" },
+      version: 0, draft: [], confirmed: [], vehicles: [vehicle], fleet: [vehicle], people: [],
+      vehicleValidation: { valid: false }, rosterConfirmed: false, canReview: true, canPrepare: true, editable: true, requests: [],
+    } });
     if (p === "/api/admin/quotes/quote/sourcing") return route.fulfill({ json: {
       route: method, current: source(), issue: accepted ? null : "manual_confirmation_required", history: [], readiness: [],
       enabled: true, required: true, version: 1, reviewVersion: 1, commercialVersion: 1, editable: true,
@@ -72,7 +87,16 @@ test("Operations opens paid manual, direct and bidding fulfillment on the same s
     if (p === "/api/admin/dispatch/quotes/quote/assignments") {
       const body = route.request().postDataJSON();
       assert.equal(body.moverProfileId, "real-mover"); assert.deepEqual(body.vehicleIds, [vehicle.id]);
-      assert.equal(body.startsAt, start); assert.equal(body.endsAt, end); assert.equal(body.expectedRoster[0].crewId, "driver");
+      assert.equal(body.startsAt, start); assert.equal(body.endsAt, end);
+      assert.ok(body.key, "uncertain dispatch commands have an exact retry key");
+      assert.equal(body.expectedRoster, undefined, "a Mover or van never fabricates a personnel roster");
+      if (method === "manual") {
+        if (!uncertainDispatch) {
+          uncertainDispatch = body;
+          return route.fulfill({ status: 503, json: { message: "Synthetic uncertain dispatch" } });
+        }
+        assert.deepEqual(body, uncertainDispatch, "reload keeps the exact dispatch command and retry key");
+      }
       proposed = true; proposals++;
       return route.fulfill({ status: 201, json: { id: "assignment", status: "proposed" } });
     }
@@ -86,18 +110,26 @@ test("Operations opens paid manual, direct and bidding fulfillment on the same s
       proposed = false; accepted = method !== "manual";
       await page.goto(`http://127.0.0.1:${address.port}/admin/dashboard/services/paid-service?workspace=admin-operations`);
       await page.getByRole("heading", { name: /USG-000073/ }).waitFor();
+      await page.getByTestId("guided-step-allocation").click();
       const console = page.getByTestId("dispatch-console");
       if (method === "manual") {
         await page.getByTestId("quote-sourcing-quote").waitFor();
         assert.equal(await console.getByTestId("dispatch-propose-assignment").isDisabled(), true);
         accepted = true; await page.reload();
+        await page.getByTestId("guided-step-allocation").click();
       }
       await console.getByTestId("dispatch-vehicle-real-unit").click();
       assert.equal(await console.getByTestId("dispatch-vehicle-foreign-unit").count(), 0);
-      await console.getByRole("button", { name: "Preview roster", exact: true }).click();
-      await console.getByText("Reviewed driver", { exact: true }).waitFor();
       await console.getByTestId("dispatch-propose-assignment").click();
-      await page.getByText("partner acceptance pending", { exact: true }).waitFor();
+      if (method === "manual") {
+        await console.getByRole("alert").filter({ hasText: "Synthetic uncertain dispatch" }).waitFor();
+        await page.reload();
+        await page.getByTestId("guided-step-allocation").click();
+        await console.getByRole("button", { name: "Retry assignment", exact: true }).click();
+      }
+      await page.getByText("partner acceptance pending", { exact: true }).waitFor({ state: "attached" });
+      await console.getByTestId("dispatch-cancel-assignment").waitFor();
+      assert.equal(await console.getByTestId("dispatch-propose-assignment").count(), 0, "existing resources do not invite a duplicate assignment");
       assert.equal(await page.getByRole("heading", { name: /USG-000073/ }).count(), 1);
     }
     assert.equal(proposals, 3); assert.deepEqual(errors, []);

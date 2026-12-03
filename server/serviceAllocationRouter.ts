@@ -10,6 +10,7 @@ import { selectQuoteVehicles, quoteVehicleSelection } from "./services/quoteVehi
 import { getLibraryDocument, reviewLibraryDocument } from "./services/partnerDocuments";
 import { sendPartnerDocumentFile } from "./partnerDocumentFile";
 import { PersonnelError } from "./services/personnel";
+import { serviceAssignmentAccess } from "./serviceAssignmentAccess";
 
 export function registerServiceAllocationRoutes(r: Router, admin: any[], errors: (res: any, error: unknown) => any) {
   const serviceAdmin = [requireAdmin, requirePlatformPermission(PLATFORM_CAPABILITIES.SERVICE_READ)];
@@ -54,7 +55,7 @@ export function registerServiceAllocationRoutes(r: Router, admin: any[], errors:
     res.json(await reviewLibraryDocument(req.params.documentId, actor(req).userId, review,
       { companyId, crewId: req.params.id, activeRole: actor(req).activeRole }));
   }));
-  r.get("/admin/dispatch/quotes/:quoteId/vehicle-selection", requireAdmin, requirePlatformPermission("module:quotes"),
+  r.get("/admin/dispatch/quotes/:quoteId/vehicle-selection", requireAdmin, serviceAssignmentAccess([requirePlatformPermission("module:quotes")], true),
     handle(async (req, res) => res.json(await quoteVehicleSelection(req.params.quoteId, actor(req),
       typeof req.query.companyId === "string" && req.query.companyId ? req.query.companyId : undefined))));
   r.post("/admin/dispatch/quotes/:quoteId/vehicle-selection", ...serviceAdmin,

@@ -23,7 +23,7 @@ function SourcingFixture() {
     window.addEventListener("fixture-change-quote", change);
     return () => window.removeEventListener("fixture-change-quote", change);
   }, []);
-  return <QuoteSourcingPanel quoteId={quoteId} lang={lang} />;
+  return <QuoteSourcingPanel quoteId={quoteId} lang={lang} serviceId={params.get("mode") === "service" ? "service" : undefined} />;
 }
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>

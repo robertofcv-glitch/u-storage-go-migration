@@ -23,7 +23,7 @@ type Allocation = {
   version: number; draft: Entry[]; confirmed: Entry[];
   vehicles: Array<{ id: string; name: string }>; fleet: Array<{ id: string; name: string; truck?: TruckDimensionRow | null }>;
   sizeRequirements?: ItemRequirement[];
-  people: Person[]; vehicleValidation: { valid: boolean }; rosterConfirmed: boolean; canReview: boolean;
+  people: Person[]; vehicleValidation: { valid: boolean }; rosterConfirmed: boolean; canReview: boolean; canPrepare?: boolean;
   requests: Array<{ id: string; status: string; vehicleIds: string[]; reason: string }>;
   editable?: boolean;
   readiness?: { operations: boolean; cx: boolean; ready: boolean; departed: boolean };
@@ -66,7 +66,7 @@ export function ServiceAllocation({ assignmentId, companyId, admin = false, lang
     setRequestUnits([]); setValidationUnits(null); setReplacementUnits({}); setMode("draft");
   }, [base, companyScope]);
   const data = allocation.data;
-  const canManage = data?.editable !== false && (admin ? !!data?.canReview : permissions.can("dispatch:manage"));
+  const canManage = data?.editable !== false && (admin ? !!(data?.canPrepare ?? data?.canReview) : permissions.can("dispatch:manage"));
   const rows = mode === "draft" ? data?.draft || [] : data?.confirmed || [];
   const entries = local ?? rows;
   const patchEntry = (index: number, patch: Partial<Entry>) => {
@@ -76,7 +76,8 @@ export function ServiceAllocation({ assignmentId, companyId, admin = false, lang
   const command = useMutation({
     mutationFn: async (commandBody: { action: string; key: string; expectedVersion: number; payload: Record<string, unknown> }) =>
       request(base, { method: "POST", body: JSON.stringify({ command: commandBody.action, key: commandBody.key, expectedVersion: commandBody.expectedVersion, ...commandBody.payload }) }),
-    onSuccess: () => { setError(""); setPendingCommand(null); setLocal(null); void qc.invalidateQueries({ queryKey: ["service-allocation", base, companyScope] }); },
+    onSuccess: () => { setError(""); setPendingCommand(null); setLocal(null); void qc.invalidateQueries({ queryKey: ["service-allocation", base, companyScope] });
+      void qc.invalidateQueries({ predicate: q => typeof q.queryKey[0] === "string" && (q.queryKey[0].startsWith("/api/admin/services") || q.queryKey[0].startsWith("/api/admin/dispatch/quotes/")) }); },
     onError: (e: Error & { status?: number }) => { setError(e.message); if ([400, 403, 404, 409, 422].includes(e.status || 0)) setPendingCommand(null); },
   });
   const send = (action: string, payload?: Record<string, unknown>) => {
@@ -121,7 +122,7 @@ export function ServiceAllocation({ assignmentId, companyId, admin = false, lang
           <Badge variant="outline">CX: {data.readiness.cx ? t("Vigente", "Valid") : t("Pendiente", "Pending")}</Badge>
           <Badge variant="outline">{data.readiness.departed ? t("Salida registrada", "Departed") : data.readiness.ready ? t("Lista para salida", "Ready for departure") : t("Salida bloqueada", "Departure blocked")}</Badge>
         </div>}
-        {data.canReview && data.editable !== false && <details className="rounded-lg border p-3">
+        {canManage && admin && <details className="rounded-lg border p-3">
           <summary className="cursor-pointer text-sm font-semibold">{t("Seleccionar unidades", "Select service units")}</summary>
           <p className="mt-2 text-xs text-muted-foreground">{t("Operaciones valida la selección exacta. Cambiar unidades requiere volver a confirmar la plantilla y la preparación.", "Operations validates the exact selection. Changing units requires fresh staffing and readiness confirmation.")}</p>
           <div className="my-3 flex flex-wrap gap-2">{data.fleet.map(v => <label key={v.id} className="flex items-center gap-2 rounded border p-2 text-sm">

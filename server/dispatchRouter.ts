@@ -1,11 +1,12 @@
 import { assertCompanyCommand, CompanyCommandError } from "./companyCommandAuthority";
+import { serviceAssignmentAccess } from "./serviceAssignmentAccess";
 import { appointmentDisplay } from "@shared/quoteDateDisplay";
 import { Router } from "express";
 import { z } from "zod";
 import { and, desc, eq, gte, inArray, isNull, lte, notExists, sql } from "drizzle-orm";
 import { db } from "./db";
 import { storage } from "./storage";
-import { getActiveUserId, requireAdmin, requireAdminPermission, requirePlatformPermission, requireAuth, requireMover, requireClient } from "./authMiddleware";
+import { getActiveUserId, getCallerUserId, requireAdmin, requireAdminPermission, requirePlatformPermission, requireAuth, requireMover, requireClient } from "./authMiddleware";
 import { requireCompanyPermission, resolveActiveCompany } from "./companyAuthorization";
 import { partnerVehicles, vehicleAvailabilityWindows, dispatchAssignments, assignmentVehicles, assignmentReservations, quotes, moverProfiles, quoteActivityLog, operationalServices, serviceCollections, quoteOfferRevisions, DISPATCH_ASSIGNMENT_STATUS, DISPATCH_STATUS, RESERVATION_STATUS, truckTypes, partnerCrews, crewAvailabilityWindows, partnerOperatingSchedules, partnerCalendarExceptions } from "@shared/schema";
 import { proposeAssignment, releaseAssignment, respondToAssignment, DispatchError } from "./services/dispatchService";
@@ -142,13 +143,13 @@ export function registerDispatchRouter() {
   });
 
   r.post("/admin/dispatch/quotes/:quoteId/assignments", requireAdmin,
-    requirePlatformPermission(PLATFORM_CAPABILITIES.SERVICE_OPERATIONS_PREPARE), async (req, res) => {
-    try { const body = z.object({ moverProfileId: id, vehicleIds: z.array(id).min(1), crewIds: z.array(id).optional(),
+    serviceAssignmentAccess([requirePlatformPermission(PLATFORM_CAPABILITIES.SERVICE_OPERATIONS_PREPARE)]), async (req, res) => {
+    try { const body = z.object({ moverProfileId: id, vehicleIds: z.array(id).min(1), crewIds: z.array(id).optional(), key: z.string().min(8).max(150).optional(),
       expectedRoster: z.array(z.object({ crewId: id, vehicleId: id.nullable(), source: z.enum(["manual", "regular", "temporary"]) })).optional(),
       ...windowFields }).parse(req.body); res.status(201).json(await proposeAssignment({ ...body, quoteId: req.params.quoteId, actorId: getActiveUserId(req)!,
         activeRole: (req as any).session?.activePlatformRole })); } catch (e) { errors(res, e); }
   });
-  r.get("/admin/dispatch/quotes/:quoteId/detail", requireAdmin, requirePlatformPermission("module:quotes"), async (req, res) => {
+  r.get("/admin/dispatch/quotes/:quoteId/detail", requireAdmin, serviceAssignmentAccess([requirePlatformPermission("module:quotes")], true), async (req, res) => {
     const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, req.params.quoteId) });
     if (!quote) return res.status(404).json({ message: "Quote not found" });
     const latestOffer = await db.query.quoteOfferRevisions.findFirst({
@@ -168,7 +169,17 @@ export function registerDispatchRouter() {
     res.json({ quote, activeOffer: activeOffer || null, assignments: enriched.map(a => ({ ...a,
       staffingStatus: a.personnel.filter(p => p.reservationStatus && p.identityKind === "individual" && p.isActive).length >= Math.max(1, a.crewCountRequired || 0) ? "staffed" : "pending" })) });
   });
-  r.post("/admin/dispatch/assignments/:id/cancel", ...admin, async (req, res) => { try { res.json(await releaseAssignment(req.params.id)); } catch (e) { errors(res, e); } });
+  r.post("/admin/dispatch/assignments/:id/cancel", requireAdmin, async (req, res, next) => {
+    try {
+      const row = await db.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, req.params.id) });
+      if (!row) return res.status(404).json({ message: "Assignment not found" });
+      req.params.quoteId = row.quoteId;
+      next();
+    } catch (e) { errors(res, e); }
+  }, serviceAssignmentAccess(admin.slice(1)), async (req, res) => {
+    try { res.json(await releaseAssignment(req.params.id, undefined, getCallerUserId(req)!, (req as any).session?.activePlatformRole)); }
+    catch (e) { errors(res, e); }
+  });
 
   r.get("/client/dispatch/quotes/:quoteId/detail", requireClient, async (req, res) => {
     const quote = await db.query.quotes.findFirst({ where: and(eq(quotes.id, req.params.quoteId), eq(quotes.userId, getActiveUserId(req)!)) });

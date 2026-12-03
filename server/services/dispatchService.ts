@@ -27,7 +27,7 @@ const ensureWindow = (start: Date, end: Date) => {
 /** Creates an assignment and tentative reservations atomically. */
 export async function proposeAssignment(input: {
   quoteId: string; moverProfileId: string; vehicleIds: string[]; crewIds?: string[];
-  startsAt: Date; endsAt: Date; actorId: string; activeRole?: string; expectedRoster?: RosterEntry[];
+  startsAt: Date; endsAt: Date; actorId: string; activeRole?: string; expectedRoster?: RosterEntry[]; key?: string;
 }) {
   ensureWindow(input.startsAt, input.endsAt);
   if (!input.vehicleIds.length || new Set(input.vehicleIds).size !== input.vehicleIds.length) {
@@ -37,7 +37,6 @@ export async function proposeAssignment(input: {
     const { requireAllocationSchema, operationsAuthority, lockAllocationEvidence } = await import("./personnelCredentials");
     await lockAllocationEvidence(tx);
     await requireAllocationSchema(tx);
-    await operationsAuthority(tx, { userId: input.actorId, activeRole: input.activeRole });
     if (input.crewIds?.length) throw new DispatchError("Confirm explicit personnel by vehicle/function after selecting units", 409);
     // Match sourcing/finance lock order: quote, participation, company, resources.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + input.quoteId}, 0))`);
@@ -47,6 +46,14 @@ export async function proposeAssignment(input: {
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, input.quoteId) });
     if (!quote) throw new DispatchError("Quote not found", 404);
      const serviceBefore = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, quote.id) });
+      if (serviceBefore) await (await import("./serviceAssignmentAuthority")).serviceAssignmentAuthority(tx, input.actorId, quote.id, input.activeRole);
+      else await operationsAuthority(tx, { userId: input.actorId, activeRole: input.activeRole });
+      const { allocationHash, allocationReplay, allocationReceipt } = await import("./personnelCredentials");
+      const commandScope = "dispatch-proposal:" + quote.id, fingerprint = allocationHash(input);
+      if (input.key) {
+        const replay = await allocationReplay(tx, commandScope, input.key, fingerprint);
+        if (replay) return replay;
+      }
      if (serviceBefore && (serviceBefore.startedAt || serviceBefore.completedAt || serviceBefore.cancelledAt ||
        ["en_route", "in_progress", "service_performed", "finished", "closed", "cancelled"].includes(serviceBefore.stage)))
        throw new DispatchError("Service execution or closure requires protected Operations resolution", 409);
@@ -173,15 +180,20 @@ export async function proposeAssignment(input: {
         await tx.update(operationalServices).set({ stage: "confirmed", exceptionReason: null, updatedAt: new Date() }).where(eq(operationalServices.id, service.id));
       }
     }
-    return assignment;
+    return input.key ? allocationReceipt(tx, commandScope, input.key, fingerprint, assignment) : assignment;
   });
 }
 
-export async function releaseAssignment(assignmentId: string, status: string = DISPATCH_ASSIGNMENT_STATUS.CANCELLED) {
+export async function releaseAssignment(assignmentId: string, status: string = DISPATCH_ASSIGNMENT_STATUS.CANCELLED, actorId?: string, activeRole?: string | null) {
   return db.transaction(async tx => {
     const pending = await tx.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, assignmentId) });
     if (!pending) throw new DispatchError("Only a pending assignment can be cancelled", 409);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + pending.quoteId}, 0))`);
+    const preparationService = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.quoteId, pending.quoteId) });
+    if (actorId && preparationService) {
+      const { serviceAssignmentAuthority } = await import("./serviceAssignmentAuthority");
+      await serviceAssignmentAuthority(tx, actorId, pending.quoteId, activeRole);
+    }
     const [assignment] = await tx.update(dispatchAssignments)
       .set({ status, updatedAt: new Date() })
       .where(and(
@@ -198,10 +210,10 @@ export async function releaseAssignment(assignmentId: string, status: string = D
     const linkedService = await tx.query.operationalServices.findFirst({ where: and(eq(operationalServices.quoteId, assignment.quoteId), eq(operationalServices.assignmentId, assignmentId)) });
     if (linkedService) {
       await tx.update(operationalServices).set({ assignmentId: null, updatedAt: new Date() }).where(eq(operationalServices.id, linkedService.id));
-      await tx.insert(serviceTimelineEvents).values({ serviceId: linkedService.id, type: "assignment.released", note: "Admin cancelled assignment", metadata: { assignmentId } });
+      await tx.insert(serviceTimelineEvents).values({ serviceId: linkedService.id, actorId, type: "assignment.released", note: "Admin cancelled assignment", metadata: { assignmentId } });
     }
     const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, assignment.quoteId) });
-    await tx.insert(quoteActivityLog).values({ quoteId: assignment.quoteId, actionType: "dispatch.assignment_released", actorType: "admin", description: "Dispatch assignment released", metadata: { assignmentId, status } });
+    await tx.insert(quoteActivityLog).values({ quoteId: assignment.quoteId, actionType: "dispatch.assignment_released", actorId, actorType: "admin", description: "Dispatch assignment released", metadata: { assignmentId, status } });
     return assignment;
   });
 }

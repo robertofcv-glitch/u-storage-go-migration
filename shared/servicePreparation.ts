@@ -53,6 +53,6 @@ export function serviceCommandPermission(command: string) {
 
 /** Preparation entry and working review use existing team capabilities, never role-name exceptions. */
 export function serviceCommandPermissions(command: string): string[] {
-  return ["begin_preparation", "save_details", "review_section", "complete_preparation"].includes(command)
+  return ["begin_preparation", "save_details", "review_section", "complete_preparation", "edit_operations", "edit_cx"].includes(command)
     ? [C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_CX_PREPARE] : [serviceCommandPermission(command)];
 }

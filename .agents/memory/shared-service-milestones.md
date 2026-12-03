@@ -16,6 +16,18 @@ only when its own transactional evidence guards exist; preserve terminal
 historical work without manufacturing approvals or closure. Any production
 permission migration still requires review, not inference from role names.
 
+Operations is accountable for vehicle assignment, but CX and Operations may fill
+every preparation section, including assignment inputs, under the interim shared
+policy. Future section/subsection role restrictions are explicitly deferred.
+
+**Why:** The owner explicitly separated accountability from edit authority and
+rejected a CX-only read-only gate, extra approval or inter-team handoff blocker.
+
+**How to apply:** Share narrow linked-service preparation/assignment commands,
+not the entire Operations role. Preserve credential approval, exact internal
+terms authority, external company acceptance and original actors. Do not rewrite
+live employee grants or reopen the original accepted commercial agreement.
+
 Keep the readiness gate for commercial completion too, including confirmed,
 fully paid services. Do not restore the legacy paid-service flow as an exception.
 

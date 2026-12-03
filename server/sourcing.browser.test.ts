@@ -60,6 +60,13 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
         validityEvidence: "Explicit synthetic validity", issue: null });
       await page.route("**/api/**", async route => {
         const request = route.request(), url = new URL(request.url()), p = url.pathname;
+        if (p.endsWith("/vehicle-selection")) return route.fulfill({ json: { version: 1, canSelect: true,
+          selection: { moverProfileId: url.searchParams.get("companyId"), vehicleIds: ["unit-a"], jobKey: "synthetic-exact-vehicles",
+            startsAt: "2035-02-01T15:00:00.000Z", endsAt: "2035-02-01T18:00:00.000Z", actorId: "synthetic-operations", at: "2035-01-01T00:00:00Z" } } });
+        if (p.endsWith("/allocation")) return route.fulfill({ json: { assignment: operation,
+          version: 0, vehicles: [{ id: "unit-a", name: "Vehicle A" }], fleet: [{ id: "unit-a", name: "Vehicle A" }],
+          people: [], draft: [], confirmed: [], vehicleValidation: { valid: true }, rosterConfirmed: false,
+          editable: true, canReview: true, canPrepare: true, requests: [] } });
         if (p === "/api/partner/company") {
           const readonly = new URL(page.url()).searchParams.get("readonly") === "1";
           return route.fulfill({ json: { company: { id: request.headers()["x-partner-company"], companyName: "Synthetic Mover", partnerStatus: "active", onboardingComplete: true },
@@ -208,6 +215,7 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       await panel.locator("#end-synthetic").fill("2035-02-01T12:00");
       await panel.locator("#valid-synthetic").fill("2035-02-02T12:00");
       await panel.locator("#valid-evidence-synthetic").fill("Explicit agreed validity");
+      await panel.getByRole("button", { name: lang === "es" ? "Cargar selección de Operaciones" : "Load Operations selection", exact: true }).click();
        const submit = panel.getByRole("button", { name: lang === "es" ? "Proponer términos" : "Propose terms", exact: true });
        await panel.getByTestId("capacity-supply-summary").waitFor();
        assert.equal(await submit.isEnabled(), false, "unknown buffers never authorize a proposal");
@@ -252,14 +260,13 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       await page.getByText(/09:00|9:00/).filter({ hasText: "America/Mexico_City" }).waitFor();
       await page.getByTestId("dispatch-vehicle-unit-a").click();
       assert.equal(await page.getByTestId("dispatch-vehicle-unit-b").count(), 0);
-      await page.getByRole("button", { name: lang === "es" ? "Previsualizar plantilla" : "Preview roster", exact: true }).click();
-      await page.getByText("Named individual", { exact: true }).waitFor();
       await page.getByTestId("dispatch-propose-assignment").click();
       await page.getByTestId("dispatch-cancel-operational-assignment").waitFor();
       assert.equal(writes.at(-1).kind, "assignment");
       assert.deepEqual(writes.at(-1).vehicleIds, ["unit-a"]);
       assert.equal(writes.at(-1).startsAt, "2035-02-01T15:00:00.000Z");
       assert.equal(writes.at(-1).endsAt, "2035-02-01T18:00:00.000Z");
+      operation = null; // Separate unassigned expiry from the real pending assignment just created.
       current = { ...proposal(), issue: "expired" };
       await page.goto(root + "&mode=operations");
       await page.getByTestId("dispatch-sourcing-window").getByRole("alert").waitFor();
@@ -274,6 +281,7 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
       await page.goto(root + "&mode=partner&company=partner-b");
       await page.getByText(lang === "es" ? "No hay propuestas directas pendientes." : "No direct proposals are awaiting a response.", { exact: true }).waitFor();
       assert.equal(await page.getByText("Synthetic sofa").count(), 0);
+      current = null; operation = null; directAllowed = true;
       setupRequired = true;
       await page.goto(root);
       await panel.getByRole("heading", { name: lang === "es" ? "Configuración de socios pendiente" : "Partner sourcing setup required" }).waitFor();
@@ -299,6 +307,7 @@ test("rendered ES/EN direct proposal selection, response, expiry, errors and rea
          for (const [id, value] of [["reason", "Resolve deferred service"], ["terms", "Reviewed protected terms"],
            ["comp", "700.00"], ["end", "2035-02-01T12:00"], ["valid", "2035-02-02T12:00"], ["valid-evidence", "Explicit agreed validity"]])
            await panel.locator(`#${id}-synthetic`).fill(value);
+         await panel.getByRole("button", { name: "Load Operations selection", exact: true }).click();
          await panel.getByRole("button", { name: "Propose terms", exact: true }).click();
          await panel.getByTestId("internal-confirmation-form").waitFor();
          await panel.getByRole("checkbox").check();

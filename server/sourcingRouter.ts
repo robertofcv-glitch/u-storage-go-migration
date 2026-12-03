@@ -22,16 +22,22 @@ import { manualSourcingSchemaReady, currentManualSourcing, confirmManualSourcing
   checkManualAssignment } from "./services/manualSourcing";
 import { inspectManualSourcingInstallation } from "./services/manualSourcing";
 import { PersonnelError } from "./services/personnel";
+import { ServiceOperationError } from "./services/serviceOperations";
+import { serviceAssignmentAccess } from "./serviceAssignmentAccess";
 
 export function registerSourcingRouter() {
   const r = Router();
   const admin = [requireAdmin, requirePlatformPermission("module:quotes"), requireAdminPermission("canManageQuotes")];
   const readAdmin = [requireAdmin, requirePlatformPermission("module:quotes")];
+  // The ordinary admin guard also enforces the Commercial section for these URLs.
+  // Linked-service authority is an alternative, not a grant to that section.
+  const preparation = [serviceAssignmentAccess(admin)];
+  const preparationRead = [serviceAssignmentAccess(readAdmin, true)];
   r.use(["/admin/quotes/:quoteId/sourcing", "/partner/sourcing"], privateHeaders, tokuCsrf);
   r.use("/admin/quotes/:quoteId/manual-sourcing", privateHeaders, tokuCsrf);
   const errors = (res: any, e: any) => {
     if (e instanceof CompanyCommandError) return res.status(e.status).json({ message: e.message });
-    if (e instanceof PersonnelError) return dispatchErrors(res, e);
+    if (e instanceof PersonnelError || e instanceof ServiceOperationError) return dispatchErrors(res, e);
     if (e instanceof z.ZodError) return res.status(400).json({ message: e.message });
     if (e instanceof SourcingError || e instanceof PartnerParticipationError) return res.status(e.status).json({
       message: e.message, ...(e instanceof PartnerParticipationError ? { code: e.code } : {}),
@@ -83,7 +89,7 @@ export function registerSourcingRouter() {
     try { res.json(await checkManualAssignment(req.params.quoteId, req.body, getActiveUserId(req)!)); }
     catch (e) { errors(res, e); }
   });
-  r.post("/admin/quotes/:quoteId/sourcing/suitability", ...admin, async (req, res) => {
+  r.post("/admin/quotes/:quoteId/sourcing/suitability", ...preparation, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
       const input = suitabilityInput.parse(req.body);
@@ -93,7 +99,7 @@ export function registerSourcingRouter() {
         from: input.startsAt, to: input.endsAt, method: input.method })));
     } catch (error) { return dispatchErrors(res, error); }
   });
-  r.get("/admin/quotes/:quoteId/sourcing", ...readAdmin, async (req, res) => {
+  r.get("/admin/quotes/:quoteId/sourcing", ...preparationRead, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
        const setup = await sourcingWorkspaceSetup(req.params.quoteId, getActiveUserId(req)!);
@@ -103,7 +109,7 @@ export function registerSourcingRouter() {
       return quoteFeatureReadFailure(res, e, "quote-sourcing");
     }
   });
-  r.get("/admin/quotes/:quoteId/sourcing/partners", ...readAdmin, async (_req, res) => {
+  r.get("/admin/quotes/:quoteId/sourcing/partners", ...preparationRead, async (_req, res) => {
     try {
       await requireParticipationSchema();
       res.json({ partners: (await listOperationsPartners()).filter(p => p.eligibleDirectAllocation || p.eligibleBidding)
@@ -111,8 +117,8 @@ export function registerSourcingRouter() {
           ({ id, companyName, isInternal, operatingTimezone, eligibleDirectAllocation, eligibleBidding })) });
     } catch (e) { errors(res, e); }
   });
-  r.post("/admin/quotes/:quoteId/sourcing/select", ...admin, async (req, res) => {
-    try { res.json(await selectDirect(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  r.post("/admin/quotes/:quoteId/sourcing/select", ...preparation, async (req, res) => {
+    try { res.json(await selectDirect(req.params.quoteId, req.body, getActiveUserId(req)!, (req as any).session?.activePlatformRole)); } catch (e) { errors(res, e); }
   });
   r.post("/admin/quotes/:quoteId/sourcing/route", ...admin, async (req, res) => {
     try { res.json(await chooseSourcingRoute(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
@@ -120,8 +126,8 @@ export function registerSourcingRouter() {
   r.post("/admin/quotes/:quoteId/sourcing/confirm-internal", ...admin, async (req, res) => {
     try { res.json(await confirmInternalAllocation(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
   });
-  r.post("/admin/quotes/:quoteId/sourcing/cancel", ...admin, async (req, res) => {
-    try { res.json(await cancelDirect(req.params.quoteId, req.body, getActiveUserId(req)!)); } catch (e) { errors(res, e); }
+  r.post("/admin/quotes/:quoteId/sourcing/cancel", ...preparation, async (req, res) => {
+    try { res.json(await cancelDirect(req.params.quoteId, req.body, getActiveUserId(req)!, (req as any).session?.activePlatformRole)); } catch (e) { errors(res, e); }
   });
   r.get("/admin/quotes/:quoteId/sourcing/bidding/preview", ...admin, async (req, res) => {
     try { res.json(await biddingPreview(req.params.quoteId)); } catch (e) { errors(res, e); }
