@@ -1,6 +1,7 @@
 import { PLATFORM_CAPABILITIES as C, canReadServices, hasPlatformPermission } from "./platformAdmin";
 
-/** Additive contract, not a replacement for persisted legacy stage keys. */
+/** Visible journey only, not a replacement for persisted legacy stage keys.
+ * Grouping never authorizes physical or commercial completion. */
 export const SERVICE_LIFECYCLE = [
   { key: "confirmed", es: "Confirmado", en: "Confirmed", owner: "commercial" },
   { key: "preparing", es: "Preparación Experiencia del Cliente", en: "Customer Experience preparation", owner: "cx" },
@@ -9,11 +10,15 @@ export const SERVICE_LIFECYCLE = [
   { key: "en_route", es: "En camino", en: "En route", owner: "operations" },
   { key: "in_progress", es: "En curso", en: "In progress", owner: "operations" },
   { key: "service_performed", es: "Servicio realizado", en: "Service performed", owner: "operations" },
-  { key: "closed", es: "Cerrado", en: "Closed", owner: "cx" },
   { key: "on_hold", es: "En pausa", en: "On hold", owner: "operations" },
   { key: "cancelled", es: "Cancelado", en: "Cancelled", owner: "finance" },
 ] as const;
 export type ServiceLifecycleStage = typeof SERVICE_LIFECYCLE[number]["key"];
+/** Normalize bookmarked filters without treating unknown stages as confirmed. */
+export function serviceVisibleFilter(value: string | null | undefined): string {
+  const raw = value || "all";
+  return ["closed", "finished", "completed", "post_service"].includes(raw) ? "service_performed" : raw;
+}
 export const SERVICE_TIMING_CONTRACT = { preparationDays: 7, amberHours: 48, redHours: 24 } as const;
 
 export const SERVICE_CHECKLIST_PERMISSIONS: Record<string, string> = {
@@ -55,17 +60,17 @@ export function serviceLifecycleForRecord(record: { stage?: string | null; finis
   const mapping: Record<string, ServiceLifecycleStage> = {
     confirmed: "confirmed", planning: "confirmed", awaiting_collection: "confirmed",
     scheduled: "preparing", team_assigned: "preparing", pre_service: "preparing", ready: "preparing",
-    preparing: "preparing", operations_preparing: "operations_preparing", ready_for_service: "ready_for_service", service_performed: "service_performed", closed: "closed",
+    preparing: "preparing", operations_preparing: "operations_preparing", ready_for_service: "ready_for_service", service_performed: "service_performed", closed: "service_performed",
     en_route: "en_route", in_progress: "in_progress",
     finished: "service_performed", completed: "service_performed", post_service: "service_performed",
     on_hold: "on_hold", exception: "on_hold", cancelled: "cancelled",
   };
   return {
-    contractVersion: 1, rawStage: raw, stage: mapping[raw] || null,
+    contractVersion: 2, rawStage: raw, stage: mapping[raw] || null,
     operationsApproval: null, cxApproval: null, cxClosure: null,
     physicalCompletionEvidence: record.finishedAt || record.completedAt || null,
     historicalTerminal: ["finished", "completed", "post_service"].includes(raw),
-    compatibility: ["scheduled", "team_assigned", "finished", "completed", "pre_service", "ready", "post_service"].includes(raw) ? "legacy_evidence_only" : "unreviewed",
+    compatibility: ["scheduled", "team_assigned", "finished", "completed", "pre_service", "ready", "post_service", "closed"].includes(raw) ? "legacy_evidence_only" : "unreviewed",
   };
 }
 

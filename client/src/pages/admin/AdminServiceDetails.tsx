@@ -279,6 +279,13 @@ function ServiceDetailsRecord() {
        <div id="service-workspace-details" role="tabpanel" aria-labelledby="service-workspace-tab-details" tabIndex={0} hidden={activeTab !== "details"} className="w-full min-w-0 space-y-5 [overflow-wrap:anywhere] [&_fieldset]:min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
        <ServiceSpaceHeading icon={FileText} title={lang === "es" ? "Todos los detalles" : "All details"} description={lang === "es" ? "Información operativa actual, recursos y evidencia original. Los cambios operativos no modifican el acuerdo congelado." : "Current operational information, resources and original evidence. Operational edits do not change the frozen agreement."} />
        <ServiceSavedScope service={service} lang={lang} />
+       <section data-testid="service-original-lifecycle" className="rounded-xl border bg-card p-4 text-sm">
+         <h2 className="font-semibold">{lang === "es" ? "Etapa original e información de cierre" : "Original stage and closure information"}</h2>
+         <p>{lang === "es" ? "Etapa guardada" : "Saved stage"}: <code>{stage || "—"}</code></p>
+         {stage === "closed" && <p>{lang === "es" ? "Cerrado (histórico), agrupado en Servicio realizado. Esta agrupación no acredita ejecución física ni cierra la oportunidad RK." : "Closed (historical), grouped under Service performed. This grouping neither proves physical performance nor closes the RK opportunity."}</p>}
+         {service.closedAt && <p>{lang === "es" ? "Cierre histórico" : "Historical closure"}: {displayValue(service.closedAt)}</p>}
+         {service.closedBy && <p>{lang === "es" ? "Responsable del cierre histórico" : "Historical closure actor"}: {displayValue(service.closedBy)}</p>}
+       </section>
       <h2 className="text-lg font-semibold">{lang === "es" ? "2. Asignación y recursos planificados" : "2. Planned assignment and resources"}</h2>
       <Card><CardHeader><CardTitle>{lang === "es" ? "Asignación operativa actual" : "Current operational assignment"}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
       <p role="status">{service.fulfillment?.currentReservation?.status === "confirmed"

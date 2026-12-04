@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CalendarDays, CheckCircle2, ClipboardCheck, Clock3, FileCheck2, Flag, HelpCircle, MapPin, PauseCircle, Truck, UserRound, XCircle, type LucideIcon } from "lucide-react";
+import { CalendarDays, CheckCircle2, ClipboardCheck, Clock3, FileCheck2, HelpCircle, MapPin, PauseCircle, Truck, UserRound, XCircle, type LucideIcon } from "lucide-react";
 import { SERVICE_LIFECYCLE, serviceLifecycleForRecord } from "@shared/serviceLifecycle";
 
 type Lang = "es" | "en";
@@ -12,8 +12,7 @@ const stages: Record<string, StagePresentation> = {
   ready_for_service: { icon: Clock3, task: ["Espera la salida real. La preparación aprobada no registra ejecución ni acredita pagos.", "Wait for actual departure. Approved preparation neither records execution nor proves payment."] },
   en_route: { icon: Truck, task: ["Registra el inicio real cuando el equipo comience el servicio, con su evidencia.", "Record the actual start with evidence when the crew begins the service."] },
   in_progress: { icon: MapPin, task: ["Registra el resultado físico, los pendientes y los incidentes con evidencia de ejecución.", "Record the physical outcome, outstanding items and incidents with execution evidence."] },
-  service_performed: { icon: FileCheck2, task: ["Consulta el resultado y da seguimiento a los pendientes. El cierre administrativo es independiente.", "Review the outcome and follow up on outstanding items. Administrative closure is separate."] },
-  closed: { icon: Flag, task: ["Consulta el resultado, el seguimiento y el historial conservado del servicio.", "Review the outcome, follow-up and retained service history."] },
+  service_performed: { icon: FileCheck2, task: ["Consulta el resultado, los pendientes y el historial. No se requiere otra etapa de cierre.", "Review the outcome, outstanding items and history. No further closing stage is required."] },
   on_hold: { icon: PauseCircle, task: ["Revisa el motivo y el historial antes de reanudar con el permiso correspondiente.", "Review the reason and history before resuming with the required permission."] },
   cancelled: { icon: XCircle, task: ["Consulta el motivo y los movimientos financieros autorizados sin alterar el acuerdo original.", "Review the reason and authorized financial records without changing the original agreement."] },
 };

@@ -15,3 +15,13 @@ editors. Visual symmetry must not imply operational authority.
 **How to apply:** Adapt presentation to the authoritative service stage and
 current permissions. Keep the full reference record, history/media and
 financial tools supporting the active task rather than duplicating them in it.
+
+Keep **Servicio realizado** as the only successful terminal destination in
+Servicios; legacy Cerrado is compatibility information, not another required step.
+
+**Why:** The owner explicitly removed the planned second CX administrative
+completion stage while retaining the repaired physical-performance transaction.
+
+**How to apply:** Preserve historical raw statuses and CX evidence. Visible
+grouping must never establish physical evidence or authorize historical RK
+commercial recognition. Follow-up does not require another completion action.

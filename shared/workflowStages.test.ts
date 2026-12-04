@@ -23,6 +23,11 @@ test("normalizes legacy service stages into the operational lifecycle", () => {
   assert.equal(normalizeServiceStage("ready"), SERVICE_STAGE_V2.TEAM_ASSIGNED);
   assert.equal(normalizeServiceStage("post_service"), SERVICE_STAGE_V2.FINISHED);
   assert.equal(normalizeServiceStage("exception"), SERVICE_STAGE_V2.ON_HOLD);
+  for (const raw of ["closed", "service_performed", "finished", "completed", "post_service"]) {
+    assert.equal(normalizeServiceStage(raw), SERVICE_STAGE_V2.FINISHED);
+    assert.equal(canTransitionServiceStage(raw, "confirmed"), false);
+    assert.equal(canTransitionServiceStage(raw, "on_hold"), false);
+  }
 });
 
 test("enforces separate quote and service transition graphs", () => {

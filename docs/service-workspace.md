@@ -49,6 +49,59 @@ del tablero. Kanban es de lectura: arrastrar no cambia etapas.
 
 ## Autoridad y sincronización
 
+### Un solo destino satisfactorio
+
+**Servicio realizado** es el único destino final satisfactorio del tablero,
+listado, filtros, resumen, configuración y expediente. Los registros guardados
+como `closed`, `finished`, `completed` o `post_service` se agrupan ahí una sola
+vez, sin modificar su etapa guardada, notas, evidencia de CX ni historial.
+El expediente conserva la etapa original como referencia. Los filtros antiguos
+se normalizan al grupo completo; las preferencias cosméticas no pueden restaurar
+la columna Cerrado ni renombrar Servicio realizado.
+
+Esta agrupación es solo lectura: no acredita ejecución ni cierra oportunidades
+históricas RK. Solo el comando protegido de ejecución física conserva la
+transacción que registra una realización inmutable y lleva la RK confirmada a
+**Cerrada – Realizada**, con el mismo actor y evidencia, una sola vez.
+Pendientes, incidentes y feedback siguen visibles sin otro cierre obligatorio,
+sin habilitar el comando administrativo `close` ni enviar comunicaciones.
+
+### Comprobación después de republicar
+
+Después de fusionar y republicar por decisión del propietario:
+1. En Operaciones → Servicios, abrir Kanban y comprobar una sola columna
+   Servicio realizado, sin Cerrado; comparar su cantidad con el filtro del listado.
+2. Abrir un realizado y un cerrado histórico: ambos están en ese grupo; en
+   Todos los detalles se conserva la etapa original y en Actividad el historial.
+3. Refrescar una dirección antigua con `stage=closed`: debe mostrar todo el
+   grupo Servicio realizado y conservar búsqueda, vista y contexto.
+4. Repetir en Atención al cliente; comprobar pendientes/feedback y que no exista
+   una acción obligatoria adicional para cerrar ni una acción para reabrir.
+5. Cuando se realice un servicio real elegible, usar Registrar servicio realizado
+   una sola vez con evidencia y consultar su RK: debe quedar Cerrada – Realizada.
+   Abrir un histórico por sí solo nunca debe cambiar la RK.
+
+Las capturas de `docs/images/service-completion-*.jpg` y las pruebas automatizadas
+usan registros y sesiones sintéticos aislados. No equivalen a aceptación en
+producción ni a comprobar una sesión real del proveedor. No se publicó producción.
+
+Verificación de la simplificación: pasaron `npm run check` y los archivos
+`shared/serviceLifecycle.test.ts`, `shared/workflowStages.test.ts`,
+`client/src/lib/serviceWorkspaceNavigation.test.ts`,
+`server/serviceCompletionGrouping.browser.test.ts`,
+`server/services/serviceExecution.db.test.ts`,
+`server/serviceWorkspace.browser.test.ts`, `server/serviceListStates.browser.test.ts`,
+`server/serviceBoardScroll.browser.test.ts`, `server/servicePreparation.browser.test.ts`
+y `server/serviceJourneyDesign.browser.test.ts`, con el ejecutor aislado en lotes
+acotados y bloqueo de navegador. La regresión de ejecución conserva el caso
+concurrente/idempotente de una realización y un cierre comercial.
+
+La vista previa arrancó y la entrada sin sesión conservó su redirección pública.
+El arranque también notificó guardas de roles/pérdidas y corrección histórica
+pendientes en este entorno; estas pruebas aisladas no validan ni reparan esa
+configuración. La captura interna procede de la sesión sintética, no de esa
+entrada pública ni de una cuenta real.
+
 No se conceden permisos nuevos. La lectura de servicios no concede gestión de
 cotizaciones, ejecución, preparación de otro equipo, bandeja ni autoridad para
 verificar pagos o aprobar devoluciones. Las rutas del servidor conservan sus

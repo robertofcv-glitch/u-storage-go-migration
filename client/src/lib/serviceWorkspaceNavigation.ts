@@ -1,5 +1,5 @@
 import { ADMIN_WORKSPACE_DEFINITIONS, SERVICE_WORKSPACES } from "@shared/adminWorkspaces";
-import { SERVICE_LIFECYCLE } from "@shared/serviceLifecycle";
+import { SERVICE_LIFECYCLE, serviceVisibleFilter } from "@shared/serviceLifecycle";
 
 const allowedWorkspace = (value: string | null | undefined) =>
   SERVICE_WORKSPACES.some(key => key === value);
@@ -12,7 +12,7 @@ export function buildServiceReturnUrl(search: string) {
   if (ADMIN_WORKSPACE_DEFINITIONS.some(item => item.key === quoteWorkspace)) safe.set("quoteWorkspace", quoteWorkspace!);
   const term = source.get("search")?.slice(0, 200);
   if (term) safe.set("search", term);
-  const stage = source.get("stage");
+  const stage = source.has("stage") ? serviceVisibleFilter(source.get("stage")) : null;
   if (stage && (SERVICE_LIFECYCLE.some(item => item.key === stage) || ["all", "upcoming", "today", "unknown"].includes(stage)))
     safe.set("stage", stage);
   if (source.get("view") === "board") safe.set("view", "board");

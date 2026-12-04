@@ -116,7 +116,7 @@ decisions it depends on, is drafted in
 ## Canonical stages and commands
 
 Historical flow: Confirmado → En preparación → Listo para servicio → En camino → En curso →
-Servicio realizado → Cerrado. En pausa is a reasoned operational exception;
+Servicio realizado. There is no second successful closing stage. En pausa is a reasoned operational exception;
 cancellation always uses the existing financial authorization/refund path.
 
 * Confirmado means a paid commercially confirmed sale, not assigned or ready.
@@ -128,7 +128,8 @@ cancellation always uses the existing financial authorization/refund path.
   superadmin wildcard cannot replace either recorded approval. A person
   explicitly granted both capabilities may record each approval separately.
 * Operations records departure, actual start and physical completion.
-  Physical completion is not customer follow-up or administrative closure.
+  Physical completion is not proof of customer follow-up. Follow-up remains
+  supporting evidence, not another required completion step.
 * CX follows up and closes only after required outstanding issues are resolved.
 * Later resume commands must restore a recorded eligible stage and recheck
   prerequisites; dates, assignments, labels and cron jobs cannot do this.

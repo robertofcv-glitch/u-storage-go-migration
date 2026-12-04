@@ -21,7 +21,7 @@ type StagePresentation = {
   isActive: boolean;
   isFinal: boolean;
 };
-const hasCanonicalPhaseName = (key: string) => ["preparing", "operations_preparing", "ready_for_service"].includes(key);
+const hasCanonicalPhaseName = (key: string) => ["preparing", "operations_preparing", "ready_for_service", "service_performed"].includes(key);
 
 const DEFAULT_PRESENTATION: StagePresentation[] = SERVICE_LIFECYCLE.map(definition => {
   return {
@@ -33,7 +33,7 @@ const DEFAULT_PRESENTATION: StagePresentation[] = SERVICE_LIFECYCLE.map(definiti
     color: "#4e2069",
     bgColor: "#f3eef3",
     isActive: true,
-    isFinal: definition.key === "closed" || definition.key === "cancelled",
+    isFinal: definition.key === "service_performed" || definition.key === "cancelled",
   };
 });
 

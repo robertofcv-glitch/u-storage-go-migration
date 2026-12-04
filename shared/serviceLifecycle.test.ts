@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { canAccessAdminPage, canSeeAdminLink } from "./adminPageAccess";
 import { PLATFORM_CAPABILITIES as C, PLATFORM_ROLE_PERMISSIONS, permissionsForPlatformRoles, validatePlatformRoleModules } from "./platformAdmin";
-import { canAccessServiceRequest, serviceLifecycleForRecord, serviceTransitionBlock, SERVICE_TIMING_CONTRACT } from "./serviceLifecycle";
+import { canAccessServiceRequest, serviceLifecycleForRecord, serviceTransitionBlock, serviceVisibleFilter, SERVICE_LIFECYCLE, SERVICE_TIMING_CONTRACT } from "./serviceLifecycle";
 
 test("service capabilities are editable, read-compatible and action-specific", () => {
   const ops = permissionsForPlatformRoles(["operations"]);
@@ -51,6 +51,23 @@ test("legacy read projections preserve evidence gaps and terminality", () => {
   assert.equal(serviceTransitionBlock("confirmed", "on_hold"), null);
   assert.equal(serviceTransitionBlock("on_hold", "confirmed"), null);
   assert.deepEqual(SERVICE_TIMING_CONTRACT, { preparationDays: 7, amberHours: 48, redHours: 24 });
+});
+
+test("one visible completion destination preserves raw evidence and cannot reopen terminals", () => {
+  assert.equal(SERVICE_LIFECYCLE.filter(s => s.key === "service_performed").length, 1);
+  assert.ok(!SERVICE_LIFECYCLE.some(s => String(s.key) === "closed"));
+  for (const stage of ["service_performed", "closed", "finished", "completed", "post_service", "cancelled"]) {
+    const record = { stage, finishedAt: null, completedAt: null };
+    const before = structuredClone(record);
+    const view = serviceLifecycleForRecord(record);
+    assert.deepEqual(record, before, "read grouping does not mutate stored data");
+    assert.equal(view.rawStage, stage);
+    assert.equal(view.stage, stage === "cancelled" ? "cancelled" : "service_performed");
+    assert.equal(serviceVisibleFilter(stage), view.stage);
+    assert.equal(view.physicalCompletionEvidence, null);
+    assert.equal(view.cxClosure, null);
+    for (const target of SERVICE_LIFECYCLE) assert.ok(serviceTransitionBlock(stage, target.key));
+  }
 });
 
 test("service inventory proposals and previews reuse preparation capabilities, not commercial or finance access", () => {

@@ -490,3 +490,31 @@ mtime_ms = 1796338204007
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/b099e8b1-6f7c-4e71-963e-844bbb90ba0d/e1be0f76-6aa9-41b5-959d-8313ba9449d1"
 storage_version_token = "1796338212101449"
 content_type = "text/html"
+
+[[outputs]]
+id = "3nnoWFbesb6FMFeFKIOuK"
+uri = "file://docs/images/service-completion-board.jpg"
+type = "image"
+title = "One completed-service column"
+description = "Isolated synthetic staff session showing legacy closed and performed services together under Servicio realizado."
+logical_id = "bd8cf6ed-0802-413c-99fd-822676c56c3d"
+content_hash = "sha256:644f8ed32e7e513fc6ca5f9a87813628fd4cfc56a781e8dc2a93986eb2c6e4ac"
+size = 78873
+mtime_ms = 1796344844461
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/bd8cf6ed-0802-413c-99fd-822676c56c3d/e9097154-f346-42db-85e7-e603e2c6c95c"
+storage_version_token = "1796344875115274"
+content_type = "image/jpeg"
+
+[[outputs]]
+id = "ZY0_jAafFnEDamZzq4CPT"
+uri = "file://docs/images/service-completion-stages.jpg"
+type = "image"
+title = "Unified service stage reference"
+description = "Saved presentation preferences cannot restore the retired Cerrado stage."
+logical_id = "e3e9d67f-dc9a-4a33-ac5e-97bb21d6c4d2"
+content_hash = "sha256:15f66e85c7d09822fd77022078cadd6b866f7fc5a7b7cdf49b05bbe003e57442"
+size = 94130
+mtime_ms = 1796344863821
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/e3e9d67f-dc9a-4a33-ac5e-97bb21d6c4d2/29235002-bb97-4213-94f1-76ac3e70fc67"
+storage_version_token = "1796344875970131"
+content_type = "image/jpeg"

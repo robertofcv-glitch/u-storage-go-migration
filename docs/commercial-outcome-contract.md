@@ -192,3 +192,11 @@ node scripts/run-isolated-tests.mjs \
 The rendered browser suites use test-only identity fixtures. They do not prove
 real signed-in provider sessions; that remains an explicitly approved rollout
 check. An anonymous preview must retain its sign-in boundary.
+
+Servicios has one visible successful terminal destination, **Servicio realizado**.
+Legacy `closed` records join performed/historical-finished records there only for
+read presentation. Their persisted status, CX evidence and histories remain
+unchanged. This grouping cannot satisfy commercial completion evidence or
+recognize a historical RK opportunity. The existing guarded `perform` transaction
+alone records attributable physical performance and the linked RK completion
+atomically and idempotently. No second CX closing stage or command is enabled.

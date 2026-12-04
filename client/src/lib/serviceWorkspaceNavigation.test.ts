@@ -20,3 +20,16 @@ test("service returns reject external, nested and unsupported destinations", () 
   assert.equal(buildServiceReturnUrl("?workspace=admin-system&stage=not_a_stage&view=drag&alerts=yes"), "/admin/dashboard/services");
   assert.equal(new URL(buildServiceReturnUrl(`?search=${"x".repeat(500)}`), "https://fixture.invalid").searchParams.get("search")?.length, 200);
 });
+
+test("old completed filters return to the unified destination without dropping other choices", () => {
+  for (const stage of ["closed", "finished", "completed", "post_service"]) {
+    const result = buildServiceReturnUrl(`?stage=${stage}&workspace=admin-customer-care&view=board&search=Ana&alerts=true`);
+    const params = new URL(result, "https://fixture.invalid").searchParams;
+    assert.equal(params.get("stage"), "service_performed");
+    assert.equal(params.get("workspace"), "admin-customer-care");
+    assert.equal(params.get("view"), "board");
+    assert.equal(params.get("search"), "Ana");
+    assert.equal(params.get("alerts"), "true");
+  }
+  assert.equal(buildServiceReturnUrl(""), "/admin/dashboard/services");
+});

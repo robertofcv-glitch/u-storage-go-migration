@@ -130,7 +130,7 @@ export function ServicePreparationControls({ serviceId, stage, preparation, comp
         {completion.evidenceReference && <p>{completion.evidenceReference}</p>}
         <p>{text("Pendientes", "Outstanding items")}: {(completion.outstandingItems || []).join("; ") || text("Ninguno", "None")}</p>
         <p>{text("Incidentes", "Incidents")}: {(completion.incidents || []).join("; ") || text("Ninguno", "None")}</p>
-        <p>{text("Solicitud de feedback registrada; entrega suprimida. El cierre administrativo es independiente.", "Feedback request recorded; delivery suppressed. Administrative closure is separate.")}</p>
+        <p>{text("Solicitud de feedback registrada; entrega suprimida. El seguimiento no requiere otra etapa de cierre.", "Feedback request recorded; delivery suppressed. Follow-up requires no further closing stage.")}</p>
       </section>}
       {(mutation.error || needsRefresh) && <section role="alert" className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-red-800">
         <p>{serviceCommandFailureMessage(failure?.code || "SERVICE_OPERATION_FAILED", lang)}</p>

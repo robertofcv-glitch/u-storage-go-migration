@@ -4,7 +4,7 @@ import { useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Clock3, GitBranch, Search, Truck } from "lucide-react";
 import { serviceWorkspaceHref, originatingQuoteHref } from "@shared/adminWorkspaces";
-import { SERVICE_LIFECYCLE, serviceLifecycleForRecord } from "@shared/serviceLifecycle";
+import { SERVICE_LIFECYCLE, serviceLifecycleForRecord, serviceVisibleFilter } from "@shared/serviceLifecycle";
 import { serviceReference } from "@shared/serviceIdentity";
 import { serviceAppointmentLabel } from "@shared/serviceWorkingDetails";
 import { Badge } from "@/components/ui/badge";
@@ -73,7 +73,14 @@ function useWorkspaceState() {
   const params = new URLSearchParams(search);
   const [, setLocation] = useLocation();
   const workspace = params.get("workspace");
-  const filter = params.get("stage") || "all";
+  const filter = serviceVisibleFilter(params.get("stage"));
+  useEffect(() => {
+    if (params.get("stage") && params.get("stage") !== filter) {
+      const next = new URLSearchParams(search);
+      next.set("stage", filter);
+      setLocation(`/admin/dashboard/services?${next}`, { replace: true });
+    }
+  }, [search, filter, setLocation]);
   const view: "board" | "list" = params.get("view") === "board" ? "board" : "list";
   const term = params.get("search") || "";
   const update = (key: string, value: string) => {
