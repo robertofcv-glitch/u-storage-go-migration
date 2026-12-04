@@ -8,7 +8,7 @@ test("service stage controls cannot bypass preparation and guarded execution com
   assert.equal(canTransitionService("team_assigned", "en_route"), false);
   assert.equal(canTransitionService("en_route", "in_progress"), false);
   assert.equal(canTransitionService("in_progress", "finished"), false);
-  assert.equal(canTransitionService("confirmed", "on_hold"), true);
+  assert.equal(canTransitionService("confirmed", "on_hold"), false);
   assert.equal(canTransitionService("on_hold", "confirmed"), true);
   assert.equal(canTransitionService("confirmed", "team_assigned"), false);
   assert.equal(canTransitionService("finished", "confirmed"), false);

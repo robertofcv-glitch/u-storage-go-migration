@@ -86,7 +86,7 @@ export async function moverWork(companyId: string, internal = false): Promise<Mo
       const eligible = eligibility[c?.method === "bidding" ? "bidding" : "directAllocation"];
       const row: MoverWorkItem = {
         ...base(s.quoteId), ...commitmentFacts(c), id: s.id, kind: "service",
-        group: terminal ? "history" : ["en_route", "in_progress", "on_hold"].includes(stage || "") ? "in_progress" : "upcoming",
+        group: terminal ? "history" : ["en_route", "in_progress"].includes(stage || "") || ["on_hold", "exception"].includes(s.stage) ? "in_progress" : "upcoming",
         status: s.stage, serviceId: s.id, assignmentId: a?.id || null, assignmentStatus: a?.status || null,
         paidBooking: q.commercialStage === "confirmed" || !!q.commercialConfirmedAt,
         issue: !terminal && !eligible ? "partner_ineligible" : !terminal && (!a || a.status !== "accepted") ? "pending_operations" : null,

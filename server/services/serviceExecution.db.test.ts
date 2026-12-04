@@ -937,10 +937,14 @@ test("schedule/scope changes invalidate both teams; changes after departure reta
   assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))!.stage, "en_route");
   await assert.rejects(f.command("start"), /Both current/);
   await f.approve(); await f.command("start");
-  await transitionService(f.service.id, "on_hold", f.ops.id, "Synthetic hold");
-  await assert.rejects(transitionService(f.service.id, "confirmed", f.ops.id), /Both current/);
-  await f.command("approve_operations");
-  await transitionService(f.service.id, "confirmed", f.ops.id);
+  const validPreparation = await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, f.service.id) });
+  await db.update(s.operationalServices).set({ stage: "on_hold" }).where(eq(s.operationalServices.id, f.service.id));
+  await db.update(s.servicePreparations).set({ approvals: {} }).where(eq(s.servicePreparations.serviceId, f.service.id));
+  const version = validPreparation!.version;
+  await assert.rejects(transitionService(f.service.id, "confirmed", f.ops.id, undefined, undefined, undefined, undefined, version), /Both current/);
+  await assert.rejects(f.command("approve_operations"), /Retired pause/);
+  await db.update(s.servicePreparations).set({ approvals: validPreparation!.approvals }).where(eq(s.servicePreparations.serviceId, f.service.id));
+  await transitionService(f.service.id, "confirmed", f.ops.id, undefined, undefined, undefined, undefined, version);
   assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))!.stage, "in_progress");
 });
 
@@ -1076,8 +1080,9 @@ test("unpaid unassigned preparation can finish, while actual execution still nee
   assert.equal(report.departedAt, null, "review completion is not departure");
   assert.equal((await db.select().from(s.servicePhysicalCompletions).where(eq(s.servicePhysicalCompletions.serviceId, service.id))).length, 0);
   assert.ok(!report.teams.operations.blockers.some((value: string) => value.startsWith("preparation:")));
-  await transitionService(service.id, "on_hold", f.ops.id, "Synthetic preparation hold");
-  await transitionService(service.id, "confirmed", f.ops.id);
+  await assert.rejects(transitionService(service.id, "on_hold", f.ops.id, "Synthetic preparation hold"), /retired/i);
+  await db.update(s.operationalServices).set({ stage: "on_hold" }).where(eq(s.operationalServices.id, service.id));
+  await transitionService(service.id, "confirmed", f.ops.id, undefined, undefined, undefined, undefined, version);
   assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, service.id) }))!.stage, "operations_preparing",
     "resuming cannot turn a CX submission into Operations approval");
   version = (await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, service.id) }))!.version;
@@ -1549,8 +1554,10 @@ test("new-flow hold/resume and physical completion cannot skip Operations; valid
   const f = await fixture();
   await f.command("begin_preparation", {}, f.cx); await f.evidence();
   await f.command("complete_preparation", {}, f.cx);
-  await transitionService(f.service.id, "on_hold", f.ops.id, "Wait for Operations");
-  const resumed = await transitionService(f.service.id, "confirmed", f.ops.id);
+  await assert.rejects(transitionService(f.service.id, "on_hold", f.ops.id, "Wait for Operations"), /retired/i);
+  await db.update(s.operationalServices).set({ stage: "exception" }).where(eq(s.operationalServices.id, f.service.id));
+  const version = (await f.report()).version;
+  const resumed = await transitionService(f.service.id, "confirmed", f.ops.id, undefined, undefined, undefined, undefined, version);
   assert.equal(resumed.stage, "operations_preparing");
   await assert.rejects(f.command("approve_operations"), /subsecciones/);
   await f.approveOperations();

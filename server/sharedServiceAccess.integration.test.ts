@@ -141,8 +141,38 @@ test("shared services enforce real active-role requests and round-trip dual work
         assert.match(failure.message, /El servicio cambió/);
       }
     }
-    assert.equal((await request("ops", path + "/transition", "POST", { toStage: "on_hold", reason: "review" })).status, 200);
-    assert.equal((await request("ops", path + "/transition", "POST", { toStage: "confirmed" })).status, 200);
+    for (const actor of ["root", "ops", "both"]) {
+      for (const target of ["on_hold", "exception", "hold", "ON_HOLD", " on_hold "]) {
+        assert.equal((await request(actor, path + "/transition", "POST", { toStage: target, reason: "review" })).status, 409);
+        assert.ok([400, 403].includes((await request(actor, path + `/commands/${target}`, "POST",
+          { expectedVersion: 1, key: `retired-${actor}-${target}` })).status));
+      }
+    }
+    for (const stage of ["on_hold", "exception", "retained_custom_stage"]) {
+      await db.update(operationalServices).set({ stage }).where(eq(operationalServices.id, service.id));
+      for (const view of ["all", "on_hold", "exception", "unknown"]) {
+        const response = await request("ops", `/admin/services?view=${view}`);
+        assert.equal(response.status, 200);
+        assert.ok((await response.json()).services.some((row: any) => row.id === service.id));
+      }
+      const detail = await (await request("cx", path)).json();
+      assert.equal(detail.service.stage, stage);
+      assert.equal(detail.lifecycle.stage, null);
+      assert.equal((await request("ops", path + "/commands/begin_preparation", "POST",
+        { expectedVersion: 1, key: `no-implicit-${stage}` })).status, 409);
+      assert.equal((await request("cx", path + "/transition", "POST", { toStage: "confirmed", expectedVersion: 1 })).status, 403);
+      assert.equal((await request("ops", path + "/transition", "POST", { toStage: "confirmed", expectedVersion: 0 })).status, 409);
+      if (stage === "retained_custom_stage") {
+        assert.equal((await request("ops", path + "/transition", "POST", { toStage: "confirmed", expectedVersion: 3 })).status, 409);
+      } else {
+        const version = stage === "on_hold" ? 1 : 2;
+        const response = await request("ops", path + "/transition", "POST", { toStage: "confirmed", expectedVersion: version });
+        assert.equal(response.status, 200, await response.clone().text());
+        assert.equal((await response.json()).stage, "preparing");
+        assert.equal((await request("ops", path + "/transition", "POST", { toStage: "confirmed", expectedVersion: version })).status, 409);
+      }
+    }
+    await db.update(operationalServices).set({ stage: "preparing" }).where(eq(operationalServices.id, service.id));
     const [both] = await db.select().from(users).where(eq(users.email, "service-both@u-storagelogistics.com"));
     await db.insert(userRoles).values({ userId: both.id, role: "service_fixture_ops" });
     assert.equal((await request("both", "/admin/active-platform-role", "POST", { role: "service_fixture_ops" })).status, 200);

@@ -4,7 +4,7 @@ import { useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Clock3, GitBranch, Search, Truck } from "lucide-react";
 import { serviceWorkspaceHref, originatingQuoteHref } from "@shared/adminWorkspaces";
-import { SERVICE_LIFECYCLE, serviceLifecycleForRecord, serviceVisibleFilter } from "@shared/serviceLifecycle";
+import { SERVICE_LIFECYCLE, serviceLifecycleForRecord, serviceVisibleFilter, retiredServiceFilter } from "@shared/serviceLifecycle";
 import { serviceReference } from "@shared/serviceIdentity";
 import { serviceAppointmentLabel } from "@shared/serviceWorkingDetails";
 import { Badge } from "@/components/ui/badge";
@@ -48,7 +48,9 @@ function rowsFrom(body: any): Service[] {
       customerEmail: row.customerEmail || snapshot.customerEmail || snapshot.contactEmail, branchName: row.branchName || snapshot.branchName || snapshot.storageBranchName,
       companyName: row.companyName || snapshot.companyName, serviceDate: row.serviceDate || snapshot.serviceDate || snapshot.moveDate,
       collectionStatus: row.collectionStatus || collection?.status || snapshot.collectionStatus,
-      readinessStatus: row.readinessStatus || snapshot.readinessStatus, stage: row.stage || row.operationalStage || snapshot.stage || lifecycle.rawStage,
+      readinessStatus: row.readinessStatus || snapshot.readinessStatus,
+      // An explicit missing/empty stored stage outranks an old snapshot label.
+      stage: Object.hasOwn(row, "stage") ? row.stage : row.operationalStage ?? snapshot.stage ?? lifecycle.rawStage,
       alerts: row.alerts || snapshot.alerts || [], resources: row.resources || snapshot.resources };
   });
 }
@@ -80,10 +82,11 @@ function useWorkspaceState() {
     if (params.get("stage") && params.get("stage") !== filter) {
       const next = new URLSearchParams(search);
       next.set("stage", filter);
+      if (retiredServiceFilter(params.get("stage"))) next.delete("view");
       setLocation(`/admin/dashboard/services?${next}`, { replace: true });
     }
   }, [search, filter, setLocation]);
-  const view: "board" | "list" = params.get("view") === "board" ? "board" : "list";
+  const view: "board" | "list" = !retiredServiceFilter(params.get("stage")) && params.get("view") === "board" ? "board" : "list";
   const term = params.get("search") || "";
   const update = (key: string, value: string) => {
     const next = new URLSearchParams(search);
@@ -118,7 +121,7 @@ function ServiceRows({ services, lang, open, workspace, quoteWorkspace }: { serv
         <td className="p-3"><Badge variant="outline">{service.collectionStatus || "—"}</Badge></td>
         <td className="p-3"><Badge variant={service.readinessStatus === "ready" ? "default" : "outline"}>{service.readinessStatus || "—"}</Badge></td>
         <td className="p-3"><span className="inline-flex items-center gap-1"><Truck className="h-3.5 w-3.5" />{service.fulfillment?.currentReservation?.status === "confirmed" ? (lang === "es" ? "Reservados" : "Reserved") : (lang === "es" ? "Pendiente" : "Pending")}</span>{!(service.assignmentId || service.assignment?.id) && <p className="text-xs text-muted-foreground">{lang === "es" ? "Mover pendiente" : "Mover pending"}</p>}</td>
-        <td className="p-3"><Badge variant="secondary">{stage?.[lang] || (resolved.rawStage ? `${lang === "es" ? "Histórica" : "Historical"} · ${resolved.rawStage}` : (lang === "es" ? "Sin clasificar" : "Unclassified"))}</Badge></td>
+         <td className="p-3"><Badge variant="secondary">{stage?.[lang] || `${lang === "es" ? "Compatibilidad · sin etapa vigente" : "Compatibility · no current stage"} · ${resolved.rawStage || "—"}`}</Badge></td>
         <td className="p-3"><SurveyBadge survey={service.survey} lang={lang} finished={finishedStages.includes(resolved.stage || "")} /></td>
         <td className="p-3">{service.alerts?.length ? <Badge className="bg-amber-100 text-amber-950">{service.alerts.length}</Badge> : "—"}</td>
       </tr>;
@@ -157,8 +160,7 @@ function ServiceBoard({ services, lang, open }: { services: Service[]; lang: Lan
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
     });
   };
-  const groups = [...SERVICE_LIFECYCLE.map(stage => ({ id: stage.key, label: stage[lang], items: services.filter(service => serviceLifecycleForRecord(service).stage === stage.key) })),
-    { id: "unclassified", label: lang === "es" ? "Sin clasificar / histórico" : "Unclassified / historical", items: services.filter(service => !serviceLifecycleForRecord(service).stage) }];
+   const groups = SERVICE_LIFECYCLE.map(stage => ({ id: stage.key, label: stage[lang], items: services.filter(service => serviceLifecycleForRecord(service).stage === stage.key) }));
   return <WorkspaceBoardShell className="services-kanban-workspace flex min-h-0 min-w-0 max-w-full flex-1 flex-col" ariaLabel={lang === "es" ? "Tablero de servicios de solo lectura" : "Read-only services board"}>
     <div className="services-board-browse flex shrink-0 flex-wrap items-center justify-between gap-2 px-0.5 pb-2">
       <p className="text-xs text-muted-foreground">{lang === "es" ? "Abre una tarjeta para consultar el expediente · recorre las etapas horizontalmente" : "Open a card to view its record · browse stages horizontally"}</p>
@@ -239,7 +241,7 @@ function ServiceList({ overview = false }: { overview?: boolean }) {
     const stage = serviceLifecycleForRecord(service).stage;
     const searchText = `${service.serviceNumber || ""} ${service.customerName || ""} ${service.customerEmail || ""} ${service.quoteNumber || ""} ${service.branchName || ""} ${service.companyName || ""} ${serviceLifecycleForRecord(service).rawStage}`.toLocaleLowerCase();
     return (!state.term.trim() || searchText.includes(state.term.trim().toLocaleLowerCase())) &&
-      (dateScopedView ? scopedDateIds.has(service.id) : state.filter === "all" || stage === state.filter || state.filter === "unknown" && !stage) &&
+       (dateScopedView ? scopedDateIds.has(service.id) : state.filter === "all" || stage === state.filter) &&
       (!state.survey || (finishedStages.includes(serviceLifecycleForRecord(service).stage || "") &&
         (state.survey === "unavailable" ? !service.survey || service.survey.status === "unavailable" : service.survey?.status === state.survey))) &&
       (!state.assignment || state.assignment !== "unassigned" || !(service.assignmentId || service.assignment?.id)) &&
@@ -252,7 +254,6 @@ function ServiceList({ overview = false }: { overview?: boolean }) {
     return { total: all.length, preparing: all.filter(s => serviceLifecycleForRecord(s).stage === "preparing").length,
       operationsPreparing: all.filter(s => serviceLifecycleForRecord(s).stage === "operations_preparing").length,
       unassigned: all.filter(s => !(s.assignmentId || s.assignment?.id)).length, alerts: all.filter(s => s.alerts?.length).length,
-      unclassified: all.filter(s => !serviceLifecycleForRecord(s).stage).length,
       rated: all.filter(s => finishedStages.includes(serviceLifecycleForRecord(s).stage || "") && s.survey?.status === "rated").length,
       unrated: all.filter(s => finishedStages.includes(serviceLifecycleForRecord(s).stage || "") && s.survey?.status === "unrated").length,
        unavailable: all.filter(s => finishedStages.includes(serviceLifecycleForRecord(s).stage || "") && (!s.survey || s.survey.status === "unavailable")).length,
@@ -270,6 +271,15 @@ function ServiceList({ overview = false }: { overview?: boolean }) {
       {(!compatibility.data.installed || !compatibility.data.sequence_installed) && (lang === "es" ? " La nueva numeración requiere instalación aprobada." : " New numbering requires approved installation.")}
     </p>}
     {!overview && compatibility.isError && <p role="alert" className={`text-sm text-amber-800${boardPage ? " services-board-notice" : ""}`}>{lang === "es" ? "No se pudo verificar la compatibilidad de numeración." : "Numbering compatibility could not be verified."}</p>}
+    {!overview && state.view === "board" && services.some(s => !serviceLifecycleForRecord(s).stage) && <p role="status" data-testid="service-compatibility-notice" className="services-board-notice text-sm text-muted-foreground">
+      {services.filter(s => !serviceLifecycleForRecord(s).stage).length} {lang === "es" ? "servicios sin etapa vigente no se muestran en las columnas." : "services without a current stage are not shown in columns."}{" "}
+      <a className="underline underline-offset-2" href={(() => {
+        const next = new URLSearchParams(state.returnUrl.split("?")[1]);
+        next.delete("stage"); next.delete("view");
+        next.set("lang", lang);
+        return `/admin/dashboard/services${next.size ? `?${next}` : ""}`;
+      })()}>{lang === "es" ? "Todos los servicios en Lista" : "All services in List"}</a>
+    </p>}
     {overview ? <section aria-label={lang === "es" ? "Indicadores de servicios autorizados" : "Authorized service indicators"} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       {[{ label: lang === "es" ? "Servicios accesibles" : "Accessible services", count: counts.total, filter: "all", icon: ClipboardList },
         { label: cxPreparationLabel, count: counts.preparing, filter: "preparing", icon: Clock3 },
@@ -278,11 +288,9 @@ function ServiceList({ overview = false }: { overview?: boolean }) {
         { label: lang === "es" ? "Con alertas existentes" : "With existing alerts", count: counts.alerts, filter: "alerts", icon: AlertTriangle },
          { label: lang === "es" ? "Terminado · Calificado" : "Finished · Rated", count: counts.rated, filter: "rated", icon: ClipboardList },
          { label: lang === "es" ? "Terminado · Sin calificar" : "Finished · Unrated", count: counts.unrated, filter: "unrated", icon: ClipboardList },
-         { label: lang === "es" ? "Terminado · Calificación no disponible" : "Finished · Rating unavailable", count: counts.unavailable, filter: "unavailable", icon: AlertTriangle },
-        { label: lang === "es" ? "Sin clasificar / histórico" : "Unclassified / historical", count: counts.unclassified, filter: "unknown", icon: GitBranch }].map(item => <button key={item.label} onClick={() => {
+         { label: lang === "es" ? "Terminado · Calificación no disponible" : "Finished · Rating unavailable", count: counts.unavailable, filter: "unavailable", icon: AlertTriangle }].map(item => <button key={item.label} onClick={() => {
           const params = new URLSearchParams(); if (state.workspace) params.set("workspace", state.workspace);
           if (item.filter === "preparing" || item.filter === "operations_preparing") params.set("stage", item.filter);
-          if (item.filter === "unknown") params.set("stage", item.filter);
           if (item.filter === "assignment") params.set("assignment", "unassigned");
           if (item.filter === "alerts") params.set("alerts", "true");
            if (["rated", "unrated", "unavailable"].includes(item.filter)) params.set("survey", item.filter);
@@ -292,12 +300,11 @@ function ServiceList({ overview = false }: { overview?: boolean }) {
     </section> : null}
     {overview && <section className="rounded-xl border border-[#4e2069]/15 bg-card p-4"><div className="mb-3 flex items-center justify-between"><h2 className="font-semibold">{lang === "es" ? "Etapas actuales" : "Current stages"}</h2><Button variant="outline" size="sm" onClick={() => setLocation(serviceWorkspaceHref("/admin/dashboard/services", state.workspace))}>{lang === "es" ? "Ver servicios" : "View services"}</Button></div>
        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{counts.stages.map(stage => <button key={stage.key} onClick={() => setLocation(`/admin/dashboard/services?stage=${stage.key}${state.workspace ? `&workspace=${state.workspace}` : ""}`)} className="flex min-w-0 items-center justify-between gap-2 rounded-lg border p-3 text-left text-sm hover:bg-[#f8f5f9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]"><ServiceIcon icon={serviceStagePresentation(stage.key).icon} /><span className="min-w-0 flex-1 break-words">{stage[lang]}</span><Badge variant="secondary">{query.isSuccess ? stage.count : "—"}</Badge></button>)}
-        <button onClick={() => setLocation(`/admin/dashboard/services?stage=unknown${state.workspace ? `&workspace=${state.workspace}` : ""}`)} className="flex items-center justify-between rounded-lg border p-3 text-left hover:bg-[#f8f5f9]"><span>{lang === "es" ? "Sin clasificar / histórico" : "Unclassified / historical"}</span><Badge variant="secondary">{query.isSuccess ? counts.unclassified : "—"}</Badge></button>
       </div>
        <p className="mt-3 text-xs text-muted-foreground">{lang === "es" ? "Encuesta es un seguimiento independiente: Terminado · Calificado y Terminado · Sin calificar no crean otra etapa ni cambian la evidencia de ejecución. Calificación no disponible no equivale a sin calificar." : "Survey is an independent follow-up: Finished · Rated and Finished · Unrated do not create another stage or change execution evidence. Rating unavailable is not the same as unrated."}</p>
     </section>}
     {!overview && <div className={`${boardPage ? "services-board-filters services-board-toolbar " : ""}flex flex-wrap gap-2`}><div className="relative min-w-[min(100%,240px)] flex-1"><Search aria-hidden className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input className={boardPage ? "h-9 pl-9" : "pl-9"} value={state.term} onChange={event => state.update("search", event.target.value)} placeholder={lang === "es" ? "Buscar cliente, cotización o sucursal" : "Search customer, quote or branch"} aria-label={lang === "es" ? "Buscar servicios" : "Search services"} /></div>
-       <Select value={state.filter} onValueChange={value => state.update("stage", value)}><SelectTrigger className="h-9 w-full sm:w-[240px]" aria-label={lang === "es" ? "Filtrar servicios" : "Filter services"}><SelectValue /></SelectTrigger><SelectContent>{filterOptions.map(option => <SelectItem key={option} value={option}>{filterName(option, lang)}</SelectItem>)}<SelectItem value="unknown">{lang === "es" ? "Sin clasificar / histórico" : "Unclassified / historical"}</SelectItem></SelectContent></Select>
+        <Select value={state.filter} onValueChange={value => state.update("stage", value)}><SelectTrigger className="h-9 w-full sm:w-[240px]" aria-label={lang === "es" ? "Filtrar servicios" : "Filter services"}><SelectValue /></SelectTrigger><SelectContent>{filterOptions.map(option => <SelectItem key={option} value={option}>{filterName(option, lang)}</SelectItem>)} </SelectContent></Select>
        <Select value={state.survey || "all"} onValueChange={value => state.update("survey", value === "all" ? "" : value)}><SelectTrigger className="h-9 w-full sm:w-[220px]" aria-label={lang === "es" ? "Filtrar por encuesta" : "Filter by survey"}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{lang === "es" ? "Todas las encuestas" : "All survey states"}</SelectItem><SelectItem value="rated">{lang === "es" ? "Terminado · Calificado" : "Finished · Rated"}</SelectItem><SelectItem value="unrated">{lang === "es" ? "Terminado · Sin calificar" : "Finished · Unrated"}</SelectItem><SelectItem value="unavailable">{lang === "es" ? "Calificación no disponible" : "Rating unavailable"}</SelectItem></SelectContent></Select></div>}
       {!overview && (state.assignment === "unassigned" || state.alerts) && <div className={`flex flex-wrap gap-2${boardPage ? " services-board-pending-filters" : ""}`} aria-label={lang === "es" ? "Filtros de pendientes" : "Pending filters"}>
        {state.assignment === "unassigned" && <Button variant="outline" size="sm" onClick={() => state.update("assignment", "")}>{lang === "es" ? "Quitar sin asignación" : "Clear unassigned"}</Button>}

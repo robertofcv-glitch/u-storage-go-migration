@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CalendarDays, CheckCircle2, ClipboardCheck, Clock3, FileCheck2, HelpCircle, MapPin, PauseCircle, Truck, UserRound, XCircle, type LucideIcon } from "lucide-react";
+import { CalendarDays, CheckCircle2, ClipboardCheck, Clock3, FileCheck2, HelpCircle, MapPin, Truck, UserRound, XCircle, type LucideIcon } from "lucide-react";
 import { SERVICE_LIFECYCLE, serviceLifecycleForRecord } from "@shared/serviceLifecycle";
 
 type Lang = "es" | "en";
@@ -13,13 +13,12 @@ const stages: Record<string, StagePresentation> = {
   en_route: { icon: Truck, task: ["Registra el inicio real cuando el equipo comience el servicio, con su evidencia.", "Record the actual start with evidence when the crew begins the service."] },
   in_progress: { icon: MapPin, task: ["Registra el resultado físico, los pendientes y los incidentes con evidencia de ejecución.", "Record the physical outcome, outstanding items and incidents with execution evidence."] },
   service_performed: { icon: FileCheck2, task: ["Consulta el resultado, los pendientes y el historial. No se requiere otra etapa de cierre.", "Review the outcome, outstanding items and history. No further closing stage is required."] },
-  on_hold: { icon: PauseCircle, task: ["Revisa el motivo y el historial antes de reanudar con el permiso correspondiente.", "Review the reason and history before resuming with the required permission."] },
   cancelled: { icon: XCircle, task: ["Consulta el motivo y los movimientos financieros autorizados sin alterar el acuerdo original.", "Review the reason and authorized financial records without changing the original agreement."] },
 };
 export function serviceStagePresentation(stage: string) {
   const resolved = serviceLifecycleForRecord({ stage });
   return { ...resolved, ...(stages[resolved.stage || ""] || { icon: HelpCircle,
-    task: ["Etapa histórica o sin clasificar. Consulta el expediente; no se infieren transiciones.", "Historical or unclassified stage. Consult the record; no transitions are inferred."] as [string, string] }) };
+     task: ["Valor guardado de compatibilidad, no una etapa vigente. Consulta el expediente; no se infieren transiciones.", "Saved compatibility value, not a current stage. Consult the record; no transitions are inferred."] as [string, string] }) };
 }
 export function ServiceIcon({ icon: Icon }: { icon: LucideIcon }) {
   return <span aria-hidden="true" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#4e2069]/10 bg-[#f3eef3] text-[#4e2069]"><Icon className="h-4 w-4" strokeWidth={2} /></span>;
@@ -27,7 +26,7 @@ export function ServiceIcon({ icon: Icon }: { icon: LucideIcon }) {
 export function ServiceStageHeading({ stage, lang, children }: { stage: string; lang: Lang; children?: ReactNode }) {
   const view = serviceStagePresentation(stage);
   const label = SERVICE_LIFECYCLE.find(item => item.key === view.stage)?.[lang]
-    || (lang === "es" ? "Etapa sin clasificar" : "Unclassified stage");
+     || (lang === "es" ? "Sin etapa vigente" : "No current stage");
   return <header data-testid="service-stage-heading" className="min-w-0 rounded-xl border border-[#4e2069]/20 bg-[#f7f1f8] p-4 sm:p-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="flex min-w-0 flex-1 items-start gap-3"><ServiceIcon icon={view.icon} /><div className="min-w-0">

@@ -74,29 +74,20 @@ const humanize = (value: string) => value.replace(/([A-Z])/g, " $1").replace(/[_
 function ServiceStageActions({
   stage,
   pending,
-  hasReason,
   lang,
   onTransition,
 }: {
   stage: string;
   pending: boolean;
-  hasReason: boolean;
   lang: "es" | "en";
   onTransition: (stage: string) => void;
 }) {
-  const terminal = stage === "finished" || stage === "cancelled";
 
   return (
     <div className="flex flex-wrap gap-2">
       {(stage === "on_hold" || stage === "exception") && !serviceTransitionBlock(stage, "confirmed") && (
         <Button variant="outline" onClick={() => onTransition("confirmed")} disabled={pending}>
-          {lang === "es" ? "Reanudar como confirmado" : "Resume as confirmed"}
-        </Button>
-      )}
-      {!terminal && stage !== "on_hold" && !serviceTransitionBlock(stage, "on_hold") && (
-        <Button variant="outline" onClick={() => onTransition("on_hold")} disabled={pending || !hasReason}>
-          <XCircle className="mr-2 h-4 w-4" />
-          {lang === "es" ? "Poner en pausa" : "Put on hold"}
+          {lang === "es" ? "Recuperar servicio" : "Recover service"}
         </Button>
       )}
     </div>
@@ -154,13 +145,11 @@ function ServiceDetailsRecord() {
     clientNotes: accepted.clientNotes };
   const collection = service?.collection || service?.collections?.[0]; const paymentDeadline = service?.paymentDeadline || collection?.deadline; const stage = service?.stage || "";
   const stageText = SERVICE_LIFECYCLE.find(item => item.key === serviceLifecycleForRecord(service || {}).stage)?.[lang]
-    || (stage ? `${lang === "es" ? "Histórica · " : "Historical · "}${stage}` : (lang === "es" ? "Etapa sin clasificar" : "Unclassified stage"));
+     || `${lang === "es" ? "Compatibilidad · sin etapa vigente" : "Compatibility · no current stage"} · ${stage || "—"}`;
   const paymentEvidenceLocked = hasCommercialConfirmation(liveQuote);
    const act = (toStage: string) => {
-     const canonicalStage: Record<string, string> = { pre_service: "scheduled", ready: "team_assigned", post_service: "finished", completed: "finished", exception: "on_hold" };
-     toStage = canonicalStage[toStage] || toStage;
-     if ((toStage === "on_hold" || toStage === "cancelled") && !reason.trim()) return;
-    mutate.mutate({ url: `/api/admin/services/${id}/transition`, method: "POST", body: { toStage, reason: reason || undefined, notes: note || undefined } });
+    if (toStage !== "confirmed" || !["on_hold", "exception"].includes(stage)) return;
+    mutate.mutate({ url: `/api/admin/services/${id}/transition`, method: "POST", body: { toStage, expectedVersion: service?.preparation?.version || 0, reason: reason || undefined, notes: note || undefined } });
   };
   const title = lang === "es" ? "Detalle del servicio" : "Service detail";
    if (identity.isPending || query.isLoading) return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="space-y-3 p-6" aria-label={lang === "es" ? "Cargando servicio" : "Loading service"}><div className="workspace-skeleton h-10" /><div className="workspace-skeleton h-20" /><div className="workspace-skeleton h-48" /></div></DashboardLayout>;
@@ -283,6 +272,7 @@ function ServiceDetailsRecord() {
        <section data-testid="service-original-lifecycle" className="rounded-xl border bg-card p-4 text-sm">
          <h2 className="font-semibold">{lang === "es" ? "Etapa original e información de cierre" : "Original stage and closure information"}</h2>
          <p>{lang === "es" ? "Etapa guardada" : "Saved stage"}: <code>{stage || "—"}</code></p>
+          {!serviceLifecycleForRecord(service).stage && <p>{lang === "es" ? "Dato de compatibilidad sin etapa vigente. Su lectura no reclasifica el servicio ni acredita confirmación o ejecución." : "Compatibility data without a current stage. Reading it neither reclassifies the service nor proves confirmation or performance."}</p>}
          {stage === "closed" && <p>{lang === "es" ? "Cerrado (histórico), agrupado en Servicio realizado. Esta agrupación no acredita ejecución física ni cierra la oportunidad RK." : "Closed (historical), grouped under Service performed. This grouping neither proves physical performance nor closes the RK opportunity."}</p>}
          {service.closedAt && <p>{lang === "es" ? "Cierre histórico" : "Historical closure"}: {displayValue(service.closedAt)}</p>}
          {service.closedBy && <p>{lang === "es" ? "Responsable del cierre histórico" : "Historical closure actor"}: {displayValue(service.closedBy)}</p>}
@@ -457,14 +447,14 @@ function ServiceDetailsRecord() {
          </CardContent>
        </Card>}
        <div className="space-y-4">
-    {!["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(stage) && (canExecute || canFinance && !!service.quoteId) && <details className="rounded-xl border bg-card p-3" data-testid="service-other-actions">
+    {!["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(stage) && (canExecute && ["on_hold", "exception"].includes(stage) || canFinance && !!service.quoteId) && <details className="rounded-xl border bg-card p-3" data-testid="service-other-actions">
       <summary className="cursor-pointer text-sm font-semibold">{lang === "es" ? "Otras acciones" : "Other actions"}</summary>
       <CardContent className="space-y-3">
-        <div className="grid gap-2 pt-4 sm:grid-cols-2">
-         <div><Label htmlFor="service-action-reason">{lang === "es" ? "Razón (obligatoria para pausa)" : "Reason (required to place on hold)"}</Label><Input id="service-action-reason" value={reason} onChange={e => setReason(e.target.value)} /></div>
+        {canExecute && ["on_hold", "exception"].includes(stage) && <div className="grid gap-2 pt-4 sm:grid-cols-2">
+         <div><Label htmlFor="service-action-reason">{lang === "es" ? "Contexto de recuperación" : "Recovery context"}</Label><Input id="service-action-reason" value={reason} onChange={e => setReason(e.target.value)} /></div>
           <div><Label>{lang === "es" ? "Nota de acción" : "Action note"}</Label><Textarea value={note} onChange={e => setNote(e.target.value)} placeholder={lang === "es" ? "Contexto…" : "Context…"} /></div>
-        </div>
-        {canExecute && <ServiceStageActions stage={stage} pending={mutate.isPending} hasReason={Boolean(reason.trim())} lang={lang} onTransition={act} />}
+        </div>}
+        {canExecute && ["on_hold", "exception"].includes(stage) && <><p className="text-sm">{lang === "es" ? "Recuperación excepcional de una pausa retirada. Se verifican la preparación y la ejecución actuales; no permite volver a pausar." : "Exceptional recovery from a retired pause. Current preparation and execution are checked; returning to pause is not allowed."}</p><ServiceStageActions stage={stage} pending={mutate.isPending} lang={lang} onTransition={act} /></>}
           {!["finished", "cancelled"].includes(stage) && service.quoteId && canFinance && <><p className="text-xs text-muted-foreground">{lang === "es" ? "La cancelación se solicita desde Finanzas y conserva sus reglas de autorización." : "Request cancellation in Finance under its existing authorization rules."}</p><Button variant="destructive" onClick={() => navigateTab("finance")}>{lang === "es" ? "Solicitar cancelación" : "Request cancellation"}</Button></>}
         {mutate.isPending && <p className="text-sm text-muted-foreground"><Loader2 className="mr-1 inline h-4 w-4 animate-spin" />{lang === "es" ? "Guardando…" : "Saving…"}</p>}
         {mutate.error && <p className="text-sm text-red-700">{(mutate.error as Error).message}</p>}

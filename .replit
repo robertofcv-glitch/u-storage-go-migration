@@ -42,6 +42,14 @@ args = "Start application"
 task = "workflow.run"
 args = "typecheck"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "service-retirement-contracts"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "service-retirement-views"
+
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
@@ -469,6 +477,28 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "npm run test:commercial-reporting"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "service-retirement-contracts"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run test:service-retirement-contracts"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "service-retirement-views"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run test:service-retirement-views"
 
 [workflows.workflow.metadata]
 isValidation = true

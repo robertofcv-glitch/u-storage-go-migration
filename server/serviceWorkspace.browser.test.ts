@@ -178,7 +178,9 @@ test("Services destinations, restored views, four spaces and shared finance reta
     }
     await page.goto(`${origin}/admin/dashboard/services?lang=es&view=board`);
     await page.getByText("Historical fixture", { exact: true }).waitFor();
-    await page.getByText("Unknown fixture", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Unknown fixture", { exact: true }).count(), 0);
+    await page.getByTestId("service-compatibility-notice").getByRole("link").click();
+    await page.getByRole("cell", { name: "Unknown fixture", exact: true }).waitFor();
     await page.getByText(/retained_custom_stage/).waitFor();
     assert.equal(writes.length, 0, "navigation and board never change stages or send messages");
     await page.goto(`${origin}/admin/dashboard/services/current?lang=es&space=finance`);

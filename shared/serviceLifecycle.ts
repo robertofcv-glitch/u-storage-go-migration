@@ -10,13 +10,17 @@ export const SERVICE_LIFECYCLE = [
   { key: "en_route", es: "En camino", en: "En route", owner: "operations" },
   { key: "in_progress", es: "En curso", en: "In progress", owner: "operations" },
   { key: "service_performed", es: "Servicio realizado", en: "Service performed", owner: "operations" },
-  { key: "on_hold", es: "En pausa", en: "On hold", owner: "operations" },
   { key: "cancelled", es: "Cancelado", en: "Cancelled", owner: "finance" },
 ] as const;
 export type ServiceLifecycleStage = typeof SERVICE_LIFECYCLE[number]["key"];
+/** Retired filter keys are navigation compatibility only, never destinations. */
+export function retiredServiceFilter(value: string | null | undefined): boolean {
+  return ["on_hold", "exception", "unknown", "unclassified", "historical"].includes(value || "");
+}
 /** Normalize bookmarked filters without treating unknown stages as confirmed. */
 export function serviceVisibleFilter(value: string | null | undefined): string {
   const raw = value || "all";
+  if (retiredServiceFilter(raw)) return "all";
   return ["closed", "finished", "completed", "post_service"].includes(raw) ? "service_performed" : raw;
 }
 export const SERVICE_TIMING_CONTRACT = { preparationDays: 7, amberHours: 48, redHours: 24 } as const;
@@ -39,7 +43,7 @@ export function serviceTransitionBlock(from: string, to: string): string | null 
   if (to === "cancelled") return "Use the financially governed quote cancellation workflow";
   if (["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(from))
     return "Historical or terminal work cannot be reopened by stage controls";
-   if (to === "on_hold" && ["confirmed", "scheduled", "team_assigned", "pre_service", "ready", "preparing", "operations_preparing", "ready_for_service", "en_route", "in_progress"].includes(from)) return null;
+  if (["on_hold", "exception", "hold"].includes(to)) return "On hold is retired; new entries are disabled";
   if (to === "confirmed" && ["on_hold", "exception"].includes(from)) return null;
   return "Use dual readiness and guarded execution commands; administrative closure remains disabled";
 }
@@ -48,7 +52,7 @@ export type ServiceCommandContract = {
   serviceId: string;
   expectedVersion: number;
   command: "begin_preparation" | "complete_preparation" | "review_operations" | "note_operations" | "return_to_cx" | "complete_operations" |
-    "approve_operations" | "approve_cx" | "depart" | "start" | "perform" | "close" | "hold" | "resume";
+    "approve_operations" | "approve_cx" | "depart" | "start" | "perform" | "close" | "resume";
   note?: string;
   evidenceReference?: string;
 };
@@ -63,14 +67,16 @@ export function serviceLifecycleForRecord(record: { stage?: string | null; finis
     preparing: "preparing", operations_preparing: "operations_preparing", ready_for_service: "ready_for_service", service_performed: "service_performed", closed: "service_performed",
     en_route: "en_route", in_progress: "in_progress",
     finished: "service_performed", completed: "service_performed", post_service: "service_performed",
-    on_hold: "on_hold", exception: "on_hold", cancelled: "cancelled",
+    cancelled: "cancelled",
   };
+  const stage = Object.hasOwn(mapping, raw) ? mapping[raw] : null;
   return {
-    contractVersion: 2, rawStage: raw, stage: mapping[raw] || null,
+    contractVersion: 3, rawStage: raw, stage,
+    retiredPaused: ["on_hold", "exception"].includes(raw),
     operationsApproval: null, cxApproval: null, cxClosure: null,
     physicalCompletionEvidence: record.finishedAt || record.completedAt || null,
     historicalTerminal: ["finished", "completed", "post_service"].includes(raw),
-    compatibility: ["scheduled", "team_assigned", "finished", "completed", "pre_service", "ready", "post_service", "closed"].includes(raw) ? "legacy_evidence_only" : "unreviewed",
+    compatibility: !stage ? "compatibility_only" : ["scheduled", "team_assigned", "finished", "completed", "pre_service", "ready", "post_service", "closed"].includes(raw) ? "legacy_evidence_only" : "unreviewed",
   };
 }
 

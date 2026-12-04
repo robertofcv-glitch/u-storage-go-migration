@@ -8,7 +8,7 @@ test("service returns preserve supported filters and the exact originating works
   assert.equal(url.pathname, "/admin/dashboard/services");
   assert.deepEqual(Object.fromEntries(url.searchParams), {
     workspace: "admin-customer-care", quoteWorkspace: "admin-sales", search: "Ana",
-    stage: "unknown", view: "board", assignment: "unassigned", alerts: "true",
+    stage: "all", assignment: "unassigned", alerts: "true",
   });
   assert.equal(safeServiceReturnUrl(value, "admin-operations"), value);
 });

@@ -28,13 +28,21 @@ test("both service contexts share one completed destination, preserving legacy f
     id: stage, serviceNumber: `USG-00000${index + 1}`, stage, customerName: `Fixture ${stage}`,
     snapshot: { clientNotes: "Retained historical note" }, alerts: ["retained_follow_up"],
   }));
+  rows.push(...["on_hold", "exception", "retained_custom_stage", ""].map((stage, index) => ({
+    id: `compatibility-${index}`, serviceNumber: `USG-00010${index}`, stage,
+    customerName: `Compatibility ${index}`, snapshot: { clientNotes: "Retained historical note", ...(stage ? {} : { stage: "confirmed" }) }, alerts: ["retained_follow_up"],
+  })));
   const writes: string[] = [], errors: string[] = [];
+  const recoveryBodies: any[] = [];
   await context.addInitScript(() => {
     localStorage.setItem("i18nextLng", "es");
     if (!localStorage.getItem("admin-service-stage-presentation")) localStorage.setItem("admin-service-stage-presentation", JSON.stringify([
       { key: "closed", labelEs: "Cerrado", isFinal: false },
       { key: "service_performed", labelEs: "Cerrado otra vez", isActive: false, isFinal: false },
       { key: "confirmed", labelEs: "Mi confirmado", color: "#123456" },
+      { key: "on_hold", labelEs: "En pausa", labelEn: "On hold", isActive: true },
+      { key: "exception", labelEs: "Pausa alternativa", isActive: true },
+      { key: "unknown", labelEs: "Sin clasificar / histórico", isActive: true },
     ]));
     localStorage.setItem("unrelated-fixture-preference", "retain");
   });
@@ -42,7 +50,11 @@ test("both service contexts share one completed destination, preserving legacy f
     const req = route.request(), url = new URL(req.url()), p = url.pathname;
     if (p === "/__fixture/provider-session") return route.fulfill({ json: { isLoaded: true, isSignedIn: true, sessionId: "synthetic" } });
     if (!p.startsWith("/api/")) return url.origin === origin ? route.continue() : route.abort();
-    if (req.method() !== "GET") { writes.push(p); return route.fulfill({ status: 409, json: {} }); }
+    if (req.method() !== "GET") {
+      writes.push(p);
+      if (p.endsWith("/transition")) recoveryBodies.push(req.postDataJSON());
+      return route.fulfill({ status: 409, json: { message: "Recovery blocked by current readiness" } });
+    }
     if (p === "/api/impersonate/current") return route.fulfill({ json: { user: { id: "synthetic-staff", fullName: "Synthetic staff", email: "staff@example.test", roles: [{ role: "admin" }],
       activePlatformRole: "custom", effectivePermissions: ["*"] } } });
     if (p === "/api/admin/services") return route.fulfill({ json: { services: rows } });
@@ -77,7 +89,7 @@ test("both service contexts share one completed destination, preserving legacy f
       await page.getByTestId("tab-services").getByText("5", { exact: true }).waitFor();
       assert.equal(await page.getByRole("row").count(), 6);
       assert.equal(await page.getByRole("cell", { name: "Servicio realizado", exact: true }).count(), 5);
-      for (const row of rows) {
+      for (const row of rows.filter(item => !item.id.startsWith("compatibility-"))) {
         await page.goto(`${origin}/admin/dashboard/services/${row.id}?lang=es&workspace=${workspace}`);
         await page.getByTestId("service-stage-heading").getByRole("heading", { name: row.stage === "cancelled" ? "Cancelado" : "Servicio realizado", exact: true }).waitFor();
         assert.equal(await page.getByTestId("service-other-actions").count(), 0);
@@ -95,6 +107,60 @@ test("both service contexts share one completed destination, preserving legacy f
       await summary.click();
       await page.getByTestId("tab-services").getByText("5", { exact: true }).waitFor();
     }
+    for (const lang of ["es", "en"]) for (const workspace of ["admin-operations", "admin-customer-care"]) {
+      const base = `${origin}/admin/dashboard/services?lang=${lang}&workspace=${workspace}&quoteWorkspace=admin-sales`;
+      await page.goto(`${base}&view=board&search=Compatibility&alerts=true&assignment=unassigned`);
+      const notice = page.getByTestId("service-compatibility-notice");
+      await notice.waitFor();
+      assert.match(await notice.innerText(), /^4 /);
+      assert.equal(await page.locator(".services-kanban-columns button").count(), 0);
+      for (const key of ["on_hold", "exception", "unknown", "unclassified"])
+        assert.equal(await page.locator(`#service-column-${key}`).count(), 0);
+      assert.equal(await page.getByText(lang === "es" ? "En pausa" : "On hold", { exact: true }).count(), 0);
+      if (lang === "es" && workspace === "admin-operations")
+        await page.screenshot({ path: "docs/images/service-retired-board.jpg", type: "jpeg", quality: 65 });
+      await notice.getByRole("link").click();
+      await page.getByRole("row").filter({ hasText: "Compatibility 0" }).waitFor();
+      assert.equal(await page.getByRole("row").count(), 5);
+      for (const [key, value] of Object.entries({ lang, search: "Compatibility", workspace, quoteWorkspace: "admin-sales", alerts: "true", assignment: "unassigned" }))
+        assert.equal(new URL(page.url()).searchParams.get(key), value);
+      assert.equal(new URL(page.url()).searchParams.get("view"), null);
+      assert.equal(new URL(page.url()).searchParams.get("stage"), null);
+      if (lang === "es" && workspace === "admin-customer-care")
+        await page.screenshot({ path: "docs/images/service-retired-list.jpg", type: "jpeg", quality: 65 });
+      for (const key of ["on_hold", "exception", "unknown", "unclassified", "historical"]) {
+        await page.goto(`${base}&stage=${key}&view=board&search=Compatibility&alerts=true&assignment=unassigned`);
+        await page.getByRole("row").filter({ hasText: "Compatibility 0" }).waitFor();
+        assert.equal(new URL(page.url()).searchParams.get("stage"), "all");
+        assert.equal(new URL(page.url()).searchParams.get("view"), null);
+        assert.equal(new URL(page.url()).searchParams.get("search"), "Compatibility");
+        assert.equal(new URL(page.url()).searchParams.get("quoteWorkspace"), "admin-sales");
+      }
+      await page.getByRole("combobox", { name: lang === "es" ? "Filtrar servicios" : "Filter services", exact: true }).click();
+      assert.equal(await page.getByRole("option", { name: /En pausa|On hold|Sin clasificar|Unclassified/ }).count(), 0);
+      await page.keyboard.press("Escape");
+      for (const row of rows.filter(item => item.id.startsWith("compatibility-"))) {
+        await page.goto(`${origin}/admin/dashboard/services/${row.id}?lang=${lang}&workspace=${workspace}`);
+        const heading = page.getByTestId("service-stage-heading");
+        await heading.getByRole("heading", { name: lang === "es" ? "Sin etapa vigente" : "No current stage", exact: true }).waitFor();
+        assert.match(await heading.innerText(), lang === "es" ? /compatibilidad/ : /compatibility/);
+        assert.equal(await page.getByRole("button", { name: /Poner en pausa|Put on hold|Reanudar como confirmado|Resume as confirmed/ }).count(), 0);
+        if (await page.getByTestId("service-other-actions").count())
+          await page.getByTestId("service-other-actions").locator("summary").click();
+        assert.equal(await page.getByRole("button", { name: lang === "es" ? "Recuperar servicio" : "Recover service", exact: true }).count(), ["on_hold", "exception"].includes(row.stage) ? 1 : 0);
+        if (row.stage === "on_hold" && lang === "es" && workspace === "admin-operations")
+          await page.screenshot({ path: "docs/images/service-retired-recovery.jpg", type: "jpeg", quality: 65, fullPage: true });
+        await page.getByRole("tab", { name: lang === "es" ? "Todos los detalles" : "All details", exact: true }).click();
+        await page.getByTestId("service-original-lifecycle").getByText(row.stage || "—", { exact: true }).waitFor();
+      }
+      await page.goto(`${origin}/admin/dashboard/service-overview?lang=${lang}&workspace=${workspace}`);
+      await page.getByRole("heading", { name: lang === "es" ? "Etapas actuales" : "Current stages" }).waitFor();
+      assert.equal(await page.getByRole("button", { name: /En pausa|On hold|Sin clasificar|Unclassified/ }).count(), 0);
+      await page.goto(`${origin}/admin/dashboard/service-stages?lang=${lang}&workspace=${workspace}`);
+      await page.getByTestId("service-stage-row-service_performed").waitFor();
+      for (const key of ["on_hold", "exception", "unknown", "unclassified"])
+        assert.equal(await page.getByTestId(`service-stage-row-${key}`).count(), 0);
+    }
     await page.goto(`${origin}/admin/dashboard/service-stages?lang=es`);
     await page.getByTestId("service-stage-row-service_performed").getByText("Servicio realizado", { exact: true }).waitFor();
     assert.equal(await page.getByTestId("service-stage-row-closed").count(), 0);
@@ -107,9 +173,17 @@ test("both service contexts share one completed destination, preserving legacy f
     }));
     assert.equal(preferences.other, "retain");
     assert.ok(!preferences.stages.some((s: any) => s.key === "closed"));
+    assert.ok(!preferences.stages.some((s: any) => ["on_hold", "exception", "unknown"].includes(s.key)));
     assert.equal(preferences.stages.find((s: any) => s.key === "confirmed").color, "#123456");
     assert.equal(preferences.stages.find((s: any) => s.key === "confirmed").labelEs, "Mi confirmado");
     assert.deepEqual(writes, [], "grouping, history and saved preferences never write service or RK data");
+    await page.goto(`${origin}/admin/dashboard/services/compatibility-0?lang=es&workspace=admin-operations`);
+    await page.getByTestId("service-other-actions").locator("summary").click();
+    await page.getByRole("button", { name: "Recuperar servicio", exact: true }).click();
+    await page.getByText("Recovery blocked by current readiness", { exact: true }).waitFor();
+    assert.deepEqual(writes, ["/api/admin/services/compatibility-0/transition"]);
+    assert.deepEqual(recoveryBodies, [{ toStage: "confirmed", expectedVersion: 0 }]);
+    assert.match(await page.getByTestId("service-stage-heading").innerText(), /on_hold/);
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error("Page errors", errors);

@@ -662,7 +662,6 @@ export const SERVICE_STAGE = {
   POST_SERVICE: "post_service",
   COMPLETED: "completed",
   CANCELLED: "cancelled",
-  EXCEPTION: "exception",
 } as const;
 
 export const COLLECTION_STATUS = {

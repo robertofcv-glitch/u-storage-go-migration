@@ -8,6 +8,29 @@ answer. Unavailable storage is not an unanswered survey. Answering during
 Invitation issuance, provider acceptance, prepared WhatsApp sharing and
 **Encuesta terminada** are distinct evidence. See [service surveys](service-surveys.md).
 
+## Retired pause and unclassified grouping
+
+`on_hold` / `exception` are read-only compatibility values, not active stages.
+Unrecognized or missing values project to `stage: null`, never Confirmado or
+Servicio realizado. `normalizeServiceStage` also returns null for these values.
+No HTTP command, legacy alias or collection failure can introduce a new pause.
+Collection recovery retains its incident, reservation release and assignment
+handling without changing the saved service stage.
+
+The sole exceptional exit is the service-record recovery action for an existing
+`on_hold` / `exception`. It uses the existing execution permission, quote and
+resource locks, current preparation version, readiness calculation and audit.
+It does not invent approvals, erase the original pause reason or resume on read.
+Departed/started work must still satisfy current execution prerequisites;
+unknown values have no recovery shortcut. The timeline records the **actual
+calculated destination**, not the legacy `confirmed` recovery request.
+
+All records remain in All services in List and in their dossiers. Kanban has
+only current columns, with a separate compatibility-count notice and a link to
+List preserving the search and workspace context. Retired bookmarked filters
+return to All services in List. Stage presentation preferences discard retired
+keys without losing cosmetics for remaining stages or unrelated preferences.
+
 # Independent move references
 
 Quote-linked moves use persisted USG service numbers, not quote folios. Historical
@@ -126,7 +149,7 @@ decisions it depends on, is drafted in
 ## Canonical stages and commands
 
 Historical flow: Confirmado → En preparación → Listo para servicio → En camino → En curso →
-Servicio realizado. There is no second successful closing stage. En pausa is a reasoned operational exception;
+Servicio realizado. There is no second successful closing stage. Pause is retired as an operational destination;
 cancellation always uses the existing financial authorization/refund path.
 
 * Confirmado means a paid commercially confirmed sale, not assigned or ready.

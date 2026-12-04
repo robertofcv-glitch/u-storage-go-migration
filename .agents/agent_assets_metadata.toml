@@ -574,3 +574,45 @@ mtime_ms = 1796410210709
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/a1f215a2-d739-4a8a-99b9-847bffcc38f9/4bb4df9f-146a-4b37-b715-acb8712d22c6"
 storage_version_token = "1796410261623341"
 content_type = "text/html"
+
+[[outputs]]
+id = "ZvYTGepPMtC7iBFy_6qWS"
+uri = "file://docs/images/service-retired-board.jpg"
+type = "image"
+title = "Servicios: Kanban sin etapas retiradas"
+description = "Datos sintéticos: aviso de registros sin etapa vigente fuera de las columnas."
+logical_id = "82a57d26-24db-4d4e-be50-5d22e84005a8"
+content_hash = "sha256:f8e200db09ecdd22632af75c0356f098c5dc7d7c586243117101ab0697abd370"
+size = 78611
+mtime_ms = 1796413068407
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/82a57d26-24db-4d4e-be50-5d22e84005a8/6744c65e-61e5-42e5-a8f0-32b2c8ef4ec6"
+storage_version_token = "1796413157825054"
+content_type = "image/jpeg"
+
+[[outputs]]
+id = "LIYCNMjh0xG1Yn1XnG8BB"
+uri = "file://docs/images/service-retired-list.jpg"
+type = "image"
+title = "Servicios: registros conservados en Lista"
+description = "Atención al cliente: valores de compatibilidad accesibles sin reclasificación."
+logical_id = "207a4bb5-fde5-43f3-91fa-ab17f79125e2"
+content_hash = "sha256:6b342bdc81c192b24ac6d806f1014b37a060733e5a82dc2dfad4aeca19fa7d05"
+size = 88609
+mtime_ms = 1796413081659
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/207a4bb5-fde5-43f3-91fa-ab17f79125e2/b60d8965-e57b-4c9e-977f-692c084583ab"
+storage_version_token = "1796413158488428"
+content_type = "image/jpeg"
+
+[[outputs]]
+id = "4MWQI7IFB_uG8L2mlh39j"
+uri = "file://docs/images/service-retired-recovery.jpg"
+type = "image"
+title = "Servicios: recuperación excepcional protegida"
+description = "Expediente de una pausa histórica; la recuperación no permite volver a pausar."
+logical_id = "258ae1df-64f8-4b6c-8f5f-db9b4c76ec98"
+content_hash = "sha256:d9af2c191d9472697747c6e5dd4fe7fc91ecd52cfa833a1b3615dbacdf85afc4"
+size = 111751
+mtime_ms = 1796413075383
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/258ae1df-64f8-4b6c-8f5f-db9b4c76ec98/bdec28a4-5322-4dc0-8fab-357e6ec34cc1"
+storage_version_token = "1796413158983307"
+content_type = "image/jpeg"

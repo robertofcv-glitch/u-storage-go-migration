@@ -24,7 +24,6 @@ export const SERVICE_STAGE_V2 = {
   EN_ROUTE: "en_route",
   IN_PROGRESS: "in_progress",
   FINISHED: "finished",
-  ON_HOLD: "on_hold",
   CANCELLED: "cancelled",
 } as const;
 
@@ -45,13 +44,12 @@ export const QUOTE_STAGE_TRANSITIONS: Record<QuoteStage, readonly QuoteStage[]> 
 };
 
 export const SERVICE_STAGE_TRANSITIONS: Record<ServiceStage, readonly ServiceStage[]> = {
-  confirmed: ["scheduled", "on_hold", "cancelled"],
-  scheduled: ["team_assigned", "on_hold", "cancelled"],
-  team_assigned: ["en_route", "on_hold", "cancelled"],
-  en_route: ["in_progress", "on_hold", "cancelled"],
-  in_progress: ["finished", "on_hold", "cancelled"],
+  confirmed: ["scheduled", "cancelled"],
+  scheduled: ["team_assigned", "cancelled"],
+  team_assigned: ["en_route", "cancelled"],
+  en_route: ["in_progress", "cancelled"],
+  in_progress: ["finished", "cancelled"],
   finished: [],
-  on_hold: ["confirmed", "scheduled", "team_assigned", "cancelled"],
   cancelled: [],
 };
 
@@ -76,7 +74,6 @@ export const SERVICE_STAGE_LABELS: Record<ServiceStage, { en: string; es: string
   en_route: { en: "En route", es: "En camino", descriptionEn: "The team is travelling to the service.", descriptionEs: "El equipo está en camino al servicio." },
   in_progress: { en: "In progress", es: "En curso", descriptionEn: "The service is being performed.", descriptionEs: "El servicio está en ejecución." },
   finished: { en: "Service performed (legacy)", es: "Servicio realizado (histórico)", descriptionEn: "Historical physical completion; CX closure is not evidenced.", descriptionEs: "Finalización física histórica; no acredita cierre de Atención al cliente." },
-  on_hold: { en: "On hold", es: "En pausa", descriptionEn: "The service is paused pending action.", descriptionEs: "El servicio está pausado a la espera de una acción." },
   cancelled: { en: "Cancelled", es: "Cancelado", descriptionEn: "The service was cancelled.", descriptionEs: "El servicio fue cancelado." },
 };
 
@@ -100,7 +97,7 @@ const serviceLegacyMap: Record<string, ServiceStage> = {
   pre_service: "scheduled", ready: "team_assigned", scheduled: "scheduled",
   team_assigned: "team_assigned", en_route: "en_route", in_progress: "in_progress",
   post_service: "finished", completed: "finished", finished: "finished",
-  exception: "on_hold", on_hold: "on_hold", cancelled: "cancelled",
+  cancelled: "cancelled",
 };
 
 export function normalizeQuoteStage(value: string | null | undefined): QuoteStage {
@@ -123,11 +120,12 @@ export function isQuoteStage(value: string | null | undefined): value is QuoteSt
   return typeof value === "string" && (QUOTE_STAGES as string[]).includes(value);
 }
 
-export function normalizeServiceStage(value: string | null | undefined): ServiceStage {
+export function normalizeServiceStage(value: string | null | undefined): ServiceStage | null {
   if (value === "preparing" || value === "operations_preparing") return "scheduled";
   if (value === "ready_for_service") return "team_assigned";
   if (value === "service_performed" || value === "closed") return "finished";
-  return serviceLegacyMap[String(value || "").toLowerCase()] || "confirmed";
+  const key = String(value || "").toLowerCase();
+  return Object.hasOwn(serviceLegacyMap, key) ? serviceLegacyMap[key] : null;
 }
 
 export function canTransitionQuoteStage(from: string, to: string): boolean {
@@ -140,7 +138,6 @@ export function canTransitionQuoteStage(from: string, to: string): boolean {
 
 export function canTransitionServiceStage(from: string, to: string): boolean {
   if (serviceTransitionBlock(from, to)) return false;
-  const source = normalizeServiceStage(from);
-  const target = normalizeServiceStage(to);
-  return SERVICE_STAGE_TRANSITIONS[source].includes(target);
+  // The only compatibility transition exits an already-retired pause.
+  return ["on_hold", "exception"].includes(from) && to === "confirmed";
 }

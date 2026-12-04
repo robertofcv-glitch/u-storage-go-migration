@@ -48,9 +48,27 @@ test("legacy read projections preserve evidence gaps and terminality", () => {
   assert.ok(serviceTransitionBlock("in_progress", "finished"));
   assert.ok(serviceTransitionBlock("finished", "confirmed"));
   assert.ok(serviceTransitionBlock("on_hold", "nonsense"));
-  assert.equal(serviceTransitionBlock("confirmed", "on_hold"), null);
+  assert.ok(serviceTransitionBlock("confirmed", "on_hold"));
   assert.equal(serviceTransitionBlock("on_hold", "confirmed"), null);
   assert.deepEqual(SERVICE_TIMING_CONTRACT, { preparationDays: 7, amberHours: 48, redHours: 24 });
+});
+
+test("retired and unknown values are compatibility data, never active destinations", () => {
+  for (const raw of ["on_hold", "exception", "retained_custom_stage", "toString", "__proto__", "constructor", ""]) {
+    const record = { stage: raw, finishedAt: null, completedAt: null };
+    const before = structuredClone(record);
+    const view = serviceLifecycleForRecord(record);
+    assert.deepEqual(record, before);
+    assert.equal(view.stage, null);
+    assert.equal(view.rawStage, raw);
+    assert.equal(view.compatibility, "compatibility_only");
+    assert.equal(view.retiredPaused, ["on_hold", "exception"].includes(raw));
+    for (const target of ["on_hold", "exception", "hold"]) assert.ok(serviceTransitionBlock(raw, target));
+    assert.equal(serviceTransitionBlock(raw, "confirmed") === null, ["on_hold", "exception"].includes(raw));
+  }
+  assert.ok(!SERVICE_LIFECYCLE.some(item => ["on_hold", "exception", "unknown", "unclassified"].includes(item.key)));
+  for (const key of ["on_hold", "exception", "unknown", "unclassified", "historical"])
+    assert.equal(serviceVisibleFilter(key), "all");
 });
 
 test("one visible completion destination preserves raw evidence and cannot reopen terminals", () => {

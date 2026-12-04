@@ -95,13 +95,9 @@ test("Services Kanban bounds the persistent shell and scrolls stages independent
       await page.getByRole("heading", { name: "Servicios", exact: true }).hover();
       await page.mouse.wheel(0, 900);
       await checkDocument();
-      const last = page.getByRole("button", { name: /USG-999999/ });
-      await last.focus();
-      await page.waitForFunction(() => {
-        const el = document.querySelector('[aria-labelledby="service-column-unclassified"].sales-kanban-cards button')!;
-        const r = el.getBoundingClientRect();
-        return r.left >= 0 && r.right <= innerWidth && r.top >= 64 && r.bottom <= innerHeight;
-      });
+      assert.equal(await page.getByRole("button", { name: /USG-999999/ }).count(), 0);
+      await page.getByTestId("service-compatibility-notice").getByRole("link").waitFor();
+      assert.equal(await page.locator("#service-column-unclassified").count(), 0);
       const boardBottom = await page.locator(".services-board-results").evaluate(el => el.getBoundingClientRect().bottom);
       assert.ok(boardBottom >= viewport.height - 24 && boardBottom <= viewport.height, `results reach viewport bottom: ${boardBottom}`);
     }
@@ -178,7 +174,7 @@ test("Services Kanban bounds the persistent shell and scrolls stages independent
         assert.ok(bounds && header && bounds.y >= header.y + header.height && bounds.y + bounds.height <= viewport.height + 1,
           `enlarged-text controls remain visible: ${JSON.stringify(bounds)}`);
       }
-      const last = page.getByRole("button", { name: /USG-999999/ });
+      const last = page.getByRole("button", { name: /USG-000059/ });
       await last.focus();
       await page.waitForTimeout(400);
       const r = await last.boundingBox();

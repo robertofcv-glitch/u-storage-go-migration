@@ -24,7 +24,7 @@ import {
 } from "@shared/workflowStages";
 import { hasCommercialConfirmation, moneyMinor } from "@shared/quoteLifecycle";
 import { applyCommercialStage, commercialEvidence, setAuditActor } from "./quoteLifecycle";
-import { serviceLifecycleForRecord, serviceTransitionBlock } from "@shared/serviceLifecycle";
+import { serviceLifecycleForRecord, serviceTransitionBlock, serviceVisibleFilter } from "@shared/serviceLifecycle";
 import { dayInZone } from "@shared/cityTime";
 import { isValidTimezone } from "@shared/timezone";
 import { createHash, randomUUID } from "node:crypto";
@@ -649,36 +649,42 @@ export async function rejectDispatchOffer(input: { quoteId: string; proposalVers
   return recordCustomerDecision({ quoteId: input.quoteId, actorId: input.actorId, decision: "rejected", note: input.note, expectedProposalVersion: input.proposalVersion });
 }
 
-export async function transitionService(serviceId: string, toStage: string, actorId: string, note?: string, overrideReason?: string, evidenceReference?: string, activeRole?: string | null) {
-  if (normalizeServiceStage(toStage) === SERVICE_STAGE_V2.CANCELLED) throw new ServiceOperationError("Use the quote cancellation workflow to preserve refunds and release resources", 409);
+export async function transitionService(serviceId: string, toStage: string, actorId: string, note?: string, overrideReason?: string, evidenceReference?: string, activeRole?: string | null, expectedVersion?: number) {
+  if (toStage !== "confirmed") throw new ServiceOperationError(serviceTransitionBlock("", toStage) || "Only exceptional recovery is available", 409);
   return db.transaction(async tx => {
+    await (await import("./personnelCredentials")).lockAllocationEvidence(tx);
     const initial = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
     if (!initial) throw new ServiceOperationError("Service not found", 404);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"quote:" + initial.quoteId}, 0))`);
-    const service = await tx.query.operationalServices.findFirst({ where: eq(operationalServices.id, serviceId) });
+    const [quote] = await tx.select().from(quotes).where(eq(quotes.id, initial.quoteId)).for("update");
+    const [service] = await tx.select().from(operationalServices).where(eq(operationalServices.id, serviceId)).for("update");
     if (!service || service.quoteId !== initial.quoteId) throw new ServiceOperationError("Service link changed; reload", 409);
     const { authorizeServiceCommand, readinessReport } = await import("./serviceExecution");
-    await authorizeServiceCommand(tx, actorId, activeRole, "hold");
+    await authorizeServiceCommand(tx, actorId, activeRole, "resume");
     const lockedService = service;
     if (service.stage === "cancelled") throw new ServiceOperationError("Cancelled services cannot be resumed", 409);
     const block = serviceTransitionBlock(service.stage, toStage);
     if (block) throw new ServiceOperationError(block, 409);
-    const normalizedFromStage = normalizeServiceStage(service.stage);
-    const normalizedToStage = normalizeServiceStage(toStage);
-    if (!canTransitionServiceStage(normalizedFromStage, normalizedToStage)) throw new ServiceOperationError(`Cannot transition service from ${service.stage} to ${toStage}`, 409);
-    if (normalizedToStage === SERVICE_STAGE_V2.TEAM_ASSIGNED) {
-      const missing = await tx.select({ key: serviceChecklistItems.key }).from(serviceChecklistItems).where(and(eq(serviceChecklistItems.serviceId, serviceId), eq(serviceChecklistItems.required, true), eq(serviceChecklistItems.completed, false)));
-      if (missing.length) throw new ServiceOperationError(`Required checklist incomplete: ${missing.map(x => x.key).join(", ")}`, 409);
-    }
-    if (normalizedToStage === SERVICE_STAGE_V2.IN_PROGRESS && normalizedFromStage !== SERVICE_STAGE_V2.EN_ROUTE) throw new ServiceOperationError("Service must be en route before starting", 409);
-    if (["cancelled", "on_hold"].includes(normalizedToStage) && !note?.trim() && !overrideReason?.trim()) throw new ServiceOperationError("A reason is required", 400);
+    if (service.finishedAt || service.completedAt || service.cancelledAt)
+      throw new ServiceOperationError("Terminal or historical service cannot be resumed", 409);
+    if (!quote || ["cancelled", "lost"].includes(quote.commercialStage || "") || quote.workflowStatus === "cancelled")
+      throw new ServiceOperationError("Cancelled or lost quote cannot resume", 409);
     const now = new Date();
-    const patch: any = { stage: normalizedToStage, updatedAt: now };
-    const preparation = await tx.query.servicePreparations.findFirst({ columns: { workingDetails: false }, where: eq(servicePreparations.serviceId, serviceId) });
+    const patch: any = { stage: "confirmed", updatedAt: now };
+    const { readServicePreparation } = await import("./serviceWorkingDetails");
+    const preparation = await readServicePreparation(tx, serviceId, true);
+    if (!Number.isInteger(expectedVersion) || expectedVersion !== (preparation?.version || 0))
+      throw new ServiceOperationError("Service preparation version changed; refresh", 409, "SERVICE_VERSION_CHANGED");
+    if (!preparation && service.startedAt)
+      throw new ServiceOperationError("Historical execution requires separately approved reconciliation", 409);
     if (preparation) {
       if (toStage === "confirmed") {
-        const quote = await tx.query.quotes.findFirst({ where: eq(quotes.id, service.quoteId) });
-        const readiness = await readinessReport(tx, lockedService, quote, preparation);
+        const readiness = await readinessReport(tx, lockedService, quote, preparation, true);
+        const currentPreparation = await readServicePreparation(tx, serviceId, true);
+        if (currentPreparation?.version !== preparation.version)
+          throw new ServiceOperationError("Service preparation version changed; refresh", 409, "SERVICE_VERSION_CHANGED");
+        if (!quote || readiness.teams.operations.blockers.includes("quote_cancelled"))
+          throw new ServiceOperationError("Cancelled or lost quote cannot resume", 409);
         if (!readiness.ready && (lockedService?.startedAt || preparation.departedAt))
           throw new ServiceOperationError("Both current approvals and prerequisites required to resume execution", 409);
         patch.stage = lockedService?.startedAt ? "in_progress" : preparation.departedAt ? "en_route"
@@ -686,19 +692,12 @@ export async function transitionService(serviceId: string, toStage: string, acto
             : readiness.operationsReview?.submitted ? "operations_preparing" : "preparing"
           : lockedService.stage === "ready_for_service" || readiness.sectionReview?.completed || readiness.ready ? "ready_for_service" : "preparing";
       }
-      const approvals: any = preparation.approvals;
-      if (toStage === "on_hold" && approvals.operations) {
-        approvals.operations = { ...approvals.operations, invalidatedAt: now.toISOString(),
-          invalidationReason: `Service placed on hold: ${note || overrideReason}. Resolve operational blockers and explicitly approve again.` };
-      }
-      await tx.update(servicePreparations).set({ version: preparation.version + 1, approvals }).where(eq(servicePreparations.serviceId, serviceId));
+      await tx.update(servicePreparations).set({ version: preparation.version + 1 }).where(eq(servicePreparations.serviceId, serviceId));
     }
-    if (normalizedToStage === SERVICE_STAGE_V2.IN_PROGRESS) patch.startedAt = now;
-    if (normalizedToStage === SERVICE_STAGE_V2.CANCELLED) { patch.cancelledAt = now; patch.cancellationReason = note || overrideReason; }
-    if (normalizedToStage === SERVICE_STAGE_V2.ON_HOLD) patch.exceptionReason = note || overrideReason;
-    await setAuditActor(tx, actorId, note || overrideReason || "successful_service_completion");
+    await setAuditActor(tx, actorId, note || overrideReason || "retired_pause_recovery");
     const [updated] = await tx.update(operationalServices).set(patch).where(eq(operationalServices.id, serviceId)).returning();
-    await logTimeline(tx, serviceId, actorId, "service.stage_changed", { fromStage: service.stage, toStage, note: note || overrideReason, evidenceReference });
+    await logTimeline(tx, serviceId, actorId, "service.stage_changed", { fromStage: service.stage, toStage: patch.stage, note: note || overrideReason, evidenceReference,
+      metadata: { compatibilityRecovery: true, expectedVersion, version: preparation ? preparation.version + 1 : 0 } });
     return updated;
   });
 }
@@ -800,7 +799,7 @@ export async function updateCollection(serviceId: string, input: { status: strin
         const oldAssignmentId = service.assignmentId;
         if (oldAssignmentId) {
           await tx.update(dispatchAssignments).set({ status: "cancelled", updatedAt: new Date() }).where(and(eq(dispatchAssignments.id, oldAssignmentId), inArray(dispatchAssignments.status, ["proposed", "accepted"])));
-          await tx.update(operationalServices).set({ stage: SERVICE_STAGE_V2.ON_HOLD, assignmentId: null, exceptionReason: `Collection ${input.status}: ${input.notes || "failure"}`, updatedAt: new Date() }).where(eq(operationalServices.id, serviceId));
+          await tx.update(operationalServices).set({ assignmentId: null, exceptionReason: `Collection ${input.status}: ${input.notes || "failure"}`, updatedAt: new Date() }).where(eq(operationalServices.id, serviceId));
           await tx.update(quotes).set({
             assignedMoverProfileId: null, partnerFinalizedAt: null, partnerSelectedAt: null,
             selectedBidId: null, partnerSelectionStatus: "pending",
@@ -812,7 +811,7 @@ export async function updateCollection(serviceId: string, input: { status: strin
           });
           await tx.insert(quoteActivityLog).values({ quoteId: service.quoteId, actionType: "dispatch.collection_recovery", actorType: "admin", actorId: input.actorId, description: "Collection failure detached assignment for retry", metadata: { serviceId, status: input.status, oldAssignmentId, reason: input.notes || null } });
         } else {
-          await tx.update(operationalServices).set({ stage: SERVICE_STAGE_V2.ON_HOLD, exceptionReason: `Collection ${input.status}: ${input.notes || "failure"}`, updatedAt: new Date() }).where(eq(operationalServices.id, serviceId));
+          await tx.update(operationalServices).set({ exceptionReason: `Collection ${input.status}: ${input.notes || "failure"}`, updatedAt: new Date() }).where(eq(operationalServices.id, serviceId));
         }
       }
     }
@@ -980,18 +979,16 @@ export async function listOperationalServices(input: { quoteId?: string; view?: 
   const details = await Promise.all(rows.map(row => getServiceDetail(row.id)));
   const now = new Date();
   return details.filter((detail): detail is NonNullable<typeof detail> => !!detail).filter(detail => {
-    const stage = normalizeServiceStage(detail.service.stage);
     const appointment = detail.currentAppointment;
     const date = appointment.valid ? new Date(appointment.serviceStart) : null;
     const timezone = appointment.timezone;
     const today = date && timezone && isValidTimezone(timezone) && Number.isFinite(date.getTime())
       ? dayInZone(date, timezone) === dayInZone(now, timezone) : false;
-    const view = input.view || "all";
+    const view = serviceVisibleFilter(input.view);
     const matchView = view === "all"
       || (view === "upcoming" && !!date && date >= now)
       || (view === "today" && !!today)
-      || (["preparing", "operations_preparing", "ready_for_service", "service_performed", "closed"].includes(view)
-        ? view === detail.lifecycle.stage : view === stage);
+      || view === detail.lifecycle.stage;
     const text = JSON.stringify({ serviceNumber: detail.service.serviceNumber, snapshot: detail.service.snapshot, customer: detail.customer, quote: detail.quote }).toLowerCase();
     return matchView && (!input.search || text.includes(input.search.toLowerCase()));
   }).map(detail => detail.service);

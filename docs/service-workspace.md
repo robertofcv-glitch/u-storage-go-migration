@@ -124,7 +124,75 @@ el ciclo alternativo de cinco etapas ni los avisos temporizados de la propuesta
 operativa. Los históricos se proyectan con la resolución canónica y se conserva
 el valor original cuando no se puede clasificar.
 
+## Etapas retiradas: pausa y agrupación histórica
+
+Resumen, Lista/Kanban, filtros y Etapas del servicio solo ofrecen etapas vigentes,
+en Operaciones y Atención al cliente y en español/inglés. `on_hold` y `exception`
+no son destinos activos; los valores desconocidos no se reclasifican. Todos
+permanecen accesibles en Lista y en su expediente como datos de compatibilidad.
+El historial, los números históricos y los subestados de encuesta se conservan.
+
+En Kanban, un aviso fuera de las columnas cuenta los registros sin etapa vigente
+del conjunto consultado. «Todos los servicios en Lista» conserva búsqueda,
+espacio de origen y filtros de contexto. Los enlaces con `stage=on_hold`,
+`exception`, `unknown`, `unclassified` o `historical` regresan a Lista/Todos,
+sin dejar un filtro retirado seleccionado ni borrar el contexto restante.
+
+Solo los expedientes realmente guardados en `on_hold`/`exception` ofrecen
+«Recuperar servicio» a quien ya tiene permiso de ejecución. Es una salida
+excepcional: verifica versión, preparación y ejecución actuales y registra el
+destino calculado. No equivale a «confirmar», no permite volver a pausa y no se
+ofrece para estados desconocidos. Un error conserva la etapa y permite refrescar.
+
+### Republicar y comprobar sin SQL
+
+Después de integrar estos cambios, republicar mediante el procedimiento habitual.
+Este cambio no requiere reclasificación, migración de datos ni activación de
+proveedores. No se publicó ni se modificaron datos de producción durante el trabajo.
+
+1. En Operaciones y Atención al cliente, abrir Resumen, Servicios y Etapas del
+   servicio; comprobar que no ofrecen En pausa ni Sin clasificar / histórico.
+2. Repetir en inglés. Comprobar que Servicio realizado conserva sus subestados
+   de encuesta, sin un segundo destino exitoso.
+3. En Servicios, abrir un marcador antiguo con `stage=on_hold&view=board`,
+   conservando los parámetros de búsqueda y espacio que ya tenga: debe abrir
+   Lista y Todos los servicios, manteniendo ese contexto.
+4. Si existen registros sin etapa vigente, Kanban debe indicar su cantidad fuera
+   de las columnas. Abrir su enlace a Lista y luego un expediente: debe conservar
+   el valor original y no cambiarlo por abrir, recargar o regresar.
+5. Solo si se desea recuperar un servicio realmente pausado, abrir su expediente
+   con el permiso de ejecución y usar Otras acciones → Recuperar servicio.
+   Revisar la preparación y el resultado real; un bloqueo no debe cambiar datos.
+   No ejecutar esta acción únicamente para probar un servicio real.
+6. Revisar documentos, reservas, pagos, historial y encuesta desde el expediente;
+   no se borran ni se fabrican aprobaciones o evidencia.
+
+Capturas de datos sintéticos:
+[Kanban](images/service-retired-board.jpg),
+[Lista en Atención al cliente](images/service-retired-list.jpg),
+[recuperación excepcional](images/service-retired-recovery.jpg).
+La interfaz protegida se prueba con identidades sintéticas; no acredita una sesión
+real publicada del propietario.
+
 ## Validación acotada
+
+Para esta retirada: `npm run check`, `npm run test:service-retirement-contracts`
+y `npm run test:service-retirement-views`. Son lotes separados y acotados con
+base sintética, salidas externas pausadas y el bloqueo de navegador habitual.
+
+También pasaron las regresiones de contrato/base de encuestas y del tablero
+de trabajo de Movers. La batería antigua `server/services/serviceOperations.db.test.ts`
+se intentó, pero sus casos con asignación quedaron bloqueados por la preparación
+de asignación faltante; además aún usan personal implícito al proponer unidades.
+No se relajaron esas reglas para obtener un resultado verde.
+`server/services/serviceRetirement.db.test.ts` verifica específicamente los
+40 casos de fallos de cobro de esta retirada (cinco valores guardados, cuatro
+resultados, con/sin asignación), incluyendo liberación, historial y conservación
+del estado. La modernización del resto de la batería antigua es trabajo aparte.
+
+El preview arrancó y conservó la protección de acceso, pero su arranque mostró
+advertencias de instalación de permisos/corrección comercial ajenas a esta
+retirada. No se cambiaron esos permisos ni se comprobó una sesión real del propietario.
 
 `npm run check` y `npm run test:service-workspace`, complementados por los tests
 afectados de navegación, Comercial, finanzas y ancillarios. Los tests usan datos

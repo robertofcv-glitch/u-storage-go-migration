@@ -22,7 +22,8 @@ test("normalizes legacy service stages into the operational lifecycle", () => {
   assert.equal(normalizeServiceStage("pre_service"), SERVICE_STAGE_V2.SCHEDULED);
   assert.equal(normalizeServiceStage("ready"), SERVICE_STAGE_V2.TEAM_ASSIGNED);
   assert.equal(normalizeServiceStage("post_service"), SERVICE_STAGE_V2.FINISHED);
-  assert.equal(normalizeServiceStage("exception"), SERVICE_STAGE_V2.ON_HOLD);
+  for (const value of ["exception", "on_hold", "unknown", "__proto__", "constructor", "", null])
+    assert.equal(normalizeServiceStage(value), null);
   for (const raw of ["closed", "service_performed", "finished", "completed", "post_service"]) {
     assert.equal(normalizeServiceStage(raw), SERVICE_STAGE_V2.FINISHED);
     assert.equal(canTransitionServiceStage(raw, "confirmed"), false);
@@ -36,7 +37,7 @@ test("enforces separate quote and service transition graphs", () => {
   assert.equal(canTransitionQuoteStage("closed_won", "in_progress"), false);
   assert.equal(canTransitionServiceStage("confirmed", "scheduled"), false);
   assert.equal(canTransitionServiceStage("team_assigned", "en_route"), false);
-  assert.equal(canTransitionServiceStage("confirmed", "on_hold"), true);
+  assert.equal(canTransitionServiceStage("confirmed", "on_hold"), false);
   assert.equal(canTransitionServiceStage("confirmed", "in_progress"), false);
   assert.equal(canTransitionServiceStage("finished", "confirmed"), false);
 });

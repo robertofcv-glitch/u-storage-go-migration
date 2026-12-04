@@ -377,7 +377,7 @@ for (const failure of [
     assert.equal(oldHolds[0].status, "released");
     assert.equal(oldCrew[0].status, "released");
     const held = await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, service.id) });
-    assert.equal(held?.stage, "on_hold");
+    assert.equal(held?.stage, service.stage, "collection recovery never enters the retired pause");
     assert.equal(held?.assignmentId, null);
     const pending = await db.query.quotes.findFirst({ where: eq(quotes.id, fixture.quote) });
     assert.equal(pending?.workflowStatus, "sent");
@@ -614,7 +614,7 @@ test("expired and rejected collections release vehicle and crew holds", async ()
   const [expiredService] = await db.select().from(operationalServices).where(eq(operationalServices.id, expired.service!));
   assert.ok(expiredVehicle.every(row => row.status === "released"));
   assert.ok(expiredCrew.every(row => row.status === "released"));
-  assert.equal(expiredService.stage, SERVICE_STAGE_V2.ON_HOLD);
+  assert.equal(expiredService.stage, SERVICE_STAGE_V2.CONFIRMED);
 
   const rejected = await createQuote();
   await createAssignedService(rejected, { crew: true });
@@ -649,7 +649,7 @@ test("blocked finish does not issue feedback; historical finished work cannot re
   for (const stage of ["finished", "completed"]) {
     await db.update(operationalServices).set({ stage }).where(eq(operationalServices.id, fixture.service!));
     await assert.rejects(() => transitionService(fixture.service!, "confirmed", fixture.admin), /cannot be reopened/);
-    await assert.rejects(() => transitionService(fixture.service!, "on_hold", fixture.admin, "reason"), /cannot be reopened/);
+    await assert.rejects(() => transitionService(fixture.service!, "on_hold", fixture.admin, "reason"), /retired/i);
   }
 });
 
@@ -701,7 +701,7 @@ test("collection rejection and expiry recover linked assignments and permit repl
   const rejectedCrew = await db.select().from(crewAssignmentReservations).where(eq(crewAssignmentReservations.assignmentId, rejected.assignment!));
   assert.equal(rejectedAssignment.status, "cancelled");
   assert.equal(rejectedService.assignmentId, null);
-  assert.equal(rejectedService.stage, SERVICE_STAGE_V2.ON_HOLD);
+  assert.equal(rejectedService.stage, SERVICE_STAGE_V2.CONFIRMED);
   assert.equal(rejectedQuote.workflowStatus, "closed_won");
   assert.equal(rejectedQuote.assignedMoverProfileId, null);
   assert.ok(rejectedVehicle.every(row => row.status === "released"));
@@ -750,7 +750,7 @@ test("collection rejection and expiry recover linked assignments and permit repl
   const [expiredQuote] = await db.select().from(quotes).where(eq(quotes.id, expired.quote));
   assert.equal(expiredAssignment.status, "cancelled");
   assert.equal(expiredService.assignmentId, null);
-  assert.equal(expiredService.stage, SERVICE_STAGE_V2.ON_HOLD);
+  assert.equal(expiredService.stage, SERVICE_STAGE_V2.CONFIRMED);
   assert.equal(expiredQuote.workflowStatus, "closed_won");
   assert.equal(expiredQuote.assignedMoverProfileId, null);
 });

@@ -392,7 +392,15 @@ export function registerServiceOperationsRouter() {
     try { res.json(await setChecklist(req.params.serviceId, req.params.key, z.boolean().parse(req.body.completed), getActiveUserId(req)!, req.body.note || req.body.notes, req.body.evidenceReference)); } catch (e) { errors(res, e); }
   });
   r.post("/admin/services/:serviceId/transition", ...admin, async (req, res) => {
-    try { const body = z.object({ toStage: z.string(), note: z.string().max(2000).optional(), notes: z.string().max(2000).optional(), reason: z.string().max(2000).optional(), overrideReason: z.string().max(2000).optional(), evidenceReference: z.string().max(500).optional() }).parse(req.body); res.json(await transitionService(req.params.serviceId, body.toStage, getCallerUserId(req)!, body.note || body.notes, body.reason || body.overrideReason, body.evidenceReference, (req as any).platformAdminAccess?.activePlatformRole)); } catch (e) { errors(res, e); }
+    try {
+      const body = z.object({ toStage: z.string(), expectedVersion: z.number().int().nonnegative().optional(),
+        note: z.string().max(2000).optional(), notes: z.string().max(2000).optional(),
+        reason: z.string().max(2000).optional(), overrideReason: z.string().max(2000).optional(),
+        evidenceReference: z.string().max(500).optional() }).parse(req.body);
+      res.json(await transitionService(req.params.serviceId, body.toStage, getCallerUserId(req)!,
+        body.note || body.notes, body.reason || body.overrideReason, body.evidenceReference,
+        (req as any).platformAdminAccess?.activePlatformRole, body.expectedVersion));
+    } catch (e) { errors(res, e); }
   });
   r.get("/admin/services/:serviceId/timeline", ...admin, async (req, res) => {
     try { const detail = await getServiceDetail(req.params.serviceId); if (!detail) return res.status(404).json({ message: "Service not found" }); res.json({ timeline: detail.timeline }); } catch (e) { errors(res, e); }

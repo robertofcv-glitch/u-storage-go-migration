@@ -26,6 +26,7 @@ import { tagServiceCompletionFailure } from "../serviceOperationFailure";
 import type { ServiceCommandFailureCode } from "@shared/serviceCommandFailure";
 
 import { scheduleAutomaticSurveyTx } from "./serviceSurveys";
+import { serviceLifecycleForRecord } from "@shared/serviceLifecycle";
 
 const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const fail = (message: string, status = 409, code?: ServiceCommandFailureCode): never => { throw new ServiceOperationError(message, status, code); };
@@ -232,6 +233,10 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
     const prior = await tx.query.serviceExecutionReceipts.findFirst({ where: and(eq(serviceExecutionReceipts.serviceId, serviceId), eq(serviceExecutionReceipts.key, input.key)) });
     if (prior) { if (prior.fingerprint !== fingerprint) fail("Idempotency key belongs to a different command"); return prior.result; }
     if (terminal(service)) fail("Terminal or historical service requires separately approved reconciliation");
+    if (["on_hold", "exception"].includes(service.stage))
+      fail("Retired pause requires explicit recovery from the service record");
+    if (!serviceLifecycleForRecord(service).stage)
+      fail("Unknown service stage requires separately approved reconciliation");
     let state: any = await readServicePreparation(tx, serviceId, true);
     if (state?.workingDetails) assertPreparationProtocol(state.workingDetails);
     if ((state?.version || 0) !== input.expectedVersion) fail("Service preparation version changed; refresh", 409, "SERVICE_VERSION_CHANGED");
