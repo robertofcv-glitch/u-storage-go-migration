@@ -64,11 +64,13 @@ const SOURCE_TRIGGERS_READY = `SELECT NOT EXISTS (
 export async function serviceHandoffGuardReady(tx: any): Promise<boolean> {
   try {
     const sources = await handoffGuardSources();
+    const progression = await (await import("./servicePhysicalProgressionInstall")).physicalProgressionSources()
+      .then(sources => sources[0]).catch(() => null);
     if (!(await tx.execute(sql.raw(HANDOFF_SCHEMA_READY))).rows[0]?.ready) return false;
     for (let i = 0; i < sources.length; i++) {
       const result = await tx.execute(sql`SELECT prosrc,provolatile,prosecdef,proconfig,proretset,proleakproof,prokind,l.lanname
         FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang WHERE p.oid=to_regprocedure(${signatures[i]})`);
-      if (!matches(result.rows[0], sources[i].body)) return false;
+      if (!matches(result.rows[0], sources[i].body) && !(i === 1 && progression && matches(result.rows[0], progression.body))) return false;
     }
     if (!(await tx.execute(sql.raw(SOURCE_TRIGGERS_READY))).rows[0]?.ready) return false;
     const result = await tx.execute(sql`select exists(select 1 from pg_trigger
@@ -90,6 +92,8 @@ export async function serviceHandoffGuardReady(tx: any): Promise<boolean> {
 export async function installServiceHandoffGuards(connectionString: string, approval: "reviewed_service_handoff_v2") {
   if (approval !== "reviewed_service_handoff_v2") throw new Error("SERVICE_HANDOFF_APPROVAL_REQUIRED");
   const sources = await handoffGuardSources();
+  const progression = await (await import("./servicePhysicalProgressionInstall")).physicalProgressionSources()
+    .then(sources => sources[0]).catch(() => null);
   const pool = new Pool({ connectionString, max: 1 });
   const client = await pool.connect();
   try {
@@ -107,7 +111,7 @@ export async function installServiceHandoffGuards(connectionString: string, appr
     let changed = false;
     for (let i = 0; i < sources.length; i++) {
       const r = (await client.query(routineQuery, [signatures[i]])).rows[0];
-      if (matches(r, sources[i].body)) continue;
+      if (matches(r, sources[i].body) || (i === 1 && progression && matches(r, progression.body))) continue;
       if (!matches(r, sources[i].predecessor)) throw new Error("SERVICE_HANDOFF_GUARD_DRIFT");
       await client.query(sources[i].statement);
       changed = true;

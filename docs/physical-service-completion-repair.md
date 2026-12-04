@@ -1,5 +1,46 @@
 # Physical service completion: diagnosis and verification
 
+## Current policy: record En curso → Realizado without commercial rechecks
+
+The owner superseded the confirmation/readiness completion gate described in the
+historical diagnosis below. Admission to Services represents sold/paid work for
+the operational flow. An authorized operator may record physical completion for
+an existing `in_progress` service without re-verifying payment, customer
+acceptance, or current preparation approvals. Missing historical start/departure
+timestamps are not fabricated and do not block this completion command.
+
+`serviceCommand` in `server/services/serviceExecution.ts` still locks the linked
+quote and service, checks permission, version, cancellation, evidence and
+idempotency, and writes immutable physical evidence, feedback intent, service
+history and the command receipt atomically. Preparation checks remain on
+departure/start. Terminal services cannot be completed twice.
+
+If the linked quote already has real commercial confirmation, the existing
+atomic commercial-recognition path is retained. Otherwise the physical service
+becomes Realizado without changing the quote's financial/commercial truth:
+no payment, acceptance, confirmation timestamp or commercial completion is
+invented. This is not a payment-verification action.
+
+Migration `0101_service_physical_progression.sql` updates only three functions:
+the physical-evidence guard, service-outcome guard and deferred service handoff
+check. Existing actor/identity/terminal protections remain. The bounded startup
+installer accepts only exact reviewed predecessor bodies, refuses drift or
+missing triggers, and updates them atomically; it changes no business records.
+The older preparation/handoff installers recognize but never downgrade it.
+The capability check returns setup required if the new contract is missing.
+
+To verify through the interface: open an approved En curso service as an
+authorized Operations user, enter the actual evidence reference, leave
+pending/incidents blank when none, and record Realizado. Reload to confirm the
+same evidence and outcome. Old preparation observations must not disable the
+action; permission, stale-version, cancellation or technical setup errors remain
+explicit. No owner-run SQL is needed.
+
+## Historical diagnosis and previous policy
+
+The remaining sections document the earlier repair and its verification, not
+the current completion eligibility policy or installation requirements.
+
 ## Production evidence, 2026-12-03
 
 The read-only deployment investigation correlated the supplied request

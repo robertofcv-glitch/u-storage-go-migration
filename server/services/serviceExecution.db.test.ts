@@ -37,7 +37,8 @@ test.before(async () => {
   const selected = new Set(["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
     "0027_partner_document_library.sql", "0059_paid_service_handoff.sql", "0060_operational_personnel.sql",
     "0062_service_execution.sql", "0063_commercial_outcomes.sql", "0069_mover_lifecycle.sql", "0084_service_first_allocation.sql",
-    "0091_service_working_details.sql", "0092_service_subsection_completion.sql", "0099_service_preparation_handoff.sql"]);
+    "0091_service_working_details.sql", "0092_service_subsection_completion.sql", "0099_service_preparation_handoff.sql",
+    "0101_service_physical_progression.sql"]);
   // Exercise the same filename-order manifest consumed by npm run db:migrate.
   for (const file of (await migrationFilesInOrder("migrations")).filter(file => selected.has(file)))
     await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
@@ -689,18 +690,18 @@ async function seedDepartedSubsection(f: Awaited<ReturnType<typeof fixture>>) {
   assert.equal((await f.report()).ready, true);
 }
 
-test("administrative scheduling reproduces service_outcome_guard at service progression and rolls back the entire completion", async () => {
+test("backfilled in-progress services complete without inventing commercial confirmation or repeating preparation", async () => {
   const f = await fixture(q => q, true);
   await seedDepartedSubsection(f);
   const before = await getServiceDetail(f.service.id);
-  // Exercise the exact rejecting statement independently of the repaired preflight.
+  // A direct write with mismatched timestamps still cannot manufacture performance.
   await assert.rejects(db.transaction(async tx => {
     await tx.execute(sql.raw(await readFile("migrations/0092_service_subsection_completion.sql", "utf8")));
     await tx.execute(sql`select set_config('app.service_completion_id',${f.service.id},true),
       set_config('app.quote_actor',${f.ops.id},true), set_config('app.service_execution_role',${f.roles.ops},true)`);
     await tx.insert(s.servicePhysicalCompletions).values({ serviceId: f.service.id, quoteId: f.q.id,
       actorId: f.ops.id, completedAt: new Date(), evidenceReference: "Synthetic signoff", outstandingItems: [], incidents: [] });
-    await tx.update(s.operationalServices).set({ stage: "service_performed", finishedAt: new Date(), completedAt: new Date() })
+    await tx.update(s.operationalServices).set({ stage: "service_performed", finishedAt: new Date(0), completedAt: new Date() })
       .where(eq(s.operationalServices.id, f.service.id));
   }), (e: any) => {
     assert.equal(e.cause?.code, "P0001");
@@ -711,10 +712,34 @@ test("administrative scheduling reproduces service_outcome_guard at service prog
   assert.deepEqual(await getServiceDetail(f.service.id), before);
   for (const table of [s.servicePhysicalCompletions, s.serviceFeedbackRequests, s.quoteServiceCompletions])
     assert.equal((await db.select().from(table).where(eq(table.serviceId, f.service.id))).length, 0);
-  assert.equal((await f.report()).completionBlocker, "SERVICE_CONFIRMATION_REQUIRED");
-  await assert.rejects(f.command("perform", { outstandingItems: ["Retain pending"], incidents: ["Retain incident"] }),
-    (e: any) => e.status === 409 && e.code === "SERVICE_CONFIRMATION_REQUIRED");
-  assert.deepEqual(await getServiceDetail(f.service.id), before);
+  await db.update(s.servicePreparations).set({ approvals: {}, workingDetails: null })
+    .where(eq(s.servicePreparations.serviceId, f.service.id));
+  assert.equal((await f.report()).ready, false);
+  assert.equal((await f.report()).completionBlocker, null);
+  const completed = await f.command("perform", { outstandingItems: ["Retain pending"], incidents: ["Retain incident"] });
+  assert.equal(completed.stage, "service_performed");
+  const after = (await getServiceDetail(f.service.id))!;
+  assert.equal(after.service.stage, "service_performed");
+  assert.equal(after.quote.commercialStage, before!.quote.commercialStage);
+  assert.equal(after.quote.commercialConfirmedAt, before!.quote.commercialConfirmedAt);
+  assert.equal((await db.select().from(s.quoteServiceCompletions).where(eq(s.quoteServiceCompletions.serviceId, f.service.id))).length, 0);
+  const [physical] = await db.select().from(s.servicePhysicalCompletions).where(eq(s.servicePhysicalCompletions.serviceId, f.service.id));
+  assert.deepEqual(physical.outstandingItems, ["Retain pending"]);
+  assert.deepEqual(physical.incidents, ["Retain incident"]);
+});
+
+test("historical in-progress services need no fabricated departure, start or preparation history", async () => {
+  const f = await fixture(q => q, true);
+  await seedDepartedSubsection(f);
+  await db.delete(s.servicePreparations).where(eq(s.servicePreparations.serviceId, f.service.id));
+  await db.update(s.operationalServices).set({ startedAt: null }).where(eq(s.operationalServices.id, f.service.id));
+  const result = await f.command("perform", { outstandingItems: [], incidents: [] });
+  assert.equal(result.stage, "service_performed");
+  const state = await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, f.service.id) });
+  assert.equal(state!.departedAt, null);
+  assert.deepEqual(state!.approvals, {});
+  const service = await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) });
+  assert.equal(service!.startedAt, null);
 });
 
 test("eligible already-departed subsection services complete under the installed predecessor without retrospective approvals", async () => {
@@ -723,6 +748,9 @@ test("eligible already-departed subsection services complete under the installed
   const successor = (await (await import("../serviceHandoffGuardInstall")).handoffGuardSources())[1].statement;
   await db.execute(sql.raw(await readFile("migrations/0092_service_subsection_completion.sql", "utf8")));
   try {
+    const { ensureServicePhysicalProgression } = await import("../servicePhysicalProgressionInstall");
+    await ensureServicePhysicalProgression();
+    await ensureServicePhysicalProgression();
     assert.equal((await f.report()).completionBlocker, null);
     const completed = await f.command("perform", { outstandingItems: [], incidents: [] });
     assert.equal(completed.stage, "service_performed");
@@ -732,7 +760,10 @@ test("eligible already-departed subsection services complete under the installed
     const state = (await db.query.servicePreparations.findFirst({ where: eq(s.servicePreparations.serviceId, f.service.id) }))!;
     assert.deepEqual(state.approvals, {});
     assert.equal((state.workingDetails as any).preparationWorkflow, undefined);
-  } finally { await db.execute(sql.raw(successor)); }
+  } finally {
+    await db.execute(sql.raw(successor));
+    await db.execute(sql.raw(await readFile("migrations/0101_service_physical_progression.sql", "utf8")));
+  }
 });
 
 test("completion HTTP boundary rolls back a late commercial-history rejection, then saves and replays exactly once", async () => {
@@ -1545,7 +1576,7 @@ test("missing handoff guards and unsupported protocol states fail closed without
   await assert.rejects(f.command("approve_operations"), /Unsupported/);
 });
 
-test("the database refuses new-flow physical completion without explicit Operations evidence even with legacy approval objects", async () => {
+test("the database refuses physical completion without an authorized execution role even with legacy approval objects", async () => {
   const f = await fixture();
   await f.command("begin_preparation", {}, f.cx); await f.evidence();
   await f.command("complete_preparation", {}, f.cx);
@@ -1558,5 +1589,5 @@ test("the database refuses new-flow physical completion without explicit Operati
     await tx.insert(s.servicePhysicalCompletions).values({ serviceId: f.service.id, quoteId: f.q.id,
       actorId: f.ops.id, completedAt: new Date(), evidenceReference: "Forged sequence",
       outstandingItems: [], incidents: [] });
-  }), (e: any) => /readiness-guarded/.test(e.cause?.message || e.message));
+  }), (e: any) => /authorized physical completion/.test(e.cause?.message || e.message));
 });

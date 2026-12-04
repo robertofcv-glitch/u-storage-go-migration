@@ -69,10 +69,12 @@ export async function physicalCompletionGuardReady(tx: any, mode: "legacy" | "su
   if (!sources) return false;
   const [reviewed, handoff] = sources;
   const successor = handoff[1].body;
+  const progression = await (await import("./servicePhysicalProgressionInstall")).physicalProgressionSources()
+    .then(sources => sources[0].body).catch(() => null);
   const routine = (await tx.execute(sql.raw(ROUTINE))).rows[0];
   const bodies = mode === "protocol2" ? [successor]
     : mode === "subsection" ? [reviewed.current, successor] : [reviewed.predecessor, reviewed.current, successor];
-  return bodies.some(body => matches(routine, body)) &&
+  return [...bodies, ...(progression ? [progression] : [])].some(body => matches(routine, body)) &&
     (await tx.execute(sql.raw(TRIGGER))).rows[0]?.count === 1;
 }
 
@@ -106,12 +108,15 @@ export async function ensureServicePreparationGuard(connectionString = process.e
       // using the older startup approval.
       const successor = (await import("./serviceHandoffGuardInstall")).handoffGuardSources;
       const successorBody = await successor().then(sources => sources[1].body).catch(() => null);
+      const progressionBody = await (await import("./servicePhysicalProgressionInstall")).physicalProgressionSources()
+        .then(sources => sources[0].body).catch(() => null);
+      const isProgression = !!progressionBody && matches(routine, progressionBody);
       const isSuccessor = !!successorBody && matches(routine, successorBody);
-      const current = isSuccessor || matches(routine, reviewed.current);
+      const current = isProgression || isSuccessor || matches(routine, reviewed.current);
       if (!current && !matches(routine, reviewed.predecessor))
         throw fail("SERVICE_PREPARATION_INSTALL_DRIFT");
       if (!current) await client.query(reviewed.statement);
-      if (!matches((await client.query(ROUTINE)).rows[0], isSuccessor ? successorBody! : reviewed.current) ||
+      if (!matches((await client.query(ROUTINE)).rows[0], isProgression ? progressionBody! : isSuccessor ? successorBody! : reviewed.current) ||
           (await client.query(TRIGGER)).rows[0]?.count !== 1)
         throw fail("SERVICE_PREPARATION_INSTALL_VERIFY");
       await client.query("COMMIT");

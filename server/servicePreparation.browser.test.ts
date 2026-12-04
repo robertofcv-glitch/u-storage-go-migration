@@ -248,11 +248,10 @@ test("physical execution follows subsection completion without duplicate approva
       assert.match(await page.getByRole("alert").innerText(), message);
       assert.equal(await page.getByLabel("execution evidence reference").inputValue(), "Retained evidence");
     }
-    reset(); detail.stage = "in_progress"; detail.preparation.completionBlocker = "SERVICE_CONFIRMATION_REQUIRED";
+    reset(); detail.stage = "in_progress"; detail.preparation.ready = false;
     await page.goto(`${origin}/__service-preparation?lang=es&role=ops`);
-    await page.getByLabel("execution evidence reference").fill("Not eligible");
-    assert.equal(await page.getByRole("button", { name: "Registrar servicio realizado", exact: true }).isDisabled(), true);
-    assert.match(await page.getByTestId("service-preparation").innerText(), /avance administrativo no acredita/);
+    await page.getByLabel("execution evidence reference").fill("Historical execution evidence");
+    assert.equal(await page.getByRole("button", { name: "Registrar servicio realizado", exact: true }).isEnabled(), true);
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error("Synthetic preparation errors", errors, await page.locator("body").innerText());

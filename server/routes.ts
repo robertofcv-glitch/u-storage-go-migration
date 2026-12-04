@@ -179,6 +179,7 @@ import { ensureQuoteHistoryRetention } from "./adminDeletion/historyRetentionIns
 import { ensureCurrentRoleAuthority } from "./platformGuardInstall";
 import { ensureManualLossGuard } from "./manualLossGuardInstall";
 import { ensureServicePreparationGuard } from "./servicePreparationGuardInstall";
+import { ensureServicePhysicalProgression } from "./servicePhysicalProgressionInstall";
 import { adoptSoleActivePlatformRole } from "./platformAccessPolicy";
 import { registerAdminDeletionRouter } from "./adminDeletion/router";
 import { registerStaffAccessRouter } from "./staffAccess";
@@ -393,6 +394,7 @@ export async function registerRoutes(
   // new completion commands against an incompatible production guard.
   if (process.env.NODE_ENV === "production" && await ensureServicePreparationGuard() === "failed")
     throw new Error("SERVICE_PREPARATION_GUARD_INSTALL_FAILED");
+  if (process.env.NODE_ENV === "production") await ensureServicePhysicalProgression();
   whenOutboundReleased(() => startPreQuoteNotificationWorker());
   app.use("/api", quotePersistenceAccess);
   app.use("/api", prospectIntakeContext);

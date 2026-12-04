@@ -24,13 +24,16 @@ not a prerequisite for an explicit, audited administrator payment attestation.
 This is not permission to activate providers, modify production schemas, erase
 financial obligations or relax unrelated operational commands.
 
-Operational readiness and administrative scheduling do not authorize successful
-physical completion or commercial recognition without the linked quote's real
-commercial confirmation.
+The owner superseded the repeated commercial-confirmation gate for physical
+completion: a service already En curso must be allowed to reach Realizado,
+including historical backfill, without rechecking payment, customer acceptance
+or current preparation approvals.
 
-**Why:** The owner required the completion repair to preserve commercial-outcome
-protections, including for already-departed, administratively advanced services.
+**Why:** The owner said Services already represents sold and paid work and that
+these repeated blockers create friction, especially while backfilling.
 
-**How to apply:** Report commercial eligibility separately from operational
-readiness. Resolve the real commercial state through its authorized workflow;
-never invent payment, confirmation, or retrospective preparation approvals.
+**How to apply:** Separate attributable physical performance from missing
+commercial evidence. Keep permissions, evidence, version checks, idempotency,
+terminal immutability and explicit cancellation protection. Do not fabricate
+payment, acceptance, original timestamps or retrospective preparation approvals.
+Readiness requirements belong before departure, not as renewed completion gates.

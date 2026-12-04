@@ -77,20 +77,21 @@ export function ServicePreparationControls({ serviceId, stage, preparation, comp
   const factualBlockers = [...new Set(["operations", "cx"].flatMap(team =>
     (preparation.teams?.[team]?.blockers || []).filter(isFactualBlocker)
   ))];
-  const executionReady = preparation.ready === true;
+  // Once underway, preparation belongs to the departure record, not completion.
+  const executionReady = stage === "in_progress" || preparation.ready === true;
   const canRunAction = !!action && !terminal && can(action[0]);
   return <Card className="min-w-0 border-[#4e2069]/20 bg-[#fffdfa]" data-testid="service-preparation" data-revision={preparation.version}>
     <CardHeader className="p-4 sm:p-5">
       <div className="flex items-center gap-3"><ServiceIcon icon={ClipboardCheck} /><CardTitle className="text-base text-[#24152e]">{text("Ejecución del servicio", "Service execution")}</CardTitle></div>
       <div className="grid gap-2 pt-2 text-sm sm:grid-cols-2">
         <p>{text("Revisión de secciones", "Section review")}: <strong>{sectionReviewComplete ? text("Preparación finalizada", "Preparation completed") : text("Pendiente", "Pending")}</strong></p>
-        <p className="flex items-start gap-1.5">{executionReady ? <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[#286044]" /> : <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />}<span>{text("Estado de ejecución", "Execution state")}: <strong>{executionReady ? text("Requisitos vigentes", "Prerequisites current") : text("Aún no está listo para la salida real", "Not ready for physical execution")}</strong></span></p>
+        <p className="flex items-start gap-1.5">{executionReady ? <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[#286044]" /> : <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />}<span>{text("Estado de ejecución", "Execution state")}: <strong>{stage === "in_progress" ? text("En curso", "In progress") : executionReady ? text("Requisitos vigentes", "Prerequisites current") : text("Aún no está listo para la salida real", "Not ready for physical execution")}</strong></span></p>
         {preparation.nextResponsibleTeam && <p>{text("Siguiente responsable", "Next responsible team")}: {preparation.nextResponsibleTeam === "cx" ? text("Atención al cliente", "Customer Care") : text("Operaciones", "Operations")}</p>}
       </div>
     </CardHeader>
     <CardContent className="space-y-4 px-4 pb-4 sm:px-5 sm:pb-5">
       {factualBlockers.length > 0 && <section role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-        <h3 className="font-semibold">{text("Pendientes factuales para la ejecución", "Factual execution prerequisites")}</h3>
+        <h3 className="font-semibold">{stage === "in_progress" ? text("Observaciones de preparación; no bloquean Realizado", "Preparation observations; completion remains available") : text("Pendientes factuales para la ejecución", "Factual execution prerequisites")}</h3>
         <ul className="mt-2 list-inside list-disc">{factualBlockers.map((blocker: string) => <li key={blocker}>{serviceBlockerLabel(blocker, lang)}</li>)}</ul>
       </section>}
       {!executionReady && <p className="text-sm text-muted-foreground">

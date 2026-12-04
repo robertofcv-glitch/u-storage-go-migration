@@ -28,16 +28,15 @@ not the entire Operations role. Preserve credential approval, exact internal
 terms authority, external company acceptance and original actors. Do not rewrite
 live employee grants or reopen the original accepted commercial agreement.
 
-Keep the readiness gate for commercial completion too, including confirmed,
-fully paid services. Do not restore the legacy paid-service flow as an exception.
+Keep readiness requirements for preparation and departure. Once En curso,
+physical completion no longer repeats preparation or commercial confirmation.
 
-**Why:** The owner explicitly chose to retain the readiness gate when it blocked
-the commercial completion journey.
+**Why:** The owner subsequently rejected these repeated completion blockers,
+especially for historical backfill, because Services already represents sold
+and paid work.
 
-**How to apply:** Commercial outcome work is not functionally complete until its
-successful-performance action integrates the real Operations and Customer Care
-readiness guards. Payment confirmation is not readiness evidence; do not bypass
-the gate to make completion tests pass.
+**How to apply:** Preserve real execution evidence, authorization and history
+without manufacturing missing financial confirmation or prior readiness events.
 
 Physical performance is the prerequisite for commercial recognition, not final
 Customer Care administrative closure. Keep unresolved follow-up visible without

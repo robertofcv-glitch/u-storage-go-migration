@@ -72,7 +72,7 @@ async function buildAll() {
   await copyFile("migrations/0096_scheduled_closure_correction.sql", "dist/migrations/0096_scheduled_closure_correction.sql");
   await copyFile("migrations/0098_claude_connector.sql", "dist/migrations/0098_claude_connector.sql");
   for (const file of ["0063_commercial_outcomes.sql", "0092_service_subsection_completion.sql",
-    "0062_service_execution.sql", "0099_service_preparation_handoff.sql"])
+    "0062_service_execution.sql", "0099_service_preparation_handoff.sql", "0101_service_physical_progression.sql"])
     await copyFile(`migrations/${file}`, `dist/service-preparation/${file}`);
 }
 
