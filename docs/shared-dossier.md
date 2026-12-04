@@ -1,3 +1,60 @@
+# Larger video copies
+
+Activity explicitly accepts **photos, videos and PDFs/files** in both quotation
+and linked service dossiers. Small supported videos still use the unchanged
+10 MiB path; photos/documents, legacy JSON and adjacent upload systems retain
+their existing limits.
+
+Larger videos are available only when the existing explicitly approved private
+binary store, the video mapping schema and local processing tools are ready.
+The authorized dossier response reports `videoUpload.enabled` and a safe reason.
+No provider is provisioned or activated by this feature. An unavailable check
+fails closed and the interface explains that the current limit remains 10 MiB.
+
+The dedicated video job endpoint accepts only MP4 H.264/AAC and WebM
+VP8/VP9 with Opus/Vorbis, at most **250 MiB, five minutes, 1080p/60 fps**,
+one video and optional audio track, square pixels. MIME and extensions are not
+trusted: local container inspection, stream probing and strict decoding apply.
+MOV, HEVC, generic MKV, subtitles/data tracks and other phone formats are not
+new supported inputs; export an H.264/AAC MP4 copy first.
+
+With explicit consent, the server creates an aspect-ratio-preserving,
+non-upscaled MP4 H.264/AAC copy, no larger than 1280×720/30 fps or **50 MiB**.
+Display rotation is applied, audio is retained when present, and the result is
+fully decoded and checked for duration continuity. No trimming or silent audio
+removal is used. An oversized, malformed, timed-out, or non-improving result is
+an error, not a successful save. Some inputs cannot meet this policy.
+Compression happens **after upload** and does not reduce initial upload traffic.
+The original stays on the user's device; the received server copy is temporary.
+
+Upload percentage covers receipt only. Processing has no invented percentage.
+“Ready to save” shows original/result sizes and requires a separate save click.
+Only that save creates the source row, mapping, provenance and one activity
+event. It does not advance service completion. Saved entries are labeled
+optimized copies in both dossier views and compact service evidence review.
+Source size/hash, stored-result size/hash, profile, consent, receipt time and
+server-captured original stage/review context are distinct evidence. Existing
+sent PDFs, payment manifests and historical originals are never rewritten.
+
+Jobs are actor-, record-, module- and section-bound. Admission and receipt check
+current source/action authority before reading expensive bodies; final saving
+checks current authentication, action authority, linkage, review version and
+commercial safeguards again. The stable request UUID and deterministic source
+identity reconcile lost responses without duplicate files/activity.
+Private provider writes/read-back verification precede a short final database
+transaction. A pending heavy intent has a bounded lease preventing approved
+orphan cleanup while a save is active; provider uncertainty never redirects
+bytes to PostgreSQL.
+
+Temporary job state is process-local, not a distributed resumable upload
+service. After restart or routing to another application instance, an unfinished
+job can require selecting/reuploading the original with an explicit retry.
+Already committed files remain in the durable dossier; inspect that before
+starting another upload after a lost response. Deterministic object/source keys
+still prevent reusing the same request identity for duplicate evidence.
+Provider activation must account for instance routing and aggregate deployment
+limits; this feature does not claim globally measured autoscale capacity.
+
 # Expediente compartido de cotizaciones y servicios
 
 ## Revisión compacta de evidencia de servicio
@@ -31,8 +88,10 @@ parcial conserva las fuentes legibles y ofrece reintentar.
 
 ## Videos privados con límites
 
-Se conserva el límite de **10 MiB por archivo**, diez archivos y **50 MiB por
-cola**, y cien cargas por expediente. Las cargas existentes admiten:
+La ruta sin optimización conserva **10 MiB por archivo**, diez archivos y
+**50 MiB por cola**, y cien cargas por expediente. La ruta de video grande
+descrita arriba es independiente y requiere almacenamiento privado aprobado.
+Las cargas pequeñas existentes admiten:
 
 - MP4 con H.264 de 8 bits y audio AAC opcional.
 - WebM con VP8/VP9 de 8 bits y audio Opus/Vorbis opcional.
@@ -58,7 +117,8 @@ Cambiar filtros/página/contexto o desactivar la vista retira el reproductor.
 Los videos admiten un único rango `bytes` autenticado por solicitud, con
 respuestas 206 de hasta 1 MiB, sufijos y rangos abiertos. Rangos inválidos o
 múltiples devuelven 416 con tamaño total. La descarga explícita entrega el
-original completo (como máximo 10 MiB). Antes de recortar el rango se lee y
+archivo guardado completo (10 MiB sin optimización; hasta 50 MiB para una copia
+optimizada privada). Antes de recortar el rango se lee y
 verifica el original completo: no es streaming directo del proveedor. Esto
 conserva los controles de integridad y evita enlaces públicos o credenciales
 del proveedor en el navegador. Una lectura privada fallida nunca cambia a otra

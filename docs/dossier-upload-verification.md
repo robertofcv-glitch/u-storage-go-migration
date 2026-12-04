@@ -1,3 +1,65 @@
+# Heavy-video acceptance (no queries)
+
+After merging, republish when you choose. This work itself does not publish or
+activate a private provider.
+
+1. Open a quotation where uploads are allowed → **Activity & history**. Confirm
+   the upload area explicitly names photos, **videos**, and files/PDFs.
+   With storage unconfigured, confirm the honest 10 MiB limit and
+   “large-video upload not enabled” explanation.
+2. Add a small H.264/AAC MP4 or WebM, an image and a PDF. Save, reload, play the
+   supported video, seek and download. Open the linked service's Activity and
+   compact evidence review; check that the same saved evidence is shown once.
+3. Only after the separately approved private-storage activation, select a
+   supported video between 10 and 250 MiB. Confirm original size, five-minute
+   and format limits, optimized-copy consent and the initial-bandwidth warning.
+   Start upload; verify upload, processing, ready and saving are different states.
+4. At ready, check the size comparison and click **Save optimized video**.
+   Reload and check there is one optimized-copy entry/activity, playable and
+   downloadable in the quotation and service. The original is still on your
+   device, not an extra permanently retained server variant.
+5. Try cancel and explicit retry. Try MOV/HEVC, an over-limit source or malformed
+   file: expect guidance/error, not a broken preview or saved success. If a save
+   response is interrupted, inspect/retry the retained job before starting a
+   different upload; it must not add a second saved file/activity.
+
+## Isolated heavy-pipeline verification
+
+```sh
+npm run test:dossier-storage
+npm run check
+```
+
+The scoped suite includes real synthetic MP4/WebM codec validation, padded
+11 MiB uploads through the actual streaming route, original/result hashes,
+audio, rotation and non-upscaling, invalid/mismatched media, non-improving output,
+real streamed 250 MiB input boundary, five-minute timeline boundary, 50 MiB private adapter boundary, dishonest object
+length, unchanged 10 MiB legacy limit, disk-unavailable admission, receipt and
+processing deadlines, cancellation, dead-owner cleanup, two-slot admission,
+cross-actor/record/context denial, unconfigured/paused storage, ambiguous
+provider write reconciliation, duplicate commit, stale review authority,
+source-authorized ranges/downloads and browser consent/processing/save/retry.
+It uses generated media and synthetic private storage, not customer data,
+credentials or a live bucket.
+
+These are correctness/resource-budget checks, **not a representative five-minute
+250 MiB production compression benchmark**. The 250 MiB fixture streams repeated
+padding around a real short video, not a complex five-minute recording; the
+50 MiB adapter boundary also exercises real bounded bytes. CPU/resource caps deliberately reject inputs
+that cannot finish within budget. Live-provider/host validation belongs to the
+separately approved activation, not this checklist.
+
+Verification recorded 2026-12-03: all six scoped files passed across focused
+runs (12 media/storage checks, 13 integration checks including the parent test,
+and both browser checks), plus `npm run check` and whitespace validation.
+The Activity fixture now scrolls lazy images into view before awaiting decode at
+200% text; earlier diagnostic runs were interrupted while identifying that
+off-screen fixture wait, not counted as passes. The application restarted and
+its public homepage rendered. Signed-in dossier UI was verified with isolated
+browser fixtures, **not a live staff session**. Startup also reported unrelated
+role-guard, manual-loss and correction-readiness warnings; those guards were not
+changed or represented as successfully installed by this work.
+
 # Dossier upload verification
 
 For the connected CX → Operations → Lista acceptance journey and the

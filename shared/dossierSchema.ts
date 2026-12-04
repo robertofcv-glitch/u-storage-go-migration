@@ -44,10 +44,11 @@ export const dossierBinaryObjects = pgTable("dossier_binary_objects", {
   sha256: text("sha256").notNull(),
   fingerprint: text("fingerprint").notNull(),
   state: text("state").notNull().default("pending"),
+  uploadLeaseUntil: timestamp("upload_lease_until", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, t => [
   primaryKey({ name: "dossier_binary_objects_pkey", columns: [t.source, t.sourceId] }),
   uniqueIndex("dossier_binary_target_key").on(t.target, t.objectKey),
-  check("dossier_binary_size", sql`${t.byteSize} > 0 AND ${t.byteSize} <= 10485760`),
+  check("dossier_binary_size", sql`${t.byteSize} > 0 AND ${t.byteSize} <= 52428800`),
   check("dossier_binary_state", sql`${t.state} IN ('pending','committed')`),
 ]);

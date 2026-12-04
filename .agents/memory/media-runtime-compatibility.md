@@ -26,3 +26,12 @@ video. Very late seeks can also return no frame in low-frame-rate clips.
 
 **How to apply:** Preserve full-range JPEG conversion and sample timestamps inside
 the playable clip, including clips longer than the first 30 seconds.
+
+For rotation fixtures on FFmpeg 7, set input `-display_rotation` and inspect
+the resulting display matrix; do not assume a `rotate` metadata tag creates it.
+
+**Why:** A metadata-only remux produced no rotation side data and therefore
+tested a landscape clip while appearing to test portrait preservation.
+
+**How to apply:** Assert the source display matrix before using a fixture as
+evidence of rotation handling; validate resulting pixel geometry after encoding.

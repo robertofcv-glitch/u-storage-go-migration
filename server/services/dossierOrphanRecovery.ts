@@ -16,6 +16,7 @@ export async function recoverDossierOrphan(input: {
       where quote_id=${input.quoteId} and source=${input.source} and source_id=${input.sourceId}
       for update`)).rows[0];
     if (!row || row.state !== "pending") return { eligible: false };
+    if (row.upload_lease_until && new Date(row.upload_lease_until).getTime() > Date.now()) return { eligible: false };
     const table = input.source === "intake" ? "quote_intake_attachments" : "service_evidence_files";
     const existing = await tx.execute(sql`select id from ${sql.identifier(table)} where id=${input.sourceId}`);
     const oldEnough = (await tx.execute(sql`select ${row.created_at}::timestamptz < now()-interval '7 days' as old`)).rows[0]?.old;

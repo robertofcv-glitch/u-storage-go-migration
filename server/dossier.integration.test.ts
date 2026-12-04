@@ -426,6 +426,136 @@ test("shared dossier retains server provenance, cross-source security, originals
         "a corrupt mapped object never falls back to another store");
       assert.equal((await send("root", "oversize-key", Buffer.alloc(10 * 1024 * 1024 + 1, 65))).status, 413);
     });
+    await t.test("heavy video is gated, consented, reauthorized and committed once with shared private seeking", async () => {
+      const directory = await mkdtemp(join(tmpdir(), "heavy-dossier-api-"));
+      const objects = new Map<string, Buffer>();
+      let failWrite = false, writes = 0;
+      let onPut: (() => Promise<void>) | undefined;
+      const store: PrivateBinaryStore = { target: "isolated-fixture",
+        async read(key) { return objects.get(key) || null; },
+        async putIfAbsent(key, bytes) {
+          const old = objects.get(key);
+          if (old && !old.equals(bytes)) throw new Error("Identity conflict");
+          if (!old) { objects.set(key, Buffer.from(bytes)); writes++; }
+          if (onPut) await onPut();
+          if (failWrite) { failWrite = false; throw new Error("Lost provider response"); }
+        } };
+      const moviePath = join(directory, "original.mp4");
+      execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:r=30:d=1",
+        "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "libx264", "-c:a", "aac", "-threads", "1", moviePath]);
+      const free = Buffer.alloc(11 * 1024 * 1024); free.writeUInt32BE(free.length); free.write("free", 4);
+      const bytes = Buffer.concat([await readFile(moviePath), free]);
+      const metadata = { fileName: "original.mp4", mimeType: "video/mp4", fileSize: bytes.length,
+        key: "9b9edaa2-2f42-4eb3-bab8-7a8226223557", consent: true };
+      const videoBase = serviceBase + "/video";
+      const receive = (path: string, actor = "root") => fetch(`http://127.0.0.1:${address.port}/api${path}`, {
+        method: "PUT", headers: { "Content-Type": "application/octet-stream", "X-Dossier-Metadata": "video",
+          Origin: `http://127.0.0.1:${address.port}`, Cookie: `fixture_provider=${actor}; ${cookies[actor] || ""}` }, body: bytes });
+      const ready = async (path: string, actor = "root") => {
+        for (let attempt = 0; attempt < 200; attempt++) {
+          const job = await json(actor, path);
+          if (job.state === "ready") return job;
+          if (["failed", "cancelled"].includes(job.state)) assert.fail(job.message);
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        assert.fail("Video processing did not finish within fixture budget");
+      };
+      try {
+        pauseDossierObjectWrites();
+        const capability = await json("root", serviceBase);
+        assert.equal(capability.videoUpload.enabled, false);
+        assert.match(capability.videoUpload.reason, /not configured/);
+        assert.equal((await request("root", videoBase, "POST", metadata)).status, 503);
+        configureApprovedDossierStore(store, { target: "isolated-fixture", approved: true });
+        const migration = await readFile("migrations/0100_dossier_video_size.sql", "utf8");
+        await pool.query(migration); await pool.query(migration);
+        assert.equal((await json("root", serviceBase)).videoUpload.enabled, true);
+        assert.equal((await request("reader", videoBase, "POST", metadata)).status, 403);
+        assert.equal((await request("root", videoBase, "POST", { ...metadata, consent: false })).status, 400);
+        assert.equal((await request("root", videoBase, "POST", { ...metadata, fileSize: 250 * 1024 * 1024 + 1 })).status, 400);
+        const eventsBefore = (await db.select().from(quoteActivityLog)).length;
+        const create = await request("root", videoBase, "POST", metadata);
+        assert.equal(create.status, 201, await create.clone().text());
+        const job = await create.json(), path = `${videoBase}/${job.jobId}`;
+        assert.equal((await (await request("root", videoBase, "POST", metadata)).json()).jobId, job.jobId);
+        assert.equal((await request("ops", path)).status, 404, "job is private to uploading actor");
+        assert.equal((await receive(path)).status, 202);
+        await ready(path);
+        assert.equal((await db.select().from(quoteActivityLog)).length, eventsBefore, "processing creates no evidence or activity");
+        const otherBase = `/admin/quotes/${q.id}/dossier/video/${job.jobId}`;
+        assert.equal((await request("root", otherBase)).status, 404, "same quote in a different source context cannot adopt job");
+        pauseDossierObjectWrites();
+        assert.equal((await request("root", path + "/commit", "POST", {})).status, 503);
+        configureApprovedDossierStore(store, { target: "isolated-fixture", approved: true });
+        failWrite = true;
+        assert.equal((await request("root", path + "/commit", "POST", {})).status, 503);
+        const pending = (await pool.query("select * from dossier_binary_objects where state='pending'")).rows.find(r => r.byte_size === job.resultBytes) ||
+          (await pool.query("select * from dossier_binary_objects where state='pending'")).rows[0];
+        assert.ok(pending.upload_lease_until);
+        await pool.query("update dossier_binary_objects set created_at=now()-interval '8 days' where source_id=$1", [pending.source_id]);
+        assert.equal((await recoverDossierOrphan({ quoteId: q.id, source: "service_file", sourceId: pending.source_id, mode: "inspect" })).eligible, false);
+        const commit = await request("root", path + "/commit", "POST", {});
+        assert.equal(commit.status, 201, await commit.clone().text());
+        assert.equal((await commit.json()).state, "saved");
+        assert.equal((await request("root", path + "/commit", "POST", {})).status, 200, "lost save response replays without duplication");
+        assert.equal(writes, 1, "ambiguous provider write reconciles same bytes and identity");
+        assert.equal((await db.select().from(quoteActivityLog)).length, eventsBefore + 1);
+        const page = await json("root", serviceBase + "?type=video");
+        const item = page.items.find((i: any) => i.provenance?.optimization?.sourceSha256 === binaryHash(bytes));
+        assert.ok(item); assert.equal(item.playbackSupported, true);
+        assert.equal(item.provenance.module, "service");
+        const currentService = await db.query.operationalServices.findFirst({ where: eq(operationalServices.id, service.id) });
+        assert.equal(item.provenance.optimization.uploadContext.serviceStage, currentService?.stage);
+        assert.notEqual(item.provenance.optimization.sourceSha256, item.provenance.sha256);
+        const row = await db.query.serviceEvidenceFiles.findFirst({ where: eq(serviceEvidenceFiles.id, item.sourceId) });
+        assert.equal(row?.fileData, "");
+        const quotePage = await json("root", base + "?type=video");
+        assert.ok(quotePage.items.some((i: any) => i.sourceId === item.sourceId));
+        const range = await request("ops", item.contentUrl.replace("/api", ""), "GET", undefined, { Range: "bytes=0-31" });
+        assert.equal(range.status, 206); assert.equal((await range.arrayBuffer()).byteLength, 32);
+        assert.equal((await request("denied", item.contentUrl.replace("/api", ""))).status, 403);
+        const download = await request("ops", item.contentUrl.replace("/api", "") + "?download=1");
+        assert.equal(download.status, 200);
+        assert.equal(binaryHash(Buffer.from(await download.arrayBuffer())), item.provenance.sha256);
+        // A quote may change stage after processing. Final save must reject it.
+        const [fresh] = await db.insert(quotes).values({ fromAddress: "Origin", toAddress: "Destination", homeSize: "studio",
+          serviceMode: "general_point_to_point", commercialStage: "under_review", workflowMode: "dispatch", workflowStatus: "under_review" }).returning();
+        const quoteVideoBase = `/admin/quotes/${fresh.id}/dossier/review/video`;
+        const quoteJob = await request("root", quoteVideoBase, "POST", { ...metadata, expectedReviewVersion: 0 });
+        assert.equal(quoteJob.status, 201, await quoteJob.clone().text());
+        const quotePath = `${quoteVideoBase}/${(await quoteJob.json()).jobId}`;
+        assert.equal((await receive(quotePath)).status, 202);
+        await ready(quotePath);
+        await db.update(quotes).set({ quoteReviewVersion: 1 }).where(eq(quotes.id, fresh.id));
+        assert.equal((await request("root", quotePath + "/commit", "POST", { expectedReviewVersion: 0 })).status, 409);
+        assert.equal((await request("root", quotePath, "DELETE", {})).status, 200);
+        assert.equal((await db.select().from(dossierEntries).where(eq(dossierEntries.quoteId, fresh.id))).length, 0);
+        const opsCreate = await request("ops", videoBase, "POST", { ...metadata, key: "ab9edaa2-2f42-4eb3-bab8-7a8226223557" });
+        assert.equal(opsCreate.status, 201, await opsCreate.clone().text());
+        const opsPath = `${videoBase}/${(await opsCreate.json()).jobId}`;
+        assert.equal((await receive(opsPath, "ops")).status, 202);
+        await ready(opsPath, "ops");
+        const filesBefore = (await db.select().from(serviceEvidenceFiles)).length;
+        let revoked: any[] = [];
+        onPut = async () => {
+          onPut = undefined;
+          revoked = (await pool.query(`delete from platform_role_modules where role_id=
+            (select id from platform_roles where slug='dossier_ops') and module_key=$1 returning *`, [C.SERVICE_OPERATIONS_EXECUTE])).rows;
+        };
+        try {
+          assert.equal((await request("ops", opsPath + "/commit", "POST", {})).status, 403,
+            "permission revoked during private provider IO is rechecked inside final save");
+          assert.equal((await db.select().from(serviceEvidenceFiles)).length, filesBefore);
+        } finally {
+          onPut = undefined;
+          for (const row of revoked) await db.insert(platformRoleModules).values({ roleId: row.role_id, moduleKey: row.module_key });
+          await request("ops", opsPath, "DELETE", {});
+        }
+      } finally {
+        pauseDossierObjectWrites();
+        await rm(directory, { recursive: true, force: true });
+      }
+    });
   } catch (error: any) {
     t.diagnostic(String(error?.cause?.message || error?.message));
     throw error;

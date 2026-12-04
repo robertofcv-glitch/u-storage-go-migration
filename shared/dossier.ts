@@ -19,6 +19,12 @@ export type DossierProvenance = {
   byteSize?: number;
   sha256?: string;
   video?: { contract: "dossier-video-v1"; codecs: string[] };
+  optimization?: {
+    profile: string; sourceBytes: number; sourceSha256: string;
+    resultBytes: number; resultSha256: string; consent: true;
+    receivedAt: string; sourceFileName: string; sourceMime: string;
+    uploadContext?: { commercialStage: string | null; serviceStage: string | null; reviewVersion: number; recordedAt: string };
+  };
   variants?: Record<string, { verifiedMime: string; byteSize: number; sha256: string }>;
 };
 export type DossierItem = {
@@ -46,6 +52,7 @@ export type DossierPage = {
   failed?: string[];
   canUpload: boolean;
   quoteReviewVersion: number;
+  videoUpload?: import("./dossierVideoPolicy").DossierVideoReadiness;
 };
 export const DOSSIER_SECTIONS = {
   history: { es: "Actividad e historial / Fotos y archivos", en: "Activity & history / Photos & files" },

@@ -1,3 +1,91 @@
+# Larger-video readiness and cost additions
+
+This implementation **does not activate storage**. Default runtime: the approved
+private store is unconfigured, so uploads remain 10 MiB. When an approved
+composition root configures it, authorized dossier responses distinguish:
+unconfigured; configured but schema/tools unready; configured and ready.
+No credentials, bucket addresses or signed URLs are exposed. Readiness is not a
+claim of live-provider certification or measured production capacity.
+
+Before the separately approved activation: verify the exact private target and
+its immutable conditional-write/read-back contract; apply
+`migrations/0100_dossier_video_size.sql` through the existing reviewed schema
+process; retain the `ffmpeg` and `util-linux` runtime packages; verify local tool
+availability; test against that approved target; confirm instance routing,
+temporary disk and deployment-wide admission budgets. This task performs no
+production publication, schema change, provisioning or historical byte transfer.
+The new migration changes only object metadata limits/lease, not legacy
+upload endpoint limits. An older schema reports “not ready” instead of enabling
+large uploads.
+
+## Resource envelope, not a capacity benchmark
+
+Each application host has **two OS-visible temporary slots**, no waiting queue,
+at most 250 MiB received + 50 MiB output per slot: **600 MiB aggregate reserved
+work**, plus 64 MiB free-space headroom before admission. Temporary directories
+are private (0700), with received inputs/leases 0600 and generated files confined
+inside those private directories; input is streamed with exact declared-size and
+hash checks. A second process sharing the same temporary root shares those slots.
+Different hosts have independent slots; multiply budgets by host count.
+Disk exhaustion and interrupted bodies fail explicitly and clean up.
+
+Receipt has a 120-second wall deadline; processing has 180 seconds including
+probe, transcode and full-result validation. Each child uses one thread, a 1 GiB
+address-space cap, 180 CPU seconds, 64 file descriptors and a 50 MiB output-file
+cap. Thus two child processes can reserve up to 2 GiB virtual address space;
+parent runtime, bounded result buffers, provider read-back and normal application
+traffic need additional memory. These are admission/resource ceilings, not a
+recommended host size or evidence that five-minute videos finish within budget.
+Slow or complex sources can time out and need a smaller externally exported copy.
+
+Unused/ready/failed retry state expires after 15 minutes (maximum 128 retained
+job identities per process). Cancellation stops the stream/child before releasing
+its slot. Restart recovery removes dead-owner slot work, never committed
+evidence. PID-live owners are not reclaimed. A save already in progress cannot
+be cancelled; its retained retry identity remains until the save resolves.
+
+## Add these costs to the existing comparison
+
+The tables below this section remain **illustrative estimates using previously
+verified rates**, not current quotes or measured monthly savings.
+
+For a purely illustrative workload of 100 uploads/month, each 200 MiB input
+producing a 20 MiB copy:
+
+* Initial user→application ingress remains about **19.53 GiB**; server compression
+  does not avoid it. Persisted copies add about **1.95 GiB/month** before retention
+  accumulation. A 20 MiB result is an assumption, not a promised compression ratio.
+* If each optimization used 60 CPU seconds (an **unmeasured estimate**), compression
+  alone would use 1.67 CPU-hours; probing/full validation, runtime and retries add
+  more. Use the approved host's actual compute tariff, not PostgreSQL compute
+  pricing, to price this. At the configured maximum the encoding budget alone
+  could be 5 CPU-hours for 100 attempts. Failed attempts still cost compute.
+* Temporary work is bounded as above, not retained monthly object storage.
+  Temporary input and output writes/reads and local disk allocation still cost
+  resources; a paid scratch-disk plan must be priced separately.
+* Conditional write reconciliation includes existence checks and **full result
+  read-back verification**, sometimes more than once. Those GETs/bytes are extra
+  reads/egress beyond the previous simple workload tables.
+* Playback and seeking remain through private authenticated application routes.
+  Current binary-store readers buffer a bounded result (up to 50 MiB) and verify
+  its hash on each request, even for a 1 MiB range. Repeated seeking can therefore
+  reread much more than the bytes returned to the browser. Include provider GETs,
+  provider→application transfer and application→viewer egress; provider-free egress
+  never proves application-free egress.
+* Only the optimized result is durably retained for a newly optimized upload.
+  No new durable original/thumbnail variant is created. Existing originals,
+  versions, backups and historical copies remain billable and unchanged. A
+  separately requested retained original would add storage and reads; it is not
+  included or approved here.
+* An ambiguous/failed final save can leave a verified pending private object
+  until separately authorized orphan review/removal; include that temporary
+  retained storage and its verification reads rather than assuming failures
+  consume zero object storage. No orphan-deletion timer is activated here.
+
+No live monthly saving, processing throughput or supported concurrent customer
+count has been measured. Reprice and measure a representative approved workload
+before selecting a host or claiming savings.
+
 # Dossier storage: costs, coverage and approval
 
 Verified 2026-11-27. USD/month, before tax, plan credits, discounts or engineering

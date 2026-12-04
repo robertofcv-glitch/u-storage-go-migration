@@ -38,6 +38,11 @@ const allowedMimes = new Set(["image/jpeg", "image/png", "image/webp", "video/mp
 const MAX_QUEUE_FILES = 10;
 const MAX_QUEUE_SIZE = 50 * 1024 * 1024;
 type QueuedFile = { id: string; file: File; previewUrl?: string; progress: number; status: "ready" | "uploading" | "done" | "failed" | "invalid"; error?: string };
+type VideoUploadConfig = { enabled: boolean; inputBytes: number; outputBytes: number; legacyBytes: number; durationSeconds: number; reason: string };
+type VideoJobState = "receiving" | "processing" | "ready" | "saving" | "saved" | "failed" | "cancelled";
+type VideoJob = { jobId?: string; state: VideoJobState; progress: number; resultBytes?: number; message?: string };
+type VideoJobResponse = { jobId: string; state: VideoJobState; sourceBytes?: number; resultBytes?: number; message?: string; quoteReviewVersion?: number };
+const VIDEO_MIMES = new Set(["video/mp4", "video/webm"]);
 
 function makeKey() {
   return crypto.randomUUID();
@@ -145,6 +150,40 @@ function uploadBinary(base: string, entry: QueuedFile, expectedReviewVersion: nu
   });
 }
 
+function sendVideoBinary(url: string, file: File, onProgress: (value: number) => void, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    xhr.open("PUT", url);
+    xhr.withCredentials = true;
+    xhr.timeout = 0;
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("X-Dossier-Metadata", "video");
+    xhr.setRequestHeader("Accept", "application/json");
+    xhr.upload.onprogress = event => { if (event.lengthComputable) onProgress(Math.round(event.loaded / event.total * 100)); };
+    xhr.onerror = () => reject(new Error("NETWORK"));
+    xhr.ontimeout = () => reject(new Error("NETWORK"));
+    xhr.onabort = () => reject(new Error("CANCELLED"));
+    xhr.onload = () => {
+      if (xhr.status !== 202) {
+        let body: Record<string, unknown> = {};
+        try { body = JSON.parse(xhr.responseText || "{}"); } catch { /* malformed error response */ }
+        reject(new Error(typeof body.message === "string" ? body.message : `HTTP_${xhr.status}`));
+      } else resolve();
+    };
+    xhr.onloadend = () => signal.removeEventListener("abort", abort);
+    xhr.send(file);
+  });
+}
+
+async function readVideoJob(url: string, signal: AbortSignal): Promise<VideoJobResponse> {
+  const response = await fetch(url, { credentials: "include", headers: { Accept: "application/json" }, signal });
+  const body = await response.json().catch(() => ({})) as VideoJobResponse;
+  if (!response.ok) throw new Error(body.message || `HTTP_${response.status}`);
+  return body;
+}
+
 export function SharedDossier(props: Props) {
   return <Dossier key={`${props.quoteId}:${props.serviceId || "quote"}:${props.section || "history"}:${!!props.compact}:${accessScope(props.accessKey)}`} {...props} />;
 }
@@ -167,17 +206,32 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
   const [queue, setQueue] = useState<QueuedFile[]>([]);
   const [queueNotice, setQueueNotice] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [videoJobs, setVideoJobs] = useState<Record<string, VideoJob>>({});
+  const [videoConsent, setVideoConsent] = useState<Record<string, boolean>>({});
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [playingItemId, setPlayingItemId] = useState<string | null>(null);
   const [playbackFailedId, setPlaybackFailedId] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const queueRef = useRef(queue);
   queueRef.current = queue;
+  const videoJobsRef = useRef(videoJobs);
+  videoJobsRef.current = videoJobs;
+  const videoAborters = useRef(new Map<string, { abort: () => void }>());
   const reviewVersionRef = useRef<number | undefined>(expectedReviewVersion);
-  useEffect(() => () => queueRef.current.forEach(entry => entry.previewUrl && URL.revokeObjectURL(entry.previewUrl)), []);
   const base = section === "inventory" ? `/api/admin/quotes/${encodeURIComponent(quoteId)}/dossier/review`
     : serviceId ? `/api/admin/services/${encodeURIComponent(serviceId)}/dossier`
       : `/api/admin/quotes/${encodeURIComponent(quoteId)}/dossier`;
+  useEffect(() => () => {
+    queueRef.current.forEach(entry => entry.previewUrl && URL.revokeObjectURL(entry.previewUrl));
+    videoAborters.current.forEach(task => task.abort());
+    Object.values(videoJobsRef.current).forEach(job => {
+      if (job.jobId && job.state !== "saved" && job.state !== "cancelled") {
+        void fetch(`${base}/video/${encodeURIComponent(job.jobId)}`, {
+          method: "DELETE", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}",
+        }).catch(() => undefined);
+      }
+    });
+  }, []);
   const pageSize = compact ? 6 : 24;
   const params = new URLSearchParams({ offset: String(offset), limit: String(pageSize) });
   if (!compact) params.set("kind", kind);
@@ -204,6 +258,7 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
       return body as DossierPage;
     },
   });
+  const videoUpload = (query.data as (DossierPage & { videoUpload?: VideoUploadConfig }) | undefined)?.videoUpload;
   const items = query.data?.items || [];
   const stages = useMemo(() => [...new Set([...Object.keys(COMMERCIAL_LABELS), ...SERVICE_LIFECYCLE.map(s => s.key),
     ...items.flatMap(item => [item.provenance?.commercialStage, item.provenance?.serviceStage]).filter((value): value is string => !!value)])], [items]);
@@ -219,21 +274,40 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
     } catch { setStorageUnavailable(true); }
   };
   const addFiles = (files: FileList | File[]) => {
+    const legacyLimit = videoUpload?.legacyBytes ?? MAX_FILE_SIZE;
     const incoming = Array.from(files);
     const current = queueRef.current;
     const room = Math.max(0, MAX_QUEUE_FILES - current.length);
     const accepted = incoming.slice(0, room);
-    let total = current.reduce((sum, entry) => sum + entry.file.size, 0);
+    let legacyTotal = current.filter(entry => entry.file.size <= legacyLimit).reduce((sum, entry) => sum + entry.file.size, 0);
+    let videoTotal = current.filter(entry => entry.file.size > legacyLimit && VIDEO_MIMES.has(uploadMime(entry.file))).reduce((sum, entry) => sum + entry.file.size, 0);
+    let allTotal = current.reduce((sum, entry) => sum + entry.file.size, 0);
     const additions = accepted.map(file => {
-        const issue = !allowedMimes.has(uploadMime(file))
+        const mime = uploadMime(file);
+        const largeVideo = file.size > legacyLimit && (mime.startsWith("video/") || /\.(mp4|webm|mov)$/i.test(file.name));
+        const issue = /\.(mov)$/i.test(file.name) || /hevc/i.test(mime)
+          ? (es ? "Los videos MOV/HEVC de teléfono no son compatibles. Exporta una copia MP4 H.264/AAC o WebM VP8/VP9 con Opus/Vorbis antes de cargar." : "Phone MOV/HEVC videos are not supported. Export an MP4 H.264/AAC or WebM VP8/VP9 with Opus/Vorbis copy before uploading.")
+          : !allowedMimes.has(mime) && !(largeVideo && VIDEO_MIMES.has(mime))
           ? (es ? "Formato no compatible. Usa JPG, PNG, WebP, MP4, WebM, PDF, DOCX, XLSX, TXT o CSV." : "Unsupported format. Use JPG, PNG, WebP, MP4, WebM, PDF, DOCX, XLSX, TXT or CSV.")
           : !file.size ? (es ? "El archivo está vacío." : "The file is empty.")
-          : file.size > MAX_FILE_SIZE
-          ? (es ? "Supera el límite de 10 MiB por archivo." : "Exceeds the 10 MiB per-file limit.")
-          : total + file.size > MAX_QUEUE_SIZE
+          : largeVideo && !videoUpload?.enabled
+          ? (es ? "La carga de video grande no está habilitada; el límite actual es 10 MiB por archivo." : "Large-video upload is not enabled; the current limit is 10 MiB per file.")
+          : largeVideo && file.size > (videoUpload?.inputBytes || 0)
+          ? (es ? `Supera el límite de ${bytesLabel(videoUpload?.inputBytes || 0, lang)} por video.` : `Exceeds the ${bytesLabel(videoUpload?.inputBytes || 0, lang)} per-video limit.`)
+          : largeVideo && !VIDEO_MIMES.has(mime)
+          ? (es ? "Usa MP4 (H.264/AAC) o WebM (VP8/VP9, Opus/Vorbis)." : "Use MP4 (H.264/AAC) or WebM (VP8/VP9, Opus/Vorbis).")
+          : !largeVideo && file.size > legacyLimit
+          ? (es ? `Supera el límite de ${bytesLabel(legacyLimit, lang)} por archivo.` : `Exceeds the ${bytesLabel(legacyLimit, lang)} per-file limit.`)
+          : largeVideo && videoTotal + file.size > (videoUpload?.inputBytes || 0) + MAX_QUEUE_SIZE
+          ? (es ? "La cola de videos supera el límite total de 300 MiB." : "Video queue exceeds the 300 MiB total limit.")
+          : videoUpload?.enabled && allTotal + file.size > videoUpload.inputBytes + MAX_QUEUE_SIZE
+          ? (es ? "La cola supera el límite total de 300 MiB." : "Queue exceeds the 300 MiB total limit.")
+          : !largeVideo && legacyTotal + file.size > MAX_QUEUE_SIZE
           ? (es ? "La cola supera el límite total de 50 MiB." : "Queue exceeds the 50 MiB total limit.")
             : undefined;
-        total += file.size;
+        if (largeVideo) videoTotal += file.size;
+        else legacyTotal += file.size;
+        allTotal += file.size;
         const previewUrl = !issue && file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined;
         return { id: makeKey(), file, previewUrl, progress: 0, status: issue ? "invalid" as const : "ready" as const, error: issue };
     });
@@ -247,9 +321,116 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
     return current.filter(item => item.id !== id);
   });
   const setEntry = (id: string, patch: Partial<QueuedFile>) => setQueue(current => current.map(entry => entry.id === id ? { ...entry, ...patch } : entry));
+  const setVideoJob = (id: string, patch: Partial<VideoJob>) => setVideoJobs(current => {
+    const next = { ...current, [id]: { ...(current[id] || { state: "receiving", progress: 0 }), ...patch } };
+    videoJobsRef.current = next;
+    return next;
+  });
+  const cancelVideo = async (entryId: string) => {
+    if (videoJobsRef.current[entryId]?.state === "saving") return;
+    const task = videoAborters.current.get(entryId);
+    task?.abort();
+    videoAborters.current.delete(entryId);
+    const job = videoJobsRef.current[entryId];
+    if (job?.jobId && job.state !== "saved") {
+      try {
+        const response = await fetch(`${base}/video/${encodeURIComponent(job.jobId)}`, {
+          method: "DELETE", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}",
+        });
+        if (!response.ok) throw new Error("Cancellation not confirmed; check the dossier and retry cancellation.");
+      } catch {
+        setVideoJob(entryId, { state: "failed", message: es ? "Cancelación sin confirmar. Reintenta cancelar; el trabajo temporal caduca automáticamente." : "Cancellation not confirmed. Retry cancellation; temporary work expires automatically." });
+        return;
+      }
+    }
+    setVideoJob(entryId, { state: "cancelled", message: undefined });
+  };
+  const runVideo = async (entry: QueuedFile) => {
+    const config = videoUpload;
+    if (!config?.enabled || entry.status !== "ready" || !videoConsent[entry.id] || videoAborters.current.has(entry.id)) return;
+    const version = reviewVersionRef.current ?? expectedReviewVersion ?? query.data?.quoteReviewVersion;
+    if (version == null) return;
+    const controller = new AbortController();
+    videoAborters.current.set(entry.id, { abort: () => controller.abort() });
+    setVideoJob(entry.id, { state: "receiving", progress: 0, message: undefined });
+    try {
+      const createResponse = await fetch(`${base}/video`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json", Accept: "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          fileName: entry.file.name, mimeType: uploadMime(entry.file), fileSize: entry.file.size,
+          key: entry.id, expectedReviewVersion: version, consent: true,
+        }),
+      });
+      const createBody = await createResponse.json().catch(() => ({})) as { jobId?: string; state?: VideoJobState; message?: string };
+      if (!createResponse.ok || !createBody.jobId) throw new Error(createBody.message || `HTTP_${createResponse.status}`);
+      const jobId = createBody.jobId;
+      const jobUrl = `${base}/video/${encodeURIComponent(jobId)}`;
+      setVideoJob(entry.id, { jobId, state: createBody.state || "receiving" });
+      if (createBody.state === "saved") {
+        setVideoJob(entry.id, { state: "saved", progress: 100 });
+        setEntry(entry.id, { status: "done", progress: 100 });
+        return;
+      }
+      if (!["processing", "ready", "saving"].includes(createBody.state || "")) {
+        await sendVideoBinary(jobUrl, entry.file, progress => setVideoJob(entry.id, { state: "receiving", progress }), controller.signal);
+      }
+      while (!controller.signal.aborted) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = window.setTimeout(resolve, 1000);
+          controller.signal.addEventListener("abort", () => { window.clearTimeout(timer); reject(new Error("CANCELLED")); }, { once: true });
+        });
+        const status = await readVideoJob(jobUrl, controller.signal);
+        setVideoJob(entry.id, { jobId, state: status.state, resultBytes: status.resultBytes, message: status.message });
+        if (status.state === "ready" || status.state === "failed" || status.state === "cancelled" || status.state === "saved") {
+          if (status.state === "saved") {
+            setEntry(entry.id, { status: "done", progress: 100 });
+            if (status.quoteReviewVersion != null) reviewVersionRef.current = status.quoteReviewVersion;
+          }
+          break;
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof Error && error.message === "CANCELLED") && !controller.signal.aborted) {
+        setVideoJob(entry.id, { state: "failed", message: error instanceof Error && error.message !== "NETWORK"
+          ? error.message : (es ? "No se pudo completar la carga. Reintenta para continuar con la misma identidad." : "Upload could not be completed. Retry to continue with the same identity.") });
+      }
+    } finally {
+      videoAborters.current.delete(entry.id);
+    }
+  };
+  const commitVideo = async (entry: QueuedFile) => {
+    const job = videoJobs[entry.id];
+    if (!job?.jobId || job.state !== "ready") return;
+    const version = reviewVersionRef.current ?? expectedReviewVersion ?? query.data?.quoteReviewVersion;
+    if (version == null) return;
+    setVideoJob(entry.id, { state: "saving", message: undefined });
+    try {
+      const response = await fetch(`${base}/video/${encodeURIComponent(job.jobId)}/commit`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ expectedReviewVersion: version }),
+      });
+      const body = await response.json().catch(() => ({})) as { message?: string; quoteReviewVersion?: number; version?: number };
+      if (!response.ok) throw new Error(body.message || `HTTP_${response.status}`);
+      const nextVersion = typeof body.quoteReviewVersion === "number" ? body.quoteReviewVersion
+        : typeof body.version === "number" ? body.version : version + 1;
+      reviewVersionRef.current = nextVersion;
+      setVideoJob(entry.id, { state: "saved", message: undefined });
+      setEntry(entry.id, { status: "done", progress: 100 });
+      await queryClient.invalidateQueries({ predicate: cached => typeof cached.queryKey[0] === "string" &&
+        (cached.queryKey[0].includes("/dossier") || cached.queryKey[0] === `/api/admin/quotes/${quoteId}/timeline`
+          || cached.queryKey[0] === `/api/admin/services/${serviceId}`) });
+      if (!serviceId) await queryClient.invalidateQueries({ queryKey: [`/api/admin/quotes/${quoteId}`] });
+      onChanged?.();
+    } catch (error) {
+      setVideoJob(entry.id, { state: "ready", message: error instanceof Error ? error.message : (es ? "No se pudo guardar el video optimizado." : "Could not save the optimized video.") });
+      const refreshed = await query.refetch();
+      if (refreshed.data?.quoteReviewVersion != null) reviewVersionRef.current = refreshed.data.quoteReviewVersion;
+    }
+  };
   const upload = async (retryOnlyFailed = false) => {
     if (!query.data?.canUpload || uploading) return;
-    const candidates = queueRef.current.filter(entry => retryOnlyFailed ? entry.status === "failed" : entry.status === "ready");
+    const candidates = queueRef.current.filter(entry => entry.file.size <= MAX_FILE_SIZE && (retryOnlyFailed ? entry.status === "failed" : entry.status === "ready"));
     if (!candidates.length) return;
     setUploading(true);
     let savedAny = false;
@@ -308,18 +489,26 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
       {compact && onOpenHistory && <Button type="button" variant="outline" onClick={onOpenHistory}>{es ? "Actividad e historial" : "Activity & history"}</Button>}
     </header>
     {!compact && <div className="flex flex-wrap gap-2" role="tablist" aria-label={es ? "Tipo de evidencia" : "Evidence type"}>
-      <Button type="button" role="tab" aria-selected={kind === "files"} variant={kind === "files" ? "default" : "outline"} onClick={() => updateFilters({ ...filters, kind: "files" })}><ImageIcon className="mr-2 h-4 w-4" />{es ? "Fotos y archivos" : "Photos & files"}</Button>
+      <Button type="button" role="tab" aria-selected={kind === "files"} variant={kind === "files" ? "default" : "outline"} onClick={() => updateFilters({ ...filters, kind: "files" })}><ImageIcon className="mr-2 h-4 w-4" />{es ? "Fotos y videos" : "Photos & videos"}</Button>
       <Button type="button" role="tab" aria-selected={kind === "documents"} variant={kind === "documents" ? "default" : "outline"} onClick={() => updateFilters({ ...filters, kind: "documents" })}><FileText className="mr-2 h-4 w-4" />{es ? "Documentos" : "Documents"}</Button>
     </div>}
     {!readOnly && query.data?.canUpload && <section className="rounded-lg border border-[#d9ced9] bg-[#fbf9fb] p-4" aria-labelledby="dossier-upload-title">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div><h3 id="dossier-upload-title" className="font-semibold text-[#493d4d]">{es ? "Agregar evidencia" : "Add evidence"}</h3>
-          <p className="mt-1 text-xs text-[#776a79]">{es ? "Hasta 10 archivos · 10 MiB cada uno · 50 MiB en total. Videos de hasta 5 minutos, 1080p y 60 fps: MP4 (H.264/AAC) o WebM (VP8/VP9, Opus/Vorbis). El servidor valida el contenido y registra la procedencia." : "Up to 10 files · 10 MiB each · 50 MiB total. Videos up to 5 minutes, 1080p and 60 fps: MP4 (H.264/AAC) or WebM (VP8/VP9, Opus/Vorbis). The server validates content and records provenance."}</p></div>
+          <p className="mt-1 text-xs text-[#776a79]">{es ? `Hasta 10 archivos · archivos normales de ${bytesLabel(videoUpload?.legacyBytes ?? MAX_FILE_SIZE, lang)} cada uno y 50 MiB en total. Videos: MP4 (H.264/AAC) o WebM (VP8/VP9, Opus/Vorbis), hasta ${Math.floor((videoUpload?.durationSeconds ?? 300) / 60)} minutos. MOV/HEVC de teléfono no es compatible; exporta una copia en un formato admitido. El servidor valida el contenido y registra la procedencia.` : `Up to 10 files · regular files up to ${bytesLabel(videoUpload?.legacyBytes ?? MAX_FILE_SIZE, lang)} each and 50 MiB total. Videos: MP4 (H.264/AAC) or WebM (VP8/VP9, Opus/Vorbis), up to ${Math.floor((videoUpload?.durationSeconds ?? 300) / 60)} minutes. Phone MOV/HEVC is not supported; export a copy in a supported format. The server validates content and records provenance.`}</p></div>
         <span className="rounded-full bg-[#f1eaf2] px-2.5 py-1 text-xs font-semibold text-[#60496a]">{queue.length}/10</span>
       </div>
       <p className="mt-3 rounded-md border-l-2 border-[#9c829f] bg-white px-3 py-2 text-xs leading-relaxed text-[#625765]">
         {es ? "El contexto de origen se registra desde la cotización, el usuario y la hora del servidor. No es editable desde esta vista." : "Origin context is recorded from the quote, staff member, and server time. It cannot be edited from this view."}
       </p>
+      <p className="mt-2 rounded-md border-l-2 border-[#9c829f] bg-white px-3 py-2 text-xs leading-relaxed text-[#625765]">
+        {videoUpload?.enabled
+          ? (es ? `Videos grandes habilitados: hasta ${bytesLabel(videoUpload.inputBytes, lang)} por video, resultado optimizado de hasta ${bytesLabel(videoUpload.outputBytes, lang)} y ${bytesLabel(videoUpload.inputBytes + MAX_QUEUE_SIZE, lang)} en cola. La optimización del servidor no ahorra ancho de banda en la carga inicial; conserva el original en tu dispositivo.` : `Large videos enabled: up to ${bytesLabel(videoUpload.inputBytes, lang)} per video, optimized output up to ${bytesLabel(videoUpload.outputBytes, lang)}, and ${bytesLabel(videoUpload.inputBytes + MAX_QUEUE_SIZE, lang)} in the queue. Server optimization does not save initial upload bandwidth; keep your original on your device.`)
+          : (es ? `Los videos también se pueden cargar aquí. La carga grande no está habilitada: el límite actual es ${bytesLabel(videoUpload?.legacyBytes ?? MAX_FILE_SIZE, lang)} por archivo y 50 MiB en total. ${videoUpload?.reason || ""}` : `Videos can be uploaded here too. Large-video upload is not enabled; the current limit is ${bytesLabel(videoUpload?.legacyBytes ?? MAX_FILE_SIZE, lang)} per file and 50 MiB total. ${videoUpload?.reason || ""}`)}
+      </p>
+      {videoUpload?.enabled && <p className="mt-2 text-xs leading-relaxed text-[#625765]">
+        {es ? "Entrada admitida: hasta 1080p/60 fps. Se guarda una copia MP4 H.264/AAC de hasta 720p/30 fps, sin ampliar, recortar ni quitar audio. No todos los videos pueden cumplir el tamaño máximo." : "Supported input: up to 1080p/60 fps. Saves an MP4 H.264/AAC copy up to 720p/30 fps, without upscaling, trimming or removing audio. Not every video can meet the maximum saved size."}
+      </p>}
       {queueNotice && <p role="alert" className="mt-2 rounded-md border border-[#e7c5bd] bg-[#fbefeb] p-2 text-sm text-[#713b33]">{queueNotice}</p>}
       <div
         className="mt-3 grid min-h-28 place-items-center rounded-lg border border-dashed border-[#a995aa] bg-[#fffdfa] px-4 py-5 text-center transition-colors hover:bg-[#f7f1f8] focus-within:ring-2 focus-within:ring-[#714e79]"
@@ -328,10 +517,10 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
         data-testid="dossier-dropzone"
       >
         <div><Upload className="mx-auto h-5 w-5 text-[#755f7b]" aria-hidden="true" />
-          <p className="mt-2 text-sm font-medium text-[#493d4d]">{es ? "Arrastra archivos aquí" : "Drop files here"}</p>
+          <p className="mt-2 text-sm font-medium text-[#493d4d]">{es ? "Arrastra fotos, videos y archivos aquí" : "Drop photos, videos & files here"}</p>
           <p className="mt-1 text-xs text-[#776a79]">{es ? "o selecciónalos desde tu dispositivo" : "or choose them from your device"}</p>
           <input ref={fileInput} className="sr-only" type="file" multiple disabled={uploading || queue.length >= MAX_QUEUE_FILES}
-             accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,.mp4,.webm,application/pdf,text/plain,text/csv,.docx,.xlsx"
+              accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,.mp4,.webm,.mov,application/pdf,text/plain,text/csv,.docx,.xlsx"
             aria-label={es ? "Archivos para cargar" : "Files to upload"}
             onChange={event => { if (event.target.files) addFiles(event.target.files); }} />
           <Button type="button" variant="outline" className="mt-3" disabled={uploading || queue.length >= MAX_QUEUE_FILES}
@@ -348,17 +537,49 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
               <div className="flex min-w-0 flex-wrap items-center gap-x-2"><p className="min-w-0 break-all text-sm font-semibold text-[#493d4d]">{entry.file.name}</p><span className="text-xs text-[#776a79]">{bytesLabel(entry.file.size, lang)}</span></div>
               <p role={entry.status === "failed" || entry.status === "invalid" ? "alert" : "status"} className={`mt-0.5 text-xs ${entry.status === "failed" || entry.status === "invalid" ? "text-[#8a4338]" : "text-[#776a79]"}`}>{es ? esStatus : enStatus}{entry.error ? ` · ${entry.error}` : ""}</p>
               {entry.status === "uploading" && <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#eee7ef]" role="progressbar" aria-label={`${entry.file.name} ${es ? "progreso de carga" : "upload progress"}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={entry.progress}><div className="h-full rounded-full bg-[#715279] transition-[width]" style={{ width: `${entry.progress}%` }} /></div>}
+              {entry.status !== "invalid" && entry.file.size > MAX_FILE_SIZE && VIDEO_MIMES.has(uploadMime(entry.file)) && (() => {
+                const job = videoJobs[entry.id];
+                const stateLabels: Record<VideoJobState, string> = {
+                  receiving: es ? "Subiendo original" : "Uploading original",
+                  processing: es ? "Procesando video" : "Processing video",
+                  ready: es ? "Optimizado, listo para guardar" : "Optimized, ready to save",
+                  saving: es ? "Guardando video optimizado" : "Saving optimized video",
+                  saved: es ? "Video optimizado guardado" : "Optimized video saved",
+                  failed: es ? "Falló" : "Failed",
+                  cancelled: es ? "Carga cancelada" : "Upload cancelled",
+                };
+                return <div className="mt-2 space-y-2 rounded-md bg-[#fbf9fb] p-2.5">
+                  {!job && <label className="flex items-start gap-2 text-xs leading-relaxed text-[#625765]">
+                    <input type="checkbox" className="mt-0.5 accent-[#715279]" checked={!!videoConsent[entry.id]} onChange={event => setVideoConsent(current => ({ ...current, [entry.id]: event.target.checked }))} />
+                    <span>{es ? "Acepto optimizar una copia de este video. El original permanece en mi dispositivo; el servidor no puede ahorrar el ancho de banda de la carga inicial." : "I consent to optimizing a copy of this video. The original stays on my device; server compression cannot save initial upload bandwidth."}</span>
+                  </label>}
+                  {job && <div>
+                    <p role={job.state === "failed" ? "alert" : "status"} className={`text-xs ${job.state === "failed" ? "text-[#8a4338]" : "text-[#625765]"}`}>{stateLabels[job.state]}{job.message ? ` · ${job.message}` : ""}</p>
+                    {job.state === "receiving" && <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#eee7ef]" role="progressbar" aria-label={es ? "Progreso de carga del video" : "Video upload progress"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={job.progress}><div className="h-full rounded-full bg-[#715279] transition-[width]" style={{ width: `${job.progress}%` }} /></div>}
+                    {(job.state === "processing" || job.state === "saving") && <p className="mt-1 text-xs text-[#776a79]">{es ? "El servidor está trabajando. El progreso de procesamiento no se estima." : "The server is working. Processing progress is not estimated."}</p>}
+                    {job.state === "ready" && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#625765]">
+                      <span>{es ? `Original ${bytesLabel(entry.file.size, lang)} → optimizado ${bytesLabel(job.resultBytes ?? null, lang)}` : `Original ${bytesLabel(entry.file.size, lang)} → optimized ${bytesLabel(job.resultBytes ?? null, lang)}`}</span>
+                      <Button type="button" onClick={() => void commitVideo(entry)}>{es ? "Guardar video optimizado" : "Save optimized video"}</Button>
+                    </div>}
+                  </div>}
+                  {!job && <Button type="button" variant="outline" disabled={entry.status !== "ready" || !videoConsent[entry.id] || !videoUpload?.enabled || (( !serviceId || section === "inventory") && expectedReviewVersion == null && query.data?.quoteReviewVersion == null)} onClick={() => void runVideo(entry)}>{es ? "Iniciar carga de video" : "Start video upload"}</Button>}
+                  {job && job.state !== "saved" && <div className="flex flex-wrap gap-2">
+                    {(job.state === "failed" || job.state === "cancelled") && <Button type="button" variant="outline" disabled={!videoConsent[entry.id]} onClick={() => void runVideo(entry)}>{es ? "Reintentar video" : "Retry video"}</Button>}
+                    <Button type="button" variant="ghost" disabled={job.state === "saving"} onClick={() => void cancelVideo(entry.id)}>{es ? "Cancelar video" : "Cancel video"}</Button>
+                  </div>}
+                </div>;
+              })()}
             </div>
             {entry.status === "done" && <Check className="h-4 w-4 shrink-0 text-[#4f725d]" aria-label={es ? "Guardado" : "Saved"} />}
-            <Button type="button" variant="ghost" size="sm" aria-label={`${es ? "Quitar" : "Remove"} ${entry.file.name}`} disabled={uploading || entry.status === "uploading"} onClick={() => removeFile(entry.id)}><X className="h-4 w-4" /></Button>
+            <Button type="button" variant="ghost" size="sm" aria-label={`${es ? "Quitar" : "Remove"} ${entry.file.name}`} disabled={uploading || entry.status === "uploading" || (videoJobs[entry.id] != null && !["saved", "failed", "cancelled"].includes(videoJobs[entry.id].state))} onClick={() => removeFile(entry.id)}><X className="h-4 w-4" /></Button>
           </article>;
         })}
       </div>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button type="button" onClick={() => void upload()} disabled={uploading || !queue.some(entry => entry.status === "ready") || ((!serviceId || section === "inventory") && expectedReviewVersion == null && query.data?.quoteReviewVersion == null)}>
+        <Button type="button" onClick={() => void upload()} disabled={uploading || !queue.some(entry => entry.status === "ready" && entry.file.size <= MAX_FILE_SIZE) || ((!serviceId || section === "inventory") && expectedReviewVersion == null && query.data?.quoteReviewVersion == null)}>
           {uploading ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}{uploading ? (es ? "Subiendo…" : "Uploading…") : (es ? "Subir archivos listos" : "Upload ready files")}
         </Button>
-        {queue.some(entry => entry.status === "failed") && <Button type="button" variant="outline" disabled={uploading} onClick={() => void upload(true)}><RefreshCw className="mr-2 h-4 w-4" />{es ? "Reintentar fallidos" : "Retry failed"}</Button>}
+        {queue.some(entry => entry.status === "failed" && entry.file.size <= MAX_FILE_SIZE) && <Button type="button" variant="outline" disabled={uploading} onClick={() => void upload(true)}><RefreshCw className="mr-2 h-4 w-4" />{es ? "Reintentar fallidos" : "Retry failed"}</Button>}
       </div>
     </section>}
     <section className="rounded-lg border border-[#e1d9e2] bg-white" aria-labelledby="dossier-filter-title">
@@ -422,6 +643,10 @@ function Dossier({ quoteId, accessKey, serviceId, lang, active = true, section =
               {image ? <ImageIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#755f7b]" /> : video ? <Film className="mt-0.5 h-4 w-4 shrink-0 text-[#755f7b]" /> : <Paperclip className="mt-0.5 h-4 w-4 shrink-0 text-[#755f7b]" />}
               <div className="min-w-0 flex-1"><h3 className="break-words text-sm font-semibold text-[#342b36]">{item.fileName}</h3><p className="mt-1 text-xs text-[#776a79]">{bytesLabel(item.fileSize, lang)}{item.createdAt ? ` · ${new Date(item.createdAt).toLocaleString(es ? "es-MX" : "en-US", { timeZone: item.provenance?.timezone || "UTC" })} · ${item.provenance?.timezone || "UTC"}` : ""}{item.version ? ` · v${item.version}` : ""}</p></div>
             </div>
+            {item.provenance?.optimization && <p className="mt-2 text-xs text-[#625765]">
+              {es ? "Copia optimizada" : "Optimized copy"} · {bytesLabel(item.provenance.optimization.sourceBytes, lang)} → {bytesLabel(item.provenance.optimization.resultBytes, lang)}.
+              {" "}{es ? "El original no se conserva en el servidor." : "The source original is not retained on the server."}
+            </p>}
             {item.documentState && <p className="mt-2 text-xs text-[#776a79]">{es ? "Estado" : "State"}: {({
               historical_pdf: { es: "PDF histórico", en: "Historical PDF" },
               prepared_original: { es: "Preparación original, antes del vínculo de pago", en: "Original preparation, before payment binding" },

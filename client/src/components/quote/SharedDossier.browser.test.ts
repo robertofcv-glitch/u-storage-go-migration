@@ -42,6 +42,10 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
     const uploads: Array<{ metadata: Record<string, unknown>; bytes: Buffer; contentType?: string }> = [];
     let failedOnce = false;
     let conflictOnce = false;
+    let videoEnabled = false;
+    let failVideoCreateOnce = false;
+    const videoRequests: Array<{ method: string; url: string; body: string; headers: Record<string, string> }> = [];
+    const videoJobs = new Map<string, { fileName: string; polls: number; state: string }>();
     const reads: URL[] = [];
     const serviceReads: URL[] = [];
     const mediaRequests: string[] = [];
@@ -101,6 +105,50 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
       } });
     });
     await page.route("**/api/admin/quotes/dossier-fixture/dossier**", async route => {
+      const requestUrl = new URL(route.request().url());
+      const requestMethod = route.request().method();
+      if (requestUrl.pathname.endsWith("/video") && requestMethod === "POST") {
+        const body = route.request().postData() || "";
+        videoRequests.push({ method: requestMethod, url: requestUrl.pathname, body, headers: route.request().headers() });
+        if (failVideoCreateOnce) {
+          failVideoCreateOnce = false;
+          await route.fulfill({ status: 503, json: { message: "Video session response was lost." } });
+          return;
+        }
+        const metadata = JSON.parse(body) as { key: string; fileName: string };
+        const jobId = `video-${metadata.key}`;
+        if (!videoJobs.has(jobId)) videoJobs.set(jobId, { fileName: metadata.fileName, polls: 0, state: "receiving" });
+        await route.fulfill({ status: 201, json: { jobId, state: videoJobs.get(jobId)?.state || "receiving" } });
+        return;
+      }
+      if (requestUrl.pathname.includes("/video/")) {
+        const jobId = decodeURIComponent(requestUrl.pathname.split("/video/")[1].split("/")[0]);
+        const job = videoJobs.get(jobId);
+        videoRequests.push({ method: requestMethod, url: requestUrl.pathname, body: route.request().postData() || "", headers: route.request().headers() });
+        if (requestMethod === "PUT") {
+          if (job) job.state = "processing";
+          await route.fulfill({ status: 202, json: { state: "processing" } });
+          return;
+        }
+        if (requestMethod === "GET") {
+          if (job) {
+            job.polls += 1;
+            if (job.fileName === "walkthrough-large.mp4" && job.polls >= 2) job.state = "ready";
+            if (job.fileName === "retry-large.mp4" && job.polls >= 1) job.state = "ready";
+          }
+          await route.fulfill({ json: { jobId, state: job?.state || "processing", sourceBytes: 11534336, ...(job?.state === "ready" ? { resultBytes: 3145728 } : {}) } });
+          return;
+        }
+        if (requestMethod === "DELETE") {
+          if (job) job.state = "cancelled";
+          await route.fulfill({ json: { jobId, state: "cancelled" } });
+          return;
+        }
+        if (requestMethod === "POST" && requestUrl.pathname.endsWith("/commit")) {
+          await route.fulfill({ json: { saved: true, quoteReviewVersion: 15 } });
+          return;
+        }
+      }
       if (route.request().method() === "POST") {
         const rawMetadata = route.request().headers()["x-dossier-metadata"];
         const metadata = JSON.parse(decodeURIComponent(rawMetadata)) as Record<string, unknown>;
@@ -137,10 +185,13 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
           },
         }],
         nextOffset: null, unavailable: ["legacy_pdf"], canUpload: true, quoteReviewVersion: 13,
+        ...(videoEnabled ? { videoUpload: { enabled: true, inputBytes: 262144000, outputBytes: 52428800, legacyBytes: 10485760, durationSeconds: 300, reason: "" } } : {}),
       } });
     });
     await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded" });
     await page.getByRole("heading", { name: "Shared dossier" }).waitFor();
+    await page.getByText("Drop photos, videos & files here", { exact: true }).waitFor();
+    assert.match(await page.locator('[data-testid="dossier-dropzone"]').innerText(), /videos/i, "the Activity upload surface explicitly names videos");
     await page.getByText("Historical origin not recorded", { exact: true }).waitFor();
     await page.getByText("Undeclared", { exact: true }).waitFor();
     await page.getByText(/Some history is unavailable/).waitFor();
@@ -155,6 +206,11 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
     assert.equal(uploads.length, 0, "invalid formats never reach transport");
     assert.match(await page.locator('input[type="file"]').getAttribute("accept") || "", /\.mp4/);
     assert.match(await page.locator('input[type="file"]').getAttribute("accept") || "", /\.webm/);
+    const oversizedVideo = Buffer.alloc(11 * 1024 * 1024, 1);
+    await page.locator('input[type="file"]').setInputFiles({ name: "large-unconfigured.mp4", mimeType: "video/mp4", buffer: oversizedVideo });
+    await page.getByRole("alert").filter({ hasText: "Large-video upload is not enabled" }).waitFor();
+    await page.getByRole("button", { name: "Remove large-unconfigured.mp4" }).click();
+    assert.equal(videoRequests.length, 0, "an absent videoUpload contract keeps the 10 MiB path");
     await page.locator('input[type="file"]').setInputFiles({ name: "walkthrough.mp4", mimeType: "video/mp4", buffer: Buffer.from("video") });
     await page.getByText("Ready", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Remove walkthrough.mp4" }).click();
@@ -206,13 +262,63 @@ test("shared dossier keeps authenticated evidence, distinguishes unavailable his
     await page.locator('[data-testid^="upload-queue-"]').filter({ hasText: "conflict.txt" }).getByRole("status").filter({ hasText: "Saved" }).waitFor();
     assert.equal(uploads.length, 6);
     assert.equal(uploads[5].metadata.key, conflictKey, "a deliberate conflict retry keeps the original UUID");
+    videoEnabled = true;
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.getByRole("heading", { name: "Shared dossier" }).waitFor();
+    const videoFile = async (name: string) => page.locator('input[type="file"]').setInputFiles({ name, mimeType: "video/mp4", buffer: oversizedVideo });
+    await videoFile("walkthrough-large.mp4");
+    const consent = page.getByLabel(/I consent to optimizing a copy of this video/);
+    await consent.waitFor();
+    const startVideo = page.getByRole("button", { name: "Start video upload" });
+    assert.equal(await startVideo.isDisabled(), true, "large video needs explicit consent");
+    await consent.check();
+    await startVideo.click();
+    await page.getByText("Processing video", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("progressbar", { name: "Video upload progress" }).count(), 0, "processing has no invented percentage");
+    await page.getByText("Optimized, ready to save", { exact: true }).waitFor({ timeout: 6000 });
+    await page.getByText(/Original 11\.0 MiB → optimized 3\.0 MiB/).waitFor();
+    const firstVideoCreate = JSON.parse(videoRequests.find(request => request.method === "POST" && request.url.endsWith("/video"))!.body) as Record<string, unknown>;
+    assert.equal(firstVideoCreate.fileName, "walkthrough-large.mp4");
+    assert.equal(firstVideoCreate.mimeType, "video/mp4");
+    assert.equal(firstVideoCreate.fileSize, oversizedVideo.length);
+    assert.equal(firstVideoCreate.consent, true);
+    assert.match(String(firstVideoCreate.key), /^[0-9a-f-]{36}$/i);
+    assert.equal(firstVideoCreate.expectedReviewVersion, 13);
+    const videoPut = videoRequests.find(request => request.method === "PUT")!;
+    assert.equal(videoPut.headers["content-type"], "application/octet-stream");
+    assert.equal(videoPut.headers["x-dossier-metadata"], "video");
+    await page.getByRole("button", { name: "Save optimized video" }).click();
+    await page.getByText("Optimized video saved", { exact: true }).waitFor();
+    const commitRequest = videoRequests.find(request => request.url.endsWith("/commit"));
+    assert.ok(commitRequest, "ready video commits only after the separate save action");
+    assert.equal(JSON.parse(commitRequest.body).expectedReviewVersion, 13);
+    assert.equal(videoRequests.filter(request => request.method === "DELETE").length, 0, "saved work is not cancelled");
+
+    failVideoCreateOnce = true;
+    await videoFile("retry-large.mp4");
+    await page.getByLabel(/I consent to optimizing a copy of this video/).check();
+    await page.getByRole("button", { name: "Start video upload" }).click();
+    await page.getByText("Video session response was lost.").waitFor();
+    const retryVideoKey = JSON.parse(videoRequests.filter(request => request.method === "POST" && request.url.endsWith("/video")).at(-1)!.body).key;
+    await page.getByRole("button", { name: "Retry video" }).click();
+    await page.getByText("Optimized, ready to save", { exact: true }).waitFor({ timeout: 6000 });
+    const retryVideoCreates = videoRequests.filter(request => request.method === "POST" && request.url.endsWith("/video"));
+    assert.equal(JSON.parse(retryVideoCreates.at(-1)!.body).key, retryVideoKey, "lost-response retry preserves the original UUID identity");
+
+    await videoFile("cancel-large.mp4");
+    await page.getByLabel(/I consent to optimizing a copy of this video/).last().check();
+    await page.getByRole("button", { name: "Start video upload" }).last().click();
+    await page.getByText("Processing video", { exact: true }).last().waitFor();
+    await page.getByRole("button", { name: "Cancel video" }).last().click();
+    await page.getByText("Upload cancelled", { exact: true }).waitFor();
+    assert.equal(videoRequests.filter(request => request.method === "DELETE").length, 1, "cancel sends a same-origin JSON DELETE");
     await page.getByRole("tab", { name: "Documents", exact: true }).click();
     await page.waitForFunction(() => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent === "Documents");
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByRole("tab", { name: "Documents", exact: true }).waitFor();
     assert.equal(await page.getByRole("tab", { name: "Documents", exact: true }).getAttribute("aria-selected"), "true");
     assert.equal(reads.at(-1)?.searchParams.get("kind"), "documents");
-    await page.getByRole("tab", { name: "Photos & files", exact: true }).click();
+    await page.getByRole("tab", { name: "Photos & videos", exact: true }).click();
     await page.getByRole("button", { name: /Advanced filters/ }).click();
     await page.getByRole("combobox", { name: "Type", exact: true }).click();
     const filtered = page.waitForRequest(request => new URL(request.url()).searchParams.get("type") === "image");

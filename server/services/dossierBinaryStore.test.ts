@@ -7,6 +7,24 @@ import { dossierThumbnail } from "./dossierThumbnails";
 import { validateDossierFile } from "./dossierFiles";
 
 const identity = { quoteId: "synthetic-quote", source: "intake", sourceId: "synthetic-source", variant: "original" as const };
+test("private adapter accepts 50 MiB boundary while database originals remain capped at 10 MiB", async () => {
+  const bytes = Buffer.alloc(50 * 1024 * 1024, 1);
+  let writes = 0;
+  const store = privateHttpStore({ approvedTarget: "synthetic-only", sign: async () => ({ url: "https://private.example.test/object" }),
+    fetcher: async (_url, init) => {
+      if (init?.method === "PUT") { writes++; return new Response(null, { status: 200 }); }
+      return writes ? new Response(new Uint8Array(bytes), { headers: { "content-length": String(bytes.length) } }) : new Response(null, { status: 404 });
+    } });
+  await store.putIfAbsent(binaryKey(identity), bytes);
+  assert.equal(writes, 1);
+  assert.throws(() => legacyBinaryData(bytes), /size/);
+  await assert.rejects(store.putIfAbsent(binaryKey(identity), Buffer.alloc(bytes.length + 1)), /limit/);
+  const lying = privateHttpStore({ approvedTarget: "synthetic-only", sign: async () => ({ url: "https://private.example.test/object" }),
+    fetcher: async () => new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(new Uint8Array(bytes)); controller.enqueue(new Uint8Array(1)); controller.close();
+    } })) });
+  await assert.rejects(lying.read(binaryKey(identity)), /limit/);
+});
 test("private binary copy is resumable, verified, non-destructive and dry-run is read-only", async () => {
   const original = Buffer.from("exact original bytes");
   const objects = new Map<string, Buffer>(); let writes = 0; let checkpoint: CopyRecord | undefined;

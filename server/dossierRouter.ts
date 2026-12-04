@@ -1,4 +1,4 @@
-import { Router, raw } from "express";
+import { Router, raw, json } from "express";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { dossierThumbnail } from "./services/dossierThumbnails";
@@ -10,7 +10,9 @@ import { requireAdmin, getCallerUserId, requireAdminPermission } from "./authMid
 import { requireQuoteViewing } from "./quoteViewingAccess";
 import { canReadServices, hasPlatformPermission, PLATFORM_CAPABILITIES as C } from "@shared/platformAdmin";
 import { privateHeaders } from "./tokuRouter";
-import { dossierReady, uploadDossierFile } from "./services/dossier";
+import { dossierReady, uploadDossierFile, checkDossierVideoAuthority, saveOptimizedDossierVideo } from "./services/dossier";
+import { dossierVideoJobs, videoJobInput, type VideoContext } from "./services/dossierVideoJobs";
+import { dossierVideoReadiness } from "./services/dossierVideoReadiness";
 import { DossierError, safeDossierName } from "./services/dossierFiles";
 import { SALES_SECTIONS } from "@shared/sectionPermissions";
 import { binaryHash } from "./services/dossierBinaryStore";
@@ -56,6 +58,19 @@ function rights(req: any) {
       hasPlatformPermission(p, "action:quotes:manage"),
     uploadQuote: hasPlatformPermission(p, "action:quotes:manage"),
     uploadService: [C.SERVICE_OPERATIONS_PREPARE, C.SERVICE_CX_PREPARE, C.SERVICE_OPERATIONS_EXECUTE].some(c => hasPlatformPermission(p, c)) };
+}
+/** Reuse the exact existing guards after provider IO, without writing an early
+ * response from inside the short durable-save transaction. */
+function verifyMiddleware(guard: any, req: any): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const response: any = {
+      statusCode: 403,
+      set() { return response; },
+      status(code: number) { response.statusCode = code; return response; },
+      json(body: any) { reject(new DossierError(body?.message || "Upload authority changed", response.statusCode)); return response; },
+    };
+    Promise.resolve(guard(req, response, (error?: unknown) => error ? reject(error) : resolve())).catch(reject);
+  });
 }
 /** Server-owned source registry: no dynamic table/column or external URL from a caller. */
 async function sources(quoteId: string, req: any) {
@@ -177,7 +192,8 @@ export function dossierRouter() {
           });
         }
         const page: DossierPage = { items: items.slice(0, filters.limit), unavailable, denied, failed, canUpload: !!canUpload,
-          nextOffset: items.length > filters.limit ? filters.offset + filters.limit : null, quoteReviewVersion: q?.quoteReviewVersion || 0 };
+          nextOffset: items.length > filters.limit ? filters.offset + filters.limit : null, quoteReviewVersion: q?.quoteReviewVersion || 0,
+          ...(canUpload ? { videoUpload: await dossierVideoReadiness() } : {}) };
         res.json(page);
       } catch (e) { errorResponse(res, e); }
     });
@@ -206,6 +222,76 @@ export function dossierRouter() {
     r.post(base, dossierCsrf, binaryCapacity, binaryBody, upload("history"));
     if (!base.includes("services")) r.post(base + "/review", dossierCsrf, binaryCapacity, binaryBody, upload("inventory"));
     if (!base.includes("services")) r.post(base + "/summary", dossierCsrf, binaryCapacity, binaryBody, upload("summary"));
+    for (const section of (base.includes("services") ? ["history"] : ["history", "inventory", "summary"]) as Array<"history" | "inventory" | "summary">) {
+      const videoBase = base + (section === "inventory" ? "/review" : section === "summary" ? "/summary" : "") + "/video";
+      const context = (req: any): VideoContext => ({ quoteId: req.dossierQuoteId, serviceId: req.dossierServiceId,
+        actorId: getCallerUserId(req)!, section });
+      const uploadAuthority = (req: any, res: any, next: any) => {
+        const access = rights(req);
+        if (!(req.dossierServiceId ? access.uploadService : access.uploadQuote)) return res.status(403).json({ message: "File upload authority required" });
+        if (!req.dossierServiceId) return requireAdminPermission("canManageQuotes")(req, res, next);
+        next();
+      };
+      r.post(videoBase, dossierCsrf, uploadAuthority, json({ limit: "4kb" }), async (req: any, res) => {
+        try {
+          const metadata = videoJobInput.parse(req.body);
+          if (!(await dossierVideoReadiness()).enabled) throw new DossierError("Large-video private storage is not enabled", 503);
+          const uploadContext = await checkDossierVideoAuthority({ ...context(req), expectedReviewVersion: metadata.expectedReviewVersion });
+          const job = await dossierVideoJobs.create(context(req), metadata);
+          job.uploadContext ||= uploadContext;
+          res.status(201).json(dossierVideoJobs.public(job));
+        } catch (e) { errorResponse(res, e); }
+      });
+      r.get(videoBase + "/:jobId", uploadAuthority, (req: any, res) => {
+        try { res.json(dossierVideoJobs.public(dossierVideoJobs.get(req.params.jobId, context(req)))); }
+        catch (e) { errorResponse(res, e); }
+      });
+      r.put(videoBase + "/:jobId", dossierCsrf, uploadAuthority, async (req: any, res) => {
+        try {
+          const job = dossierVideoJobs.get(req.params.jobId, context(req));
+          if (!req.is("application/octet-stream")) throw new DossierError("Binary video body required", 415);
+          if (!(await dossierVideoReadiness()).enabled) throw new DossierError("Large-video private storage is not enabled", 503);
+          await checkDossierVideoAuthority({ ...context(req), expectedReviewVersion: job.metadata.expectedReviewVersion });
+          await dossierVideoJobs.receive(job, req, req.get("content-length"));
+          res.status(202).json(dossierVideoJobs.public(job));
+        } catch (e) { if (!res.destroyed) errorResponse(res, e); }
+      });
+      r.delete(videoBase + "/:jobId", dossierCsrf, uploadAuthority, async (req: any, res) => {
+        try {
+          const job = dossierVideoJobs.get(req.params.jobId, context(req));
+          await dossierVideoJobs.cancel(job);
+          res.json(dossierVideoJobs.public(job));
+        } catch (e) { errorResponse(res, e); }
+      });
+      r.post(videoBase + "/:jobId/commit", dossierCsrf, uploadAuthority, json({ limit: "4kb" }), async (req: any, res) => {
+        let job: ReturnType<typeof dossierVideoJobs.get> | undefined;
+        let claimed = false;
+        try {
+          job = dossierVideoJobs.get(req.params.jobId, context(req));
+          if (job.state === "saved") return res.json(dossierVideoJobs.public(job));
+          const { expectedReviewVersion } = z.object({ expectedReviewVersion: z.number().int().nonnegative().optional() }).strict().parse(req.body);
+          if (!(await dossierVideoReadiness()).enabled) throw new DossierError("Large-video private storage is not enabled", 503);
+          await checkDossierVideoAuthority({ ...context(req), expectedReviewVersion });
+          // Claim synchronously before awaiting result IO to exclude two commits.
+          if (job.state !== "ready") throw new DossierError("Video is not ready to save", 409);
+          const resultPromise = dossierVideoJobs.result(job);
+          job.state = "saving"; claimed = true;
+          const file = await resultPromise;
+          const result = await saveOptimizedDossierVideo({ ...context(req), reauthorize: async () => {
+            await verifyMiddleware(requireAdmin, req);
+            if (req.dossierServiceId && !rights(req).service) throw new DossierError("Service read access required", 403);
+            if (!req.dossierServiceId) await verifyMiddleware(requireQuoteViewing, req);
+            await verifyMiddleware(uploadAuthority, req);
+          } }, { ...file, expectedReviewVersion });
+          job.state = "saved"; job.quoteReviewVersion = result.quoteReviewVersion;
+          await dossierVideoJobs.dispose(job);
+          res.status(201).json(dossierVideoJobs.public(job));
+        } catch (e) {
+          if (claimed && job?.state === "saving") job.state = "ready";
+          errorResponse(res, e);
+        }
+      });
+    }
     r.get(base + "/:source/:sourceId/content", async (req: any, res) => {
       try {
         const { source, sourceId } = req.params, quoteId = req.dossierQuoteId, access = rights(req);

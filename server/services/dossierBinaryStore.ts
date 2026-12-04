@@ -11,7 +11,7 @@ export interface PrivateBinaryStore {
   /** Optional: provider must enforce an immutable object-version precondition. */
   deleteVerified?(key: string, sha256: string): Promise<void>;
 }
-const MAX_BINARY = 10 * 1024 * 1024;
+const MAX_BINARY = 50 * 1024 * 1024;
 export function binaryKey(identity: BinaryIdentity) {
   // Source-level namespaces, not content-addressed cross-customer deduplication.
   return ["dossier-v1", identity.quoteId, identity.source, identity.sourceId, identity.variant]
@@ -25,7 +25,7 @@ export function legacyBinary(data: string): Buffer {
   return bytes;
 }
 export function legacyBinaryData(bytes: Buffer): string {
-  if (!bytes.length || bytes.length > MAX_BINARY) throw new Error("Binary size exceeds limit");
+  if (!bytes.length || bytes.length > 10 * 1024 * 1024) throw new Error("Binary size exceeds limit");
   return bytes.toString("base64");
 }
 export async function verifiedBinaryRead(store: PrivateBinaryStore, ref: BinaryReference) {

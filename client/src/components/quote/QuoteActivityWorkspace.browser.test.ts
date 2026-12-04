@@ -104,8 +104,11 @@ test("composed activity tab preserves manual evidence and customer-wide email wi
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), headless: true, args: ["--no-sandbox"] });
+  const watchdog = setTimeout(() => { void browser.close(); }, 160_000);
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(15_000);
+    page.setDefaultNavigationTimeout(30_000);
     await page.goto(`http://127.0.0.1:${address.port}/`);
      await page.getByTestId("activity-recording").waitFor();
     await page.getByText("Conversation access unavailable", { exact: true }).waitFor();
@@ -277,8 +280,11 @@ test("composed activity tab preserves manual evidence and customer-wide email wi
          if (width === 768) await page.addStyleTag({ content: "html { font-size: 32px; }" });
          await page.getByText("No linked customer", { exact: true }).waitFor();
          await page.getByRole("navigation", { name: "Activity sections" }).getByRole("link", { name: "Photos, files & documents" }).click();
-         await page.getByRole("tab", { name: "Photos & files", exact: true }).click();
+         await page.getByRole("tab", { name: "Photos & videos", exact: true }).click();
          await page.getByTestId("dossier-item-intake:before-service").waitFor();
+         // At 200% text the service uploader puts the lazy image below the
+         // browser's loading threshold. Reveal it before awaiting its decoder.
+         await page.getByRole("img", { name: "Before service.png" }).scrollIntoViewIfNeeded();
          await page.getByRole("img", { name: "Before service.png" }).evaluate((img: HTMLImageElement) => img.decode());
          assert.equal(await page.getByRole("img", { name: "Before service.png" }).evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0), true);
          await page.getByRole("tab", { name: "Documents", exact: true }).click();
@@ -299,7 +305,7 @@ test("composed activity tab preserves manual evidence and customer-wide email wi
        assert.deepEqual(structures[0], structures[1], `RK/USG section parity at ${width}px`);
      }
      await page.goto(`http://127.0.0.1:${address.port}/?service=1`);
-     await page.getByRole("tab", { name: "Photos & files", exact: true }).click();
+     await page.getByRole("tab", { name: "Photos & videos", exact: true }).click();
      await page.getByLabel("Files to upload", { exact: true }).setInputFiles({ name: "After service.txt", mimeType: "text/plain", buffer: Buffer.from("Service evidence") });
      await page.getByRole("button", { name: "Upload ready files" }).click();
      await page.getByTestId("dossier-item-service_file:after-service").waitFor();
@@ -320,6 +326,7 @@ test("composed activity tab preserves manual evidence and customer-wide email wi
      await page.getByText("Synthetic dossier interruption", { exact: true }).waitFor();
      await page.getByTestId("timeline-event-service-upload").waitFor();
   } finally {
+    clearTimeout(watchdog);
     await browser.close();
     await vite.close();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

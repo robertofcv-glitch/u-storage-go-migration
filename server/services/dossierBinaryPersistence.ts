@@ -17,7 +17,7 @@ export function pauseDossierObjectWrites() { writesEnabled = false; }
 export function configuredDossierStore() { return writesEnabled ? approvedStore : undefined; }
 export function approvedDossierReader() { return approvedStore; }
 
-export async function stagePrivateDossierBinary(ref: BinaryReference, bytes: Buffer, fingerprint: string) {
+export async function stagePrivateDossierBinary(ref: BinaryReference, bytes: Buffer, fingerprint: string, heavy = false) {
   const store = approvedStore;
   if (!store || store.target !== ref.target || binaryKey(ref) !== ref.key ||
     binaryHash(bytes) !== ref.sha256 || bytes.length !== ref.size) throw new Error("Binary staging mismatch");
@@ -31,6 +31,13 @@ export async function stagePrivateDossierBinary(ref: BinaryReference, bytes: Buf
     [ref.source, ref.sourceId])).rows[0];
   if (!row || row.target !== ref.target || row.object_key !== ref.key || row.sha256 !== ref.sha256 || row.byte_size !== ref.size || row.fingerprint !== fingerprint)
     throw new Error("Existing binary intent conflicts with retry");
+  if (heavy) {
+    // Short independent lease excludes approved orphan cleanup during provider IO.
+    // Never hold a database transaction/quote lock while a heavy PUT is running.
+    const leased = await pool.query(`UPDATE dossier_binary_objects SET upload_lease_until=now()+interval '15 minutes'
+      WHERE source=$1 AND source_id=$2 AND sha256=$3 RETURNING source_id`, [ref.source, ref.sourceId, ref.sha256]);
+    if (leased.rows.length !== 1) throw new Error("Private upload intent retired; retry same identity");
+  }
   await store.putIfAbsent(ref.key, bytes);
   await verifiedBinaryRead(store, ref);
 }
