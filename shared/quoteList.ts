@@ -1,4 +1,5 @@
 import { COMMERCIAL_STAGES } from "./quoteLifecycle";
+import { normalizeSalesStageFilter } from "./quoteSalesWorkspace";
 
 export type ListPerson = { id?: string; fullName?: string | null; email?: string | null };
 export type QuoteListRow = {
@@ -97,7 +98,7 @@ export function readQuoteListState(params: URLSearchParams) {
   const page = params.get("page") || "";
   return {
     search: params.get("search") || "",
-    stage: stages.includes(params.get("stage") || "") ? params.get("stage")! : "all",
+    stage: normalizeSalesStageFilter(stages.includes(params.get("stage") || "") ? params.get("stage")! : "all"),
     owner: personFilter(params.get("owner")),
     creator: personFilter(params.get("creator")),
     origin: CAPTURE_ORIGINS.includes(params.get("origin") as any) ? params.get("origin")! : "all",

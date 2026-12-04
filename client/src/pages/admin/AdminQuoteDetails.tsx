@@ -867,7 +867,7 @@ function ManagedQuoteDetails() {
   // Team work-queue placement (same rule as Sales). The stored commercial
   // classification remains authoritative for guards, finance and delivery.
   const commercialStage = commercialStateVerified
-    ? commercialStateQuery.data.workQueueStage || commercialStateQuery.data.stage : quoteWorkspaceStage(quote);
+    ? quoteWorkspaceStage({ ...quote, commercialState: commercialStateQuery.data.workQueueStage || commercialStateQuery.data.stage }) : quoteWorkspaceStage(quote);
   const advancedWithoutSending = commercialStateVerified && commercialStage === "sent" &&
     commercialStateQuery.data.advancedWithoutSending === true;
   const commercialStageLabel = commercialStateVerified

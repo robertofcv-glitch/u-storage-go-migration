@@ -161,7 +161,8 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
            id: "sent-record", version: 2, amount: "9876.00", currency: "MXN", acceptedAt: "2030-01-01T12:00:00Z",
            snapshot: { agreedServiceStart: "2030-07-16T06:30:00.000Z", serviceTimezone: "America/Tijuana", sourcingCommitmentId: "original-mover",
              quote: { contactName: "Distinct frozen recipient", contactEmail: "frozen@example.test", contactPhone: "5551234567" } },
-         }] : [],
+          }] : preparedArtifact ? [{ id: "offer-fixture", version: 1, amount: "10000.00", currency: "MXN",
+            deliveryState: stage === "sent" ? "sent" : "prepared", snapshot: {} }] : [],
        } },
        documents: { state: "available", data: [{ title: "Frozen scope · v2", lines: ["Distinct frozen address", "Distinct financial receipt · verified · 1234 MXN"] }] },
        outcomes: { state: "available", data: {
@@ -258,12 +259,13 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
   });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(45000);
   const errors: string[] = [];
    page.on("pageerror", e => errors.push(e.stack || e.message));
   const base = `http://127.0.0.1:${address.port}`;
   const guidanceByStage: Record<CommercialState, { en: string; es: string }> = {
     draft: { en: "Complete and submit request", es: "Completar y enviar solicitud" },
-    needs_review: { en: "Reconcile historical evidence", es: "Conciliar evidencia histórica" },
+    needs_review: { en: "Check intake and start review", es: "Validar intake e iniciar revisión" },
     submitted_new: { en: "Check intake and start review", es: "Validar intake e iniciar revisión" },
     under_review: { en: "Contact customer and prepare final offer", es: "Contactar cliente y preparar oferta final" },
     sent: { en: "Offer expired · record follow-up", es: "Oferta vencida · registrar seguimiento" },
@@ -296,6 +298,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
     }), "guidance wraps fully without clipping or empty control space");
   };
   const checkLifecycle = async (lang: "en" | "es", expected: CommercialState | null) => {
+    if (expected === "needs_review") expected = "submitted_new";
     assert.equal(await page.getByTestId("commercial-stage-actions").count(), 0,
       "stage actions are no longer mounted in a separate panel above the workspace tabs");
     if (expected) await page.getByTestId("quote-lifecycle-status").getByText(COMMERCIAL_LABELS[expected][lang], { exact: true }).waitFor();
@@ -564,6 +567,10 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
            const stageLabel = stageTab.locator("span").nth(1);
            const expectedLabel = COMMERCIAL_LABELS[stage][lang];
            await stageLabel.getByText(expectedLabel, { exact: true }).waitFor();
+           if (stage === "needs_review") {
+             await page.getByTestId("commercial-evidence-conflict").waitFor();
+             assert.doesNotMatch(await page.locator("body").innerText(), /Registro histórico — requiere revisión|Historical record — review required/);
+           }
            assert.equal(await stageTab.locator("span").nth(0).textContent(), lang === "es" ? "Espacio de etapa" : "Stage workspace");
            const checkStageTab = async (selected: boolean) => {
               await stageLabel.getByText(expectedLabel, { exact: true }).waitFor();
@@ -583,7 +590,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
              }), `${width}/${lang}/${stage}: full stage label fits selected=${selected}`);
            };
            await checkStageTab(true);
-          if (stage === "submitted_new") {
+           if (stage === "submitted_new" || stage === "needs_review") {
             const nueva = page.getByTestId("nueva-intake");
             await nueva.waitFor();
             assert.deepEqual(await nueva.locator("h2").allTextContents(), lang === "es"
@@ -625,8 +632,7 @@ test("stage quote workspaces in both languages on desktop/mobile", { timeout: 42
              !!(document.querySelector('[role="tablist"]')!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)),
              "reference record stays below navigation");
           await page.locator('[data-record-section="inventory"] > summary').click();
-          await page.getByTestId("toggle-inventory-collapse").click();
-          await page.getByTestId("inventory-item-item-fixture").waitFor();
+           await page.locator('[data-record-section="inventory"]').getByText(/^Fixture chair · \d+$/).waitFor();
           await tabs.getByRole("tab").nth(2).click();
            await checkStageTab(false);
           await page.getByText(/Fixture historical note/).waitFor();

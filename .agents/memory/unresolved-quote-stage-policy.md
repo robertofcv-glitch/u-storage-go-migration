@@ -7,6 +7,19 @@ If a submitted quote has no formal commercial stage, allocate its unresolved
 workflow classification to Nueva, including when optional evidence schema is
 unavailable. Evidence readiness must not force these quotes out of Nueva.
 
+The historical-review presentation stage is retired throughout Cotizaciones.
+Even contradictory completion evidence is a contextual warning under Nueva,
+not a separate queue. Internal conflict classifications must remain separate
+from visible placement and must continue blocking protected commands.
+
+**Why:** The owner explicitly requested removal of the historical-review flow,
+without changing commercial safeguards or rewriting historical records.
+
+**How to apply:** Normalize old historical-review filters to the full Nueva
+queue in lists and exports. Preserve verified formal stages, drafts and manual
+administrative placement. Never reuse display placement as financial, editing
+or transition authority, and never turn a failed request into a loaded Nueva.
+
 **Why:** The user repeatedly requested this after seeing historical review, and
 again after the missing-evidence warning explicitly refused Nueva allocation.
 

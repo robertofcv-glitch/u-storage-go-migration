@@ -1,4 +1,5 @@
-import { COMMERCIAL_LABELS, COMMERCIAL_STAGES, type CommercialState } from "./quoteLifecycle";
+import { COMMERCIAL_LABELS, type CommercialState } from "./quoteLifecycle";
+import { salesStage, type SalesStage } from "./quoteSalesWorkspace";
 
 type QuoteSummary = {
   commercialStage?: string | null;
@@ -8,15 +9,13 @@ type QuoteSummary = {
   followUpOwner?: { id?: string } | null;
   paymentDeadline?: string | null;
   priceClientResponse?: string | null;
+  advancedWithoutSending?: boolean;
+  finalReview?: any;
 };
 
 /** A historical operational label is never evidence of a sale or a send. */
-export function quoteWorkspaceStage(quote: QuoteSummary): CommercialState {
-  if (quote.commercialState) return quote.commercialState;
-  if (quote.commercialStage === "lost") return "lost";
-  if (quote.isPartial) return "draft";
-  if (COMMERCIAL_STAGES.includes(quote.commercialStage as any)) return quote.commercialStage as CommercialState;
-  return "needs_review";
+export function quoteWorkspaceStage(quote: QuoteSummary): SalesStage {
+  return salesStage({ ...quote, id: "" });
 }
 
 export function quoteOwnerId(quote: QuoteSummary): string | null {
@@ -42,7 +41,7 @@ export function quotePendingAction(quote: QuoteSummary, lang: "es" | "en"): stri
   if (quoteDeadlineOverdue(quote)) return lang === "es" ? "Oferta vencida · registrar seguimiento" : "Offer expired · record follow-up";
   const actions: Record<CommercialState, { es: string; en: string }> = {
     draft: { es: "Completar y enviar solicitud", en: "Complete and submit request" },
-    needs_review: { es: "Conciliar evidencia histórica", en: "Reconcile historical evidence" },
+    needs_review: { es: "Validar intake e iniciar revisión", en: "Check intake and start review" },
     submitted_new: { es: "Validar intake e iniciar revisión", en: "Check intake and start review" },
     under_review: { es: "Contactar cliente y preparar oferta final", en: "Contact customer and prepare final offer" },
     sent: { es: "Verificar pago completo y dar seguimiento", en: "Verify full payment and follow up" },
@@ -56,8 +55,7 @@ export function quotePendingAction(quote: QuoteSummary, lang: "es" | "en"): stri
 
 export function customerQuoteStageLabel(quote: QuoteSummary, lang: "es" | "en"): string {
   const stage = quoteWorkspaceStage(quote);
-  // Historical reconciliation is an internal obligation, not customer copy.
-  return COMMERCIAL_LABELS[stage === "needs_review" ? "under_review" : stage][lang];
+  return COMMERCIAL_LABELS[stage][lang];
 }
 
 /** Customer presentation must never stringify arbitrary internal catalog data. */

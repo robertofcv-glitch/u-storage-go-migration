@@ -1,6 +1,7 @@
 /** Commercial state is independent of dispatch and raw historical statuses. */
 export const COMMERCIAL_STAGES = ["submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost"] as const;
 export type CommercialStage = typeof COMMERCIAL_STAGES[number];
+// needs_review is an internal evidence-conflict sentinel, never a visible stage.
 export type CommercialState = CommercialStage | "draft" | "needs_review";
 
 /** A cancelled paid quote still retains its original payment obligations. */
@@ -10,7 +11,8 @@ export function hasCommercialConfirmation(quote?: { commercialStage?: string | n
 export const COMMERCIAL_LABELS: Record<CommercialState, { en: string; es: string }> = {
   // Iniciada is the visible first stage; the persisted draft state is unchanged.
   draft: { en: "Started", es: "Iniciada" },
-  needs_review: { en: "Historical record — review required", es: "Registro histórico — requiere revisión" },
+  // Compatibility for internal evidence-conflict classifications, not a queue.
+  needs_review: { en: "New", es: "Nueva" },
   submitted_new: { en: "New", es: "Nueva" },
   under_review: { en: "In review", es: "En revisión" },
   sent: { en: "Sent to customer", es: "Enviada al cliente" },

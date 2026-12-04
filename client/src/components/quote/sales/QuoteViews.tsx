@@ -3,8 +3,7 @@ import { formatQuantity } from "@shared/numberPresentation";
 import { CalendarDays, ChevronLeft, ChevronRight, MapPin, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { COMMERCIAL_LABELS, type CommercialStage } from "@shared/quoteLifecycle";
-import { COMMERCIAL_GROUP_LABELS, commercialGroup } from "@shared/quoteLifecycle";
+import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
 import { SALES_CLOSED_GROUP_LABELS, SALES_STAGE_COLORS, salesClosedGroup, salesStage, salesAdministrativeOutcome, type SalesClosedGroup, type SalesStage } from "@shared/quoteSalesWorkspace";
 import { QuoteTable, type QuoteTableState } from "./QuoteTable";
 import { WorkspaceBoardShell, WorkspaceBoardColumn } from "@/components/services/WorkspacePresentation";
@@ -25,6 +24,7 @@ export type SalesQuoteRow = {
   finalReview?: any;
   quoteOrigin?: string | null;
   commercialEvidenceUnavailable?: boolean;
+  commercialEvidenceConflict?: boolean;
   commercialClassificationFallback?: boolean;
   isPartial?: boolean | null;
   finalPrice?: string | null;
@@ -54,7 +54,7 @@ type Props<T extends SalesQuoteRow> = {
 };
 
 function stageLabel(stage: SalesStage, spanish: boolean) {
-  return COMMERCIAL_LABELS[stage as CommercialStage | "needs_review" | "draft"][spanish ? "es" : "en"];
+  return COMMERCIAL_LABELS[stage][spanish ? "es" : "en"];
 }
 
 function QuoteCard<T extends SalesQuoteRow>({
@@ -176,6 +176,9 @@ function QuoteCard<T extends SalesQuoteRow>({
       {quote.commercialClassificationFallback && <p className="mt-2 text-[11px] leading-4 text-[#6d6075]">
         {spanish ? "Nueva · clasificación histórica; no es una nueva solicitud." : "New · historical classification, not a new submission."}
       </p>}
+      {(quote.commercialEvidenceConflict || quote.commercialState === "needs_review") && <p className="mt-2 text-[11px] text-amber-950">
+        {spanish ? "Evidencia pendiente o contradictoria; se conservan las obligaciones y validaciones." : "Evidence pending or contradictory; obligations and safeguards remain."}
+      </p>}
       {stage === "confirmed" && !quote.moveDate && <p className="mt-2 text-[11px] leading-4 text-[#355b43]">
         {spanish ? "Fecha/hora pendiente · no promete recursos reservados." : "Date/time pending · does not promise reserved resources."}
       </p>}
@@ -221,7 +224,7 @@ export function QuoteViews<T extends SalesQuoteRow>({ quotes, spanish, view, onO
     });
   };
   const columns = useMemo(() => {
-    const stages = ["draft", "submitted_new", "under_review", "sent", "closed_success", "closed_loss", "needs_review"] as const;
+    const stages = ["draft", "submitted_new", "under_review", "sent", "closed_success", "closed_loss"] as const;
     return stages.map(stage => ({
       stage,
       quotes: quotes.filter(quote => stage === "closed_success" || stage === "closed_loss"

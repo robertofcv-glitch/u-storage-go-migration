@@ -61,7 +61,6 @@ const englishStages: Record<string, string> = {
   booked: "Closed — Booked",
   won: "Closed — Performed",
   closed: "Closed",
-  needs_review: "Needs review",
 };
 const spanishStages: Record<string, string> = {
   all: "Todo el trabajo",
@@ -70,7 +69,6 @@ const spanishStages: Record<string, string> = {
   booked: "Cerrada – Programada",
   won: "Cerrada – Realizada",
   closed: "Cerrada",
-  needs_review: "Requieren revisión",
 };
 
 export default function AdminQuotes() {
@@ -221,7 +219,7 @@ export default function AdminQuotes() {
 
   const stageCount = (stage: string) => {
     if (stage === "closed") return filteredBase.filter(quote => commercialGroup(salesStage(quote)) === "closed").length;
-    if (["active", "booked", "won", "needs_review"].includes(stage))
+    if (["active", "booked", "won"].includes(stage))
       return filteredBase.filter(quote => matchesSalesStage(quote, stage)).length;
     return counts[stage as SalesStage] || 0;
   };
@@ -231,7 +229,6 @@ export default function AdminQuotes() {
     if (stage === "won") return COMMERCIAL_LABELS.completed[lang];
     if (stage === "all" || stage === "active" || stage === "booked" || stage === "won" || stage === "closed")
       return (spanish ? spanishStages : englishStages)[stage];
-    if (stage === "needs_review") return COMMERCIAL_LABELS.needs_review[lang];
     return stage === "draft" ? COMMERCIAL_LABELS.draft[lang] :
       COMMERCIAL_STAGES.includes(stage as CommercialStage) ? COMMERCIAL_LABELS[stage as CommercialStage][lang] : stage;
   };
@@ -283,7 +280,7 @@ export default function AdminQuotes() {
               <Select value={stageFilter} onValueChange={setStageFilter}>
                 <SelectTrigger className="h-9 min-w-[155px] flex-1" data-testid="select-status-filter" aria-label={spanish ? "Filtrar por etapa comercial" : "Filter by commercial stage"}><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {["all", "draft", "active", "booked", "won", "closed", "needs_review", ...COMMERCIAL_STAGES].map(stage => <SelectItem key={stage} value={stage}>{stageLabel(stage)}{stage === "all" ? "" : ` · ${filterCountsUnavailable ? "—" : stageCount(stage)}`}</SelectItem>)}
+                  {["all", "draft", "active", "booked", "won", "closed", ...COMMERCIAL_STAGES].map(stage => <SelectItem key={stage} value={stage}>{stageLabel(stage)}{stage === "all" ? "" : ` · ${filterCountsUnavailable ? "—" : stageCount(stage)}`}</SelectItem>)}
                 </SelectContent>
               </Select>
               <details className="relative">

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { formatQuantity } from "@shared/numberPresentation";
-import { COMMERCIAL_LABELS, type CommercialStage } from "@shared/quoteLifecycle";
+import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
 import { COMMERCIAL_GROUP_LABELS, commercialGroup } from "@shared/quoteLifecycle";
 import { SALES_STAGE_COLORS, salesStage, salesAdministrativeOutcome, type SalesStage } from "@shared/quoteSalesWorkspace";
 import { captureOrigin, identityLabel, numericValue, quoteAmount, LIST_PAGE_SIZE } from "@shared/quoteList";
@@ -54,7 +54,7 @@ const INITIAL_COLUMNS: Record<ColumnKey, boolean> = {
 };
 
 function stageLabel(stage: SalesStage, spanish: boolean) {
-  return COMMERCIAL_LABELS[stage as CommercialStage | "needs_review" | "draft"][spanish ? "es" : "en"];
+  return COMMERCIAL_LABELS[stage][spanish ? "es" : "en"];
 }
 
 function formatDate(value: string | null | undefined, spanish: boolean) {
@@ -239,6 +239,7 @@ export function QuoteTable<T extends SalesQuoteRow>({
                       {salesAdministrativeOutcome(quote) && <p className="mt-1 text-[11px] text-amber-900">{spanish ? "Ubicación administrativa" : "Administrative placement"}</p>}
                       {commercialGroup(stage) === "closed" && <p className="mt-1 text-[10px] font-medium text-muted-foreground">{COMMERCIAL_GROUP_LABELS.closed[spanish ? "es" : "en"]}</p>}
                       {quote.commercialClassificationFallback && <p className="mt-1 max-w-52 text-[11px] text-muted-foreground">{label("New · historical classification, not a new submission.", "Nueva · clasificación histórica; no es una nueva solicitud.")}</p>}
+                      {(quote.commercialEvidenceConflict || quote.commercialState === "needs_review") && <p className="mt-1 max-w-52 text-[11px] text-amber-900">{label("Evidence pending or contradictory; obligations and safeguards remain.", "Evidencia pendiente o contradictoria; se conservan las obligaciones y validaciones.")}</p>}
                       {quote.commercialEvidenceUnavailable && <p className="mt-1 max-w-52 text-[11px] text-amber-900">{label("Evidence verification pending; existing obligations remain. Does not confirm payment.", "Verificación de evidencia pendiente; se conservan las obligaciones. No confirma pagos.")}</p>}
                       {quote.acquisitionAvailable === false && <p className="mt-1 max-w-52 text-[11px] text-muted-foreground">{label("Acquisition history unavailable; saved capture origin is separate.", "Historial de adquisición no disponible; el origen de captura guardado es independiente.")}</p>}
                     </td>

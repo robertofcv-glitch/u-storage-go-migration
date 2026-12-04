@@ -1,7 +1,7 @@
 import { COMMERCIAL_STAGES, commercialGroup, type CommercialStage, type CommercialState } from "./quoteLifecycle";
 import { administrativePlacement } from "./quoteAdministrativeProgression";
 
-export type SalesStage = CommercialStage | "needs_review" | "draft";
+export type SalesStage = CommercialStage | "draft";
 export type SalesClosedGroup = "closed_success" | "closed_loss";
 export const SALES_CLOSED_GROUP_LABELS: Record<SalesClosedGroup, { es: string; en: string }> = {
   closed_success: { es: "Cerradas – Programadas y realizadas", en: "Closed – Booked and performed" },
@@ -12,11 +12,11 @@ export function salesClosedGroup(stage: SalesStage): SalesClosedGroup | null {
   if (stage === "lost" || stage === "cancelled") return "closed_loss";
   return null;
 }
-export const SALES_STAGES: SalesStage[] = ["draft", ...COMMERCIAL_STAGES, "needs_review"];
+export const SALES_STAGES: SalesStage[] = ["draft", ...COMMERCIAL_STAGES];
 export const SALES_STAGE_COLORS: Record<SalesStage, string> = {
   draft: "#796089",
   submitted_new: "#603080", under_review: "#a35400", sent: "#265fa6",
-  confirmed: "#157347", completed: "#12605a", cancelled: "#b42338", lost: "#63576e", needs_review: "#746018",
+  confirmed: "#157347", completed: "#12605a", cancelled: "#b42338", lost: "#63576e",
 };
 export type SalesQuoteLike = {
   id: string;
@@ -45,11 +45,14 @@ export function salesStage(q: SalesQuoteLike): SalesStage {
   if (placement) return placement;
   const state = q.commercialState ?? q.commercialStage;
   if (COMMERCIAL_STAGES.includes(state as CommercialStage)) return state as CommercialStage;
-  // Also normalize older successful list responses that stranded unstaged
-  // submissions solely because optional evidence could not be loaded.
-  if (state === "needs_review" && !(q.commercialEvidenceUnavailable &&
-    !COMMERCIAL_STAGES.includes(q.commercialStage as CommercialStage))) return "needs_review";
+  // Includes evidence-conflicted completions and old API responses. This is
+  // display placement only; never feed it back into command authorization.
   return "submitted_new";
+}
+
+/** Retired shared links and export requests select the full Nueva queue. */
+export function normalizeSalesStageFilter(filter: string): string {
+  return filter === "needs_review" ? "submitted_new" : filter;
 }
 
 /** An advisory placement is not proof of payment or service performance. */
@@ -84,10 +87,11 @@ export function salesSummary(quotes: SalesQuoteLike[]) {
   // submissions, verified personal credit, or conversion.
   return { total: Object.values(c).reduce((a, b) => a + b, 0) - c.draft,
     active: c.submitted_new + c.under_review + c.sent, booked: c.confirmed, won: c.completed,
-    closed: c.confirmed + c.completed + c.cancelled + c.lost, review: c.needs_review };
+    closed: c.confirmed + c.completed + c.cancelled + c.lost };
 }
 
 export function matchesSalesStage(q: SalesQuoteLike, filter: string): boolean {
+  filter = normalizeSalesStageFilter(filter);
   const stage = salesStage(q);
   return filter === "all" || stage === filter ||
     (filter === "active" && ["submitted_new", "under_review", "sent"].includes(stage)) ||

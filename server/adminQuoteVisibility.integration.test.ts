@@ -6,6 +6,8 @@ import { storage } from "./storage";
 import { commercialReadSchemaReady } from "./services/quoteReadSchema";
 import { commercialEvidence } from "./services/quoteLifecycle";
 import { installPrivateConsole } from "./privateLogging";
+import { salesStage } from "@shared/quoteSalesWorkspace";
+import { transitionBlockedReason } from "@shared/quoteLifecycle";
 
 test("admin quotes remain visible on pre-commercial production schema without changing data or enabling finance", async () => {
   process.env.CLERK_ACCOUNT_MODE = "existing-platform";
@@ -22,15 +24,23 @@ test("admin quotes remain visible on pre-commercial production schema without ch
       VALUES
       ('synthetic-submitted', 'Synthetic origin', 'Synthetic destination', 'medium', 'general_move', false, 'solicited', NULL, 'synthetic@example.test'),
       ('synthetic-draft', 'Synthetic origin', 'Synthetic destination', 'medium', 'general_move', true, 'intake', NULL, 'synthetic@example.test'),
-      ('synthetic-reviewed', 'Synthetic origin', 'Synthetic destination', 'medium', 'general_move', false, 'intake', 'under_review', 'synthetic@example.test')
+      ('synthetic-reviewed', 'Synthetic origin', 'Synthetic destination', 'medium', 'general_move', false, 'intake', 'under_review', 'synthetic@example.test'),
+      ('synthetic-conflicted', 'Synthetic origin', 'Synthetic destination', 'medium', 'general_move', false, 'completed', 'completed', 'synthetic@example.test')
       RETURNING id`);
-    assert.equal(records.rows.length, 3);
+    assert.equal(records.rows.length, 4);
     await admin.execute(sql`INSERT INTO inventory_items(quote_id,item_name,quantity)
       VALUES ('synthetic-submitted','Synthetic chair',13)`);
     const before = await admin.execute(sql`SELECT jsonb_agg(to_jsonb(q) ORDER BY id) AS rows FROM quotes q`);
     const completeSchemaList = await storage.getAdminQuotesList();
-    assert.equal(completeSchemaList.length, 3);
+    assert.equal(completeSchemaList.length, 4);
     assert.equal(completeSchemaList.find(row => row.id === "synthetic-submitted")?.commercialEvidenceUnavailable, false);
+    const conflicted = completeSchemaList.find(row => row.id === "synthetic-conflicted")!;
+    assert.equal(conflicted.commercialStage, "completed", "stored history is not rewritten");
+    assert.equal(conflicted.commercialState, "needs_review", "command evidence remains conflicted");
+    assert.equal(salesStage(conflicted), "submitted_new");
+    assert.equal((conflicted as any).commercialEvidenceConflict, true);
+    assert.ok(transitionBlockedReason(conflicted.commercialState!, "under_review",
+      { currentSend: false, fullyPaid: false, hasFundsOrUncertainty: false }));
     // Match the independently observed production drift. Even an empty offer
     // table fails SELECT * if newer snapshot columns are missing.
     await admin.execute(sql.raw(`ALTER TABLE quote_offer_revisions DROP COLUMN snapshot, DROP COLUMN payment_request, DROP COLUMN prepared_at;
@@ -39,7 +49,7 @@ test("admin quotes remain visible on pre-commercial production schema without ch
       ALTER TABLE service_collections DROP COLUMN offer_revision_id`));
     assert.equal(await commercialReadSchemaReady(), false);
     const list = await storage.getAdminQuotesList();
-    assert.equal(list.length, 3, "A missing optional schema must not look like an empty quote list");
+    assert.equal(list.length, 4, "A missing optional schema must not look like an empty quote list");
     const submitted = list.find(row => row.id === "synthetic-submitted")!;
     assert.equal(submitted.isPartial, false);
     assert.equal(submitted.inventoryItems?.[0].quantity, 13);
@@ -49,8 +59,9 @@ test("admin quotes remain visible on pre-commercial production schema without ch
     assert.equal(list.find(row => row.id === "synthetic-draft")?.commercialState, "draft");
     assert.equal(list.find(row => row.id === "synthetic-reviewed")?.commercialState, "under_review");
     const schemaWarnings = logs.filter(line => line.includes('"event":"quote.read_schema"')).length;
-    assert.equal((await storage.getAdminQuotesList("needs_review")).length, 0);
-    assert.equal((await storage.getAdminQuotesList("submitted_new")).length, 1);
+    assert.deepEqual((await storage.getAdminQuotesList("needs_review")).map(q => q.id).sort(),
+      ["synthetic-conflicted", "synthetic-submitted"]);
+    assert.equal((await storage.getAdminQuotesList("submitted_new")).length, 2);
     assert.equal((await storage.getAdminQuotesList("confirmed")).length, 0);
     assert.equal(logs.filter(line => line.includes('"event":"quote.read_schema"')).length, schemaWarnings,
       "repeated list reads reuse the unavailable probe instead of repeating catalog queries and diagnostics");
@@ -84,7 +95,7 @@ test("admin quotes remain visible on pre-commercial production schema without ch
       assert.equal(event.code, "42703");
       assert.ok(!logs.join("\n").includes("synthetic@example.test"));
       await admin.execute(sql.raw(`ALTER TABLE ${table} RENAME COLUMN fixture_retained_column TO ${column}`));
-      assert.equal((await storage.getAdminQuotesList()).length, 3, "Retry retains saved quotes");
+      assert.equal((await storage.getAdminQuotesList()).length, 4, "Retry retains saved quotes");
     }
     // Unexpected query failures are not disguised as missing commercial
     // evidence. Only the explicit schema capability check permits the marker.

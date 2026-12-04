@@ -58,7 +58,7 @@ export function LifecycleGuide({ spanish }: { spanish: boolean }) {
         </div>
         <div className="rounded-xl border border-[#697384]/25 bg-[#f4f5f7] p-4">
           <div className="flex items-center gap-2 font-semibold"><CircleAlert className="h-4 w-4 text-[#697384]" />{spanish ? "Iniciadas e historial" : "Started quotes and history"}</div>
-          <p className="mt-1 text-sm text-muted-foreground">{spanish ? "Las cotizaciones en Iniciada aún no se han enviado. Los registros históricos no verificados requieren conciliación antes de cambiar de etapa." : "Started quotes are not submitted yet. Unverified historical records need reconciliation before a stage change."}</p>
+           <p className="mt-1 text-sm text-muted-foreground">{spanish ? "Las cotizaciones en Iniciada aún no se han enviado. Las solicitudes sin etapa verificada aparecen en Nueva; las advertencias de evidencia conservan las obligaciones y protecciones, sin crear un nuevo envío." : "Started quotes are not submitted yet. Requests without a verified stage appear in New; evidence warnings preserve obligations and safeguards without creating a new submission."}</p>
         </div>
       </div>
       <p className="text-xs text-muted-foreground">{spanish ? "Los cambios controlados se realizan desde el detalle de la cotización y respetan las protecciones comerciales y de pago." : "Controlled changes happen in quote details and retain commercial and payment safeguards."}</p>

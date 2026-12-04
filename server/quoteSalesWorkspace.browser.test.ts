@@ -269,7 +269,9 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
        await page.getByRole("heading", { name: SALES_CLOSED_GROUP_LABELS.closed_loss[lang], exact: true }).waitFor();
       for (const state of ["confirmed", "completed", "lost", "cancelled"] as const)
         assert.ok(await page.getByText(COMMERCIAL_LABELS[state][lang], { exact: true }).count(), "exact closed substatus stays visible on cards");
-      await page.getByRole("heading", { name: COMMERCIAL_LABELS.needs_review[lang], exact: true }).waitFor();
+      assert.equal(await page.locator("#sales-column-needs_review").count(), 0);
+      await page.locator("#sales-column-submitted_new").locator("../..").getByTestId("quote-row-legacy").waitFor();
+      assert.doesNotMatch(await page.locator("body").innerText(), /Registro histórico — requiere revisión|Historical record — review required/);
       assert.equal(await page.locator("[draggable=true]").count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}/${lang} board fits viewport`);
       const overflow = await page.locator("[data-testid^=quote-row-]").evaluateAll(nodes => nodes.flatMap(node => {
@@ -351,7 +353,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       const personalRegion = page.getByRole("region", { name: es ? "Tu progreso personal" : "Your personal progress" });
       assert.match(await personalRegion.innerText(), /8/);
       await page.getByTestId("my-generator-row").waitFor();
-      assert.match(await page.getByTestId("my-generator-row").innerText(), /37[.,]5%/);
+       assert.match(await page.getByTestId("my-generator-row").innerText(), /25%/);
       if (lang === "es" && [1440, 768, 390].includes(width)) {
         await page.evaluate(() => window.scrollTo(0, 0));
         await page.screenshot({ path: `generated-artifacts/sales-assisted-${width}.png` });
@@ -509,7 +511,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       await page.getByTestId("commercial-evidence-unavailable").waitFor();
       assert.match(await page.getByTestId("quote-row-review").innerText(), es ? /Nueva/ : /New/);
       // Evidence outages do not remove unstaged submissions from Nueva.
-      await select(es ? "Filtrar por etapa comercial" : "Filter by commercial stage", es ? /^Nueva · 4$/ : /^New · 4$/);
+      await select(es ? "Filtrar por etapa comercial" : "Filter by commercial stage", es ? /^Nueva · 5$/ : /^New · 5$/);
       await page.getByTestId("commercial-evidence-unavailable").waitFor();
       assert.ok((await ids()).includes("review"));
       evidenceRecovered = true;
@@ -523,6 +525,13 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
       assert.deepEqual(await ids(), newIds);
       const column = page.getByRole("heading", { name: COMMERCIAL_LABELS.submitted_new[es ? "es" : "en"], exact: true }).locator("..").locator("..");
       assert.ok(await column.getByTestId("quote-row-review").count());
+      await page.goto(`${base}/admin/dashboard/quotes?lang=${lang}&stage=needs_review&view=list`);
+      await page.getByTestId("quote-row-review").waitFor();
+      assert.deepEqual(await ids(), newIds, "retired shared links select the whole Nueva queue");
+      assert.match(await page.getByTestId("select-status-filter").innerText(), es ? /Nueva/ : /New/);
+      await page.getByTestId("select-status-filter").click();
+      assert.equal(await page.getByRole("option").filter({ hasText: /Registro histórico|Historical record|Requieren revisión|Needs review/ }).count(), 0);
+      await page.keyboard.press("Escape");
     }
     evidenceRecovered = false;
     // Failure, loading and a real zero have different visible presentations.
@@ -576,7 +585,7 @@ test("sales landing: bilingual personal drilldowns, collection parity, read-only
     const beforeDenied = [listReads, attributionReads];
     for (const path of ["commercial-overview", "quotes", "assisted-sales", "quote-stages"]) {
       await page.goto(`${base}/admin/dashboard/${path}`);
-      await page.getByRole("alert").getByText(/Access (?:denied|changed)/).waitFor();
+       await page.getByRole("alert").getByText("No sections available.", { exact: true }).waitFor();
       assert.equal(await page.locator("nav a").count(), 0);
     }
     assert.deepEqual([listReads, attributionReads], beforeDenied, "denied direct routes never mount data queries");

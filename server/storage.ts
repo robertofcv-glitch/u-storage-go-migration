@@ -1852,6 +1852,8 @@ export class DatabaseStorage implements IStorage {
 
   // Quote management for admin
   async getAdminQuotesList(status?: string, scope?: "assisted-drafts"): Promise<QuoteWithDetails[]> {
+    const { salesStage, normalizeSalesStageFilter } = await import("@shared/quoteSalesWorkspace");
+    if (status) status = normalizeSalesStageFilter(status);
     const baseQuery = db
       .select({
         quote: quotes,
@@ -1883,7 +1885,7 @@ export class DatabaseStorage implements IStorage {
       const projection = await quoteReadStage("quote-evidence", () => commercialQuoteReadProjection(r.quote, evidenceSchemaReady));
       const { commercialState } = projection;
       // Same team work-queue placement as the Sales list and quote page.
-      if (status && status !== "all" && administrativeWorkStage(commercialState, r.quote) !== status) continue;
+      if (status && status !== "all" && salesStage({ ...r.quote, ...projection }) !== status) continue;
       const [inventoryList, serviceAssignments, addOnsList, invitationsList, bidsList, creator, followUpOwner] = await Promise.all([
         quoteReadStage("quote-inventory", () => this.getInventoryByQuote(r.quote.id)),
         quoteReadStage("quote-services", () => this.getQuoteServiceAssignments(r.quote.id)),

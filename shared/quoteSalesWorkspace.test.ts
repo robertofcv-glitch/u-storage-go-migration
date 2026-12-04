@@ -74,16 +74,16 @@ test("sales collections partition all origins, deduplicate drafts and keep histo
   assert.equal(salesStage({ id: "x", commercialState: "future" }), "submitted_new");
   assert.equal(salesStage({ id: "x", commercialState: "confirmed", commercialEvidenceUnavailable: true }), "confirmed");
   assert.equal(salesStage({ id: "x", commercialState: "needs_review", commercialEvidenceUnavailable: true }), "submitted_new");
-  assert.equal(salesStage({ id: "x", commercialStage: "completed", commercialState: "needs_review", commercialEvidenceUnavailable: true }), "needs_review");
+  assert.equal(salesStage({ id: "x", commercialStage: "completed", commercialState: "needs_review", commercialEvidenceUnavailable: true }), "submitted_new");
 });
 
 test("current-state personal counts reconcile and paid cancellation is closed, not won", () => {
   const records = SALES_STAGES.filter(stage => stage !== "draft").map((stage, i) => ({ id: String(i), commercialState: stage }));
   records.push({ id: "6", commercialState: "lost" });
   const result = salesSummary([...records, { id: "draft", commercialState: "draft" }]);
-  assert.deepEqual(result, { total: 8, active: 3, booked: 1, won: 1, closed: 4, review: 1 });
-  assert.equal(result.total, result.active + result.closed + result.review);
-  assert.equal(Object.values(salesStageCounts(records)).reduce((a, b) => a + b), 8);
+  assert.deepEqual(result, { total: 7, active: 3, booked: 1, won: 1, closed: 4 });
+  assert.equal(result.total, result.active + result.closed);
+  assert.equal(Object.values(salesStageCounts(records)).reduce((a, b) => a + b), 7);
   assert.equal(matchesSalesStage({ id: "paid-cancelled", commercialStage: "cancelled" }, "closed"), true);
   assert.equal(matchesSalesStage({ id: "paid-cancelled", commercialStage: "cancelled" }, "won"), false);
   for (const filter of ["all", "active", "won", "closed", ...SALES_STAGES]) {
@@ -91,7 +91,7 @@ test("current-state personal counts reconcile and paid cancellation is closed, n
     const board = SALES_STAGES.flatMap(stage => list.filter(q => salesStage(q) === stage));
     assert.deepEqual(new Set(list.map(q => q.id)), new Set(board.map(q => q.id)));
   }
-  assert.deepEqual(salesSummary([]), { total: 0, active: 0, booked: 0, won: 0, closed: 0, review: 0 });
+  assert.deepEqual(salesSummary([]), { total: 0, active: 0, booked: 0, won: 0, closed: 0 });
 });
 
 test("Sales closed outcome groups distinguish booked/performed from unpaid loss/cancellation without changing filters", () => {

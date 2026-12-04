@@ -4,6 +4,7 @@ import type { InsertActivityLog } from "@shared/schema";
 import { quoteOperationsCsvChunks, quoteOperationsHeaders, QUOTE_EXPORT_VERSION, type OperationsQuote } from "./quoteOperationsExport";
 import type { QuoteAnalysisData } from "./quoteAnalysisFields";
 import { COMMERCIAL_STAGES } from "@shared/quoteLifecycle";
+import { normalizeSalesStageFilter, matchesSalesStage } from "@shared/quoteSalesWorkspace";
 
 type ExportActor = { id: string; canManage: boolean; impersonating: boolean };
 type Dependencies = {
@@ -28,7 +29,7 @@ export function quoteExportDelivery(deps: Dependencies) {
     const details: Record<string, any> = {
       exportId, format: "csv", schemaVersion: QUOTE_EXPORT_VERSION, requestedAt: now.toISOString(),
       scope: "all_authorized_quotes",
-      statusFilter: typeof req.query.status === "string" ? req.query.status.slice(0, 64) : "all",
+      statusFilter: typeof status === "string" ? normalizeSalesStageFilter(status) : "all",
     };
     const audit = (action: string) => deps.audit({
       userId: actor!.id, actorRole: "admin", action, entityType: "quote_export", entityId: exportId,
@@ -39,7 +40,9 @@ export function quoteExportDelivery(deps: Dependencies) {
       if (!actor) return res.status(401).json({ message: "Authentication required" });
       await audit("quote.csv_export_requested");
       started = true;
-      const quotes = await deps.quotes(req);
+      // Defense in depth: older callers may still pass the retired filter.
+      // The collection loader and CSV rows use the same presentation placement.
+      const quotes = (await deps.quotes(req)).filter(q => matchesSalesStage(q, details.statusFilter));
       const related = await deps.related(quotes.map(q => q.id), actor.canManage, now);
       const options = { related, exportId, generatedAt: now.toISOString() };
       const chunks = function* () { yield "\uFEFF"; yield* quoteOperationsCsvChunks(quotes, options); };

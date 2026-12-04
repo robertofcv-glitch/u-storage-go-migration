@@ -15,6 +15,7 @@ import {
 import { commercialEvidence, commercialQuoteReadProjection, eligibleQuoteOwners, quoteCommand, QuoteLifecycleError } from "./services/quoteLifecycle";
 import { manualLossCapability } from "./manualLossGuardInstall";
 import { COMMERCIAL_STAGES, classifyHistoricalQuote, transitionBlockedReason } from "@shared/quoteLifecycle";
+import { salesStage } from "@shared/quoteSalesWorkspace";
 import { administrativeWorkStage, administrativelyAdvanced } from "@shared/quoteAdministrativeProgression";
 import { quotes, quoteAuditEvents, quoteCancellationAuthorizations, quoteServiceCompletions, quoteActivityLog, quoteFinanceEvents } from "@shared/schema";
 import { MANUAL_LOSS_REASONS, LOST_REASONS } from "@shared/quoteFinance";
@@ -152,7 +153,7 @@ export function registerServiceOperationsRouter() {
       }
       // `stage` stays the stored/evidence classification for guards and
       // finance. `workQueueStage` is the same team placement Sales uses.
-      const placement = (stage: string) => ({ workQueueStage: administrativeWorkStage(stage, quote),
+      const placement = (stage: string) => ({ workQueueStage: salesStage({ ...quote, commercialState: stage }),
         administrativelyAdvanced: administrativelyAdvanced(quote),
         advancedWithoutSending: administrativelyAdvanced(quote) && quote.commercialStage !== "sent" });
       const core = async () => {

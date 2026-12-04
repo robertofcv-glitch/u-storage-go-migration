@@ -6,7 +6,6 @@ import { Bar, BarChart, CartesianGrid, Cell, LabelList, Tooltip as RechartsToolt
 import { ChartContainer } from "@/components/ui/chart";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import type { CommercialStage } from "@shared/quoteLifecycle";
 import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
 import { salesStageCounts, salesSummary, SALES_STAGE_COLORS, type SalesStage, type SalesQuoteLike } from "@shared/quoteSalesWorkspace";
 
@@ -22,7 +21,6 @@ const text: Record<string, { en: string; es: string }> = {
   booked: { en: "Confirmed bookings", es: "Reservas confirmadas" },
   won: { en: "Completed services", es: "Servicios realizados" },
   closed: { en: "Closed outcomes", es: "Resultados cerrados" },
-  review: { en: "Needs review", es: "Requieren revisión" },
   chart: { en: "Current stage breakdown", es: "Desglose por etapa actual" },
   scope: { en: "All available history · personal submission attribution", es: "Todo el historial disponible · atribución personal de envío" },
 };
@@ -43,9 +41,9 @@ export function SalesOverview<T extends SalesQuoteLike>({ quotes, spanish, onDri
   const summary = useMemo(() => salesSummary(quotes), [quotes]);
   const counts = useMemo(() => salesStageCounts(quotes), [quotes]);
   const chartData = useMemo(() => ([
-    ...(["submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost", "needs_review"] as SalesStage[]).map(stage => ({
+    ...(["submitted_new", "under_review", "sent", "confirmed", "completed", "cancelled", "lost"] as SalesStage[]).map(stage => ({
       stage,
-      label: stage === "needs_review" ? (spanish ? "Requiere revisión" : "Needs review") : COMMERCIAL_LABELS[stage as CommercialStage][spanish ? "es" : "en"],
+      label: COMMERCIAL_LABELS[stage][spanish ? "es" : "en"],
       count: counts[stage],
       fill: SALES_STAGE_COLORS[stage],
     })),
@@ -57,7 +55,6 @@ export function SalesOverview<T extends SalesQuoteLike>({ quotes, spanish, onDri
     { key: "active", value: summary.active, filter: "active", accent: "border-l-[#d77800]" },
     { key: "won", value: summary.won, filter: "won", accent: "border-l-[#28715c]" },
     { key: "closed", value: summary.closed, filter: "closed", accent: "border-l-[#a6484b]" },
-    { key: "review", value: summary.review, filter: "needs_review", accent: "border-l-[#746018]" },
   ];
   return (
     <section aria-labelledby="personal-sales-heading" className="space-y-4">

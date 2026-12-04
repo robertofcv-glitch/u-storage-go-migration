@@ -47,7 +47,7 @@ import { useReportedStorageSizes } from "@/hooks/useReportedStorageSizes";
 import { AddressAutocomplete, type UStorageBranch } from "@/components/ui/address-autocomplete";
 import { COMMERCIAL_GROUP_LABELS, COMMERCIAL_LABELS, commercialGroup, hasCommercialConfirmation, type CommercialState } from "@shared/quoteLifecycle";
 import { LOSS_REASON_LABELS } from "@shared/quoteFinance";
-import { quoteDeadlineOverdue } from "@shared/quoteWorkspace";
+import { quoteDeadlineOverdue, quoteWorkspaceStage } from "@shared/quoteWorkspace";
 import { normalizeQuoteStage, quoteStageForRecord, QUOTE_STAGE, type QuoteStage } from "@shared/workflowStages";
 import { GuidedReviewSteps, type GuidedStep, type GuidedStepId } from "@/components/quote/GuidedReviewSteps";
 import { CommercialActionGuidance } from "./CommercialActionGuidance";
@@ -658,21 +658,20 @@ export function AdminCommercialLifecycle({ quoteId, reference, quote, lang, stat
   const showWorkspaceStorage = showWorkspaceFullIntake || (workspaceEditorMode === "route" && storagePresent);
   // Stage workspace follows the team work-queue placement shared with Sales.
   // `commercial.data.stage` (stored classification) still gates edits and offers.
-  const commercialStage = !commercial.isError && (commercial.data?.workQueueStage || commercial.data?.stage) || "needs_review";
+  const verifiedWorkStage = quoteWorkspaceStage({ ...quote, followUpOwner: undefined,
+    commercialState: commercial.data?.workQueueStage || commercial.data?.stage });
+  // A failed/pending request is not a loaded Nueva (or proof of any other stage).
+  // The sentinel suppresses stage-specific bodies; only verification copy renders.
+  const commercialStage = commercial.isSuccess && !commercial.isError ? verifiedWorkStage : "needs_review";
   const advancedWithoutSending = !commercial.isError && commercialStage === "sent" && commercial.data?.advancedWithoutSending === true;
   // Keep the last successfully verified stage during a background refresh.
   // Gating mount on isFetching makes Nueva's shared observer refetch/unmount in a loop.
   const commercialVerified = commercial.isSuccess && !commercial.isError;
-  const stageMessages: Record<CommercialState, { title: string; summary: string; action: string }> = {
+  const stageMessages: Record<Exclude<CommercialState, "needs_review">, { title: string; summary: string; action: string }> = {
     draft: {
       title: t(lang, "Iniciada · completar con el cliente", "Started · complete with the customer"),
       summary: t(lang, "La mudanza está iniciada, pero no enviada. Completa ruta, fechas, inventario y contacto con el cliente antes de formalizar la solicitud.", "The move has been started but not submitted. Complete route, dates, inventory and contact with the customer before submitting the request."),
       action: t(lang, "Continuar con el cliente", "Continue with customer"),
-    },
-    needs_review: {
-      title: t(lang, "Conciliar registro histórico", "Reconcile historical record"),
-      summary: t(lang, "La etapa no se puede inferir de etiquetas históricas. Revisa la evidencia antes de cambiar el estado.", "The stage cannot be inferred from historical labels. Review evidence before changing state."),
-      action: t(lang, "Ver todos los detalles", "Review all details"),
     },
     submitted_new: {
       title: t(lang, "Nueva solicitud", "New request"),
@@ -722,7 +721,7 @@ export function AdminCommercialLifecycle({ quoteId, reference, quote, lang, stat
     title: t(lang, "Avanzada sin enviar · seguimiento", "Advanced without sending · follow-up"),
     summary: t(lang, "Se colocó en Enviada con un avance administrativo. No hay correo enviado ni liga de pago entregada registrados, y no se verificó pago ni aceptación.", "Placed in Sent by an administrative move. No sent email or delivered payment link is recorded, and payment and acceptance are not verified."),
     action: stageMessages.sent.action,
-  } : stageMessages[commercialStage];
+  } : stageMessages[verifiedWorkStage];
   const paymentDeadline = quote?.paymentDeadline ? new Date(quote.paymentDeadline) : null;
   const deadlineExpired = !!quote && quoteDeadlineOverdue({ commercialStage, paymentDeadline: quote.paymentDeadline });
   const recalculateAndSave = async () => {
@@ -860,6 +859,7 @@ export function AdminCommercialLifecycle({ quoteId, reference, quote, lang, stat
           </CardHeader>
           <CardContent className="space-y-4 p-4 sm:p-5">
             {commercial.isError && <div role="alert" className="rounded-lg border border-[#e6b4ac] bg-[#fff8f6] p-3 text-sm text-[#8e352c]">{t(lang, "No se pudo verificar la etapa comercial. Los cambios permanecen bloqueados.", "Commercial stage could not be verified. Changes remain blocked.")} <Button variant="outline" onClick={() => commercial.refetch()}>{t(lang, "Reintentar", "Retry")}</Button></div>}
+            {commercialVerified && commercial.data?.stage === "needs_review" && <p role="status" data-testid="commercial-evidence-conflict" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "La evidencia de realización del servicio falta o es contradictoria. Nueva es solo su ubicación de trabajo; no confirma pagos, elimina obligaciones ni autoriza cambios protegidos.", "Service completion evidence is missing or contradictory. New is only its work placement; it does not confirm payments, remove obligations or authorize protected changes.")}</p>}
             {!commercial.isError && commercial.data?.fallback && <p role="status" data-testid="historical-evidence-warning" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{t(lang, "Nueva clasifica un flujo histórico sin resolver; no es una nueva solicitud ni elimina obligaciones. Puedes tomar la responsabilidad de revisión sin modificar compromisos existentes. Las acciones posteriores conservan sus validaciones. El historial original permanece disponible en Actividad.", "New classifies an unresolved historical workflow; it is not a new submission and does not remove obligations. You can take review ownership without changing existing commitments. Later actions retain their safeguards. Original history remains available in Activity.")}</p>}
             {paymentDeadline && ["sent", "confirmed", "cancelled"].includes(commercialStage) && <div role={deadlineExpired ? "alert" : "status"} className={`flex items-start gap-3 rounded-xl border p-3 ${deadlineExpired ? "border-[#e6b4ac] bg-[#fff3f0] text-[#8e352c]" : "border-[#d9d0df] bg-white text-[#514657]"}`}>
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -936,7 +936,7 @@ export function AdminCommercialLifecycle({ quoteId, reference, quote, lang, stat
                   setLocation(`/admin/dashboard/quotes/assisted/${quoteId}`);
                   return;
                 }
-                onNavigate?.(commercialStage === "under_review" || commercialStage === "draft" || commercialStage === "needs_review" ? "details" : commercialStage === "cancelled" || commercialStage === "lost" ? "finance" : "details");
+                onNavigate?.(commercialStage === "cancelled" || commercialStage === "lost" ? "finance" : "details");
               }}>
                 {commercialStage === "cancelled" || commercialStage === "lost" ? <CircleDollarSign className="mr-2 h-4 w-4" /> : <ArrowRight className="mr-2 h-4 w-4" />}
                 {workspaceStageMessage.action}

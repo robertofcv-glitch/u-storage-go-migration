@@ -75,6 +75,7 @@ export async function commercialQuoteReadProjection(quote: any, schemaReady?: bo
     commercialState: classification.stage,
     advancedWithoutSending: administrativelyAdvanced(quote) && quote.commercialStage !== "sent",
     commercialEvidenceUnavailable: needsEvidence && !available,
+    commercialEvidenceConflict: classification.stage === "needs_review",
     commercialClassificationFallback: needsEvidence && !!classification.fallback,
   };
 }

@@ -240,7 +240,7 @@ export default function ClientQuoteDetails() {
   };
   const status = quote.workflowStatus || "intake";
   const liveCommercialStage = quoteWorkspaceStage(quote);
-  const canonicalStage = quoteStageForRecord({ ...quote, commercialStage: liveCommercialStage === "needs_review" ? "under_review" : liveCommercialStage });
+  const canonicalStage = quoteStageForRecord({ ...quote, commercialStage: liveCommercialStage });
   const statusLabel = customerQuoteStageLabel(quote, lang);
   const isPriceAwaiting = isDispatch && !!activeOffer && !finalOffer && !finalOfferQuery.isError && [QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION].includes(canonicalStage as any) && !quote.priceClientResponse;
   const isOfferVisible = isDispatch && !!activeOffer && !finalOffer && !finalOfferQuery.isError && ([QUOTE_STAGE.SENT, QUOTE_STAGE.AWAITING_DECISION] as string[]).includes(canonicalStage);
