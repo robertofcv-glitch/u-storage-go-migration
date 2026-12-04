@@ -18,6 +18,7 @@ export function buildServiceReturnUrl(search: string) {
   if (source.get("view") === "board") safe.set("view", "board");
   if (source.get("assignment") === "unassigned") safe.set("assignment", "unassigned");
   if (source.get("alerts") === "true") safe.set("alerts", "true");
+  if (["rated", "unrated", "unavailable"].includes(source.get("survey") || "")) safe.set("survey", source.get("survey")!);
   return `/admin/dashboard/services${safe.size ? `?${safe}` : ""}`;
 }
 

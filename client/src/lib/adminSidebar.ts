@@ -22,6 +22,7 @@ import {
   CalendarClock,
   Link2,
   MessageSquare,
+  ClipboardCheck,
 } from "lucide-react";
 
 export interface SidebarLink {
@@ -54,6 +55,7 @@ export const adminSidebarLinks: SidebarLink[] = [
   { href: "/admin/dashboard/services", label: "Services", labelEs: "Servicios", icon: ClipboardList, permission: "capability:services:read" },
   { href: "/admin/dashboard/service-overview", label: "Overview", labelEs: "Resumen", icon: BarChart3, permission: "capability:services:read" },
   { href: "/admin/dashboard/service-stages", label: "Service stages", labelEs: "Etapas del servicio", icon: ClipboardList, permission: "capability:services:read" },
+  { href: "/admin/dashboard/service-surveys", label: "Service surveys", labelEs: "Encuestas", icon: ClipboardCheck, permission: "action:ratings:manage" },
   { href: "/admin/dashboard/partner-documents", label: "Mover documents", labelEs: "Documentos de Movers", icon: FileText, permission: "module:companies" },
   { href: "/admin/dashboard/partners", label: "Movers", labelEs: "Movers", icon: Truck, permission: "module:companies" },
   { href: "/admin/dashboard/payments", label: "Payments · Stripe + Toku", labelEs: "Pagos · Stripe + Toku", icon: CreditCard, permission: "module:payments" },

@@ -40,6 +40,7 @@ import { ServiceSavedScope } from "@/components/services/ServiceSavedScope";
 import { serviceAppointmentLabel } from "@shared/serviceWorkingDetails";
 import { ServiceRecordSummary, ServiceSpaceHeading, ServiceStageHeading } from "@/components/services/ServiceJourneyPresentation";
 import { ServiceHandoffHistory } from "@/components/services/ServiceHandoffHistory";
+import { ServiceSurveyPanel } from "@/components/services/ServiceSurvey";
 
 type Checklist = { key: string; label?: string; labelEs?: string; completed: boolean; notes?: string | null; required?: boolean };
 type Service = { id: string; serviceNumber?: string | null; quote?: any; snapshot?: any; collection?: any; collections?: any[]; checklist?: Checklist[]; assignment?: any; resources?: any; stage?: string; readinessStatus?: string; timeline?: any[]; feedback?: any; paymentDeadline?: string | null; alerts?: string[]; [key: string]: any };
@@ -406,6 +407,9 @@ function ServiceDetailsRecord() {
       </details>
      </div>
      <div id="service-workspace-stage" role="tabpanel" aria-labelledby="service-workspace-tab-stage" tabIndex={0} hidden={activeTab !== "stage"} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
+       <section className="mb-4" aria-label={lang === "es" ? "Encuesta de servicio" : "Service survey"}>
+         <ServiceSurveyPanel serviceId={service.id} lang={lang} service={service} />
+       </section>
       {!["confirmed", "preparing", "operations_preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage) && <div className="mb-4"><ServiceStageHeading stage={stage} lang={lang} /></div>}
       {["operations_preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage) ? <ServicePreparationStageWorkspace
         serviceId={service.id} service={service} accessKey={accessKey} permissions={permissions} lang={lang} active={activeTab === "stage"}

@@ -35,6 +35,7 @@ import { estimateInputs } from "@shared/estimateEvidence";
 import { reviewEstimateEvidence } from "./reviewEstimateEvidence";
 import { routeCityReview } from "./routeCityReview";
 import { actualTrucksView } from "@shared/serviceActualTrucks";
+import { serviceSurveyProjection } from "./serviceSurveys";
 
 import { buildSizeConstraint, fleetLabel, selectSingleTypeFleet, sizeInventoryRows, REVIEW_RECALC_METHODOLOGY } from "@shared/truckSizeConstraint";
 import { completeInventoryLoad, INVENTORY_LOAD_METHODOLOGY } from "@shared/inventoryLoad";
@@ -869,7 +870,7 @@ export async function getServiceDetail(serviceId: string) {
     db.query.serviceCollections.findFirst({ where: eq(serviceCollections.serviceId, serviceId) }),
     db.select().from(serviceChecklistItems).where(eq(serviceChecklistItems.serviceId, serviceId)).orderBy(serviceChecklistItems.key),
     db.select().from(serviceTimelineEvents).where(eq(serviceTimelineEvents.serviceId, serviceId)).orderBy(desc(serviceTimelineEvents.createdAt)),
-    db.query.serviceFeedbackRequests.findFirst({ where: eq(serviceFeedbackRequests.serviceId, serviceId) }),
+    db.query.serviceFeedbackRequests.findFirst({ where: eq(serviceFeedbackRequests.serviceId, serviceId) }).catch(() => undefined),
     db.query.quotes.findFirst({ where: eq(quotes.id, service.quoteId) }),
     service.assignmentId ? db.query.dispatchAssignments.findFirst({ where: eq(dispatchAssignments.id, service.assignmentId) }) : Promise.resolve(undefined),
     db.select().from(quoteOfferRevisions).where(eq(quoteOfferRevisions.quoteId, service.quoteId)).orderBy(desc(quoteOfferRevisions.version)),
@@ -942,6 +943,7 @@ export async function getServiceDetail(serviceId: string) {
   // Legacy omissions and differences from the frozen agreement are reference
   // information. Real current-schedule blockers remain in preparation readiness.
   const currentAppointment = preparation.currentAppointment;
+  const survey = await serviceSurveyProjection(serviceId);
   const queueFields = {
     quoteId: service.quoteId, quoteNumber: quote?.quoteNumber || (service.snapshot as any)?.quoteNumber || null,
     customerName: (service.snapshot as any)?.contact?.name || null,
@@ -949,11 +951,11 @@ export async function getServiceDetail(serviceId: string) {
     moveDate: (service.snapshot as any)?.moveDate || null,
   };
   return {
-    actualTrucks: actualTrucksView(timeline),
+    actualTrucks: actualTrucksView(timeline), survey,
     preparation, currentAppointment, physicalCompletion, completion, amendments, unavailable,
     lifecycle: { ...serviceLifecycleForRecord({ ...service, stage: displayedStage }),
       operationsApproval: preparation.teams.operations.approval, cxApproval: preparation.teams.cx.approval },
-    service: { ...service, currentAppointment, fulfillment, unavailable, stage: displayedStage, lifecycle: serviceLifecycleForRecord({ ...service, stage: displayedStage }), ...queueFields, quote, customer, collection, checklist, assignment, mover, resources, personnel, readinessStatus: readiness, paymentDeadline, alerts },
+    service: { ...service, survey, currentAppointment, fulfillment, unavailable, stage: displayedStage, lifecycle: serviceLifecycleForRecord({ ...service, stage: displayedStage }), ...queueFields, quote, customer, collection, checklist, assignment, mover, resources, personnel, readinessStatus: readiness, paymentDeadline, alerts },
     quote, customer, collection, checklist, assignment, resources, readinessStatus: readiness, paymentDeadline, alerts, timeline, feedback, offerRevisions, customerDecisions,
   };
 }

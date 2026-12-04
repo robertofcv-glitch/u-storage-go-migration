@@ -135,3 +135,4 @@
 - [MCP OAuth verifier ownership](mcp-oauth-verifier.md) — the SDK omits the verifier after local PKCE validation; test through its token endpoint.
 - [Actual service trucks](actual-service-truck-boundary.md) — historical staff attestations are not assignments or execution; unchanged truck snapshots must survive later fleet edits.
 - [Service design intent](service-design-intent.md) — match implemented Commercial presentation without symmetric actions, duplicate entry or changed service responsibilities.
+- [Service survey intent](service-survey-intent.md) — surveys belong to Customer Care; response evidence is independent of execution, with frozen versions and explicit historical provenance.

@@ -25,6 +25,8 @@ import { servicePhysicalProgressionReady } from "../servicePhysicalProgressionIn
 import { tagServiceCompletionFailure } from "../serviceOperationFailure";
 import type { ServiceCommandFailureCode } from "@shared/serviceCommandFailure";
 
+import { scheduleAutomaticSurveyTx } from "./serviceSurveys";
+
 const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const fail = (message: string, status = 409, code?: ServiceCommandFailureCode): never => { throw new ServiceOperationError(message, status, code); };
 const terminal = (s: any) => ["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(s.stage)
@@ -198,11 +200,18 @@ async function recordPhysicalCompletionTx(tx: any, service: any, actorId: string
   const [completion] = await tx.insert(servicePhysicalCompletions).values({ serviceId: service.id, quoteId: service.quoteId,
     actorId, completedAt: at, evidenceReference: input.evidenceReference, outstandingItems: input.outstandingItems, incidents: input.incidents }).returning();
   setStep("completion-feedback");
+   await tx.execute(sql`savepoint legacy_feedback_optional`);
+   try {
   const rating = await tx.query.ratings.findFirst({ where: eq(ratings.quoteId, service.quoteId) });
   const feedback = await tx.insert(serviceFeedbackRequests).values({ serviceId: service.id, quoteId: service.quoteId, ratingId: rating?.id || null })
     .onConflictDoNothing({ target: serviceFeedbackRequests.serviceId }).returning();
   if (feedback.length) await tx.insert(serviceTimelineEvents).values({ serviceId: service.id, actorId, type: "service.feedback_issued",
     metadata: { deliveryStatus: "suppressed", completionId: completion.id } });
+   await tx.execute(sql`release savepoint legacy_feedback_optional`);
+   } catch {
+     await tx.execute(sql`rollback to savepoint legacy_feedback_optional`);
+     await tx.execute(sql`release savepoint legacy_feedback_optional`);
+   }
   return completion;
 }
 
@@ -360,6 +369,8 @@ export async function serviceCommand(serviceId: string, raw: unknown, actorId: s
      if (completion && quote.commercialStage === "confirmed" && quote.commercialConfirmedAt) {
        step = "commercial-recognition"; await closeQuoteFromPhysicalPerformanceTx(tx, quote, completion);
      }
+     if (["start", "perform"].includes(input.command))
+       await scheduleAutomaticSurveyTx(tx, service, service.stage, stage, actorId);
     const result = { serviceId, quoteId: service.quoteId, version: state.version, stage, completion,
       ...(operationsCommand ? { preparationWorkflow: state.workingDetails.preparationWorkflow } : {}) };
     step = "completion-history";

@@ -28,6 +28,8 @@ export function canAccessAdminPage(location: string, permissions: string[]): boo
   const path = location.split("?")[0].replace(/\/+$/, "");
   // Personal connection metadata never grants business-record access.
   if (path === "/admin/dashboard/claude-connections") return true;
+  if (path === "/admin/dashboard/service-surveys") return permissions.includes("*") ||
+    hasPlatformPermission(permissions, "module:ratings") && hasPlatformManagement(permissions, "action:ratings:manage");
   const salesSection = salesSectionForPage(path);
   if (salesSection && !hasPlatformPermission(permissions, salesSection)) return false;
   if (path === "/admin/dashboard/inbox") return canReadCommunicationInbox(permissions);
@@ -52,6 +54,9 @@ export function canAccessAdminPage(location: string, permissions: string[]): boo
 export function canSeeAdminLink(link: { href?: string; permission?: string; relatedPermissions?: string[] }, permissions: string[]) {
   const salesSection = link.href && salesSectionForPage(link.href);
   if (salesSection && !hasPlatformPermission(permissions, salesSection)) return false;
+  if (link.href?.split("?")[0] === "/admin/dashboard/service-surveys")
+    return permissions.includes("*") || hasPlatformPermission(permissions, "module:ratings") &&
+      hasPlatformManagement(permissions, "action:ratings:manage");
   if (link.permission === "module:communication_settings") return canManageCommunicationSettings(permissions);
   if (link.permission === PLATFORM_CAPABILITIES.SERVICE_READ) return canReadServices(permissions);
   if (link.permission === "module:role_management") return permissions.includes("*");

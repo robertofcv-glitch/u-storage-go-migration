@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Encuestas de servicio · Guía de verificación</title>
+<style>
+body{margin:0;background:#f5f0f6;color:#35213d;font:16px/1.6 system-ui,sans-serif}
+main{max-width:850px;margin:32px auto;padding:30px;background:#fff;border:1px solid #e4dbe8;border-radius:20px}
+h1,h2{line-height:1.25}h1{font-size:30px}h2{font-size:21px;margin-top:32px}
+.note{border-left:4px solid #ed7b18;padding:12px 18px;background:#fff7ed}
+li{margin:12px 0}code{font-size:.9em;background:#f2edf4;padding:2px 5px;border-radius:4px}
+small{color:#6b6070}@media(max-width:600px){main{margin:12px;padding:20px}}
+</style>
+<main>
+<small>U-Storage Go · Atención al cliente</small>
+<h1>Encuestas de servicio</h1>
+<p>Guía para verificar en el navegador después de que los cambios se integren y el propietario decida republicar. No requiere consultas SQL.</p>
+<p class="note"><strong>No se publicó ni se enviaron mensajes reales como parte de la implementación.</strong> Las capturas y pruebas usan datos sintéticos. La aceptación de un proveedor no demuestra recepción, entrega ni lectura.</p>
+<h2>1. Configuración y permisos</h2>
+<ol>
+<li>Con una cuenta autorizada, abrir <strong>Atención al cliente → Encuestas</strong>. Actualizar la página y comprobar que conserva ese espacio. Una cuenta sin administración de encuestas no debe poder editar ni abrir su configuración directamente.</li>
+<li>Revisar las ocho preguntas del impreso, introducción y agradecimiento. Confirmar escalas separadas de 1–5 y 1–10, la alternativa de pago no aplicable, comentarios y nombre opcionales.</li>
+<li>Comprobar <strong>Vista previa</strong>, preguntas inactivas e historial de versiones. Publicar una revisión conserva las invitaciones anteriores. Retirar preguntas u opciones sólo afecta futuras versiones; no borra sus respuestas.</li>
+<li>La invitación automática inicia por defecto en <strong>Servicio realizado</strong>. Se puede elegir <strong>En servicio</strong> o desactivarla. Instalar, reiniciar o cambiar esta opción no envía encuestas a clientes históricos.</li>
+</ol>
+<h2>2. Una prueba controlada</h2>
+<p>Antes de cualquier envío real, aprobar un servicio de prueba y sus contactos. Una transición real nueva al disparador configurado puede programar un correo automáticamente.</p>
+<ol>
+<li>Abrir un servicio elegible y revisar el panel de encuesta: invitación, correo, preparación de WhatsApp y respuesta son estados distintos. Si falta infraestructura, debe aparecer como no disponible, no como una encuesta supuestamente sin responder.</li>
+<li>Crear el enlace y abrirlo en una ventana privada. No debe pedir cuenta ni mostrar contactos, direcciones u otros detalles privados del expediente.</li>
+<li>Con el destinatario aprobado, solicitar el correo. Revisar su estado factual. Los fallos definidos permiten una solicitud deliberada; la aceptación ambigua queda en revisión y no debe reenviarse a ciegas.</li>
+<li><strong>Enviar WhatsApp</strong> abre un mensaje preparado al teléfono validado. Comparar el enlace con el del correo: debe ser el mismo. Prepararlo o abrirlo no confirma envío ni entrega.</li>
+<li>Responder una pregunta con 1 o 2 y elegir un motivo opcional; cambiar a 3–5 debe retirar el motivo activo. En pago, elegir <strong>No me tocó pagar / No aplica</strong>. La recomendación acepta 1–10, no cero.</li>
+<li>Comprobar que faltan respuestas obligatorias antes de completar las ocho. Enviar una sola vez y verificar <strong>Encuesta terminada</strong>; recargar o repetir no crea una segunda respuesta. Un enlace revocado o vencido no acepta respuestas.</li>
+</ol>
+<h2>3. Servicios y registro histórico</h2>
+<ol>
+<li>Una respuesta durante <strong>En servicio</strong> no termina el servicio ni altera su evidencia física. Llegar después a Servicio realizado no debe generar una segunda invitación o correo.</li>
+<li>En servicios terminados, verificar <strong>Terminado · Calificado</strong> y <strong>Terminado · Sin calificar</strong> en lista, tablero, filtros y resumen. Sigue existiendo un solo destino terminal.</li>
+<li>Con permiso específico, registrar una encuesta histórica indicando fecha real de recopilación, fuente y referencia. Conservar respuestas faltantes e ilegibles como tales. Sólo una calificación general real con evidencia explícita cuenta como Calificado.</li>
+<li>Revisar respuestas, versión congelada y atribución. El registro debe identificarse como histórico/manual y mostrar detalle incompleto cuando corresponda, nunca como respuesta digital del cliente.</li>
+</ol>
+<h2>Disponibilidad y límites</h2>
+<p>El inicio de la aplicación incluye la migración aditiva revisada. Si no puede instalarla o leerla, la encuesta informa indisponibilidad y conserva la ejecución del servicio. El enlace requiere un origen HTTPS configurado y el correo depende del transporte existente; la aplicación informa las carencias sin instrucciones SQL ni activación de nuevos proveedores.</p>
+<p><small>Verificación implementada: pruebas aisladas de contratos, base de datos, rutas, permisos, concurrencia, entrega y navegador Chromium en escritorio, teléfono y texto ampliado. Las comprobaciones con correo real y Safari/Firefox son independientes de esa evidencia.</small></p>
+</main>
+</html>

@@ -1,3 +1,13 @@
+# Survey follow-up
+
+The single successful completed destination remains unchanged. Survey responses
+are independent: **Terminado · Calificado** requires a recorded overall-service
+answer; **Terminado · Sin calificar** means readable survey storage with no such
+answer. Unavailable storage is not an unanswered survey. Answering during
+**En servicio** never establishes physical completion or Commercial recognition.
+Invitation issuance, provider acceptance, prepared WhatsApp sharing and
+**Encuesta terminada** are distinct evidence. See [service surveys](service-surveys.md).
+
 # Independent move references
 
 Quote-linked moves use persisted USG service numbers, not quote folios. Historical

@@ -33,3 +33,9 @@ test("old completed filters return to the unified destination without dropping o
   }
   assert.equal(buildServiceReturnUrl(""), "/admin/dashboard/services");
 });
+test("survey substatus survives service details and rejects unsupported values", () => {
+  const url = buildServiceReturnUrl("?workspace=admin-customer-care&stage=service_performed&survey=unrated&view=board");
+  assert.equal(new URL(url, "https://fixture.invalid").searchParams.get("survey"), "unrated");
+  assert.equal(safeServiceReturnUrl(url), url);
+  assert.equal(buildServiceReturnUrl("?survey=invented"), "/admin/dashboard/services");
+});

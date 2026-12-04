@@ -518,3 +518,59 @@ mtime_ms = 1796344863821
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/e3e9d67f-dc9a-4a33-ac5e-97bb21d6c4d2/29235002-bb97-4213-94f1-76ac3e70fc67"
 storage_version_token = "1796344875970131"
 content_type = "image/jpeg"
+
+[[outputs]]
+id = "E9m8M9gRSy6f4URrjqvY3"
+uri = "file://docs/survey-captures/service-surveys-desktop.jpg"
+type = "image"
+title = "Survey — desktop"
+description = "Customer form rendered with synthetic service data."
+logical_id = "dad2b3fb-e14e-4dab-97c1-32832b4669d1"
+content_hash = "sha256:9e03c81beee5820526a0fdf39fd134aeb2f9df89ec9e08b1f4ab67f0802793b0"
+size = 52253
+mtime_ms = 1796410194461
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/dad2b3fb-e14e-4dab-97c1-32832b4669d1/b77161f6-983f-4775-ba48-4c741aab639f"
+storage_version_token = "1796410260075440"
+content_type = "image/jpeg"
+
+[[outputs]]
+id = "tZ0VX2q7M6yBpA-rsb69z"
+uri = "file://docs/survey-captures/service-surveys-mobile.jpg"
+type = "image"
+title = "Survey — phone"
+description = "Responsive customer form with the printed rating scale."
+logical_id = "028d82b8-e633-4662-926d-d411dafe3474"
+content_hash = "sha256:1fc698403a65c03d93bbbcb53a09406f51c5538f6b39af5f8c2eae8e99805f77"
+size = 34968
+mtime_ms = 1796410196637
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/028d82b8-e633-4662-926d-d411dafe3474/3410d200-73ac-494c-8222-f64b865dc545"
+storage_version_token = "1796410260567691"
+content_type = "image/jpeg"
+
+[[outputs]]
+id = "qNdAG-9THoPUavd3z3dE3"
+uri = "file://docs/survey-captures/service-surveys-editor.jpg"
+type = "image"
+title = "Customer Care — Encuestas"
+description = "Questionnaire editor rendered in an isolated browser fixture; not a live customer record."
+logical_id = "1e806b9c-e473-4706-b142-3550d2c9b1ae"
+content_hash = "sha256:83bbec0dc735df2da923f939523cde62476d72e9e944f8f093c0c00631bdffd6"
+size = 75949
+mtime_ms = 1796410191769
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/1e806b9c-e473-4706-b142-3550d2c9b1ae/a97e73b7-a076-4518-8bb4-c111d2365600"
+storage_version_token = "1796410261109294"
+content_type = "image/jpeg"
+
+[[outputs]]
+id = "-TV-cGVftP70Co5SAzZnk"
+uri = "file://docs/service-survey-checklist.html"
+type = "html"
+title = "Survey browser checklist"
+description = "Browser-only checks after an owner-approved merge and republish; no SQL instructions."
+logical_id = "a1f215a2-d739-4a8a-99b9-847bffcc38f9"
+content_hash = "sha256:c1c29ebc33eaf640afad9efe299bc8f52572b77d520ee9c4d542bccd464dd6be"
+size = 5427
+mtime_ms = 1796410210709
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/a1f215a2-d739-4a8a-99b9-847bffcc38f9/4bb4df9f-146a-4b37-b715-acb8712d22c6"
+storage_version_token = "1796410261623341"
+content_type = "text/html"

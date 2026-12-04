@@ -32,6 +32,8 @@ import { recordAdvisoryOutcome } from "./quoteAdvisoryProgression";
 import { initialServiceWorkingDetails } from "@shared/serviceWorkingDetails";
 import { preparationReviewFingerprint } from "./servicePreparationReview";
 import { serviceCommandFailure } from "../serviceOperationFailure";
+import { initializeServiceSurvey, readSurveyConfig, publishSurvey, readPublicSurvey, submitPublicSurvey,
+  createSurveyInvitation } from "./serviceSurveys";
 
 test.before(async () => {
   const selected = new Set(["0017_quote_commercial_foundation.sql", "0018_reviewed_final_offers.sql", "0020_quote_finance.sql",
@@ -44,6 +46,40 @@ test.before(async () => {
     await db.execute(sql.raw(await readFile(`migrations/${file}`, "utf8")));
 });
 test.after(async () => { await pool.end(); });
+test("survey scheduling follows committed execution only and an in-service response cannot duplicate completion outreach", async () => {
+  process.env.SESSION_SECRET = "synthetic-service-execution-survey-secret";
+  await db.execute(sql.raw(await readFile("migrations/0101_service_surveys.sql", "utf8")));
+  await initializeServiceSurvey();
+  const configure = async (trigger: "in_progress" | "service_performed") => {
+    const c = await readSurveyConfig();
+    return publishSurvey({ expectedVersionId: c.versionId, definition: c.definition, trigger }, "synthetic-survey-publisher");
+  };
+  const complete = async (early: boolean) => {
+    await configure(early ? "in_progress" : "service_performed");
+    const f = await fixture(); await f.evidence(); await f.approve();
+    await f.command("depart"); await f.command("start");
+    let rows = await db.select().from(s.serviceSurveyDeliveries).where(eq(s.serviceSurveyDeliveries.serviceId, f.service.id));
+    assert.equal(rows.length, early ? 1 : 0);
+    if (early) {
+      const link = await createSurveyInvitation(f.service.id, f.cx.id);
+      const token = new URL(link.url).hash.slice(1), page: any = await readPublicSurvey(token);
+      await submitPublicSurvey(token, { answers: Object.fromEntries(page.definition.questions.filter((q: any) => q.active).map((q: any) => [q.id, { value: q.kind === "rating5" ? 4 : 10 }])) });
+      assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))?.stage, "in_progress");
+      await configure("service_performed");
+    }
+    const key = crypto.randomUUID();
+    const body = { command: "perform", key, expectedVersion: (await f.report()).version, evidenceReference: "synthetic actual completion",
+      outstandingItems: [], incidents: [] };
+    await serviceCommand(f.service.id, body, f.ops.id, f.roles.ops);
+    await serviceCommand(f.service.id, body, f.ops.id, f.roles.ops);
+    rows = await db.select().from(s.serviceSurveyDeliveries).where(eq(s.serviceSurveyDeliveries.serviceId, f.service.id));
+    assert.equal(rows.length, 1, "one intent even after exact completion replay or trigger change");
+    assert.equal(rows[0].state, "suppressed", "isolated tests cannot make provider calls");
+    assert.equal((await db.query.operationalServices.findFirst({ where: eq(s.operationalServices.id, f.service.id) }))?.stage, "service_performed");
+    assert.equal((await db.query.quotes.findFirst({ where: eq(s.quotes.id, f.q.id) }))?.commercialStage, "completed");
+  };
+  await complete(false); await complete(true);
+});
 const offlineTruck = { source: "off_platform" as const, name: "Unidad externa", licensePlate: "SYN-001",
   companyName: "Transportista externo", truckType: "Camión de caja", notes: "Registro posterior; sin asignación en plataforma" };
 

@@ -108,6 +108,8 @@ const AdminServices = lazy(() => import("@/pages/admin/AdminServices"));
 const AdminServiceOverview = lazy(() => import("@/pages/admin/AdminServices").then(module => ({ default: module.AdminServiceOverview })));
 const AdminServiceStages = lazy(() => import("@/pages/admin/AdminServices").then(module => ({ default: module.AdminServiceStages })));
 const AdminServiceDetails = lazy(() => import("@/pages/admin/AdminServiceDetails"));
+const ServiceSurveyConfiguration = lazy(() => import("@/components/services/ServiceSurvey").then(module => ({ default: module.ServiceSurveyConfiguration })));
+const PublicServiceSurvey = lazy(() => import("@/components/services/ServiceSurvey").then(module => ({ default: module.PublicServiceSurvey })));
 const AdminWhatsAppInbox = lazy(() => import("@/pages/admin/AdminWhatsAppInbox"));
 const AdminUsuarios = lazy(() => import("@/pages/admin/AdminUsuarios"));
 const AdminClaudeConnections = lazy(() => import("@/pages/admin/AdminClaudeConnections"));
@@ -183,6 +185,7 @@ function Router() {
                <Route path="/admin/dashboard/service-overview" component={AdminServiceOverview} />
                <Route path="/admin/dashboard/service-stages" component={AdminServiceStages} />
                <Route path="/admin/dashboard/services/:serviceId" component={AdminServiceDetails} />
+                <Route path="/admin/dashboard/service-surveys" component={ServiceSurveyConfiguration} />
                <Route path="/admin/dashboard/services" component={AdminServices} />
               <Route path="/admin/dashboard/workflow-statuses" component={AdminWorkflowStatuses} />
               <Route path="/admin/dashboard/usuarios" component={AdminUsuarios} />
@@ -232,6 +235,7 @@ function Router() {
       {/* Public routes */}
       <Route path="/" component={Home} />
       <Route path="/pay/toku/:token" component={TokuCheckout} />
+      <Route path="/encuesta" component={PublicServiceSurvey} />
       <Route path="/sign-in/*?">{() => <ManagedSignIn />}</Route>
       <Route path="/sign-up/*?">{() => <ManagedSignIn signup />}</Route>
       <Route path="/auth/continue" component={PostSignInRedirect} />
@@ -337,18 +341,23 @@ function ActivePageTracker() {
 }
 function PageTracker() {
   const [location] = useLocation();
-  return location.startsWith("/quote-access") || location.startsWith("/pay/toku/") || location === "/admin-invitation" || location.startsWith("/sign-in") || location.startsWith("/sign-up") || location.startsWith("/auth/continue") ? null : <ActivePageTracker />;
+  return location.startsWith("/quote-access") || location.startsWith("/pay/toku/") || location === "/encuesta" || location === "/admin-invitation" || location.startsWith("/sign-in") || location.startsWith("/sign-up") || location.startsWith("/auth/continue") ? null : <ActivePageTracker />;
 }
 
 function ConditionalAnalytics() {
   const [location] = useLocation();
   // Never fire analytics on the password-reset page — the URL may still
   // contain the reset token when third-party scripts initialise.
-  if (location.startsWith('/reset-password') || location.startsWith('/quote-access') || location.startsWith('/pay/toku/') || location === '/admin-invitation' || location.startsWith('/sign-in') || location.startsWith('/sign-up') || location.startsWith('/auth/continue')) return null;
+  if (location.startsWith('/reset-password') || location.startsWith('/quote-access') || location.startsWith('/pay/toku/') || location === '/encuesta' || location === '/admin-invitation' || location.startsWith('/sign-in') || location.startsWith('/sign-up') || location.startsWith('/auth/continue')) return null;
   return <AnalyticsScripts />;
 }
 
 function App() {
+  // The bearer token exists only in the URL fragment. Keep this public flow
+  // outside auth, session telemetry and third-party analytics initialization.
+  if (typeof window !== "undefined" && window.location.pathname === "/encuesta") {
+    return <Suspense fallback={<RouteFallback />}><PublicServiceSurvey /></Suspense>;
+  }
   return (
     <ClerkShell>
       <SessionRecoveryBoundary>

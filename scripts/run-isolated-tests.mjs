@@ -66,7 +66,7 @@ async function findTests(dir) {
 }
 try {
   const allTests = (await Promise.all([
-    "server", "shared", "client/src/components/quote", "client/src/components/dispatch", "client/src/components/admin/email-inbox", "client/src/pages/mover", "client/src/pages/admin", "client/src/lib",
+    "server", "shared", "client/src/components/quote", "client/src/components/dispatch", "client/src/components/services", "client/src/components/admin/email-inbox", "client/src/pages/mover", "client/src/pages/admin", "client/src/lib",
   ].map(findTests))).flat().sort();
   const args = process.argv.slice(2);
   // Pass Node's standard test-name filter through without weakening target isolation.

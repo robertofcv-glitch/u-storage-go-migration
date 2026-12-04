@@ -15,7 +15,7 @@ type Level = "log" | "info" | "warn" | "error" | "debug" | "trace" | "dir" | "ta
   "assert" | "count" | "countReset" | "time" | "timeEnd" | "timeLog" | "group" | "groupCollapsed" | "dirxml";
 type Event = "http.request" | "http.error" | "server.started" | "server.start_failed" |
   "server.stopping" | "server.stopped" | "auth.proxy_failed" | "database.pool_idle_error" |
-  "blog.action_failed" | "blog.view_count_failed" | "website.collection_failed" |
+  "blog.action_failed" | "blog.view_count_failed" | "website.collection_failed" | "service.survey_failed" |
   "pricing.configuration_write_failed" | "quote.contact_failed" |
   "lead_report.failed" | "quote.test_failed" | "contest.delivery_failed" |
   "clara.stage" |

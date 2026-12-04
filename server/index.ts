@@ -56,6 +56,13 @@ declare module "http" {
 
 // Public telemetry has no reason to accept the upload-sized general body limit.
 app.use(["/api/track/pageview", "/api/analytics/page-view"], websiteTrackingBodyParser);
+// Survey capabilities must never be cached, indexed or forwarded as referrers.
+// Bound this public form before the general upload-sized body parser.
+app.use("/encuesta", (_req, res, next) => {
+  res.set({ "Cache-Control": "no-store, private", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow" });
+  next();
+});
+app.use("/api/service-surveys/public", express.json({ limit: "40kb" }));
 app.use(
   express.json({
     limit: '15mb',

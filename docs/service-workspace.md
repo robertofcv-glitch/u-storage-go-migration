@@ -1,3 +1,12 @@
+# Encuestas within Atención al cliente
+
+Questionnaire publishing, immutable versions, inactive questions/options and
+automatic trigger settings live exclusively at **Atención al cliente → Encuestas**.
+Its authority is ratings management, not workspace visibility or technical
+communication settings. En servicio and completed service details provide
+independent survey actions/results and explicit sourced historical capture.
+See [service surveys](service-surveys.md) for the browser-only release checklist.
+
 # Servicios: navegación y expediente compartidos
 
 La referencia visual actual es Comercial. Consulta

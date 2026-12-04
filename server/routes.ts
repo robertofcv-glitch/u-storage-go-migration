@@ -115,6 +115,9 @@ import { OFFICIAL_BRANCH_CATALOG_VERSION } from "./data/officialBranchCatalog";
 import { registerDispatchRouter } from "./dispatchRouter";
 import { registerSourcingRouter } from "./sourcingRouter";
 import { registerServiceOperationsRouter } from "./serviceOperationsRouter";
+import { serviceSurveyRouter } from "./serviceSurveyRouter";
+import { ensureServiceSurveys } from "./serviceSurveyInstall";
+import { startSurveyEmailWorker } from "./services/serviceSurveyDelivery";
 import { registerPartnerJobsRouter } from "./partnerJobsRouter";
 import { registerTokuRouter } from "./tokuRouter";
 import { startTokuWorker } from "./services/toku/worker";
@@ -378,6 +381,7 @@ export async function registerRoutes(
   // never prepared). Failure stops startup clearly, like the city-truck install.
   if (process.env.NODE_ENV !== "test") await ensureItemTruckDimensions();
   if (process.env.NODE_ENV !== "test") await ensureServiceAllocation();
+  if (process.env.NODE_ENV !== "test") await ensureServiceSurveys();
   if (process.env.NODE_ENV !== "test") await ensureDossier();
   await inspectQuoteBudgetReadiness();
   await initializeQuotePersistence();
@@ -499,6 +503,8 @@ export async function registerRoutes(
   });
   app.use("/api", registerPartnerJobsRouter());
   app.use("/api", registerServiceOperationsRouter());
+  app.use("/api", serviceSurveyRouter());
+  whenOutboundReleased(() => startSurveyEmailWorker());
   app.use("/api", dossierRouter());
   app.use("/api", registerTokuRouter());
   whenOutboundReleased(() => startTokuWorker());
