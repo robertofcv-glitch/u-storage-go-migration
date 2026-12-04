@@ -745,6 +745,13 @@
   min-height: 0;
   min-width: 0;
 }
+.services-table-workspace > [role="region"] {
+  scrollbar-gutter: stable;
+}
+.services-board-document-fallback .services-table-workspace > [role="region"] {
+  flex: 0 0 auto;
+  max-height: max(20rem, 58dvh);
+}
 .services-board-browse {
   align-items: center;
   gap: 4px 10px;
@@ -808,6 +815,10 @@
    outset. A ResizeObserver on the persistent shell adds the same fallback
    when enlarged text leaves less than 220px for the results region. */
 @media (max-height: 480px), (max-width: 767px) {
+  .services-table-workspace > [role="region"] {
+    flex: 0 0 auto;
+    max-height: max(20rem, 58dvh);
+  }
   .services-board-frame {
     height: auto !important;
     min-height: 100dvh;

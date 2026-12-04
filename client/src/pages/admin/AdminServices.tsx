@@ -18,6 +18,7 @@ import { getAdminSidebarLinks } from "@/lib/adminSidebar";
 import { WorkspaceBoardShell, WorkspaceBoardColumn, WorkspaceTableShell, WorkspaceTableViewport, WorkspaceViewToggle } from "@/components/services/WorkspacePresentation";
 import { buildServiceReturnUrl } from "@/lib/serviceWorkspaceNavigation";
 import { useCurrentIdentity } from "@/hooks/useAuth";
+import { ServiceIcon, serviceStagePresentation } from "@/components/services/ServiceJourneyPresentation";
 
 type Lang = "en" | "es";
 type Service = {
@@ -84,8 +85,8 @@ function useWorkspaceState() {
   return { workspace, quoteWorkspace: params.get("quoteWorkspace"), filter, view, term, returnUrl: buildServiceReturnUrl(search), assignment: params.get("assignment"), alerts: params.get("alerts") === "true", update };
 }
 function ServiceRows({ services, lang, open, workspace, quoteWorkspace }: { services: Service[]; lang: Lang; open: (id: string) => void; workspace: string | null; quoteWorkspace: string | null }) {
-  return <WorkspaceTableShell className="min-w-0" ariaLabel={lang === "es" ? "Tabla de servicios" : "Services table"}><WorkspaceTableViewport ariaLabel={lang === "es" ? "Recorrer tabla de servicios" : "Browse services table"} tableClassName="w-full min-w-[960px] text-sm">
-    <thead className="border-b bg-[#f7f4f8]"><tr>{(lang === "es" ? ["Cliente", "Servicio / cotización de origen", "Sucursal / empresa", "Cita actual", "Cobro", "Preparación", "Recursos", "Etapa", "Alertas"] : ["Customer", "Service / originating quote", "Branch / company", "Current appointment", "Collection", "Readiness", "Resources", "Stage", "Alerts"]).map(label => <th key={label} className="whitespace-nowrap px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-[#6d6075]">{label}</th>)}</tr></thead>
+  return <WorkspaceTableShell className="services-table-workspace flex min-h-0 min-w-0 flex-1 flex-col" ariaLabel={lang === "es" ? "Tabla de servicios" : "Services table"}><WorkspaceTableViewport ariaLabel={lang === "es" ? "Recorrer tabla de servicios" : "Browse services table"} tableClassName="w-full min-w-[960px] text-sm">
+    <thead className="border-b bg-[#f7f4f8]"><tr>{(lang === "es" ? ["Cliente", "Servicio / cotización de origen", "Sucursal / empresa", "Cita actual", "Cobro", "Preparación", "Recursos", "Etapa", "Alertas"] : ["Customer", "Service / originating quote", "Branch / company", "Current appointment", "Collection", "Readiness", "Resources", "Stage", "Alerts"]).map(label => <th key={label} className="whitespace-nowrap px-3 py-3 text-left text-[10px] font-bold uppercase tracking-[.12em] text-[#6d6075]">{label}</th>)}</tr></thead>
     <tbody>{services.map(service => {
       const resolved = serviceLifecycleForRecord(service); const stage = SERVICE_LIFECYCLE.find(s => s.key === resolved.stage);
       return <tr key={service.id} tabIndex={0} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(service.id); } }} onClick={() => open(service.id)}
@@ -223,7 +224,7 @@ function ServiceList({ overview = false }: { overview?: boolean }) {
       (!state.alerts || !!service.alerts?.length);
   }), [query.data, state.term, state.filter, state.assignment, state.alerts, dateScopedView, scopedDateIds]);
   const title = overview ? (lang === "es" ? "Resumen de servicios" : "Service overview") : (lang === "es" ? "Servicios" : "Services");
-  const boardPage = !overview && state.view === "board";
+  const boardPage = !overview;
   const counts = useMemo(() => {
     const all = query.data || [];
     return { total: all.length, preparing: all.filter(s => serviceLifecycleForRecord(s).stage === "preparing").length,
@@ -235,7 +236,7 @@ function ServiceList({ overview = false }: { overview?: boolean }) {
   const cxPreparationLabel = SERVICE_LIFECYCLE.find(item => item.key === "preparing")?.[lang] || (lang === "es" ? "Preparación Experiencia del Cliente" : "Customer Experience preparation");
   const operationsPreparationLabel = SERVICE_LIFECYCLE.find(item => item.key === "operations_preparing")?.[lang] || (lang === "es" ? "Preparación Operaciones" : "Operations preparation");
   const dashboard = <div className={boardPage ? "services-board-page" : "space-y-5"}>
-    <header className={`flex flex-wrap items-end justify-between gap-3${boardPage ? " services-board-heading" : ""}`}><div><p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[.16em] text-[#b85631]"><ClipboardList className="h-4 w-4" />{state.workspace === "admin-customer-care" ? (lang === "es" ? "Atención al cliente" : "Customer Care") : (lang === "es" ? "Operaciones" : "Operations")}</p><h1 className="mt-1 text-3xl font-semibold tracking-tight text-[#351d3d]">{title}</h1><p className="mt-1 text-sm text-muted-foreground">{lang === "es" ? "La preparación y asignación operativa se muestran separadas del estado financiero." : "Operational readiness and assignment stay distinct from financial state."}</p></div>
+    <header className={`flex flex-wrap items-end justify-between gap-3${boardPage ? " services-board-heading" : ""}`}><div><p className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.16em] text-[#b85631]"><ClipboardList className="h-4 w-4" />{state.workspace === "admin-customer-care" ? (lang === "es" ? "Atención al cliente" : "Customer Care") : (lang === "es" ? "Operaciones" : "Operations")}</p><h1 className="mt-1 text-2xl font-semibold tracking-tight text-[#351d3d]">{title}</h1><p className="mt-1 text-sm text-muted-foreground">{lang === "es" ? "La preparación y asignación operativa se muestran separadas del estado financiero." : "Operational readiness and assignment stay distinct from financial state."}</p></div>
       {!overview && <WorkspaceViewToggle view={state.view} lang={lang} onChange={view => state.update("view", view)} />}
     </header>
     {!overview && compatibility.data && <p role="status" className={`text-sm text-muted-foreground${boardPage ? " services-board-notice" : ""}`}>
@@ -258,16 +259,16 @@ function ServiceList({ overview = false }: { overview?: boolean }) {
           if (item.filter === "alerts") params.set("alerts", "true");
           setLocation(`/admin/dashboard/services${params.size ? `?${params}` : ""}`);
         }} className="rounded-xl border border-[#4e2069]/15 bg-card p-4 text-left transition-colors hover:bg-[#f8f5f9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
-        <item.icon className="h-5 w-5 text-[#b85631]" /><p className="mt-4 text-2xl font-semibold tabular-nums text-[#351d3d]">{query.isSuccess ? item.count : "—"}</p><p className="text-sm text-muted-foreground">{item.label}</p></button>)}
+        <ServiceIcon icon={item.icon} /><p className="mt-3 font-mono text-2xl font-semibold tabular-nums text-[#351d3d]">{query.isSuccess ? item.count : "—"}</p><p className="mt-1 text-sm text-muted-foreground">{item.label}</p></button>)}
     </section> : null}
     {overview && <section className="rounded-xl border border-[#4e2069]/15 bg-card p-4"><div className="mb-3 flex items-center justify-between"><h2 className="font-semibold">{lang === "es" ? "Etapas actuales" : "Current stages"}</h2><Button variant="outline" size="sm" onClick={() => setLocation(serviceWorkspaceHref("/admin/dashboard/services", state.workspace))}>{lang === "es" ? "Ver servicios" : "View services"}</Button></div>
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{counts.stages.map(stage => <button key={stage.key} onClick={() => setLocation(`/admin/dashboard/services?stage=${stage.key}${state.workspace ? `&workspace=${state.workspace}` : ""}`)} className="flex items-center justify-between rounded-lg border p-3 text-left hover:bg-[#f8f5f9]"><span>{stage[lang]}</span><Badge variant="secondary">{query.isSuccess ? stage.count : "—"}</Badge></button>)}
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{counts.stages.map(stage => <button key={stage.key} onClick={() => setLocation(`/admin/dashboard/services?stage=${stage.key}${state.workspace ? `&workspace=${state.workspace}` : ""}`)} className="flex min-w-0 items-center justify-between gap-2 rounded-lg border p-3 text-left text-sm hover:bg-[#f8f5f9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]"><ServiceIcon icon={serviceStagePresentation(stage.key).icon} /><span className="min-w-0 flex-1 break-words">{stage[lang]}</span><Badge variant="secondary">{query.isSuccess ? stage.count : "—"}</Badge></button>)}
         <button onClick={() => setLocation(`/admin/dashboard/services?stage=unknown${state.workspace ? `&workspace=${state.workspace}` : ""}`)} className="flex items-center justify-between rounded-lg border p-3 text-left hover:bg-[#f8f5f9]"><span>{lang === "es" ? "Sin clasificar / histórico" : "Unclassified / historical"}</span><Badge variant="secondary">{query.isSuccess ? counts.unclassified : "—"}</Badge></button>
       </div>
       <p className="mt-3 text-xs text-muted-foreground">{lang === "es" ? "Las cantidades reflejan únicamente servicios devueltos con tu acceso actual. La disponibilidad no implica que el pago esté confirmado." : "Counts include only services returned for your current access. Operational availability does not imply payment confirmation."}</p>
     </section>}
     {!overview && <div className={`${boardPage ? "services-board-filters services-board-toolbar " : ""}flex flex-wrap gap-2`}><div className="relative min-w-[min(100%,240px)] flex-1"><Search aria-hidden className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input className={boardPage ? "h-9 pl-9" : "pl-9"} value={state.term} onChange={event => state.update("search", event.target.value)} placeholder={lang === "es" ? "Buscar cliente, cotización o sucursal" : "Search customer, quote or branch"} aria-label={lang === "es" ? "Buscar servicios" : "Search services"} /></div>
-      <Select value={state.filter} onValueChange={value => state.update("stage", value)}><SelectTrigger className="w-full sm:w-[240px]" aria-label={lang === "es" ? "Filtrar servicios" : "Filter services"}><SelectValue /></SelectTrigger><SelectContent>{filterOptions.map(option => <SelectItem key={option} value={option}>{filterName(option, lang)}</SelectItem>)}<SelectItem value="unknown">{lang === "es" ? "Sin clasificar / histórico" : "Unclassified / historical"}</SelectItem></SelectContent></Select></div>}
+      <Select value={state.filter} onValueChange={value => state.update("stage", value)}><SelectTrigger className="h-9 w-full sm:w-[240px]" aria-label={lang === "es" ? "Filtrar servicios" : "Filter services"}><SelectValue /></SelectTrigger><SelectContent>{filterOptions.map(option => <SelectItem key={option} value={option}>{filterName(option, lang)}</SelectItem>)}<SelectItem value="unknown">{lang === "es" ? "Sin clasificar / histórico" : "Unclassified / historical"}</SelectItem></SelectContent></Select></div>}
       {!overview && (state.assignment === "unassigned" || state.alerts) && <div className={`flex flex-wrap gap-2${boardPage ? " services-board-pending-filters" : ""}`} aria-label={lang === "es" ? "Filtros de pendientes" : "Pending filters"}>
        {state.assignment === "unassigned" && <Button variant="outline" size="sm" onClick={() => state.update("assignment", "")}>{lang === "es" ? "Quitar sin asignación" : "Clear unassigned"}</Button>}
        {state.alerts && <Button variant="outline" size="sm" onClick={() => state.update("alerts", "")}>{lang === "es" ? "Quitar alertas" : "Clear alerts"}</Button>}
@@ -290,7 +291,7 @@ export function AdminServiceOverview() { return <ServiceList overview />; }
 export function AdminServiceStages() {
   const { i18n } = useTranslation(); const lang: Lang = i18n.language === "es" ? "es" : "en";
   return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="space-y-4">
-    <header><p className="text-xs font-bold uppercase tracking-[.16em] text-[#b85631]">{lang === "es" ? "Servicios" : "Services"}</p><h1 className="mt-1 text-3xl font-semibold text-[#351d3d]">{lang === "es" ? "Etapas del servicio" : "Service stages"}</h1>
+    <header><p className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.16em] text-[#b85631]"><GitBranch className="h-4 w-4" />{lang === "es" ? "Servicios" : "Services"}</p><h1 className="mt-1 text-2xl font-semibold tracking-tight text-[#351d3d]">{lang === "es" ? "Etapas del servicio" : "Service stages"}</h1>
       <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{lang === "es" ? "Esta configuración conserva su alcance cosmético local. No modifica las etapas operativas, permisos, transiciones ni la interpretación de registros históricos." : "This configuration remains local and cosmetic. It does not change operational stages, permissions, transitions, or interpretation of historical records."}</p></header>
     <ServiceStageManagement />
   </div></DashboardLayout>;

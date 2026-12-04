@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, CircleAlert, Clock3, RotateCcw, Save, Truck } from "lucide-react";
+import { Check, ChevronDown, CircleAlert, Clock3, RotateCcw, Save, Truck } from "lucide-react";
 import { OPERATIONS_REVIEW_SECTIONS, type OperationsReviewSection } from "@shared/servicePreparationWorkflow";
 import { serviceBlockerLabel } from "@shared/servicePreparationLabels";
 import { serviceCommandPermissions } from "@shared/servicePreparation";
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { ServiceEvidenceReview } from "@/components/quote/ServiceEvidenceReview";
+import { ServiceIcon } from "./ServiceJourneyPresentation";
 
 type Lang = "es" | "en";
 const labels: Record<OperationsReviewSection, [string, string]> = {
@@ -124,6 +125,10 @@ export function ServicePreparationStageWorkspace({
   const currentApproval = !!workflow?.approval && !workflow.approval.invalidatedAt && preparation.ready === true && report?.approved === true;
   const currentChecklist = !!missingReviews && missingReviews.length === 0 && report?.submitted === true;
   const checklistCurrent = currentChecklist && blockers.length === 0 && !stale && !hasDrafts;
+  const reviewedCount = missingReviews
+    ? OPERATIONS_REVIEW_SECTIONS.filter(section =>
+        workflow?.reviews?.[section]?.status === "confirmed" && !missingReviews.includes(section)).length
+    : 0;
 
   const refresh = async () => {
     const queryKey = [`/api/admin/services/${serviceId}`];
@@ -180,9 +185,12 @@ export function ServicePreparationStageWorkspace({
     current.includes(section) ? current.filter(item => item !== section) : [...current, section]);
 
   if (ready) return <section className="space-y-4" data-testid="service-ready-waiting">
-    <header className="rounded-xl border border-[#d5c7ae] bg-[#f5f0e6] p-5">
-      <p className="text-xs font-semibold uppercase tracking-[.16em] text-[#8c5b32]">{text("Operaciones · etapa de espera", "Operations · waiting stage")}</p>
-      <h2 className="mt-1 text-2xl font-semibold text-[#322d27]">{text("Lista para servicio", "Ready for service")}</h2>
+    <header className="min-w-0 rounded-xl border border-[#4e2069]/20 bg-[#f7f1f8] p-4 sm:p-5">
+      <p className="text-[10px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{text("Operaciones · espera de salida", "Operations · waiting for departure")}</p>
+      <div className="mt-1 flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-3 text-xl font-semibold text-[#24152e]"><ServiceIcon icon={Clock3} />{text("Lista para servicio", "Ready for service")}</h2>
+        <span className="rounded-full border border-[#4e2069]/15 bg-white/80 px-3 py-1 text-xs font-semibold text-[#4e2069]">{text("Lista", "Ready")}</span>
+      </div>
       <p className="mt-2 max-w-3xl text-sm text-[#645d53]">{currentApproval
         ? text("La preparación fue aprobada con evidencia vigente. El servicio permanece aquí hasta que Operaciones registre la salida real.", "Preparation was approved against current evidence. The service remains here until Operations records the actual departure.")
         : workflow
@@ -205,7 +213,7 @@ export function ServicePreparationStageWorkspace({
             <p>{personnel.length ? personnel.map((person: any) => person.name || person.id).join(", ") : text("Personal no disponible", "Crew unavailable")}</p></div>
         </CardContent>
       </Card>
-      <Card className="border-[#c7dbc9] bg-[#f4f8f1]">
+      <Card className="min-w-0 border-[#d9d0df] bg-[#fffdfa]">
         <CardHeader><CardTitle>{text("Aprobación y vigencia", "Approval and currency")}</CardTitle></CardHeader>
         <CardContent className="space-y-3 text-sm">
           <p className={`flex items-center gap-2 font-semibold ${currentApproval ? "text-[#315a3c]" : "text-[#705a3d]"}`}>
@@ -228,12 +236,28 @@ export function ServicePreparationStageWorkspace({
   </section>;
 
   return <section className="space-y-4" data-testid="service-operations-workspace" data-revision={version}>
-    <header className="rounded-xl border border-[#c9d5cf] bg-[#eef4ef] p-5">
-      <p className="text-xs font-semibold uppercase tracking-[.16em] text-[#456857]">{text("Operaciones · revisión guardada", "Operations · saved review")}</p>
-      <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
-        <div><h2 className="text-2xl font-semibold text-[#273c32]">{text("Preparación Operaciones", "Operations preparation")}</h2>
-          <p className="mt-1 max-w-3xl text-sm text-[#596a60]">{text("Valida la información de CX y los recursos actuales. Cada confirmación se guarda en el servidor; no es una marca local.", "Validate CX information and current resources. Each confirmation is saved by the server; none is a local-only check.")}</p></div>
+    <header className="min-w-0 rounded-xl border border-[#4e2069]/20 bg-[#f7f1f8] p-4 sm:p-5">
+      <p className="text-[10px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{text("Revisión de Operaciones", "Operations review")}</p>
+      <div className="mt-1 flex min-w-0 flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="flex items-center gap-3 text-xl font-semibold text-[#24152e]"><ServiceIcon icon={Check} />{text("Validar preparación", "Validate preparation")}</h2>
+          <p className="mt-1 max-w-3xl text-sm text-[#6d6075]">{text("Revisa la entrega de CX y la evidencia actual. Operaciones valida; no vuelve a capturar los datos.", "Review CX’s handoff and current evidence. Operations validates; it does not re-enter the details.")}</p>
+        </div>
         <Button variant="outline" onClick={onOpenDetails}>{text("Editar detalles", "Edit details")}</Button>
+      </div>
+      <div className="mt-4 border-t border-[#4e2069]/10 pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-medium text-[#6d6075]">{text("Revisión guardada por secciones", "Saved review by section")}</p>
+          <p data-testid="service-operations-progress" className="font-mono text-sm font-semibold tabular-nums text-[#4e2069]">
+            {reviewedCount} {text("de", "of")} {OPERATIONS_REVIEW_SECTIONS.length} {text("revisadas", "reviewed")}
+          </p>
+        </div>
+        <div role="progressbar" aria-label={text("Progreso de revisión", "Review progress")} aria-valuemin={0}
+          aria-valuemax={OPERATIONS_REVIEW_SECTIONS.length} aria-valuenow={reviewedCount}
+          className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/80">
+          <div className="h-full rounded-full bg-[#ff6c00] transition-[width] duration-300"
+            style={{ width: `${(reviewedCount / OPERATIONS_REVIEW_SECTIONS.length) * 100}%` }} />
+        </div>
       </div>
       {workflow?.submission && <p className="mt-3 border-t border-[#cbd8cd] pt-3 text-xs text-muted-foreground">
         {text("Enviado por", "Submitted by")} {workflow.submission.actorId} · {workflow.submission.at ? new Date(workflow.submission.at).toLocaleString(es ? "es-MX" : "en-US") : ""}
@@ -241,12 +265,12 @@ export function ServicePreparationStageWorkspace({
       {workflow?.submission?.response && <p className="mt-2 whitespace-pre-wrap rounded-md bg-white/70 p-3 text-sm"><strong>{text("Respuesta de CX:", "CX response:")}</strong> {workflow.submission.response}</p>}
     </header>
     {!stageIsOperations && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{text("La fase del servicio cambió. Actualiza antes de continuar.", "The service phase changed. Refresh before continuing.")}</p>}
-    <div className="grid gap-3 sm:grid-cols-2">
-      <div className="rounded-lg border bg-card p-3 text-sm"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{text("Cita guardada · hora de ciudad", "Saved appointment · city time")}</p>
+    <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+      <div className="min-w-0 rounded-xl border border-[#d9d0df] bg-[#fffdfa] p-3 text-sm"><p className="text-[10px] font-bold uppercase tracking-[.14em] text-[#6d6075]">{text("Cita guardada · hora de ciudad", "Saved appointment · city time")}</p>
         <p className="mt-1 font-medium">{localAppointment(currentAppointment.serviceStart, currentAppointment.timezone, lang)}</p>
         <p>{currentAppointment.city || "—"} · {currentAppointment.timezone || text("Zona horaria no disponible", "Time zone unavailable")}</p>
       </div>
-      <div className="rounded-lg border bg-card p-3 text-sm"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{text("Asignación y flota actual", "Current assignment and fleet")}</p>
+      <div className="min-w-0 rounded-xl border border-[#d9d0df] bg-[#fffdfa] p-3 text-sm"><p className="text-[10px] font-bold uppercase tracking-[.14em] text-[#6d6075]">{text("Asignación y flota actual", "Current assignment and fleet")}</p>
         <p className="mt-1 font-medium">{service.mover?.companyName || service.assignment?.companyName || text("Mover pendiente", "Mover pending")}</p>
         <p>{text("Asignación", "Assignment")}: {service.assignment?.status || service.fulfillment?.commitment?.status || text("Sin estado confirmado", "No confirmed status")}</p>
         <p>{vehicles.length ? vehicles.map((item: any) => item.name || item.licensePlate || item.id).join(", ") : text("Vehículos pendientes", "Vehicles pending")}</p>
@@ -256,21 +280,36 @@ export function ServicePreparationStageWorkspace({
         <p className="mt-1 text-xs text-muted-foreground">{text(`Método declarado: ${allocation.method || "—"}. No equivale a reserva.`, `Declared method: ${allocation.method || "—"}. This is not a reservation.`)}</p>
       </div>
     </div>
-    <section className="space-y-2" aria-label={text("Lista de revisión", "Review checklist")}>
+    <section className="w-full min-w-0 space-y-2" aria-label={text("Lista de revisión", "Review checklist")}>
       {OPERATIONS_REVIEW_SECTIONS.map(section => {
         const saved = workflow?.reviews?.[section];
         const needsRecheck = saved?.status === "confirmed" && report?.missing?.includes(section);
         const state = needsRecheck ? "stale" : saved?.status || "pending";
         const sectionFingerprint = report?.fingerprints?.[section];
         const reviewDisabled = busy !== "" || stale || !canOperate || !stageIsOperations || !report?.submitted || !sectionFingerprint && ["appointment", "allocation"].includes(section);
-        return <details key={section} className="group rounded-lg border bg-card" data-testid={`service-operations-review-${section}`} open={section === "appointment" || section === "allocation"}>
-          <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
-            <span className="font-semibold">{labels[section][es ? 0 : 1]}</span>
-            <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${state === "confirmed" ? "bg-[#e7f1e6] text-[#315a3c]" : state === "unresolved" || state === "stale" ? "bg-[#fff0dd] text-[#805323]" : "bg-[#f0ede6] text-[#655f55]"}`}>
-              {state === "confirmed" ? text("Confirmado", "Confirmed") : state === "unresolved" ? text("Pendiente", "Unresolved") : state === "stale" ? text("Revisar de nuevo", "Re-review") : text("Sin revisar", "Not reviewed")}
+        const savedAt = saved?.at ? new Date(saved.at).toLocaleString(es ? "es-MX" : "en-US", { dateStyle: "short", timeStyle: "short" }) : "";
+        return <details key={section} className="group min-w-0 overflow-hidden rounded-xl border border-[#d9d0df] bg-[#fffdfa] open:border-[#4e2069]/35 open:shadow-sm" data-testid={`service-operations-review-${section}`}>
+          <summary className="flex min-w-0 cursor-pointer list-none items-start gap-3 p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4e2069] sm:items-center sm:p-4">
+            <span className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold ${state === "confirmed" ? "bg-[#e8f2eb] text-[#286044]" : "bg-[#f3eef3] text-[#4e2069]"}`}>
+              {String(OPERATIONS_REVIEW_SECTIONS.indexOf(section) + 1).padStart(2, "0")}
+              {state === "confirmed" && <span aria-hidden="true" className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#286044] text-white"><Check className="h-2.5 w-2.5" /></span>}
             </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <span className="font-semibold text-[#24152e]">{labels[section][es ? 0 : 1]}</span>
+                <span className={`text-xs font-medium ${state === "confirmed" ? "text-[#286044]" : "text-[#805323]"}`}>
+                  {state === "confirmed" ? text("Confirmado", "Confirmed") : state === "unresolved" ? text("Pendiente", "Unresolved") : state === "stale" ? text("Revisar de nuevo", "Re-review") : text("Sin revisar", "Not reviewed")}
+                </span>
+              </span>
+              <span className="mt-1 block break-words text-xs text-[#6d6075]">
+                {saved?.actorId && state === "confirmed"
+                  ? `${text("Revisado por", "Reviewed by")} ${saved.actorId}${savedAt ? ` · ${savedAt}` : ""}`
+                  : text("Contrasta la información guardada con el estado vigente.", "Compare the saved information with the current state.")}
+              </span>
+            </span>
+            <ChevronDown aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-[#6d6075] transition-transform group-open:rotate-180" />
           </summary>
-          <div className="space-y-3 border-t px-3 pb-3 pt-3 text-sm">
+          <div className="min-w-0 space-y-3 border-t border-[#eee7ef] px-3 pb-3 pt-3 text-sm sm:px-4">
             {section === "contact" && <p>{contact.name || "—"} · {contact.phone || contact.email || "—"}</p>}
             {section === "route" && <><p>{route.fromAddress || "—"} → {route.toAddress || "—"}</p><p>{text("Acceso origen", "Origin access")}: {route.originAccess || "—"} · {text("Destino", "Destination")}: {route.destinationAccess || "—"}</p></>}
             {section === "inventory" && <>
@@ -320,23 +359,8 @@ export function ServicePreparationStageWorkspace({
       <CardHeader><CardTitle>{text("Fotos, videos y archivos", "Photos, videos & files")}</CardTitle></CardHeader>
       <CardContent><ServiceEvidenceReview serviceId={serviceId} quoteId={String(service.quoteId || "")} accessKey={accessKey} lang={lang} active={active} onOpenHistory={onOpenHistory} /></CardContent>
     </Card>
-    <Card>
-      <CardHeader><CardTitle>{text("Historial de entrega", "Handoff history")}</CardTitle></CardHeader>
-      <CardContent className="space-y-3">
-        {workflow?.history?.length ? [...workflow.history].reverse().map((event: any, index: number) => <div key={`${event.at}-${index}`} className="border-l-2 border-[#b8c8ba] pl-3 text-sm">
-          <p className="font-medium">{event.action === "cx_submitted" ? text("CX envió a Operaciones", "CX submitted to Operations") : event.action === "return_to_cx" ? text("Operaciones devolvió a CX", "Operations returned to CX") : event.action === "complete_operations" ? text("Operaciones aprobó preparación", "Operations approved preparation") : event.action === "note_operations" ? text("Nota de Operaciones", "Operations note") : event.action === "review_operations" ? text("Revisión de sección", "Section review") : event.action}</p>
-          <p className="text-xs text-muted-foreground">{event.actorId} · {event.at ? new Date(event.at).toLocaleString(es ? "es-MX" : "en-US") : ""} · {text("ciclo", "cycle")} {event.cycle}</p>
-          {event.data?.returned?.explanation && <p className="mt-1 whitespace-pre-wrap">{event.data.returned.explanation}</p>}
-          {event.data?.note && <p className="mt-1 whitespace-pre-wrap">{event.data.note}</p>}
-          {event.data?.review && <p className="mt-1 whitespace-pre-wrap">
-            {labels[event.data.review.section as OperationsReviewSection]?.[es ? 0 : 1] || text("Sección revisada", "Reviewed section")}
-            {event.data.review.note ? ` · ${event.data.review.note}` : ""}
-          </p>}
-          {event.data?.submission?.response && <p className="mt-1 whitespace-pre-wrap">{text("Respuesta CX:", "CX response:")} {event.data.submission.response}</p>}
-        </div>) : <p className="text-sm text-muted-foreground">{text("Sin ciclos anteriores.", "No earlier cycles.")}</p>}
-      </CardContent>
-    </Card>
-    <div data-revision={version} className={`sticky bottom-3 z-10 rounded-xl border p-4 shadow-sm ${checklistCurrent ? "border-[#b8c8ba] bg-[#f3f7f1]" : "border-[#d5c5ad] bg-[#fbf7ee]"}`}>
+    <Button variant="outline" onClick={onOpenHistory}>{text("Ver historial", "View history")}</Button>
+    <div data-revision={version} className={`min-w-0 rounded-xl border p-4 shadow-sm ${checklistCurrent ? "border-[#b8c8ba] bg-[#f3f7f1]" : "border-[#d9d0df] bg-[#fffdfa]"}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><p className="font-semibold">{checklistCurrent
           ? text("Checklist y preparación vigentes", "Checklist and preparation are current")

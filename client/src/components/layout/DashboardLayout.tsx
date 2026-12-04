@@ -108,7 +108,7 @@ function DashboardLayoutFrame({ children, links, userType }: DashboardLayoutProp
     location === "/admin/dashboard/quote-stages");
   const search = useSearch();
   const servicesBoardWorkspace = userType === "admin" &&
-    location === "/admin/dashboard/services" && new URLSearchParams(search).get("view") === "board";
+    location === "/admin/dashboard/services";
   const servicesBoardFrame = useRef<HTMLDivElement>(null);
   const [servicesBoardFallback, setServicesBoardFallback] = useState(false);
   useEffect(() => {

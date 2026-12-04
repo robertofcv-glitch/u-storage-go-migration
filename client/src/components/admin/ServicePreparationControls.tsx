@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { serviceBlockerLabel } from "@shared/servicePreparationLabels";
 import { serviceCommandFailureCode, serviceCommandFailureMessage, serviceCommandStatusCode, type ServiceCommandFailureCode } from "@shared/serviceCommandFailure";
+import { AlertTriangle, ArrowRight, CheckCircle2, ClipboardCheck } from "lucide-react";
+import { ServiceIcon } from "@/components/services/ServiceJourneyPresentation";
 
 class CommandFailure extends Error {
   constructor(public code: ServiceCommandFailureCode, public supportReference?: string) { super(code); }
@@ -77,16 +79,16 @@ export function ServicePreparationControls({ serviceId, stage, preparation, comp
   ))];
   const executionReady = preparation.ready === true;
   const canRunAction = !!action && !terminal && can(action[0]);
-  return <Card data-testid="service-preparation" data-revision={preparation.version}>
-    <CardHeader>
-      <CardTitle>{text("Ejecución del servicio", "Service execution")}</CardTitle>
-      <div className="space-y-1 text-sm">
+  return <Card className="min-w-0 border-[#4e2069]/20 bg-[#fffdfa]" data-testid="service-preparation" data-revision={preparation.version}>
+    <CardHeader className="p-4 sm:p-5">
+      <div className="flex items-center gap-3"><ServiceIcon icon={ClipboardCheck} /><CardTitle className="text-base text-[#24152e]">{text("Ejecución del servicio", "Service execution")}</CardTitle></div>
+      <div className="grid gap-2 pt-2 text-sm sm:grid-cols-2">
         <p>{text("Revisión de secciones", "Section review")}: <strong>{sectionReviewComplete ? text("Preparación finalizada", "Preparation completed") : text("Pendiente", "Pending")}</strong></p>
-        <p>{text("Estado de ejecución", "Execution state")}: <strong>{executionReady ? text("Requisitos vigentes", "Prerequisites current") : text("Aún no está listo para la salida real", "Not ready for physical execution")}</strong></p>
+        <p className="flex items-start gap-1.5">{executionReady ? <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[#286044]" /> : <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />}<span>{text("Estado de ejecución", "Execution state")}: <strong>{executionReady ? text("Requisitos vigentes", "Prerequisites current") : text("Aún no está listo para la salida real", "Not ready for physical execution")}</strong></span></p>
         {preparation.nextResponsibleTeam && <p>{text("Siguiente responsable", "Next responsible team")}: {preparation.nextResponsibleTeam === "cx" ? text("Atención al cliente", "Customer Care") : text("Operaciones", "Operations")}</p>}
       </div>
     </CardHeader>
-    <CardContent className="space-y-5">
+    <CardContent className="space-y-4 px-4 pb-4 sm:px-5 sm:pb-5">
       {factualBlockers.length > 0 && <section role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
         <h3 className="font-semibold">{text("Pendientes factuales para la ejecución", "Factual execution prerequisites")}</h3>
         <ul className="mt-2 list-inside list-disc">{factualBlockers.map((blocker: string) => <li key={blocker}>{serviceBlockerLabel(blocker, lang)}</li>)}</ul>
@@ -105,22 +107,22 @@ export function ServicePreparationControls({ serviceId, stage, preparation, comp
         {preparation.currentIssues.filter(isFactualBlocker)
           .map((blocker: string, index: number) => <p key={`${blocker}-${index}`}>{serviceBlockerLabel(blocker, lang)}</p>)}
       </section>}
-      {canRunAction && <section className="space-y-3 rounded-lg border p-3">
+      {canRunAction && <section className="space-y-3 rounded-xl border border-[#4e2069]/15 bg-white p-4">
         <h3 className="font-semibold">{text("Registrar ejecución real", "Record physical execution")}</h3>
         {completionBlocker && <p role="status" className="text-amber-900">{serviceCommandFailureMessage(completionBlocker, lang)}</p>}
         <label className="block text-sm">{text("Referencia de evidencia de ejecución (obligatoria)", "Execution evidence reference (required)")}
-          <Input aria-label="execution evidence reference" value={reference} onChange={event => setReference(event.target.value)} /></label>
+          <Input aria-label="execution evidence reference" disabled={mutation.isPending} value={reference} onChange={event => setReference(event.target.value)} /></label>
         {action[0] === "perform" && <>
           <label className="block text-sm">{text("Pendientes (uno por línea; vacío = ninguno)", "Outstanding items (one per line; blank = none)")}
-            <Textarea aria-label="completion outstanding items" value={outstanding} onChange={event => setOutstanding(event.target.value)} /></label>
+            <Textarea aria-label="completion outstanding items" disabled={mutation.isPending} value={outstanding} onChange={event => setOutstanding(event.target.value)} /></label>
           <label className="block text-sm">{text("Incidentes (uno por línea; vacío = ninguno)", "Incidents (one per line; blank = none)")}
-            <Textarea aria-label="completion incidents" value={incidents} onChange={event => setIncidents(event.target.value)} /></label>
+            <Textarea aria-label="completion incidents" disabled={mutation.isPending} value={incidents} onChange={event => setIncidents(event.target.value)} /></label>
         </>}
         <Button disabled={!executionReady || !!completionBlocker || needsRefresh || refreshing || mutation.isPending || !reference.trim()} onClick={() => mutation.mutate({ command: action[0],
           extra: action[0] === "perform" ? {
             outstandingItems: outstanding.split("\n").map(value => value.trim()).filter(Boolean),
             incidents: incidents.split("\n").map(value => value.trim()).filter(Boolean),
-          } : {} })}>{action[es ? 1 : 2]}</Button>
+           } : {} })}><ArrowRight aria-hidden="true" className="mr-2 h-4 w-4 shrink-0" />{action[es ? 1 : 2]}</Button>
       </section>}
       {completion && <section data-testid="physical-completion" className="rounded-lg border p-3 text-sm">
         <h3 className="font-semibold">{text("Servicio realizado: historial físico inmutable", "Service performed: immutable physical history")}</h3>
@@ -130,7 +132,7 @@ export function ServicePreparationControls({ serviceId, stage, preparation, comp
         <p>{text("Incidentes", "Incidents")}: {(completion.incidents || []).join("; ") || text("Ninguno", "None")}</p>
         <p>{text("Solicitud de feedback registrada; entrega suprimida. El cierre administrativo es independiente.", "Feedback request recorded; delivery suppressed. Administrative closure is separate.")}</p>
       </section>}
-      {(mutation.error || needsRefresh) && <section role="alert" className="space-y-2 text-sm text-red-700">
+      {(mutation.error || needsRefresh) && <section role="alert" className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-red-800">
         <p>{serviceCommandFailureMessage(failure?.code || "SERVICE_OPERATION_FAILED", lang)}</p>
         <p>{text("Tu evidencia, pendientes e incidentes se conservan mientras permanezcas en esta página.", "Your evidence, outstanding items and incidents are retained while you stay on this page.")}</p>
         {failure?.supportReference && <div>

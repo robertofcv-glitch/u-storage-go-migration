@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SERVICE_LIFECYCLE, type ServiceLifecycleStage } from "@shared/serviceLifecycle";
+import { ServiceIcon, serviceStagePresentation } from "@/components/services/ServiceJourneyPresentation";
 
 type StagePresentation = {
   key: ServiceLifecycleStage;
@@ -29,8 +30,8 @@ const DEFAULT_PRESENTATION: StagePresentation[] = SERVICE_LIFECYCLE.map(definiti
     labelEn: definition.en,
     descriptionEs: `Responsable: ${definition.owner}`,
     descriptionEn: `Owner: ${definition.owner}`,
-    color: "#2563eb",
-    bgColor: "#dbeafe",
+    color: "#4e2069",
+    bgColor: "#f3eef3",
     isActive: true,
     isFinal: definition.key === "closed" || definition.key === "cancelled",
   };
@@ -106,7 +107,7 @@ export function ServiceStageManagement() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-bold" data-testid="text-service-stages-title">
+          <h2 className="text-base font-semibold tracking-tight text-[#24152e]" data-testid="text-service-stages-title">
             {lang === "es" ? "Etapas del flujo de servicios" : "Service workflow stages"}
           </h2>
           <p className="text-muted-foreground">
@@ -115,7 +116,7 @@ export function ServiceStageManagement() {
         </div>
       </div>
 
-      <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+      <div className="flex items-start gap-3 rounded-xl border border-[#4e2069]/15 bg-[#f7f1f8] p-3 text-sm text-[#51445a]">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
         <span>{lang === "es"
           ? "Las claves y las transiciones están protegidas. Puedes reordenar y editar la presentación, pero no crear, eliminar ni cambiar la lógica de una etapa."
@@ -140,17 +141,17 @@ export function ServiceStageManagement() {
                 onDragLeave={() => setDragOverIndex(null)}
                 onDragEnd={() => { setDraggedIndex(null); setDragOverIndex(null); }}
                 onDrop={(event) => handleDrop(event, index)}
-                className={`flex items-center gap-3 rounded-lg border bg-card p-3 transition-all ${draggedIndex === index ? "scale-95 opacity-50" : dragOverIndex === index ? "border-primary border-2 bg-primary/5" : "hover:bg-accent/50"}`}
+                className={`flex min-w-0 flex-wrap items-center gap-3 rounded-xl border bg-[#fffdfa] p-3 transition-all ${draggedIndex === index ? "scale-95 opacity-50" : dragOverIndex === index ? "border-primary border-2 bg-primary/5" : "hover:bg-accent/50"}`}
                 data-testid={`service-stage-row-${stage.key}`}
               >
                 <div className="cursor-grab rounded p-1 hover:bg-accent active:cursor-grabbing" data-testid={`service-stage-drag-${stage.key}`}>
                   <GripVertical className="h-5 w-5 text-muted-foreground" />
                 </div>
-                <div className="flex min-w-[120px] items-center gap-2">
-                  <div className="h-4 w-4 rounded-full border" style={{ backgroundColor: stage.color }} />
+                <div className="flex shrink-0 items-center gap-2">
+                  <ServiceIcon icon={serviceStagePresentation(stage.key).icon} />
                   <span className="rounded px-2 py-1 text-sm font-medium" style={{ backgroundColor: stage.bgColor, color: stage.color }}>{index + 1}</span>
                 </div>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-[min(100%,10rem)] flex-1 break-words">
                   <div className="font-medium">{lang === "es" ? stage.labelEs : stage.labelEn}</div>
                   <div className="text-sm text-muted-foreground">
                     <code className="rounded bg-muted px-1">{stage.key}</code> · {lang === "es" ? stage.descriptionEs : stage.descriptionEn}
@@ -158,9 +159,9 @@ export function ServiceStageManagement() {
                 </div>
                 <div className="flex items-center gap-2">
                   {stage.isFinal && <span className="rounded bg-green-100 px-2 py-1 text-xs text-green-800">{lang === "es" ? "Final" : "Final"}</span>}
-                  {stage.isActive ? <Check className="h-4 w-4 text-green-600" /> : <X className="h-4 w-4 text-red-600" />}
+                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">{stage.isActive ? <Check className="h-4 w-4 text-green-600" /> : <X className="h-4 w-4 text-red-600" />}{stage.isActive ? (lang === "es" ? "Activa" : "Active") : (lang === "es" ? "Inactiva" : "Inactive")}</span>
                 </div>
-                <Button variant="ghost" size="icon" onClick={() => openEdit(stage)} data-testid={`service-stage-edit-${stage.key}`}>
+                <Button aria-label={`${lang === "es" ? "Editar" : "Edit"} ${lang === "es" ? stage.labelEs : stage.labelEn}`} variant="ghost" size="icon" onClick={() => openEdit(stage)} data-testid={`service-stage-edit-${stage.key}`}>
                   <Pencil className="h-4 w-4" />
                 </Button>
                 {!protectedKeys.has(stage.key) && <Badge variant="outline">{lang === "es" ? "Personalizada" : "Custom"}</Badge>}

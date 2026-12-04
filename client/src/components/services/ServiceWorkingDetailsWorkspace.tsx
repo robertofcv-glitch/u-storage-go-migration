@@ -19,6 +19,7 @@ import { serviceCommandPermissions } from "@shared/servicePreparation";
 import { SERVICE_WORKING_SECTIONS, acceptedServiceRouteEndpoints, initialServiceWorkingDetails, normalizeServiceWorkingDetails, type ServiceWorkingDetails, type ServiceWorkingSection } from "@shared/serviceWorkingDetails";
 import { formatAppointment, localInput, localTimeCandidates, resolveLocalTime } from "@shared/cityTime";
 import { isValidTimezone } from "@shared/timezone";
+import { ServiceIcon } from "./ServiceJourneyPresentation";
 
 type Lang = "es" | "en";
 type WorkingRecord = { [key: string]: any; version: number; workingDetails?: ServiceWorkingDetails; workspaceAvailable?: boolean };
@@ -313,10 +314,10 @@ export function ServiceWorkingDetailsWorkspace({
     const section = sectionForStep[id];
     return { id, complete: reviewed(section), evidence: stepEvidence(section) };
   });
-  const staleRecovery = stale && <div className="mt-3 space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+  const staleRecovery = stale && <div className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
     <p>{text("Recargar descartará los cambios locales que aún no se hayan guardado.", "Reloading will discard local changes that have not been saved.")}</p>
     <Button size="sm" variant="outline" data-testid="service-working-refresh-stale" onClick={recover} disabled={busy}>
-      {text("Recargar y descartar cambios", "Reload and discard changes")}
+      {text("Recargar borrador", "Reload draft")}
     </Button>
   </div>;
 
@@ -326,14 +327,16 @@ export function ServiceWorkingDetailsWorkspace({
       {text("El espacio de preparación editable no está configurado en este entorno. El acuerdo original y las referencias del servicio siguen disponibles en las pestañas.", "The editable preparation workspace is not configured in this environment. The original agreement and service references remain available in the tabs.")}
     </p>;
   }
-  if (isConfirmed) return <Card data-testid="service-preparation-entry">
-    <CardHeader><CardTitle>{text("Preparación del servicio", "Service preparation")}</CardTitle>
-      <p className="text-sm text-muted-foreground">{text("Revisa la información operativa sección por sección. Los datos faltantes de operación o pago son avisos, no bloquean la entrada.", "Review operational details one section at a time. Missing operational or payment information is advisory and does not block entry.")}</p>
+  if (isConfirmed) return <Card data-testid="service-preparation-entry" className="overflow-hidden border-[#4e2069]/20">
+    <CardHeader className="border-b border-[#4e2069]/10 bg-[#f7f1f8]">
+      <p className="text-[10px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{text("Etapa · Confirmado", "Stage · Confirmed")}</p>
+      <CardTitle className="flex items-center gap-3 text-xl text-[#24152e]"><ServiceIcon icon={CircleCheck} />{text("Preparación del servicio", "Service preparation")}</CardTitle>
+      <p className="max-w-3xl text-sm text-[#6d6075]">{text("Revisa la información operativa sección por sección. Los datos faltantes de operación o pago son avisos, no bloquean la entrada.", "Review operational details one section at a time. Missing operational or payment information is advisory and does not block entry.")}</p>
     </CardHeader><CardContent>
       {workspaceAvailable !== true
         ? <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">{text("Falta configurar el contrato de este espacio. El registro original se conserva.", "This workspace contract is not configured. The original record remains intact.")}</p>
         : <Button data-testid="service-begin-preparation" onClick={begin} disabled={!canPrepare || busy}>
-          {busy ? text("Iniciando…", "Starting…") : text("Pasar a preparación", "Move to preparation")}
+           {busy ? text("Iniciando…", "Starting…") : text("Iniciar preparación", "Begin preparation")}
         </Button>}
       {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
       {staleRecovery}
@@ -586,7 +589,7 @@ export function ServiceWorkingDetailsWorkspace({
     return null;
   };
 
-  if (notesOnly) return <Card data-testid="service-optional-notes">
+  if (notesOnly) return <Card data-testid="service-optional-notes" className="min-w-0 overflow-hidden border-[#4e2069]/15">
     <CardHeader><CardTitle>{text("Notas operativas opcionales", "Optional operational notes")}</CardTitle></CardHeader>
     <CardContent className="space-y-3">
       <Label htmlFor="working-delivery-note">{text("Notas para la entrega", "Handoff notes")}</Label>
@@ -598,18 +601,19 @@ export function ServiceWorkingDetailsWorkspace({
       {staleRecovery}
     </CardContent>
   </Card>;
-  return <section data-testid="service-working-details-workspace" data-revision={version} className="space-y-3">
-    <div className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-[#4e2069]/15 bg-[#f7f1f8] p-4">
-      <div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#b85631]">{text("Preparación Experiencia del Cliente", "Customer Experience preparation")}</p>
-        <h2 className="mt-1 text-xl font-semibold text-[#351d3d]">{text("Detalles de trabajo", "Working details")}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{text("Guarda cada sección antes de marcarla como revisada. El registro comercial original no se reescribe.", "Save each section before marking it reviewed. The original commercial record is never rewritten.")}</p>
+  return <section data-testid="service-working-details-workspace" data-revision={version} className="w-full min-w-0 space-y-4">
+    <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-xl border border-[#4e2069]/20 bg-[#f7f1f8] p-4 sm:p-5">
+      <div className="min-w-0 flex-1">
+        <p className="text-[10px] font-bold uppercase tracking-[.18em] text-[#ff6c00]">{text("Preparación Experiencia del Cliente", "Customer Experience preparation")}</p>
+        <h2 className="mt-1 flex items-center gap-3 text-xl font-semibold text-[#24152e]"><ServiceIcon icon={CircleCheck} />{text("Detalles de trabajo", "Working details")}</h2>
+        <p className="mt-1 max-w-3xl text-sm text-[#6d6075]">{text("Guarda cada sección antes de marcarla como revisada. El registro comercial original no se reescribe.", "Save each section before marking it reviewed. The original commercial record is never rewritten.")}</p>
       </div>
-      <p className="inline-flex items-center gap-1 rounded-full border bg-white px-3 py-1 text-xs text-muted-foreground"><Clock3 className="h-3.5 w-3.5" />{text("Versión", "Version")} {commandVersion}</p>
+      <p className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#4e2069]/15 bg-white/80 px-3 py-1 text-xs text-[#6d6075]"><Clock3 className="h-4 w-4 shrink-0" />{text("Versión", "Version")} {commandVersion}</p>
     </div>
     {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
       <span>{error}</span>
     </div>}
-    {openReturn && <section data-testid="service-return-summary" aria-labelledby="service-return-title" className="space-y-3 rounded-xl border-2 border-[#b56d40] bg-[#fff6eb] p-4">
+    {openReturn && <section data-testid="service-return-summary" aria-labelledby="service-return-title" className="min-w-0 space-y-3 rounded-xl border-2 border-[#b56d40] bg-[#fff6eb] p-4">
       <div><p className="text-xs font-bold uppercase tracking-[.14em] text-[#89512e]">{text("Devolución vigente · requiere respuesta", "Current return · response required")}</p>
         <h2 id="service-return-title" className="mt-1 text-lg font-semibold">{text("Operaciones solicita una corrección", "Operations requested a correction")}</h2>
         <p className="mt-2 whitespace-pre-wrap text-sm">{openReturn.explanation}</p>
@@ -645,7 +649,7 @@ export function ServiceWorkingDetailsWorkspace({
     </GuidedReviewSteps>
     {evidenceContent}
     {allowSubmission && <section aria-label={text("Siguiente paso del servicio", "Next service step")} data-testid="service-progression"
-      className="min-w-0 space-y-3 break-words rounded-xl border bg-card p-4 [&_button]:h-auto [&_button]:min-h-10 [&_button]:max-w-full [&_button]:whitespace-normal">
+      className="min-w-0 space-y-3 break-words rounded-xl border border-[#d9d0df] bg-[#fffdfa] p-4 [&_button]:h-auto [&_button]:min-h-10 [&_button]:max-w-full [&_button]:whitespace-normal">
       <h2 className="text-lg font-semibold">{text("Siguiente paso", "Next step")}</h2>
       <section className="space-y-3" data-testid="service-preparation-completion">
         {preparationCompleted && !openReturn ? <div role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950">

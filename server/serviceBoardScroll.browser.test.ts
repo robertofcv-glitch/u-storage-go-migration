@@ -145,7 +145,18 @@ test("Services Kanban bounds the persistent shell and scrolls stages independent
     assert.equal(new URL(page.url()).searchParams.get("stage"), "preparing");
     await page.getByRole("button", { name: "Lista", exact: true }).click();
     await page.getByRole("table").waitFor();
-    assert.equal(await page.locator(".services-board-layout").count(), 0, "list keeps ordinary dashboard scrolling");
+    assert.equal(await page.locator(".services-board-layout").count(), 1, "list and board retain the same full-height shell");
+    const tableViewport = page.getByRole("region", { name: "Recorrer tabla de servicios", exact: true });
+    const tableBounds = await tableViewport.boundingBox();
+    assert.ok(tableBounds && tableBounds.height > 200 && tableBounds.y + tableBounds.height <= (page.viewportSize()!.height + 1),
+      "the table uses the available results height without escaping the viewport");
+    await search.fill("");
+    await page.getByRole("row").last().waitFor();
+    await tableViewport.focus();
+    await tableViewport.press("Control+End");
+    await page.waitForFunction(() => document.querySelector(".services-table-workspace > [role=region]")!.scrollTop > 0);
+    await checkDocument();
+    await search.fill("Cliente 0");
     assert.ok(await shell!.evaluate(el => el === document.querySelector("main")), "query changes retain the outer shell");
     await page.getByRole("button", { name: "Kanban", exact: true }).click();
     assert.equal(new URL(page.url()).searchParams.get("search"), "Cliente 0");

@@ -1,5 +1,10 @@
 # Servicios: navegación y expediente compartidos
 
+La referencia visual actual es Comercial. Consulta
+[la lista de paridad, capturas y revisión sin SQL](services-commercial-design.md)
+para el recorrido de Servicios. La navegación y autoridad descritas aquí se
+conservan; Lista y Kanban ahora aprovechan la altura disponible del mismo shell.
+
 ## Destinos
 
 Operaciones y Atención al cliente comparten las mismas páginas con su contexto

@@ -9,7 +9,7 @@ import { originatingQuoteHref } from "@shared/adminWorkspaces";
 import { serviceTransitionBlock, SERVICE_LIFECYCLE, serviceLifecycleForRecord } from "@shared/serviceLifecycle";
 import { PLATFORM_CAPABILITIES, hasPlatformPermission } from "@shared/platformAdmin";
 import { useCurrentIdentity } from "@/hooks/useAuth";
-import { ArrowLeft, CalendarDays, CheckCircle2, Clock3, CreditCard, Flag, Loader2, MapPin, PackageCheck, Truck, Upload, Users, XCircle } from "lucide-react";
+import { ArrowLeft, CalendarDays, CheckCircle2, Clock3, CreditCard, FileText, History, Flag, Loader2, MapPin, PackageCheck, Truck, Upload, Users, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -38,6 +38,8 @@ import { SharedDossier } from "@/components/quote/SharedDossier";
 import { ServiceActualTrucks } from "@/components/services/ServiceActualTrucks";
 import { ServiceSavedScope } from "@/components/services/ServiceSavedScope";
 import { serviceAppointmentLabel } from "@shared/serviceWorkingDetails";
+import { ServiceRecordSummary, ServiceSpaceHeading, ServiceStageHeading } from "@/components/services/ServiceJourneyPresentation";
+import { ServiceHandoffHistory } from "@/components/services/ServiceHandoffHistory";
 
 type Checklist = { key: string; label?: string; labelEs?: string; completed: boolean; notes?: string | null; required?: boolean };
 type Service = { id: string; serviceNumber?: string | null; quote?: any; snapshot?: any; collection?: any; collections?: any[]; checklist?: Checklist[]; assignment?: any; resources?: any; stage?: string; readinessStatus?: string; timeline?: any[]; feedback?: any; paymentDeadline?: string | null; alerts?: string[]; [key: string]: any };
@@ -238,9 +240,9 @@ function ServiceDetailsRecord() {
          <QuoteSourcingPanel key={`sourcing-${service.id}`} quoteId={service.quoteId} lang={lang} serviceId={service.id} />}
        <AdminDispatchConsole key={service.id} quoteId={service.quoteId} quote={liveQuote} lang={lang} embedded serviceContext />
      </section> : null;
-   const preparationControls = service.preparation && <ServicePreparationControls key={service.id} serviceId={service.id} stage={service.stage || ""}
+   const preparationControls = service.preparation && <ServicePreparationControls key={`${service.id}:${accessKey}`} serviceId={service.id} stage={service.stage || ""}
      preparation={service.preparation} completion={service.physicalCompletion}
-     onRefresh={() => qc.refetchQueries({ queryKey: [`/api/admin/services/${id}`], exact: true }, { throwOnError: true })}
+     onRefresh={() => qc.refetchQueries({ queryKey: [`/api/admin/services/${id}`, accessKey], exact: true }, { throwOnError: true })}
      permissions={Object.values(service.preparation.teams || {}).some((team: any) => team.blockers?.includes("terminal_or_historical_requires_reconciliation")) ? [] : permissions} lang={lang}
      onChanged={() => {
        qc.invalidateQueries({ queryKey: [`/api/admin/services/${id}`] });
@@ -258,25 +260,25 @@ function ServiceDetailsRecord() {
         <p className="text-xs text-muted-foreground">{event.actorName || event.actorId || ""}{event.createdAt ? ` · ${new Date(event.createdAt).toLocaleString()}` : ""}</p>
         <p className="text-sm text-muted-foreground">{event.notes || event.note || event.description || ""}</p>
       </div>) : <p className="text-sm text-muted-foreground">{lang === "es" ? "Sin eventos todavía." : "No events yet."}</p>}
+       <ServiceHandoffHistory workflow={preparationWorkflow} lang={lang} />
     </section>;
     return <DashboardLayout links={getAdminSidebarLinks(i18n.language)} userType="admin"><div className="w-full min-w-0 space-y-4 [&_button]:max-w-full [&_button]:whitespace-normal">
     {historicalCatchup.enabled && <p role="status" data-testid="historical-service-catchup-warning" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{historicalCatchupWarning[lang]}</p>}
      <WorkspaceRecordHeader className="flex flex-col gap-3 sm:flex-row sm:items-start">
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <Button aria-label={lang === "es" ? "Volver a servicios" : "Back to services"} variant="ghost" size="icon" onClick={() => setLocation(returnTo)}><ArrowLeft className="h-5 w-5" /></Button>
-       <div className="min-w-0 break-words"><p className="text-xs font-semibold uppercase tracking-[.18em] text-[#b85631]">{workspace === "admin-customer-care" ? (lang === "es" ? "Atención al cliente · Servicios" : "Customer Care · Services") : (lang === "es" ? "Operaciones · Servicios" : "Operations · Services")}</p><h1 className="mt-1 text-2xl font-semibold text-[#351d3d]">{title} · {service.serviceNumber || (lang === "es" ? "Histórico · sin número de servicio" : "Historical · no service number")}</h1><p className="text-muted-foreground">{lang === "es" ? "Cotización de origen" : "Originating quote"}: {quoteReference}</p></div>
+        <div className="min-w-0 break-words"><p className="text-[10px] font-bold uppercase tracking-[.15em] text-[#b85631]">{workspace === "admin-customer-care" ? (lang === "es" ? "Atención al cliente · Servicios" : "Customer Care · Services") : (lang === "es" ? "Operaciones · Servicios" : "Operations · Services")}</p><div className="mt-1 flex flex-wrap items-center gap-2"><h1 className="text-lg font-bold tracking-tight text-foreground">{service.serviceNumber || (lang === "es" ? "Histórico · sin número de servicio" : "Historical · no service number")}</h1><Badge variant="outline">{lang === "es" ? "Servicio" : "Service"}</Badge></div><p className="mt-1 text-xs text-muted-foreground">{title}</p></div>
       </div>
        <div className="flex max-w-full flex-wrap items-center gap-2 self-end sm:self-auto">{hasPlatformPermission(permissions, SALES_SECTIONS.quotes) && serviceQuoteId && <Button variant="outline" onClick={() => setLocation(originatingQuoteHref(serviceQuoteId, workspace, quoteWorkspace))}>{lang === "es" ? "Ver cotización" : "View quote"}</Button>}<Badge className="max-w-full whitespace-normal break-all bg-[#351d3d] px-3 py-1.5 text-white">{stageText}</Badge></div>
      </WorkspaceRecordHeader>
-     <div className="grid gap-2 rounded-xl border border-[#4e2069]/10 bg-card p-3 text-sm sm:grid-cols-3">
-       <p><span className="text-muted-foreground">{lang === "es" ? "Cliente" : "Customer"}: </span><strong>{service.customer?.fullName || liveQuote.contactName || "—"}</strong></p>
-        <p data-testid="service-current-appointment"><span className="text-muted-foreground">{lang === "es" ? "Cita actual" : "Current appointment"}: </span><strong>{serviceAppointmentLabel(service, lang)}</strong></p>
-        <p><span className="text-muted-foreground">{lang === "es" ? "Cotización" : "Quote"}: </span><strong>{quoteReference}</strong></p>
-       <p className="sm:col-span-3"><span className="text-muted-foreground">{lang === "es" ? "Preparación / siguiente responsable" : "Preparation / next responsible team"}: </span><strong>{preparationSummary}</strong></p>
-     </div>
-      <WorkspaceSectionNav active={activeTab} onChange={navigateTab} lang={lang} panelPrefix="service-workspace" />
+      <ServiceRecordSummary lang={lang} customer={service.preparation?.workingDetails?.contact?.name || service.customer?.fullName || liveQuote.contactName || snapshot.contact?.name || "—"}
+        appointment={serviceAppointmentLabel(service, lang)} quoteReference={quoteReference} responsible={responsibleTeamLabel} summary={preparationSummary} />
+       <WorkspaceSectionNav active={activeTab} onChange={navigateTab} lang={lang} panelPrefix="service-workspace"
+         variant="cards"
+         className="grid grid-cols-2 gap-2 rounded-xl border border-[#4e2069]/10 bg-[#f7f1f8] p-1.5 sm:grid-cols-4" />
        <div id="service-workspace-details" role="tabpanel" aria-labelledby="service-workspace-tab-details" tabIndex={0} hidden={activeTab !== "details"} className="w-full min-w-0 space-y-5 [overflow-wrap:anywhere] [&_fieldset]:min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
-      <ServiceSavedScope service={service} lang={lang} />
+       <ServiceSpaceHeading icon={FileText} title={lang === "es" ? "Todos los detalles" : "All details"} description={lang === "es" ? "Información operativa actual, recursos y evidencia original. Los cambios operativos no modifican el acuerdo congelado." : "Current operational information, resources and original evidence. Operational edits do not change the frozen agreement."} />
+       <ServiceSavedScope service={service} lang={lang} />
       <h2 className="text-lg font-semibold">{lang === "es" ? "2. Asignación y recursos planificados" : "2. Planned assignment and resources"}</h2>
       <Card><CardHeader><CardTitle>{lang === "es" ? "Asignación operativa actual" : "Current operational assignment"}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
       <p role="status">{service.fulfillment?.currentReservation?.status === "confirmed"
@@ -397,6 +399,7 @@ function ServiceDetailsRecord() {
       </details>
      </div>
      <div id="service-workspace-stage" role="tabpanel" aria-labelledby="service-workspace-tab-stage" tabIndex={0} hidden={activeTab !== "stage"} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
+      {!["confirmed", "preparing", "operations_preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage) && <div className="mb-4"><ServiceStageHeading stage={stage} lang={lang} /></div>}
       {["operations_preparing", "ready_for_service", "ready_for_departure", "ready_before_departure"].includes(stage) ? <ServicePreparationStageWorkspace
         serviceId={service.id} service={service} accessKey={accessKey} permissions={permissions} lang={lang} active={activeTab === "stage"}
         onChanged={() => {
@@ -428,20 +431,30 @@ function ServiceDetailsRecord() {
        {!preparationStage && !["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(stage) && preparationControls}
        {["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(stage) && <Card>
          <CardHeader><CardTitle>{stageText}</CardTitle></CardHeader>
-         <CardContent><p className="mb-3 text-sm text-muted-foreground">{lang === "es" ? "Consulta el registro completo y los camiones utilizados en Todos los detalles, o la secuencia de eventos en Actividad e historial." : "See the complete record and trucks used in All details, or the event sequence in Activity and history."}</p>
-           <Button variant="outline" onClick={() => navigateTab("details")}>{lang === "es" ? "Ver detalles" : "View details"}</Button>
+         <CardContent className="space-y-3">
+           {service.physicalCompletion && <section aria-label={lang === "es" ? "Resultado registrado" : "Recorded outcome"} className="space-y-2 rounded-lg border border-[#4e2069]/10 bg-[#fffdfa] p-3 text-sm">
+             <p className="font-semibold">{lang === "es" ? "Resultado físico guardado" : "Saved physical outcome"}</p>
+             <p>{service.physicalCompletion.completedAt} · {service.physicalCompletion.actorId}</p>
+             <p>{service.physicalCompletion.evidenceReference}</p>
+             <p>{lang === "es" ? "Pendientes" : "Outstanding items"}: {(service.physicalCompletion.outstandingItems || []).join("; ") || (lang === "es" ? "Ninguno registrado" : "None recorded")}</p>
+             <p>{lang === "es" ? "Incidentes" : "Incidents"}: {(service.physicalCompletion.incidents || []).join("; ") || (lang === "es" ? "Ninguno registrado" : "None recorded")}</p>
+           </section>}
+           <p className="text-sm text-muted-foreground">{lang === "es" ? "Consulta el registro completo y los camiones utilizados en Todos los detalles, o la secuencia de eventos en Actividad e historial." : "See the complete record and trucks used in All details, or the event sequence in Activity and history."}</p>
+           <p className="text-sm">{lang === "es" ? "Seguimiento" : "Follow-up"}: {service.feedback?.status || service.feedback?.state || (lang === "es" ? "Sin evidencia de envío" : "No delivery evidence")}</p>
+           <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => navigateTab("details")}>{lang === "es" ? "Ver detalles" : "View details"}</Button>
+           <Button variant="outline" onClick={() => navigateTab("activity")}>{lang === "es" ? "Ver historial" : "View history"}</Button></div>
          </CardContent>
        </Card>}
        <div className="space-y-4">
-    {!["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(stage) && <details className="rounded-xl border bg-card p-3" data-testid="service-other-actions">
+    {!["finished", "completed", "post_service", "service_performed", "closed", "cancelled"].includes(stage) && (canExecute || canFinance && !!service.quoteId) && <details className="rounded-xl border bg-card p-3" data-testid="service-other-actions">
       <summary className="cursor-pointer text-sm font-semibold">{lang === "es" ? "Otras acciones" : "Other actions"}</summary>
       <CardContent className="space-y-3">
         <div className="grid gap-2 pt-4 sm:grid-cols-2">
          <div><Label htmlFor="service-action-reason">{lang === "es" ? "Razón (obligatoria para pausa)" : "Reason (required to place on hold)"}</Label><Input id="service-action-reason" value={reason} onChange={e => setReason(e.target.value)} /></div>
           <div><Label>{lang === "es" ? "Nota de acción" : "Action note"}</Label><Textarea value={note} onChange={e => setNote(e.target.value)} placeholder={lang === "es" ? "Contexto…" : "Context…"} /></div>
         </div>
-        <ServiceStageActions stage={stage} pending={mutate.isPending || !canExecute} hasReason={Boolean(reason.trim())} lang={lang} onTransition={act} />
-          {!["finished", "cancelled"].includes(stage) && service.quoteId && canFinance && <Button variant="destructive" onClick={() => navigateTab("finance")}>{lang === "es" ? "Solicitar cancelación en Finanzas" : "Request cancellation in Finance"}</Button>}
+        {canExecute && <ServiceStageActions stage={stage} pending={mutate.isPending} hasReason={Boolean(reason.trim())} lang={lang} onTransition={act} />}
+          {!["finished", "cancelled"].includes(stage) && service.quoteId && canFinance && <><p className="text-xs text-muted-foreground">{lang === "es" ? "La cancelación se solicita desde Finanzas y conserva sus reglas de autorización." : "Request cancellation in Finance under its existing authorization rules."}</p><Button variant="destructive" onClick={() => navigateTab("finance")}>{lang === "es" ? "Solicitar cancelación" : "Request cancellation"}</Button></>}
         {mutate.isPending && <p className="text-sm text-muted-foreground"><Loader2 className="mr-1 inline h-4 w-4 animate-spin" />{lang === "es" ? "Guardando…" : "Saving…"}</p>}
         {mutate.error && <p className="text-sm text-red-700">{(mutate.error as Error).message}</p>}
       </CardContent>
@@ -450,6 +463,7 @@ function ServiceDetailsRecord() {
       </>}
       </div>
       <div id="service-workspace-finance" role="tabpanel" aria-labelledby="service-workspace-tab-finance" tabIndex={0} hidden={activeTab !== "finance"} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
+        <div className="mb-4"><ServiceSpaceHeading icon={CreditCard} title={lang === "es" ? "Ofertas y pagos" : "Offers & payments"} description={lang === "es" ? "Acuerdos, cobros y ajustes de la cotización vinculada. La preparación operativa no acredita pagos." : "Agreements, collections and adjustments for the linked quote. Operational readiness does not prove payment."} /></div>
         {activeTab === "finance" && service.quoteId && canFinance && <div id="quote-finance-panel"><QuoteFinancePanel key={`${service.id}:${service.quoteId}`} quoteId={String(service.quoteId)} lang={lang} contextKey={`${accessKey}:${workspace}`} /></div>}
         {(!service.quoteId || !canFinance) && <p className="mb-4 rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{!service.quoteId ? (lang === "es" ? "No hay cotización de origen vinculada para mostrar el espacio financiero." : "No originating quote is linked for the financial workspace.") : (lang === "es" ? "El espacio financiero requiere acceso autorizado a gestión de cotizaciones." : "The financial workspace requires authorized quote-management access.")}</p>}
         <Card hidden={!canManageServiceCollections}><CardHeader><CardTitle className="flex items-center gap-2"><Upload className="h-4 w-4" />{lang === "es" ? "Transferencia bancaria" : "Bank transfer"}</CardTitle></CardHeader>
@@ -466,9 +480,10 @@ function ServiceDetailsRecord() {
             <Input placeholder={lang === "es" ? "Referencia de evidencia" : "Evidence reference"} value={transfer.evidenceReference} onChange={e => setTransfer({ ...transfer, evidenceReference: e.target.value })} />
           </div>
           <Textarea placeholder={lang === "es" ? "Notas" : "Notes"} value={transfer.notes} onChange={e => setTransfer({ ...transfer, notes: e.target.value })} />
+          <p className="text-xs text-muted-foreground">{lang === "es" ? "Registrar un importe recibido no confirma el pago." : "Recording a received amount does not confirm payment."}</p>
           <Button variant="outline" disabled={paymentEvidenceLocked || !/^\d+(\.\d{1,2})?$/.test(transfer.amount) || Number(transfer.amount) <= 0 || !/^[A-Z]{3}$/.test(transfer.currency)}
             onClick={() => mutate.mutate({ url: `/api/admin/services/${id}/collections/bank-transfer`, method: "POST", body: transfer })}>
-            {lang === "es" ? "Registrar importe recibido (no confirma)" : "Record received amount (does not confirm)"}
+            {lang === "es" ? "Registrar importe" : "Record amount"}
           </Button>
           {collections.map(c => {
             const state = c.status || c.state;
@@ -489,6 +504,7 @@ function ServiceDetailsRecord() {
        </Card>
       </div>
      <div id="service-workspace-activity" role="tabpanel" aria-labelledby="service-workspace-tab-activity" tabIndex={0} hidden={activeTab !== "activity"} className="space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e2069]">
+       <ServiceSpaceHeading icon={History} title={lang === "es" ? "Actividad e historial" : "Activity & history"} description={lang === "es" ? "Evidencia del servicio y expediente compartido con la cotización, con su origen y autoría conservados." : "Service evidence and the dossier shared with the quote, preserving origin and attribution."} />
        {service.quoteId && canViewQuoteActivity ? activeTab === "activity" && <section data-testid="shared-service-activity">
           <QuoteActivityWorkspace key={`${service.id}:${service.quoteId}:activity`} quoteId={String(service.quoteId)} serviceId={service.id} serviceHistory={serviceHistory} lang={lang} active onNavigateToStage={() => navigateTab("stage")} />
        </section> : <>

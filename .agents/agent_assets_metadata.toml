@@ -476,3 +476,17 @@ mtime_ms = 1796171250559
 storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/41436c72-2636-4e55-a93e-5f592882c9fd/8ae9e815-d482-401c-9cb3-c95cdfa62654"
 storage_version_token = "1796171516311236"
 content_type = "image/png"
+
+[[outputs]]
+id = "Nse03mv1GoZL19dutZDw4"
+uri = "file://docs/evidence/services-commercial/review.html"
+type = "html"
+title = "Servicios — before and after"
+description = "Screenshot comparisons, execution examples and a browser-only review checklist. Synthetic staff fixtures; no publication or SQL required."
+logical_id = "b099e8b1-6f7c-4e71-963e-844bbb90ba0d"
+content_hash = "sha256:739cda3575f8a09f15708edc89941389703339113300eb1ef1ba22d05fa5da2c"
+size = 1291390
+mtime_ms = 1796338204007
+storage_uri = "gcs://replit-rams-assets-reed/rams/assets/repl:c7117eab-12df-444f-ac7a-dc6ff407722c/b099e8b1-6f7c-4e71-963e-844bbb90ba0d/e1be0f76-6aa9-41b5-959d-8313ba9449d1"
+storage_version_token = "1796338212101449"
+content_type = "text/html"
