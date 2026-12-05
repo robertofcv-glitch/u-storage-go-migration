@@ -23,6 +23,12 @@ export type SalesQuoteRow = {
   commercialState?: string | null;
   finalReview?: any;
   quoteOrigin?: string | null;
+  utmCampaign?: string | null;
+  utmContent?: string | null;
+  acquisition?: {
+    first?: { utmCampaign?: string | null; utmContent?: string | null } | null;
+    latest?: { utmCampaign?: string | null; utmContent?: string | null } | null;
+  } | null;
   commercialEvidenceUnavailable?: boolean;
   commercialEvidenceConflict?: boolean;
   commercialClassificationFallback?: boolean;

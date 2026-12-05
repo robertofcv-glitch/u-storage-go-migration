@@ -3,8 +3,9 @@
 ## Measurement contract
 
 All generated and externally supplied accepted UTM links share the same
-first-party capture boundary. Values are trimmed and lowercased with the same
-bounded allowlist in browsers and on the server. All five UTM dimensions survive:
+first-party capture boundary. Values are trimmed with the same bounded allowlist
+in browsers and on the server; original spelling/case is preserved in evidence.
+Only link-matching signatures are lowercased. All five UTM dimensions survive:
 source, medium, campaign, content and term. Source remains the supplied campaign
 source (for example `u-storage.com.mx`); channel is independent. No full referrer,
 click ID, contact detail, URL query payload, private note or device fingerprint is

@@ -1,4 +1,5 @@
 import { quoteDateLabel } from "@shared/quoteDateDisplay";
+import { getQuoteSubmissionAttribution } from "@/lib/attribution";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -108,7 +109,7 @@ export default function ClientDashboard() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ isPartial: false, quoteSessionId: quoteSessionId || undefined, addOnIds: data.addOnIds || [], addOnQuantities: data.addOnQuantities || {} }),
+        body: JSON.stringify({ isPartial: false, ...getQuoteSubmissionAttribution(), quoteSessionId: quoteSessionId || undefined, addOnIds: data.addOnIds || [], addOnQuantities: data.addOnQuantities || {} }),
       });
       if (!response.ok) {
         const error = await response.json();

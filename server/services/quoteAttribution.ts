@@ -15,6 +15,9 @@ export async function quoteAcquisitionUpdate(
 ): Promise<Partial<Pick<Quote, "acquisition" | "utmSource" | "utmMedium" |
   "utmCampaign" | "utmTerm" | "utmContent" | "landingPage" | "referrerUrl" | "campaignEvidence">>> {
   if (saved && !saved.isPartial) return {};
+  // Existing records without detailed evidence predate this capture (or opted
+  // out). Never fabricate a first arrival by backfilling them on resume.
+  if (saved && !saved.acquisition) return {};
   const session = { campaignEvidence: campaignEvidence(body.campaignEvidence) };
   const acquisition = mergeQuoteAcquisition(saved?.acquisition, body.acquisition);
   if (acquisition) {

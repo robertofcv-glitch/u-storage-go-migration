@@ -32,7 +32,7 @@ import { useSalesAttribution } from "@/hooks/useSalesAttribution";
 import { QuoteViews, type SalesQuoteRow } from "@/components/quote/sales/QuoteViews";
 import { BiddingReadNotice } from "@/components/quote/BiddingReadNotice";
 import { LossClosureControl } from "@/components/quote/LossClosureControl";
-import { captureOrigin, identityLabel, listPeople, matchesCreator, readQuoteListState, sortQuoteList, LIST_PAGE_SIZE, CAPTURE_ORIGINS, type ListSort } from "@shared/quoteList";
+import { captureOrigin, identityLabel, listMarketingTags, listPeople, matchesCreator, matchesMarketingTag, readQuoteListState, sortQuoteList, LIST_PAGE_SIZE, CAPTURE_ORIGINS, type ListSort } from "@shared/quoteList";
 import { WorkspaceViewToggle } from "@/components/services/WorkspacePresentation";
 
 type Quote = SalesQuoteRow & {
@@ -79,7 +79,7 @@ export default function AdminQuotes() {
   const spanish = i18n.language.startsWith("es");
   const lang = spanish ? "es" : "en";
   const params = new URLSearchParams(query);
-  const { search, stage: parsedStageFilter, owner: ownerFilter, creator: creatorFilter, origin: originFilter, cohort, view, sort, direction, page } = readQuoteListState(params);
+  const { search, stage: parsedStageFilter, owner: ownerFilter, creator: creatorFilter, origin: originFilter, campaign: campaignFilter, content: contentFilter, cohort, view, sort, direction, page } = readQuoteListState(params);
   // Keep older shared links useful while the canonical labels now expose the
   // closed group and its four authoritative substates.
   const legacyStageFilter = params.get("stage");
@@ -87,7 +87,7 @@ export default function AdminQuotes() {
     : legacyStageFilter === "closed_lost" ? "lost" : parsedStageFilter;
   const updateFilters = (values: Record<string, string>, replace = false) => {
     const next = new URLSearchParams(query);
-    if (Object.keys(values).some(key => ["search", "stage", "owner", "creator", "origin", "cohort", "sort", "direction"].includes(key))) next.delete("page");
+    if (Object.keys(values).some(key => ["search", "stage", "owner", "creator", "origin", "campaign", "content", "cohort", "sort", "direction"].includes(key))) next.delete("page");
     for (const [key, value] of Object.entries(values)) {
       if (!value || (key !== "search" && value === "all") || (key === "view" && value === "board") || (key === "page" && value === "1")) next.delete(key);
       else next.set(key, value);
@@ -174,6 +174,8 @@ export default function AdminQuotes() {
   }, [submitted, partition.drafts, assistedDrafts]);
   const owners = useMemo(() => listPeople(worklist, "owner"), [worklist]);
   const creators = useMemo(() => listPeople(worklist, "creator"), [worklist]);
+  const campaigns = useMemo(() => listMarketingTags(worklist, "campaign"), [worklist]);
+  const contents = useMemo(() => listMarketingTags(worklist, "content"), [worklist]);
   const mineIds = useMemo(() => new Set(attributionQuery.data?.mine || []), [attributionQuery.data?.mine]);
 
   const filteredBase = useMemo(() => (cohort === "mine" ? submitted : worklist).filter(quote => {
@@ -190,8 +192,10 @@ export default function AdminQuotes() {
         : matchesQuoteOwner({ followUpOwnerId: quote.followUpOwnerId, followUpOwner: quote.followUpOwner }, ownerFilter, user?.id)) &&
       matchesCreator(quote, creatorFilter, user?.id) &&
       (originFilter === "all" || captureOrigin(quote) === originFilter) &&
+      matchesMarketingTag(quote, "campaign", campaignFilter) &&
+      matchesMarketingTag(quote, "content", contentFilter) &&
       (cohort === "all" || mineIds.has(quote.id));
-  }), [submitted, worklist, search, ownerFilter, creatorFilter, originFilter, user?.id, cohort, mineIds]);
+  }), [submitted, worklist, search, ownerFilter, creatorFilter, originFilter, campaignFilter, contentFilter, user?.id, cohort, mineIds]);
   const displayed = useMemo(() => filteredBase.filter(quote => {
     const stage = salesStage(quote);
     if (stageFilter === "closed") return commercialGroup(stage) === "closed";
@@ -233,8 +237,12 @@ export default function AdminQuotes() {
       COMMERCIAL_STAGES.includes(stage as CommercialStage) ? COMMERCIAL_LABELS[stage as CommercialStage][lang] : stage;
   };
   const allQuotes = () => {
-    updateFilters({ cohort: "all", stage: "all", owner: "all", creator: "all", origin: "all", search: "" });
+    updateFilters({ cohort: "all", stage: "all", owner: "all", creator: "all", origin: "all", campaign: "all", content: "all", search: "" });
   };
+  const exportParams = new URLSearchParams();
+  if (campaignFilter !== "all") exportParams.set("campaign", campaignFilter);
+  if (contentFilter !== "all") exportParams.set("content", contentFilter);
+  const exportHref = `/api/admin/quotes/export.csv${exportParams.size ? `?${exportParams}` : ""}`;
 
   return (
     <DashboardLayout links={sidebarLinks} userType="admin">
@@ -252,7 +260,7 @@ export default function AdminQuotes() {
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <WorkspaceViewToggle view={view} onChange={setView} lang={lang} />
               <Button variant="outline" size="sm" asChild className="h-8">
-                <a href="/api/admin/quotes/export.csv" data-testid="button-export-quote-operations" aria-label={spanish ? "Exportar todas las operaciones; incluye Iniciadas e ignora los filtros de esta página" : "Export all operations; includes Started quotes and ignores this page’s filters"}>
+                <a href={exportHref} data-testid="button-export-quote-operations" aria-label={spanish ? "Exportar operaciones; aplica los filtros de campaña y contenido" : "Export operations; applies campaign and content filters"}>
                   <Download className="mr-1.5 h-4 w-4" />{spanish ? "Exportar CSV" : "Export CSV"}
                 </a>
               </Button>
@@ -283,10 +291,26 @@ export default function AdminQuotes() {
                   {["all", "draft", "active", "booked", "won", "closed", ...COMMERCIAL_STAGES].map(stage => <SelectItem key={stage} value={stage}>{stageLabel(stage)}{stage === "all" ? "" : ` · ${filterCountsUnavailable ? "—" : stageCount(stage)}`}</SelectItem>)}
                 </SelectContent>
               </Select>
+              <Select value={campaignFilter} onValueChange={value => updateFilters({ campaign: value })}>
+                <SelectTrigger className="h-9 min-w-[160px] flex-1" aria-label={spanish ? "Filtrar por campaña" : "Filter by campaign"}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{spanish ? "Todas las campañas" : "All campaigns"}</SelectItem>
+                  {campaigns.map(campaign => <SelectItem key={campaign} value={campaign}>{campaign}</SelectItem>)}
+                  {campaignFilter !== "all" && !campaigns.includes(campaignFilter) && <SelectItem value={campaignFilter}>{campaignFilter}</SelectItem>}
+                </SelectContent>
+              </Select>
+              <Select value={contentFilter} onValueChange={value => updateFilters({ content: value })}>
+                <SelectTrigger className="h-9 min-w-[160px] flex-1" aria-label={spanish ? "Filtrar por contenido" : "Filter by content"}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{spanish ? "Todo el contenido" : "All content"}</SelectItem>
+                  {contents.map(content => <SelectItem key={content} value={content}>{content}</SelectItem>)}
+                  {contentFilter !== "all" && !contents.includes(contentFilter) && <SelectItem value={contentFilter}>{contentFilter}</SelectItem>}
+                </SelectContent>
+              </Select>
               <details className="relative">
                 <summary className="flex h-9 cursor-pointer list-none items-center gap-1 rounded-md border border-input bg-card px-3 text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   {spanish ? "Más filtros" : "More filters"}
-                  {([creatorFilter, originFilter, cohort].some(value => value !== "all")) && <span className="h-1.5 w-1.5 rounded-full bg-[#ff6c00]" aria-label={spanish ? "Hay filtros adicionales activos" : "Additional filters active"} />}
+                  {([creatorFilter, originFilter, campaignFilter, contentFilter, cohort].some(value => value !== "all")) && <span className="h-1.5 w-1.5 rounded-full bg-[#ff6c00]" aria-label={spanish ? "Hay filtros adicionales activos" : "Additional filters active"} />}
                 </summary>
                 <div className="absolute right-0 top-10 z-20 grid w-[min(92vw,620px)] grid-cols-1 gap-2 rounded-lg border bg-card p-3 shadow-lg sm:grid-cols-3">
                   <Select value={cohort} onValueChange={value => setCohort(value as "all" | "mine")}>
@@ -316,15 +340,15 @@ export default function AdminQuotes() {
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
               <p className="text-muted-foreground">{filterCountsUnavailable ? "—" : displayed.length} {spanish ? "de" : "of"} {filterCountsUnavailable ? "—" : (cohort === "mine" ? submitted.filter(quote => mineIds.has(quote.id)).length : worklist.length)} {cohort === "mine" ? (spanish ? "envíos verificados" : "verified submissions") : (spanish ? "registros de trabajo del equipo" : "team work records")}{cohort === "mine" ? ` · ${spanish ? "atribución de envío personal" : "personal submission attribution"}` : ""}</p>
               <div className="flex min-w-0 flex-wrap gap-1">
-                {Object.entries({ search, stage: stageFilter, owner: ownerFilter, creator: creatorFilter, origin: originFilter, cohort }).filter(([, value]) => value && value !== "all").map(([key, value]) => {
+                {Object.entries({ search, stage: stageFilter, owner: ownerFilter, creator: creatorFilter, origin: originFilter, campaign: campaignFilter, content: contentFilter, cohort }).filter(([, value]) => value && value !== "all").map(([key, value]) => {
                   const label = key === "stage" ? stageLabel(value) : key === "origin" ? originLabel(value)
                     : key === "owner" || key === "creator" ? identityLabel((key === "owner" ? owners : creators).find(p => p.id === value),
                       value === "mine" ? (spanish ? "Yo" : "Me") : value === "unassigned" ? (spanish ? "Sin responsable" : "Unassigned") : (spanish ? "No disponible" : "Unavailable"))
                     : key === "cohort" ? (spanish ? "Mis envíos verificados" : "My verified submissions") : value;
-                  const field = ({search: spanish ? "Búsqueda" : "Search", stage: spanish ? "Etapa" : "Stage", owner: spanish ? "Responsable" : "Owner", creator: spanish ? "Creador" : "Creator", origin: spanish ? "Origen" : "Origin", cohort: spanish ? "Atribución" : "Attribution"} as Record<string,string>)[key];
+                  const field = ({search: spanish ? "Búsqueda" : "Search", stage: spanish ? "Etapa" : "Stage", owner: spanish ? "Responsable" : "Owner", creator: spanish ? "Creador" : "Creator", origin: spanish ? "Origen" : "Origin", campaign: spanish ? "Campaña" : "Campaign", content: spanish ? "Contenido" : "Content", cohort: spanish ? "Atribución" : "Attribution"} as Record<string,string>)[key];
                   return <Button key={key} variant="outline" size="sm" className="h-6 max-w-full whitespace-normal px-2 text-[10px]" onClick={() => updateFilters({ [key]: key === "search" ? "" : "all" })} aria-label={`${spanish ? "Quitar" : "Remove"} ${field}: ${label}`}>{field}: {label} ×</Button>;
                 })}
-                {Object.entries({ search, stage: stageFilter, owner: ownerFilter, creator: creatorFilter, origin: originFilter, cohort }).some(([, value]) => value && value !== "all") &&
+                {Object.entries({ search, stage: stageFilter, owner: ownerFilter, creator: creatorFilter, origin: originFilter, campaign: campaignFilter, content: contentFilter, cohort }).some(([, value]) => value && value !== "all") &&
                   <Button variant="ghost" size="sm" className="h-6 px-2 text-[10px]" onClick={allQuotes}>{spanish ? "Limpiar filtros" : "Clear filters"}</Button>}
               </div>
             </div>

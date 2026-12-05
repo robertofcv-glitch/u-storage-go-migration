@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { captureOrigin, creatorId, listPeople, matchesCreator, numericValue, quoteAmount, readQuoteListState, sortQuoteList } from "./quoteList";
+import { captureOrigin, creatorId, listMarketingTags, listPeople, matchesCreator, matchesMarketingTag, numericValue, quoteAmount, readQuoteListState, sortQuoteList } from "./quoteList";
 
 test("quote customer amount precedence keeps zero, currency and invalid evidence honest", () => {
   assert.deepEqual(quoteAmount({ id: "a", priceProposalAmount: "0", priceProposalCurrency: "USD", finalPrice: "90", estimatedCurrency: "MXN" }), { value: 0, currency: "USD", source: "proposal" });
@@ -49,4 +49,22 @@ test("validated URL state defaults to board and preserves explicit list", () => 
   assert.equal(invalid.stage, "all");
   assert.equal(invalid.origin, "all");
   assert.equal(invalid.creator, "all");
+});
+test("marketing campaign and content filters preserve exact tags and URL state", () => {
+  const rows = [
+    { id: "a", utmCampaign: "Spring", utmContent: "Hero" },
+    { id: "b", acquisition: { latest: { utmCampaign: "spring", utmContent: "Sidebar" } } },
+    { id: "c", acquisition: { first: { utmCampaign: "Spring", utmContent: "Hero" } } },
+  ];
+  assert.deepEqual(listMarketingTags(rows, "campaign"), ["spring", "Spring"]);
+  assert.deepEqual(listMarketingTags(rows, "content"), ["Hero", "Sidebar"]);
+  assert.ok(matchesMarketingTag(rows[0], "campaign", "Spring"));
+  assert.ok(!matchesMarketingTag(rows[1], "campaign", "Spring"));
+  assert.ok(!matchesMarketingTag({ utmContent: "stale", acquisition: {
+    first: { utmContent: "Hero" }, latest: { utmCampaign: "next" },
+  } }, "content", "Hero"), "Missing latest content must not borrow from first");
+  assert.deepEqual(
+    (({ campaign, content }) => ({ campaign, content }))(readQuoteListState(new URLSearchParams("campaign=Spring&content=Hero"))),
+    { campaign: "Spring", content: "Hero" },
+  );
 });

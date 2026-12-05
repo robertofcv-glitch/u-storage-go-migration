@@ -33,3 +33,13 @@ correctly.
 
 **How to apply:** Keep such browser-only setup self-contained; a literal
 JavaScript evaluation string avoids transferring the helper-dependent closure.
+
+Use an external fixture module rather than an inline module inside a custom
+Express-served Vite HTML page.
+
+**Why:** Vite transforms inline modules into HTML-proxy requests to that page.
+An earlier Express HTML handler can answer those module requests with HTML,
+causing a blank or intermittently uninitialized browser fixture.
+
+**How to apply:** Serve a real fixture entry through Vite's filesystem module
+URL, keep its cache isolated, and preserve actual persistence assertions.

@@ -29,6 +29,8 @@ their immutable first arrival, advance only a coherent newer latest referral,
 and write final submitted metadata in the same transaction **before** setting
 the quote nonpartial. Submission must explicitly read/write this optional
 metadata, not spread it into a base ORM UPDATE that cannot persist it.
+Existing drafts without a saved detailed first arrival remain unrecorded: a
+later return is not retrospectively promoted into their original arrival.
 
 Do not use broad schema push/reconciliation to remove an already-installed
 optional column or assume an ORM diff installs its SQL guard. Any complete
@@ -85,8 +87,10 @@ The primary source is **latest qualifying referral, otherwise first arrival**.
 For newly tracked quotes the existing flat source/medium/campaign/content/term/
 landing/referrer columns are replaced as one projection of that touch. Source
 filters, funnel rows/exports and legacy source aggregations therefore agree.
-The original UTM source remains in the snapshot, while the projected flat source
-is normalized. Missing fields become null, never leftover campaign values.
+Original sanitized UTM spelling and case remain in the snapshot and flat
+explicit-tag columns. Inferred values are never written into UTM columns for
+new captures; the touch's separate `classification` and `channel` describe app
+inference. Missing fields become null, never leftover campaign values.
 Historical quotes keep their existing flat source fallback (`unknown` when
 absent); mixed legacy fields are never reconstructed as verified touch history.
 The panel labels missing history “No registrado / Not recorded.”

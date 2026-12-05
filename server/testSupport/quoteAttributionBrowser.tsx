@@ -19,14 +19,15 @@ function Embed() {
   return <p>Embedded fixture ready</p>;
 }
 function Surface() {
+  const assisted = window.location.search.includes("fixture_assisted=1");
   const [location] = useLocation();
   if (/^\/qr\/?$/i.test(location)) return <QRLanding />;
   if (location === "/embed/u-storage") return <Embed />;
   if (location === "/origin") return <AdminLeadOrigin lang={i18n.language === "es" ? "es" : "en"}
     quote={{ acquisition: getAttribution()?.acquisition, quoteOrigin: "public" }} />;
   return <>
-    <nav><Link href="/quote">Start quote</Link> <Link href="/origin">Origin evidence</Link></nav>
-    {location === "/quote" ? <QuoteWizard skipAccountStep submitBeforeAccess initialDraftData={{
+    <nav><Link href={assisted ? "/quote?fixture_assisted=1" : "/quote"}>Start quote</Link> <Link href="/origin">Origin evidence</Link></nav>
+    {location === "/quote" ? <QuoteWizard assistedMode={assisted} skipAccountStep submitBeforeAccess initialDraftData={{
       fromAddress: "Synthetic origin", toAddress: "Synthetic destination", homeSize: "medium",
       finalReview: { endpointIdentities: { fromAddress: "Synthetic origin", toAddress: "Synthetic destination",
         fromPlaceId: "fixture-origin", toPlaceId: "fixture-destination" } },

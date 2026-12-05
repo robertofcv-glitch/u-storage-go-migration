@@ -67,7 +67,9 @@ export async function writeCampaignEvidence(
             to_jsonb(greatest((campaign_evidence->'session'->>'activeAt')::numeric,
               (${JSON.stringify(incoming)}::jsonb->'session'->>'activeAt')::numeric)))
         ELSE ${JSON.stringify(incoming)}::jsonb END
-        WHERE id=${quoteId} AND (is_partial=true OR (${newQuote} AND campaign_evidence IS NULL))`);
+        WHERE id=${quoteId} AND (is_partial=true OR (${newQuote} AND campaign_evidence IS NULL))
+          AND (${newQuote} OR campaign_evidence IS NOT NULL OR
+            (to_jsonb(quotes)->'acquisition' IS NOT NULL AND to_jsonb(quotes)->'acquisition' <> 'null'::jsonb))`);
     }
     await database.execute(sql`RELEASE SAVEPOINT optional_campaign_evidence`);
   } catch {

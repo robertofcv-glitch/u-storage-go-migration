@@ -25,7 +25,7 @@ test("public arrivals survive SPA navigation, QR, denied storage and trusted ifr
   const origin = `http://127.0.0.1:${address.port}`;
   const browser = await chromium.launch({ executablePath: execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), args: ["--no-sandbox"] });
   try {
-    for (const scenario of ["tagged", "referral", "qr", "denied-storage", "qr-denied-storage"]) {
+    for (const scenario of ["tagged", "referral", "qr", "denied-storage", "qr-denied-storage", "assisted"]) {
       const context = await browser.newContext();
       const page = await context.newPage();
       page.setDefaultTimeout(15_000);
@@ -50,7 +50,7 @@ test("public arrivals survive SPA navigation, QR, denied storage and trusted ifr
         if (p === "/api/addons") return route.fulfill({ json: { addOns: fallbackAncillaryServices(), ready: false } });
         if (["/api/scheduling/cities", "/api/inventory-categories", "/api/inventory-rooms", "/api/inventory-catalog", "/api/preset-inventories"].includes(p)) return route.fulfill({ json: [] });
         if (p === "/api/clara/config") return route.fulfill({ json: { enabled: false } });
-        if (p === "/api/quotes/partial") {
+        if (p === "/api/quotes/partial" || p === "/api/admin/assisted-quotes/drafts") {
           writes.push(request.postDataJSON());
           return route.fulfill({ json: { quote: { id: "synthetic-origin-quote" } } });
         }
@@ -70,13 +70,23 @@ test("public arrivals survive SPA navigation, QR, denied storage and trusted ifr
         await page.getByTestId("qr-quote").click();
         await page.waitForURL(url => url.pathname === "/quote");
       } else {
-        await page.goto(origin + (scenario === "referral" ? "/" : "/?utm_source=google&utm_medium=cpc&utm_campaign=launch&gclid=discard&token=discard"),
+        await page.goto(origin + (scenario === "referral" ? "/" : "/?utm_source=google&utm_medium=cpc&utm_campaign=launch&gclid=discard&token=discard") + (scenario === "assisted" ? "&fixture_assisted=1" : ""),
           scenario === "referral" ? { referer: "https://l.instagram.com/path?private=discard" } : {});
         await page.getByRole("link", { name: "Start quote" }).click();
       }
-      await Promise.all([page.waitForResponse(response => response.url().endsWith("/api/quotes/partial")),
+      await Promise.all([page.waitForResponse(response => response.url().endsWith(scenario === "assisted" ? "/api/admin/assisted-quotes/drafts" : "/api/quotes/partial")),
         page.getByTestId("button-next").click()]);
       assert.ok(writes.length, `No draft saved for ${scenario}`);
+      if (scenario === "assisted") {
+        assert.equal(writes[0].acquisition, undefined);
+        assert.equal(writes[0].campaignEvidence, undefined);
+        assert.equal(writes[0].utmSource, undefined);
+        assert.equal(writes[0].utmCampaign, undefined);
+        assert.deepEqual(errors, []);
+        assert.deepEqual(unexpected, []);
+        await context.close();
+        continue;
+      }
       const acquisition = writes[0].acquisition;
       assert.equal(acquisition.first.source, scenario === "referral" ? "instagram" : isQr ? "qr" : "google");
       assert.equal(acquisition.first.channel, scenario === "referral" ? "organic_social" : isQr ? "qr" : "paid_search");

@@ -4,10 +4,13 @@ See `docs/quote-origin-tagging.md` for campaign link templates, safe evidence li
 trusted embed protocol and the source projection contract. Acquisition is
 browser-supplied evidence, separate from capture mode, partner/owner identity and
 employee credit. First arrival stays fixed; latest qualifying referral updates
-only before submission. Generic printed `/QR` remains a coming-soon page and
-cannot identify a physical placement. Nullable acquisition storage and its guards
-require the separately approved `0068_quote_acquisition.sql` rollout; no backfill
-or production activation is authorized by this implementation.
+only before submission. Explicit UTM values retain sanitized spelling/case;
+classification is separate. Historical records without detailed capture are
+never backfilled on resume. Generic printed `/QR` cannot identify a placement.
+Managed nullable columns are declared in `shared/managedSchema.ts`; the reviewed
+acquisition guard is not carried by Publish. See
+`docs/quote-attribution-reliability.md` for release prerequisites and safe rollback.
+No startup/request production DDL, historical rewrite or outbound sending.
 
 # Ruku Move - Moving Services Marketplace
 

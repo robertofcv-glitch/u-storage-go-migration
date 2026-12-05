@@ -21,12 +21,12 @@ const library = ["gracias", "mudanzas"].map((content, index) => ({
 const range = { startDate: "2026-11-27", endDate: "2026-11-27", environment: "preview" as const, touch: "first" as const };
 test("one bounded normalization retains real UTM sources separately from channels", () => {
   const a = touch(" GRACIAS ");
-  assert.equal(a.utmSource, "u-storage.com.mx");
+  assert.equal(a.utmSource, "U-Storage.com.mx");
   assert.equal(a.source, "u-storage.com.mx");
   assert.equal(a.channel, "tagged");
-  assert.equal(a.utmContent, "gracias");
-  assert.equal(a.utmTerm, "mudanzas cdmx");
-  assert.equal(acquisitionProjection({ version: 1, first: a }).utmSource, "u-storage.com.mx");
+  assert.equal(a.utmContent, "GRACIAS");
+  assert.equal(a.utmTerm, "Mudanzas CDMX");
+  assert.equal(acquisitionProjection({ version: 1, first: a }).utmSource, "U-Storage.com.mx");
   for (const value of ["person@example.test", "5599999999", "sk_live_example", "bearer secret"])
     assert.equal(makeAcquisitionTouch({ capturedAt: now, landingPage: "/", utmContent: value }, now)?.utmContent, undefined);
 });

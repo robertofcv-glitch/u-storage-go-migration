@@ -5,6 +5,8 @@ import { quoteOperationsCsvChunks, quoteOperationsHeaders, QUOTE_EXPORT_VERSION,
 import type { QuoteAnalysisData } from "./quoteAnalysisFields";
 import { COMMERCIAL_STAGES } from "@shared/quoteLifecycle";
 import { normalizeSalesStageFilter, matchesSalesStage } from "@shared/quoteSalesWorkspace";
+import { matchesMarketingTag } from "@shared/quoteList";
+import { acquisitionTag } from "@shared/quoteAttribution";
 
 type ExportActor = { id: string; canManage: boolean; impersonating: boolean };
 type Dependencies = {
@@ -24,12 +26,18 @@ export function quoteExportDelivery(deps: Dependencies) {
     const status = req.query.status;
     if (status !== undefined && (typeof status !== "string" || !["all", "draft", "needs_review", ...COMMERCIAL_STAGES].includes(status)))
       return res.status(400).json({ code: "INVALID_EXPORT_FILTER", message: "Invalid quote stage filter" });
+    const { campaign, content } = req.query;
+    if ([campaign, content].some(value => value !== undefined &&
+      (typeof value !== "string" || (value !== "all" && acquisitionTag(value) !== value))))
+      return res.status(400).json({ code: "INVALID_EXPORT_FILTER", message: "Invalid campaign filter" });
     const exportId = randomUUID(), now = new Date();
     let actor: ExportActor | null = null, started = false, prepared = false;
     const details: Record<string, any> = {
       exportId, format: "csv", schemaVersion: QUOTE_EXPORT_VERSION, requestedAt: now.toISOString(),
       scope: "all_authorized_quotes",
       statusFilter: typeof status === "string" ? normalizeSalesStageFilter(status) : "all",
+      campaignFilter: typeof campaign === "string" ? campaign : "all",
+      contentFilter: typeof content === "string" ? content : "all",
     };
     const audit = (action: string) => deps.audit({
       userId: actor!.id, actorRole: "admin", action, entityType: "quote_export", entityId: exportId,
@@ -42,7 +50,9 @@ export function quoteExportDelivery(deps: Dependencies) {
       started = true;
       // Defense in depth: older callers may still pass the retired filter.
       // The collection loader and CSV rows use the same presentation placement.
-      const quotes = (await deps.quotes(req)).filter(q => matchesSalesStage(q, details.statusFilter));
+      const quotes = (await deps.quotes(req)).filter(q => matchesSalesStage(q, details.statusFilter) &&
+        matchesMarketingTag(q, "campaign", details.campaignFilter) &&
+        matchesMarketingTag(q, "content", details.contentFilter));
       const related = await deps.related(quotes.map(q => q.id), actor.canManage, now);
       const options = { related, exportId, generatedAt: now.toISOString() };
       const chunks = function* () { yield "\uFEFF"; yield* quoteOperationsCsvChunks(quotes, options); };

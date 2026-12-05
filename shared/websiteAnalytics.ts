@@ -1,5 +1,12 @@
 import { makeAcquisitionTouch, acquisitionTag, publicLandingPath, referringHost } from "./quoteAttribution";
 
+// Safe campaign arrivals may use a fixed access page, but this does not opt
+// authentication/account screens into general page-view measurement.
+function measurementPath(value: unknown) {
+  const path = publicLandingPath(value);
+  if (path && !/^\/(?:quote-access|sign-in|sign-up|login|reset-password|staff-access|account|mover\/onboarding)\/?$/.test(path)) return path;
+}
+
 export const WEBSITE_TIMEZONE = "UTC";
 export const WEBSITE_SESSION_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 export type WebsiteEnvironment = "published" | "preview" | "legacy";
@@ -89,7 +96,7 @@ export function safeWebsiteView(input: unknown, ownHosts: string[] = []) {
   const raw = input as Record<string, unknown>;
   // Reject capability/query-bearing paths, rather than silently recording their public prefix.
   if (typeof raw.pagePath !== "string" || /[?#%\\]/.test(raw.pagePath)) return null;
-  const pagePath = publicLandingPath(raw.pagePath);
+  const pagePath = measurementPath(raw.pagePath);
   if (!pagePath) return null;
   const acquisition = websiteAcquisition({ ...raw, pagePath }, ownHosts);
   const sessionId = typeof raw.sessionId === "string" && WEBSITE_SESSION_PATTERN.test(raw.sessionId) ? raw.sessionId.toLowerCase() : undefined;
@@ -110,7 +117,7 @@ export function aggregateWebsite(rows: WebsiteRow[], range: WebsiteRange, firstR
   for (const row of rows) {
     const env = row.sourceType?.match(/^website:v1:(published|preview):/)?.[1] || "legacy";
     const date = new Date(row.createdAt).toISOString().slice(0, 10), day = daily.get(date);
-    const path = publicLandingPath(row.pagePath);
+    const path = measurementPath(row.pagePath);
     if (env !== range.environment || !day || !path || /[?#%\\]/.test(row.pagePath)) continue;
     // The viewed page is not a new acquisition: /QR may be reached by ordinary
     // navigation after an earlier session entry. Only legacy rows lack that evidence.

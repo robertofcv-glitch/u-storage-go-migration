@@ -56,6 +56,10 @@ try {
   // Repair only the reviewed commercial-contact prerequisite on the proven
   // loopback target, on both fresh preparation and restart, without backfill.
   await preparePreviewCommercialContacts(verification, bundle);
+  // Attribution development preparation only after exact loopback/marker
+  // verification. Nullable columns and guard; never backfill historical rows.
+  await verification.query(await readFile("migrations/0102_quote_attribution_storage.sql", "utf8"));
+  await verification.query(await readFile("migrations/reviewed/quote_acquisition_guard.sql", "utf8"));
   // Owner-requested additive contest storage on the proven private preview only.
   // No roster seeding, grants, cuts, emails or production schema installation.
   await verification.query(await readFile("migrations/0097_year_end_contests.sql", "utf8"));

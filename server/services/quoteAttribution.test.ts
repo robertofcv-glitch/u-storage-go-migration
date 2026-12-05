@@ -21,13 +21,13 @@ test("optional metadata is bounded, capability-gated, and freezes without mixing
     utmSource: "google", utmMedium: null, utmCampaign: null, utmTerm: null,
     utmContent: null, landingPage: "/", referrerUrl: "instagram.com",
   });
-  assert.deepEqual(await quoteAcquisitionUpdate({ isPartial: true, utmSource: "legacy" }, { utmSource: "other", utmMedium: "cpc" }), { campaignEvidence: { status: "unavailable" } });
+  assert.deepEqual(await quoteAcquisitionUpdate({ isPartial: true, utmSource: "legacy" }, { utmSource: "other", utmMedium: "cpc" }), {});
   const first = makeAcquisitionTouch({ landingPage: "/", capturedAt: Date.now(), utmSource: "google", utmMedium: "cpc" })!;
   const acquisition = { version: 1 as const, first, latest: first };
   const unavailable = await quoteAcquisitionUpdate(null, { acquisition });
   assert.equal(unavailable.acquisition, undefined);
   assert.equal(unavailable.utmSource, "google");
-  assert.deepEqual(await quoteAcquisitionUpdate({ isPartial: true, utmSource: "legacy" }, { acquisition }), { campaignEvidence: { status: "unavailable" } });
+  assert.deepEqual(await quoteAcquisitionUpdate({ isPartial: true, utmSource: "legacy" }, { acquisition }), {});
   await db.execute(await readFile("migrations/0068_quote_acquisition.sql", "utf8"));
   const result = await quoteAcquisitionUpdate(null, { acquisition });
   assert.deepEqual(result.acquisition, acquisition);

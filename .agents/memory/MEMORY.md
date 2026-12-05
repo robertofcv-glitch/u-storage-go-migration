@@ -137,3 +137,4 @@
 - [Service design intent](service-design-intent.md) — match implemented Commercial presentation without symmetric actions, duplicate entry or changed service responsibilities.
 - [Service survey intent](service-survey-intent.md) — surveys belong to Customer Care; response evidence is independent of execution, with frozen versions and explicit historical provenance.
 - [Retired service stages](service-stage-retirement.md) — retire pause/history, not just their buttons; preserve raw records and an explicit, guarded exit for existing pauses only.
+- [Campaign provenance](campaign-provenance-intent.md) — U-Storage content tags encode segment, subject variant and wave; preserve them independently of employee credit.

@@ -11,8 +11,8 @@ export interface AttributionData {
   partner?: string;
   acquisition?: QuoteAcquisition;
   campaignEvidence?: CampaignEvidence;
-  utmSource?: string;
-  utmMedium?: string;
+  utmSource?: string | null;
+  utmMedium?: string | null;
   utmCampaign?: string | null;
   utmTerm?: string | null;
   utmContent?: string | null;
@@ -119,6 +119,11 @@ export function getQuoteAttribution(): AttributionData | null {
   captureAttribution(true);
   const attribution = getAttribution();
   return { ...attribution, campaignEvidence: getCampaignEvidence(), capturedAt: attribution?.capturedAt || Date.now() };
+}
+/** Refresh the current evidence at final submission, including resumed sessions. */
+export function getQuoteSubmissionAttribution() {
+  const value = getQuoteAttribution();
+  return { acquisition: value?.acquisition, campaignEvidence: value?.campaignEvidence };
 }
 /** Only call after checking both MessageEvent source and its exact trusted origin. */
 export function mergeAttributionParams(params: Record<string, unknown>): void {

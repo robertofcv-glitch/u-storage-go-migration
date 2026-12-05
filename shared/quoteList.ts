@@ -4,6 +4,12 @@ import { normalizeSalesStageFilter } from "./quoteSalesWorkspace";
 export type ListPerson = { id?: string; fullName?: string | null; email?: string | null };
 export type QuoteListRow = {
   id: string;
+  utmCampaign?: string | null;
+  utmContent?: string | null;
+  acquisition?: {
+    first?: { utmCampaign?: string | null; utmContent?: string | null } | null;
+    latest?: { utmCampaign?: string | null; utmContent?: string | null } | null;
+  } | null;
   quoteOrigin?: string | null;
   createdByAdminId?: string | null;
   creator?: ListPerson | null;
@@ -52,6 +58,22 @@ export function quoteAmount(q: QuoteListRow) {
 export function captureOrigin(q: QuoteListRow): typeof CAPTURE_ORIGINS[number] {
   const origin = q.quoteOrigin?.toLowerCase();
   return CAPTURE_ORIGINS.includes(origin as any) ? origin as typeof CAPTURE_ORIGINS[number] : "unknown";
+}
+export type MarketingTagField = "campaign" | "content";
+export function quoteMarketingTag(q: Pick<QuoteListRow, "utmCampaign" | "utmContent" | "acquisition">, field: MarketingTagField): string | null {
+  const key = field === "campaign" ? "utmCampaign" : "utmContent";
+  const touch = q.acquisition?.latest || q.acquisition?.first;
+  if (touch) return touch[key] || null;
+  const direct = q[key];
+  if (typeof direct === "string" && direct !== "") return direct;
+  return null;
+}
+export function listMarketingTags(rows: QuoteListRow[], field: MarketingTagField): string[] {
+  return [...new Set(rows.map(row => quoteMarketingTag(row, field)).filter((value): value is string => value !== null))]
+    .sort((a, b) => a.localeCompare(b));
+}
+export function matchesMarketingTag(q: Pick<QuoteListRow, "utmCampaign" | "utmContent" | "acquisition">, field: MarketingTagField, selected: string): boolean {
+  return selected === "all" || quoteMarketingTag(q, field) === selected;
 }
 export function identityLabel(person: ListPerson | null | undefined, fallback: string): string {
   return [person?.fullName?.trim(), person?.email?.trim()].filter(Boolean).join(" · ") || fallback;
@@ -102,6 +124,8 @@ export function readQuoteListState(params: URLSearchParams) {
     owner: personFilter(params.get("owner")),
     creator: personFilter(params.get("creator")),
     origin: CAPTURE_ORIGINS.includes(params.get("origin") as any) ? params.get("origin")! : "all",
+    campaign: params.get("campaign") || "all",
+    content: params.get("content") || "all",
     cohort: params.get("cohort") === "mine" ? "mine" : "all",
     view: params.get("view") === "list" ? "list" as const : "board" as const,
     sort: LIST_SORTS.includes(params.get("sort") as any) ? params.get("sort") as ListSort : "createdAt" as const,

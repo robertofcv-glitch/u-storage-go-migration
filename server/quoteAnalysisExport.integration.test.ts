@@ -18,7 +18,8 @@ test("analysis export batches authorized relations, preserves loss text, protect
   const failures: unknown[] = [];
   const q = { id: "q1", isPartial: false, commercialState: "lost", commercialClosedReason: "price_declined",
     serviceMode: "general_point_to_point", fromAddress: "Origen", toAddress: "Destino", contactEmail: "PRIVATE_CUSTOMER@example.test",
-    estimatedCost: "1000.00", estimatedCostHigh: "1400.00", estimatedCurrency: "MXN", finalPrice: "1200.00" };
+    estimatedCost: "1000.00", estimatedCostHigh: "1400.00", estimatedCurrency: "MXN", finalPrice: "1200.00",
+    utmCampaign: "A", utmContent: "t1-a-ola1" };
   app.get("/export.csv", quoteExportDelivery({
     actor: async () => actorPresent ? { id: "exporter", canManage: true, impersonating: false } : null,
     quotes: async () => { if (failRead) throw new Error("PRIVATE_DATABASE_FAILURE"); return [q]; },
@@ -77,6 +78,13 @@ test("analysis export batches authorized relations, preserves loss text, protect
     assert.equal(logs[1].details.bytes, content.length);
     assert.equal(logs[1].entity_id, response.headers.get("x-export-reference"));
     assert.doesNotMatch(JSON.stringify(logs), /PRIVATE_CUSTOMER|Precio fuera|Origen|PRIVATE_FINGERPRINT/);
+    const match = await fetch(`${base}/export.csv?campaign=A&content=t1-a-ola1`);
+    assert.equal(match.status, 200);
+    assert.match(await match.text(), /PRIVATE_CUSTOMER@example.test/);
+    const excluded = await fetch(`${base}/export.csv?campaign=B`);
+    assert.equal(excluded.status, 200);
+    assert.doesNotMatch(await excluded.text(), /PRIVATE_CUSTOMER@example.test/);
+    assert.equal((await fetch(`${base}/export.csv?content=PRIVATE_CUSTOMER@example.test`)).status, 400);
     for (const auditAction of ["quote.csv_export_requested", "quote.csv_export_prepared"]) {
       failAudit = auditAction;
       const unavailable = await fetch(`${base}/export.csv`);

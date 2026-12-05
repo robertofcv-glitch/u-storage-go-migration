@@ -44,7 +44,7 @@ test("optional measurement commits with outcomes, freezes on submit, hashes join
       await guardClient.query("ALTER TABLE quotes ENABLE TRIGGER quote_acquisition_guard");
     } finally { guardClient.release(); }
     await db.transaction(async tx => {
-      await writeCampaignEvidence(q.id, evidence, tx);
+      await writeCampaignEvidence(q.id, evidence, tx, true);
       await writeCampaignEvidence(q.id, evidence, tx); // retry
     });
     const read = async () => (await db.execute(sql`SELECT campaign_evidence AS e FROM quotes WHERE id=${q.id}`)).rows[0].e as any;
@@ -63,7 +63,7 @@ test("optional measurement commits with outcomes, freezes on submit, hashes join
       id: "42345678-1234-4234-8234-123456789abc", startedAt: resumedFirst.capturedAt,
       activeAt: resumedFirst.capturedAt, first: resumedFirst, last: resumedFirst } };
     await db.transaction(async tx => {
-      await writeCampaignEvidence(resumed.id, evidence, tx);
+      await writeCampaignEvidence(resumed.id, evidence, tx, true);
       await writeCampaignEvidence(resumed.id, resumedEvidence, tx);
     });
     const resumedStored = (await db.execute(sql`SELECT campaign_evidence AS e FROM quotes WHERE id=${resumed.id}`)).rows[0].e as any;

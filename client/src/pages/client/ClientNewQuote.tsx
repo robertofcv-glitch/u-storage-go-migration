@@ -1,5 +1,5 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
-import { getAttribution } from "@/lib/attribution";
+import { getQuoteSubmissionAttribution } from "@/lib/attribution";
 import { quoteBrowserSession as sessionStorage } from "@/lib/quoteBrowserSession";
 import { Package, Truck, MapPin, Home } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -57,7 +57,7 @@ export default function ClientNewQuote() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ isPartial: false, acquisition: getAttribution()?.acquisition, quoteSessionId: quoteSessionId || undefined, addOnIds: data.addOnIds || [], addOnQuantities: data.addOnQuantities || {} }),
+        body: JSON.stringify({ isPartial: false, ...getQuoteSubmissionAttribution(), quoteSessionId: quoteSessionId || undefined, addOnIds: data.addOnIds || [], addOnQuantities: data.addOnQuantities || {} }),
       });
       if (!response.ok) {
         const error = await response.json();

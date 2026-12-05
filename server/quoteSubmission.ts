@@ -125,7 +125,7 @@ export const finalizeQuote: RequestHandler = async (req, res) => {
       const { acquisition, campaignEvidence, ...legacyAttribution } = await quoteAcquisitionUpdate(
         await readQuoteAcquisition(quote, tx), req.body, tx);
       await writeQuoteAcquisition(quote.id, acquisition, tx);
-      await writeCampaignEvidence(quote.id, campaignEvidence, tx);
+      if (campaignEvidence !== undefined) await writeCampaignEvidence(quote.id, campaignEvidence, tx);
       await tx.update(quotes).set({
         isPartial: false, workflowMode: "dispatch",
         ...legacyAttribution,

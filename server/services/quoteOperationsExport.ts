@@ -3,11 +3,15 @@ import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
 import { salesStage, type SalesQuoteLike } from "@shared/quoteSalesWorkspace";
 import { administrativeWorkStage } from "@shared/quoteAdministrativeProgression";
 import { LOSS_REASON_LABELS } from "@shared/quoteFinance";
+import type { QuoteAcquisition } from "@shared/quoteAttribution";
 import { analysisColumn, pickAnalysisFields, QUOTE_ANALYSIS_FIELDS, RELATED_ANALYSIS_FIELDS, safeAnalysisValue,
   type AnalysisSection, type QuoteAnalysisData } from "./quoteAnalysisFields";
 
 export type OperationsQuote = StorageMoveQuoteLike & SalesQuoteLike & Record<string, any> & {
   id: string;
+  utmCampaign?: string | null;
+  utmContent?: string | null;
+  acquisition?: QuoteAcquisition | null;
   quoteNumber?: string | null;
   workflowStatus?: string | null;
   fromAddress?: string | null;
@@ -59,7 +63,7 @@ function csvCell(value: unknown): string {
   return `"${text.replace(/"/g, '""')}"`;
 }
 
-export const QUOTE_EXPORT_VERSION = "quote-analysis-v2";
+export const QUOTE_EXPORT_VERSION = "quote-analysis-v3";
 const jsonQuoteFields = new Set(["preferredMoveDates", "blockedMoveDates", "finalReview", "storageBranchSnapshot", "storageSelectedUnitSnapshot", "storageVerifiedFields"]);
 const person = (value: any) => pickAnalysisFields(value, "id fullName firstName lastName email phone");
 const personName = (value: any) => value?.fullName || [value?.firstName, value?.lastName].filter(Boolean).join(" ");
@@ -95,6 +99,16 @@ export function toQuoteAnalysisRow(quote: OperationsQuote, related: QuoteAnalysi
   }
   for (const [currency, minor] of [...totals].sort()) gross[currency] =
     `${minor < 0n ? "-" : ""}${(minor < 0n ? -minor : minor) / 100n}.${String((minor < 0n ? -minor : minor) % 100n).padStart(2, "0")}`;
+  // Separate, spreadsheet-friendly touches. Do not reconstruct missing history
+  // from the ambiguous legacy flat fields.
+  for (const model of ["first", "latest"] as const) {
+    const touch = model === "first" ? quote.acquisition?.first
+      : quote.acquisition?.latest || quote.acquisition?.first;
+    for (const key of ["utmSource", "utmMedium", "utmCampaign", "utmContent", "utmTerm",
+      "landingPage", "referringHost", "classification", "channel"] as const)
+      row[`${model}_touch_${analysisColumn(key)}`] = touch?.[key] ?? null;
+    row[`${model}_touch_arrived_at_utc`] = touch ? iso(new Date(touch.capturedAt)) : null;
+  }
   Object.assign(row, {
     export_id: exportId, export_schema_version: QUOTE_EXPORT_VERSION, export_generated_at_utc: generatedAt,
     current_stage: stage, current_stage_es: COMMERCIAL_LABELS[stage].es, current_stage_en: COMMERCIAL_LABELS[stage].en,

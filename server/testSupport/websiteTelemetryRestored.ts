@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm";
 import { marketingPageViews } from "@shared/schema";
 import { chromium } from "playwright";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 assertIsolatedTestTarget(process.env);
@@ -57,6 +57,9 @@ async function generalPoolWritable() {
 }
 try {
   await generalPoolWritable();
+  // Model the current additive rollout in this disposable database. Browser
+  // sessions now carry detailed evidence; never install this on a live target.
+  await pool.query(await readFile("migrations/0102_quote_attribution_storage.sql", "utf8"));
   let r = await report();
   assert.equal(r.totalViews, 0);
   // Enabled by default: no approval setting is needed and none is reported.

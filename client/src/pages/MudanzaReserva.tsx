@@ -5,7 +5,7 @@ import { Link } from "wouter";
 import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { QuoteWizard, type QuoteFormData, type ReservationContext } from "@/components/quote/QuoteWizard";
-import { captureAttribution, getAttribution, updateAttributionPartner } from "@/lib/attribution";
+import { captureAttribution, getAttribution, getQuoteSubmissionAttribution, updateAttributionPartner } from "@/lib/attribution";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "react-i18next";
@@ -189,7 +189,7 @@ export default function MudanzaReserva() {
       if (draftId) {
         const link = await fetch(`/api/quotes/${draftId}/submit`, {
           method: "POST", headers: { "Content-Type": "application/json", "Accept-Language": i18n.language.startsWith("es") ? "es" : "en" }, credentials: "include",
-          body: JSON.stringify({ isPartial: false, acquisition: getAttribution()?.acquisition, partner: "u-storage", quoteSessionId, addOnIds: data.addOnIds || [], addOnQuantities: data.addOnQuantities || {} }),
+          body: JSON.stringify({ isPartial: false, ...getQuoteSubmissionAttribution(), partner: "u-storage", quoteSessionId, addOnIds: data.addOnIds || [], addOnQuantities: data.addOnQuantities || {} }),
         });
         if (!link.ok) {
           const error = await link.json().catch(() => ({}));

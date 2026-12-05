@@ -194,6 +194,8 @@ import { commercialEvidence, commercialQuoteState, eligibleQuoteOwners, quoteCom
 import { COMMERCIAL_STAGES } from "@shared/quoteLifecycle";
 import { getQuoteFunnel } from "./services/quoteFunnel";
 import { isSubmittedOpportunity, quoteReportingSummary } from "@shared/commercialReporting";
+import { getMarketingAttribution, marketingAttributionFilters } from "./services/marketingAttribution";
+import { readQuoteAcquisition } from "./services/quoteAcquisitionMetadata";
 import { getSalesAttribution } from "./services/quoteSalesAttribution";
 import { registerQuoteFunnelRouter } from "./quoteFunnelRouter";
 import { opportunityTimelineRouter } from "./opportunityTimelineRouter";
@@ -2763,7 +2765,7 @@ export async function registerRoutes(
         
         // Partner identity is separate from acquisition evidence.
         if (partner !== undefined) updateData.partner = partner;
-        Object.assign(updateData, await quoteAcquisitionUpdate(existingQuote, req.body));
+        Object.assign(updateData, await quoteAcquisitionUpdate(await readQuoteAcquisition(existingQuote), req.body));
         
         const quote = await inDatabaseTransaction(async () => {
           const saved = await storage.updateQuote(id, updateData);
@@ -4570,6 +4572,17 @@ export async function registerRoutes(
     } catch (error: any) {
       logEvent("quote.list_failed", { error }, "error");
       res.status(503).json({ message: "Quotes could not be loaded. Please retry.", code: "QUOTE_LIST_UNAVAILABLE" });
+    }
+  });
+
+  app.get("/api/admin/quotes/marketing-attribution", isAuthenticated, requireAdmin, requirePlatformPermission("module:quotes"), async (req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store");
+    const parsed = marketingAttributionFilters.safeParse(req.query);
+    if (!parsed.success) return res.status(400).json({ code: "INVALID_ATTRIBUTION_FILTERS" });
+    try { return res.json(await getMarketingAttribution(parsed.data)); }
+    catch {
+      return res.status(503).json({ code: "MARKETING_ATTRIBUTION_UNAVAILABLE",
+        message: "Attribution could not be verified. No data was changed." });
     }
   });
 

@@ -12,6 +12,7 @@ import { useCurrentIdentity } from "@/hooks/useAuth";
 import type { GeneratorRow, LeadMetrics, LeadReportFilters } from "@shared/leadGeneratorReport";
 import ContestTab from "@/components/admin/contest/ContestTab";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { MarketingAttributionPanel } from "@/components/analytics/MarketingAttributionPanel";
 
 type Period = LeadReportFilters["period"];
 
@@ -138,6 +139,8 @@ export default function AdminCommercialOverview() {
           </Button>
         </div>
       </header>
+
+      <MarketingAttributionPanel />
 
       {period === "custom" && <section aria-label={spanish ? "Rango de fechas" : "Date range"} className="flex flex-col gap-3 rounded-xl border border-[#d7ddd4] bg-[#f8f8f2] p-4 sm:flex-row sm:items-end">
         <div className="flex items-center gap-2 text-sm font-medium text-[#526158]"><CalendarDays className="h-4 w-4" />{spanish ? "Fechas de envío" : "Submission dates"}</div>

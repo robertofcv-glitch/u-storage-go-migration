@@ -3,6 +3,8 @@ export const ATTRIBUTION_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 export interface AcquisitionTouch {
   capturedAt: number;
   source: string;
+  /** App classification, never an explicit campaign value. Optional on old evidence. */
+  classification?: string;
   channel: "organic_search" | "paid_search" | "organic_social" | "paid_social" | "referral" | "qr" | "tagged" | "direct_unknown";
   basis: "tags" | "referral" | "qr_route" | "direct_unknown";
   utmSource?: string;
@@ -32,8 +34,8 @@ export function marketingText(value: unknown, max = 120): string | undefined {
   return text;
 }
 export function acquisitionTag(value: unknown): string | undefined {
-  const tag = marketingText(value)?.toLowerCase();
-  if (!tag || ["direct_unknown", "unknown", "none"].includes(tag) ||
+  const tag = marketingText(value);
+  if (!tag || ["direct_unknown", "unknown", "none"].includes(tag.toLowerCase()) ||
     /\d{7,}|(?:\d[ ._-]*){7,}|[a-f0-9]{8}-[a-f0-9-]{27,}/i.test(tag) ||
     /(?:^|[ ._-])(?:api[-_ ]?key|access[-_ ]?key|credential|sk[-_](?:live|test)|pk[-_](?:live|test)|ghp_|xox[baprs]-)/i.test(tag)) return;
   return tag;
@@ -43,7 +45,7 @@ export function publicLandingPath(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 2048 || !value.startsWith("/") || value.startsWith("//")) return;
   const path = value.split(/[?#]/)[0];
   if (/^\/qr\/?$/i.test(path)) return "/QR";
-  if (/^\/(?:quote|about|blog|mover|embed\/u-storage|iframe|u-storage|mudanza\/reserva)\/?$/.test(path) || path === "/") return path;
+  if (/^\/(?:quote|quote-access|about|blog|mover|mover\/onboarding|embed\/u-storage|iframe|u-storage|mudanza\/reserva|presentation|pitch\/slide4|encuesta|sign-in|sign-up|login|reset-password|staff-access|account)\/?$/.test(path) || path === "/") return path;
   if (/^\/blog\/[a-z0-9-]{1,100}\/?$/i.test(path)) return path;
 }
 export function referringHost(value: unknown): string | undefined {
@@ -95,10 +97,11 @@ export function makeAcquisitionTouch(input: unknown, now = Date.now()): Acquisit
     normalizedSource = source;
     const search = ["google", "bing", "duckduckgo"].includes(source);
     channel = search ? paid ? "paid_search" : "organic_search" : paid ? "paid_social" : "organic_social";
-  } else if (hasTags) { normalizedSource = tags.utmSource || "direct_unknown"; channel = "tagged"; }
+  } else if (hasTags) { normalizedSource = tags.utmSource ? "tagged_other" : "direct_unknown"; channel = "tagged"; }
   else if (host) { normalizedSource = "referral"; channel = "referral"; }
   return {
-    capturedAt, source: tags.utmSource || normalizedSource, channel,
+    capturedAt, source: tags.utmSource?.toLowerCase() || normalizedSource,
+    classification: normalizedSource, channel,
     basis: qr ? "qr_route" : hasTags ? "tags" : host ? "referral" : "direct_unknown",
     ...tags, landingPage, ...(host ? { referringHost: host } : {}),
     ...(qrId ? { qrId } : {}), ...(qrPlacement ? { qrPlacement } : {}),
@@ -130,7 +133,7 @@ export function primaryAcquisition(value: QuoteAcquisition): AcquisitionTouch {
 export function acquisitionProjection(value: QuoteAcquisition) {
   const touch = primaryAcquisition(value);
   return {
-    utmSource: touch.utmSource || touch.source, utmMedium: touch.utmMedium || touch.channel,
+    utmSource: touch.utmSource || null, utmMedium: touch.utmMedium || null,
     utmCampaign: touch.utmCampaign || null, utmTerm: touch.utmTerm || null,
     utmContent: touch.utmContent || null, landingPage: touch.landingPage,
     referrerUrl: touch.referringHost || null,

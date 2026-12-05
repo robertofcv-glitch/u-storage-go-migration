@@ -3,7 +3,7 @@ import { formatQuantity } from "@shared/numberPresentation";
 import { COMMERCIAL_LABELS } from "@shared/quoteLifecycle";
 import { COMMERCIAL_GROUP_LABELS, commercialGroup } from "@shared/quoteLifecycle";
 import { SALES_STAGE_COLORS, salesStage, salesAdministrativeOutcome, type SalesStage } from "@shared/quoteSalesWorkspace";
-import { captureOrigin, identityLabel, numericValue, quoteAmount, LIST_PAGE_SIZE } from "@shared/quoteList";
+import { captureOrigin, identityLabel, numericValue, quoteAmount, quoteMarketingTag, LIST_PAGE_SIZE } from "@shared/quoteList";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Columns3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -41,12 +41,14 @@ type QuoteTableProps<T extends SalesQuoteRow> = {
   tableState?: QuoteTableState;
 };
 
-type ColumnKey = "origin" | "creator" | "owner" | "amount" | "volume" | "createdAt" | "moveDate";
+type ColumnKey = "origin" | "creator" | "owner" | "campaign" | "content" | "amount" | "volume" | "createdAt" | "moveDate";
 
 const INITIAL_COLUMNS: Record<ColumnKey, boolean> = {
   origin: true,
   creator: true,
   owner: true,
+  campaign: true,
+  content: true,
   amount: true,
   volume: true,
   createdAt: true,
@@ -165,6 +167,8 @@ export function QuoteTable<T extends SalesQuoteRow>({
               ["origin", label("Capture origin", "Origen de captura")],
               ["creator", label("Entered by", "Registrada por")],
               ["owner", label("Current owner", "Responsable actual")],
+              ["campaign", label("UTM campaign", "Campaña UTM")],
+              ["content", label("UTM content", "Contenido UTM")],
               ["amount", label("Quote amount", "Importe")],
               ["volume", label("Vehicle volume", "Volumen del vehículo")],
               ["createdAt", label("Created", "Creada")],
@@ -197,6 +201,8 @@ export function QuoteTable<T extends SalesQuoteRow>({
               {visible.origin && <th scope="col" className="sticky top-0 z-20 min-w-[116px] bg-[#f7f4f8] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Capture origin", "Origen")}</th>}
               {visible.creator && <th scope="col" className="sticky top-0 z-20 min-w-[180px] bg-[#f7f4f8] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Entered by", "Registrada por")}</th>}
               {visible.owner && <th scope="col" className="sticky top-0 z-20 min-w-[180px] bg-[#f7f4f8] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("Current owner", "Responsable actual")}</th>}
+              {visible.campaign && <th scope="col" className="sticky top-0 z-20 min-w-[150px] bg-[#f7f4f8] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("UTM campaign", "Campaña UTM")}</th>}
+              {visible.content && <th scope="col" className="sticky top-0 z-20 min-w-[150px] bg-[#f7f4f8] px-3 py-2.5 text-[10px] font-bold uppercase tracking-[0.09em] text-[#756a7c]">{label("UTM content", "Contenido UTM")}</th>}
               {visible.amount && <th scope="col" aria-sort={tableState?.sort === "amount" ? (tableState.direction === "asc" ? "ascending" : "descending") : "none"} className="sticky top-0 z-20 min-w-[145px] bg-[#f7f4f8] px-2 py-1.5"><SortButton spanish={spanish} label={label("Quote amount", "Importe cotizado")} sortKey="amount" tableState={tableState} /></th>}
               {visible.volume && <th scope="col" aria-sort={tableState?.sort === "volume" ? (tableState.direction === "asc" ? "ascending" : "descending") : "none"} className="sticky top-0 z-20 min-w-[130px] bg-[#f7f4f8] px-2 py-1.5"><SortButton spanish={spanish} label={label("Volume (m³)", "Volumen (m³)")} sortKey="volume" tableState={tableState} /></th>}
               {visible.createdAt && <th scope="col" aria-sort={tableState?.sort === "createdAt" ? (tableState.direction === "asc" ? "ascending" : "descending") : "none"} className="sticky top-0 z-20 min-w-[130px] bg-[#f7f4f8] px-2 py-1.5"><SortButton spanish={spanish} label={label("Created", "Creada")} sortKey="createdAt" tableState={tableState} /></th>}
@@ -218,6 +224,8 @@ export function QuoteTable<T extends SalesQuoteRow>({
               const amount = amountLabel(quote, spanish);
               const volume = numericValue(quote.requiredVehicleVolumeM3);
               const origin = captureOrigin(quote);
+              const campaign = quoteMarketingTag(quote, "campaign");
+              const content = quoteMarketingTag(quote, "content");
               const isContinuableDraft = stage === "draft" && quote.continuation?.allowed === true &&
                 (origin === "public" || origin === "assisted");
               const identifier = quote.quoteNumber || quote.id;
@@ -265,6 +273,8 @@ export function QuoteTable<T extends SalesQuoteRow>({
                           ? <p className="text-[10px] text-[#8c7d93]">{label("Email unavailable", "Correo no disponible")}</p>
                           : <p className="text-[10px] text-[#8c7d93]">{label("No current owner", "Sin responsable actual")}</p>}
                     </td>}
+                    {visible.campaign && <td className="max-w-48 px-3 py-2.5 text-[11px] text-[#55475f]"><span className="block truncate" title={campaign || undefined}>{campaign || "—"}</span></td>}
+                    {visible.content && <td className="max-w-48 px-3 py-2.5 text-[11px] text-[#55475f]"><span className="block truncate" title={content || undefined}>{content || "—"}</span></td>}
                     {visible.amount && <td className="px-3 py-2.5">
                       <p className="whitespace-nowrap text-[12px] font-semibold tabular-nums text-[#34263c]">{amount.text}</p>
                       {amount.source && <p className="text-[10px] text-[#8c7d93]">{sourceLabels[amount.source]}</p>}

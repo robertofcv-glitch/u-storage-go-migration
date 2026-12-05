@@ -4,6 +4,23 @@ import { getTableColumns } from "drizzle-orm";
 import { quotes } from "@shared/schema";
 import { QUOTE_ANALYSIS_FIELDS, safeAnalysisValue, type QuoteAnalysisData } from "./quoteAnalysisFields";
 import { buildQuoteOperationsCsv, quoteOperationsCsvChunks, toQuoteAnalysisRow } from "./quoteOperationsExport";
+import { makeAcquisitionTouch } from "@shared/quoteAttribution";
+
+test("analysis export exposes both touches without guessing historical fields", () => {
+  const now = Date.now();
+  const first = makeAcquisitionTouch({ capturedAt: now - 1000, landingPage: "/",
+    utmSource: "U-Storage.com.mx", utmCampaign: "A", utmContent: "t1-a-ola1" })!;
+  const latest = makeAcquisitionTouch({ capturedAt: now, landingPage: "/about",
+    utmSource: "newsletter", utmCampaign: "B" })!;
+  const row = toQuoteAnalysisRow(quote({ acquisition: { version: 1, first, latest } }));
+  assert.equal(row.first_touch_utm_source, "U-Storage.com.mx");
+  assert.equal(row.first_touch_utm_content, "t1-a-ola1");
+  assert.equal(row.latest_touch_utm_campaign, "B");
+  assert.equal(row.first_touch_arrived_at_utc, new Date(now - 1000).toISOString());
+  const old = toQuoteAnalysisRow(quote({ utmSource: "legacy", acquisition: null }));
+  assert.equal(old.first_touch_utm_source, null);
+  assert.equal(old.latest_touch_arrived_at_utc, null);
+});
 
 const quote = (extra: Record<string, any> = {}) => ({
   id: "q1", quoteNumber: "TEST-1", isPartial: false, commercialState: "lost",
