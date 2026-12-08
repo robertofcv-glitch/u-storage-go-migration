@@ -4,9 +4,7 @@ import type { Quote } from "@shared/schema";
 
 type Database = Pick<typeof db, "execute">;
 
-/** Column and immutable-evidence guard are a separately approved rollout. */
-export async function quoteAcquisitionReady(database: Database = db): Promise<boolean> {
-  const result = await database.execute(sql`SELECT
+export const QUOTE_ACQUISITION_READY_SQL = `SELECT
     EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
       AND table_name='quotes' AND column_name='acquisition' AND data_type='jsonb')
     AND EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
@@ -24,7 +22,11 @@ export async function quoteAcquisitionReady(database: Database = db): Promise<bo
       -- Fingerprint of the reviewed 0068 body (whitespace normalized).
       -- A same-named no-op function must never authorize protected writes.
       AND md5(btrim(regexp_replace(p.prosrc, '[[:space:]]+', ' ', 'g')))='977857920a09526501a8b16f27fc725c'
-      AND NOT t.tgisinternal) AS ready`);
+      AND NOT t.tgisinternal) AS ready`;
+
+/** Column and immutable-evidence guard are a separately approved rollout. */
+export async function quoteAcquisitionReady(database: Database = db): Promise<boolean> {
+  const result = await database.execute(sql.raw(QUOTE_ACQUISITION_READY_SQL));
   return result.rows[0]?.ready === true;
 }
 

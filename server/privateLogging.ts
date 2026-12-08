@@ -29,7 +29,7 @@ type Event = "http.request" | "http.error" | "server.started" | "server.start_fa
    "admin.deletion_schema" | "admin.deletion_failed" | "admin.history_retention_install" | "staff.access_failed" | "admin.invitation_failed" | "admin.invitation_phase" |
   "email.attachment_sent" | "email.attachment_failed" | "email.connection_failed" |
    "provider.places_failed" | "provider.place_details_failed" | "provider.routing_failed" | "worker.failed" | "worker.completed" | "outbound.retired" |
-  "platform.role_guard_install" | "platform.capture_grant" | "platform.commercial_grant" | "quote.manual_loss_install" | "service.preparation_guard_install" | "quote.correction_setup";
+  "platform.role_guard_install" | "platform.capture_grant" | "platform.commercial_grant" | "quote.manual_loss_install" | "quote.acquisition_guard_install" | "service.preparation_guard_install" | "quote.correction_setup";
 const context = new AsyncLocalStorage<{ requestId: string }>();
 const levels: Level[] = ["log", "info", "warn", "error", "debug", "trace", "dir", "table",
   "assert", "count", "countReset", "time", "timeEnd", "timeLog", "group", "groupCollapsed", "dirxml"];
@@ -175,7 +175,7 @@ export function logEvent(event: Event, metadata: {
   if (event === "quote.test_failed" && ["blocked", "failed", "review"].includes(metadata.result || "")) record.result = metadata.result;
   if (event === "quote.test_failed" && ["storage", "mailbox", "pre-dispatch", "provider-rejected", "uncertain"].includes(metadata.failureClass || ""))
     record.failureClass = metadata.failureClass;
-  if (metadata.result && (((event === "platform.role_guard_install" || event === "quote.manual_loss_install" || event === "service.preparation_guard_install") && metadata.result === "installed") ||
+  if (metadata.result && (((event === "platform.role_guard_install" || event === "quote.manual_loss_install" || event === "quote.acquisition_guard_install" || event === "service.preparation_guard_install") && metadata.result === "installed") ||
       ((event === "platform.capture_grant" || event === "platform.commercial_grant") && ["granted", "already-applied", "already-present", "role-absent", "role-inactive"].includes(metadata.result))))
     record.result = metadata.result;
    if (event === "quote.correction_setup") {

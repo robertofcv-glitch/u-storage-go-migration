@@ -181,6 +181,7 @@ import { initializeAdminDeletion } from "./adminDeletion/schema";
 import { ensureQuoteHistoryRetention } from "./adminDeletion/historyRetentionInstall";
 import { ensureCurrentRoleAuthority } from "./platformGuardInstall";
 import { ensureManualLossGuard } from "./manualLossGuardInstall";
+import { ensureQuoteAcquisitionGuard } from "./quoteAcquisitionGuardInstall";
 import { ensureServicePreparationGuard } from "./servicePreparationGuardInstall";
 import { ensureServicePhysicalProgression } from "./servicePhysicalProgressionInstall";
 import { adoptSoleActivePlatformRole } from "./platformAccessPolicy";
@@ -395,6 +396,9 @@ export async function registerRoutes(
   // and the one-time Vendedor U-Storage capture grant. Failure stays fail-closed.
   if (process.env.NODE_ENV !== "test") await ensureCurrentRoleAuthority();
   if (process.env.NODE_ENV !== "test") await ensureManualLossGuard();
+  // Owner-approved (2026-12-08): Publish alone installs the reviewed quote
+  // acquisition guard. Failures roll back and leave detailed capture fail-closed.
+  if (process.env.NODE_ENV !== "test") await ensureQuoteAcquisitionGuard();
   if (process.env.NODE_ENV !== "test") await ensureScheduledCorrection();
   // Owner-approved one-purpose installation at the next Publish. Never serve
   // new completion commands against an incompatible production guard.
